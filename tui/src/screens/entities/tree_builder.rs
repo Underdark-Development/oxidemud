@@ -5,6 +5,22 @@ use crate::screens::entities::{EntitiesScreen, NodeInfo};
 
 impl EntitiesScreen {
     pub(super) fn rebuild_tree(&mut self) {
+        let target_info = self
+            .tree
+            .selected_data()
+            .cloned()
+            .filter(|data| !data.id.is_empty())
+            .or_else(|| {
+                self.detail.as_ref().map(|d| NodeInfo {
+                    category: d.category.clone(),
+                    id: d.template_id.clone(),
+                })
+            });
+        let old_selected_idx = self.tree.selected;
+
+        let mut collapsed_keys = HashSet::new();
+        collect_collapsed_keys(&self.tree.roots, &mut collapsed_keys);
+
         let filter = self
             .search
             .as_deref()
@@ -194,9 +210,40 @@ impl EntitiesScreen {
             &self.unsaved,
         );
 
-        self.tree = Tree::new(roots);
-        self.tree.search_filter = self.search.clone();
-        self.tree.selected = Some(0);
+        apply_collapsed_keys(&mut roots, &collapsed_keys, target_info.as_ref());
+
+        let mut new_tree = Tree::new(roots);
+        new_tree.search_filter = self.search.clone();
+
+        // Restore selection: prioritize matching target_info
+        let flat = new_tree.flatten();
+        let mut new_selection = None;
+        if let Some(ref target) = target_info {
+            for (idx, (_, node)) in flat.iter().enumerate() {
+                if !target.id.is_empty()
+                    && node.data.category == target.category
+                    && node.data.id == target.id
+                {
+                    new_selection = Some(idx);
+                    break;
+                }
+            }
+        }
+
+        if new_selection.is_none() {
+            // Fallback: retain old index if within bounds, else 0
+            if let Some(old_idx) = old_selected_idx {
+                if !flat.is_empty() {
+                    new_selection = Some(old_idx.min(flat.len() - 1));
+                }
+            } else if !flat.is_empty() {
+                new_selection = Some(0);
+            }
+        }
+
+        new_tree.selected = new_selection;
+        new_tree.ensure_selected_visible();
+        self.tree = new_tree;
     }
 }
 
@@ -247,4 +294,49 @@ fn add_group<T, F>(
         node.label = format!("{label} ({count})");
         roots.push(node);
     }
+}
+
+fn get_node_key(node: &TreeNode<NodeInfo>) -> String {
+    if !node.data.category.is_empty() || !node.data.id.is_empty() {
+        format!("{}:{}", node.data.category, node.data.id)
+    } else {
+        node.label
+            .split_whitespace()
+            .next()
+            .unwrap_or(&node.label)
+            .to_lowercase()
+    }
+}
+
+fn collect_collapsed_keys(nodes: &[TreeNode<NodeInfo>], set: &mut HashSet<String>) {
+    for node in nodes {
+        if node.collapsed {
+            set.insert(get_node_key(node));
+        }
+        collect_collapsed_keys(&node.children, set);
+    }
+}
+
+fn apply_collapsed_keys(
+    nodes: &mut [TreeNode<NodeInfo>],
+    set: &HashSet<String>,
+    target: Option<&NodeInfo>,
+) {
+    for node in nodes {
+        let key = get_node_key(node);
+        if set.contains(&key) {
+            let contains_target = target.is_some_and(|t| has_target(node, t));
+            if !contains_target {
+                node.collapsed = true;
+            }
+        }
+        apply_collapsed_keys(&mut node.children, set, target);
+    }
+}
+
+fn has_target(node: &TreeNode<NodeInfo>, target: &NodeInfo) -> bool {
+    if !target.id.is_empty() && node.data.category == target.category && node.data.id == target.id {
+        return true;
+    }
+    node.children.iter().any(|c| has_target(c, target))
 }

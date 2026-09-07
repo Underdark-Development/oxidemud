@@ -2233,4 +2233,61 @@ value = 25
             "Registry should be updated after commit_saved_entity"
         );
     }
+
+    #[test]
+    fn test_rebuild_tree_preserves_selection_and_collapse() {
+        let mut screen = EntitiesScreen::new_shared(
+            PathBuf::from("/mock/content"),
+            TemplateRegistry::new(),
+            FileMap::new(),
+        );
+
+        let area_toml = r#"
+id = "vale"
+name = "The Vale"
+description = "Starting area."
+"#;
+        let item_toml = r#"
+id = "sword"
+name = "Bronze Sword"
+description = "A basic sword."
+item_type = "weapon"
+"#;
+        screen.apply_remote_content(vec![
+            ("areas/vale/area.toml".to_string(), area_toml.to_string()),
+            ("items/sword.toml".to_string(), item_toml.to_string()),
+        ]);
+
+        // Open the sword entity
+        screen.open_detail("items".to_string(), "sword".to_string());
+        assert!(screen.detail.is_some());
+
+        // Locate sword in flattened tree and select it
+        let flat = screen.tree.flatten();
+        let sword_idx = flat
+            .iter()
+            .position(|(_, node)| node.data.category == "items" && node.data.id == "sword")
+            .expect("sword should be in flattened tree");
+        assert!(
+            sword_idx > 0,
+            "sword should not be at index 0 (which is Areas)"
+        );
+        screen.tree.selected = Some(sword_idx);
+
+        // Edit form: mark dirty and sync detail changes (which triggers rebuild_tree)
+        if let Some(ref mut detail) = screen.detail {
+            detail.dirty = true;
+        }
+        screen.sync_detail_changes();
+
+        // Selection should STILL be on sword, NOT reset to index 0 (Areas)!
+        let new_selected_idx = screen.tree.selected.expect("should have selected item");
+        let selected_data = screen
+            .tree
+            .selected_data()
+            .expect("should have selected data");
+        assert_eq!(selected_data.category, "items");
+        assert_eq!(selected_data.id, "sword");
+        assert_eq!(new_selected_idx, sword_idx);
+    }
 }
