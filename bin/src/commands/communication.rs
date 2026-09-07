@@ -7,7 +7,7 @@ use super::common::*;
 pub fn register(server: &mut Server) {
     server.register_command(Command {
         name: "say",
-        aliases: &[],
+        aliases: &["'", "\""],
         access: AccessLevel::Player,
         topic: "Communication",
         help: CommandHelp {
@@ -18,7 +18,7 @@ pub fn register(server: &mut Server) {
     });
     server.register_command(Command {
         name: "tell",
-        aliases: &[],
+        aliases: &[">"],
         access: AccessLevel::Player,
         topic: "Communication",
         help: CommandHelp {
@@ -29,7 +29,7 @@ pub fn register(server: &mut Server) {
     });
     server.register_command(Command {
         name: "reply",
-        aliases: &["r"],
+        aliases: &["r", "<"],
         access: AccessLevel::Player,
         topic: "Communication",
         help: CommandHelp {
@@ -84,7 +84,7 @@ pub fn register(server: &mut Server) {
     });
     server.register_command(Command {
         name: "gossip",
-        aliases: &["goss"],
+        aliases: &["goss", "."],
         access: AccessLevel::Player,
         topic: "Communication",
         help: CommandHelp {
@@ -117,7 +117,7 @@ pub fn register(server: &mut Server) {
     });
     server.register_command(Command {
         name: "emote",
-        aliases: &[],
+        aliases: &[",", ":"],
         access: AccessLevel::Player,
         topic: "Communication",
         help: CommandHelp {
@@ -141,7 +141,7 @@ pub fn register(server: &mut Server) {
     });
     server.register_command(Command {
         name: "gtell",
-        aliases: &[],
+        aliases: &[";"],
         access: AccessLevel::Player,
         topic: "Communication",
         help: CommandHelp {
@@ -1526,5 +1526,55 @@ mod tests {
             member_line.contains("\x1b[0;96;49m\"regroup now\"\x1b[0m"),
             "member line missing quoted message: {member_line}"
         );
+    }
+
+    #[test]
+    fn test_communication_shortcuts_via_dispatch() {
+        let (mut world, _void, room_a, _room_b) = test_world();
+        let (_player, mut conn, registry) = test_player(&mut world, room_a);
+
+        let mut dispatch = oxide_server::CommandDispatch::new();
+        dispatch.register(oxide_server::Command {
+            name: "say",
+            aliases: &["'", "\""],
+            access: core::AccessLevel::Player,
+            topic: "Communication",
+            help: oxide_server::CommandHelp {
+                short: "Speak aloud",
+                body: None,
+            },
+            handler: cmd_say,
+        });
+        dispatch.register(oxide_server::Command {
+            name: "emote",
+            aliases: &[",", ":"],
+            access: core::AccessLevel::Player,
+            topic: "Communication",
+            help: oxide_server::CommandHelp {
+                short: "Emote",
+                body: None,
+            },
+            handler: cmd_emote,
+        });
+
+        dispatch.execute(&mut world, &mut conn, "'hello world", &registry);
+        let lines = conn.take_lines();
+        assert!(lines
+            .iter()
+            .any(|l| l.contains("You say") && l.contains("hello world")));
+
+        dispatch.execute(&mut world, &mut conn, "\"greetings", &registry);
+        let lines = conn.take_lines();
+        assert!(lines
+            .iter()
+            .any(|l| l.contains("You say") && l.contains("greetings")));
+
+        dispatch.execute(&mut world, &mut conn, ",smiles warmly", &registry);
+        let lines = conn.take_lines();
+        assert!(lines.iter().any(|l| l.contains("You smiles warmly")));
+
+        dispatch.execute(&mut world, &mut conn, ":waves happily", &registry);
+        let lines = conn.take_lines();
+        assert!(lines.iter().any(|l| l.contains("You waves happily")));
     }
 }

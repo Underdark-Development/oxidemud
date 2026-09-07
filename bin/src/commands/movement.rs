@@ -211,7 +211,7 @@ pub fn register(server: &mut Server) {
     });
     server.register_command(Command {
         name: "recall",
-        aliases: &["rec"],
+        aliases: &["rec", "/"],
         access: AccessLevel::Player,
         topic: "Movement",
         help: CommandHelp {
@@ -2456,5 +2456,34 @@ mod tests {
             .cloned()
             .unwrap();
         assert_eq!(cs, core::CombatState::NotInCombat);
+    }
+
+    #[test]
+    fn test_recall_slash_shortcut_via_dispatch() {
+        let (mut world, _void_room, room_a, room_b) = test_world();
+        let (player, mut conn, registry) = test_player(&mut world, room_b);
+        world
+            .insert(player, (core::RecallRoom(room_a), core::Stamina::new(100)))
+            .unwrap();
+
+        let mut dispatch = oxide_server::CommandDispatch::new();
+        dispatch.register(oxide_server::Command {
+            name: "recall",
+            aliases: &["rec", "/"],
+            access: core::AccessLevel::Player,
+            topic: "Movement",
+            help: oxide_server::CommandHelp {
+                short: "Recall",
+                body: None,
+            },
+            handler: cmd_recall,
+        });
+
+        dispatch.execute(&mut world, &mut conn, "/", &registry);
+        let lines = conn.take_lines();
+        assert!(lines
+            .iter()
+            .any(|l| l.contains("You pray for recall and disappear!")));
+        assert_eq!(get_pos_room(&world, player), Some(room_a));
     }
 }

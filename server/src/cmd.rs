@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use crate::connection::Connection;
 use crate::registry::ConnectionRegistry;
 use oxide_core::World;
@@ -5,6 +7,86 @@ use oxide_core::World;
 pub type CommandFn = fn(&mut World, &mut dyn Connection, &str, &str, &ConnectionRegistry);
 
 pub use oxide_core::AccessLevel;
+
+/// Expands leading punctuation shortcuts into standard commands without requiring a space.
+///
+/// Supported prefix shortcuts:
+/// - `'` or `"` → `say <rest>`
+/// - `,` or `:` → `emote <rest>`
+/// - `/` → `recall <rest>`
+/// - `?` → `help <rest>`
+/// - `;` → `gtell <rest>`
+/// - `.` → `gossip <rest>`
+/// - `>` → `tell <rest>`
+/// - `<` → `reply <rest>`
+/// - Channel shortcuts defined in `default_channel_defs()` (e.g. `=`, `[`)
+pub fn apply_command_shortcuts(input: &str) -> Cow<'_, str> {
+    if input.is_empty() {
+        return Cow::Borrowed(input);
+    }
+
+    let first = input.chars().next().unwrap();
+    let rest = input[first.len_utf8()..].trim_start();
+
+    match first {
+        '\'' | '"' => Cow::Owned(if rest.is_empty() {
+            "say".into()
+        } else {
+            format!("say {rest}")
+        }),
+        ',' | ':' => Cow::Owned(if rest.is_empty() {
+            "emote".into()
+        } else {
+            format!("emote {rest}")
+        }),
+        '/' => Cow::Owned(if rest.is_empty() {
+            "recall".into()
+        } else {
+            format!("recall {rest}")
+        }),
+        '?' => Cow::Owned(if rest.is_empty() {
+            "help".into()
+        } else {
+            format!("help {rest}")
+        }),
+        ';' => Cow::Owned(if rest.is_empty() {
+            "gtell".into()
+        } else {
+            format!("gtell {rest}")
+        }),
+        '.' => Cow::Owned(if rest.is_empty() {
+            "gossip".into()
+        } else {
+            format!("gossip {rest}")
+        }),
+        '>' => Cow::Owned(if rest.is_empty() {
+            "tell".into()
+        } else {
+            format!("tell {rest}")
+        }),
+        '<' => Cow::Owned(if rest.is_empty() {
+            "reply".into()
+        } else {
+            format!("reply {rest}")
+        }),
+        _ => {
+            for ch in oxide_core::default_channel_defs() {
+                if ch.shortcut.is_empty() {
+                    continue;
+                }
+                if input.starts_with(&ch.shortcut) {
+                    let rest = input[ch.shortcut.len()..].trim_start();
+                    return Cow::Owned(if rest.is_empty() {
+                        ch.id.clone()
+                    } else {
+                        format!("{} {}", ch.id, rest)
+                    });
+                }
+            }
+            Cow::Borrowed(input)
+        }
+    }
+}
 
 pub struct CommandHelp {
     pub short: &'static str,
@@ -55,6 +137,9 @@ impl CommandDispatch {
         if input.is_empty() {
             return;
         }
+
+        let rewritten = apply_command_shortcuts(input);
+        let input = rewritten.as_ref();
 
         let (name, args) = match input.find(char::is_whitespace) {
             Some(pos) => (&input[..pos], input[pos..].trim()),
@@ -970,5 +1055,65 @@ mod tests {
                 .map(|c| c.name),
             Some("shutdown")
         );
+    }
+
+    #[test]
+    fn test_apply_command_shortcuts() {
+        assert_eq!(apply_command_shortcuts("'hello world"), "say hello world");
+        assert_eq!(apply_command_shortcuts("' hello"), "say hello");
+        assert_eq!(apply_command_shortcuts("'"), "say");
+
+        assert_eq!(apply_command_shortcuts("\"hi there"), "say hi there");
+        assert_eq!(apply_command_shortcuts("\""), "say");
+
+        assert_eq!(
+            apply_command_shortcuts(",smiles warmly"),
+            "emote smiles warmly"
+        );
+        assert_eq!(apply_command_shortcuts(", smiles"), "emote smiles");
+        assert_eq!(apply_command_shortcuts(","), "emote");
+
+        assert_eq!(
+            apply_command_shortcuts(":waves happily"),
+            "emote waves happily"
+        );
+        assert_eq!(apply_command_shortcuts(":"), "emote");
+
+        assert_eq!(apply_command_shortcuts("/"), "recall");
+        assert_eq!(apply_command_shortcuts("/ north"), "recall north");
+
+        assert_eq!(apply_command_shortcuts("?"), "help");
+        assert_eq!(apply_command_shortcuts("?combat"), "help combat");
+        assert_eq!(apply_command_shortcuts("? combat"), "help combat");
+
+        assert_eq!(apply_command_shortcuts(";regroup now"), "gtell regroup now");
+        assert_eq!(apply_command_shortcuts(";"), "gtell");
+
+        assert_eq!(
+            apply_command_shortcuts(".hello everyone"),
+            "gossip hello everyone"
+        );
+        assert_eq!(apply_command_shortcuts("."), "gossip");
+
+        assert_eq!(apply_command_shortcuts(">bob hey"), "tell bob hey");
+        assert_eq!(apply_command_shortcuts(">"), "tell");
+
+        assert_eq!(apply_command_shortcuts("<thanks!"), "reply thanks!");
+        assert_eq!(apply_command_shortcuts("<"), "reply");
+
+        assert_eq!(apply_command_shortcuts("=hello"), "ooc hello");
+        assert_eq!(apply_command_shortcuts("="), "ooc");
+        assert_eq!(apply_command_shortcuts("[hello"), "newbie hello");
+        assert_eq!(apply_command_shortcuts("["), "newbie");
+
+        // Alphanumeric commands and @ builder commands are not modified
+        assert_eq!(apply_command_shortcuts("@dig north"), "@dig north");
+        assert_eq!(
+            apply_command_shortcuts("@set room flag safe"),
+            "@set room flag safe"
+        );
+        assert_eq!(apply_command_shortcuts("look"), "look");
+        assert_eq!(apply_command_shortcuts("score"), "score");
+        assert_eq!(apply_command_shortcuts(""), "");
     }
 }

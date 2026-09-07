@@ -452,39 +452,8 @@ fn handle_negotiation(conn: &mut TelnetConnection, neg: crate::telnet::codec::Ne
 
 /// Rewrite prefix-based communication shortcuts into command invocations.
 ///
-/// Map:
-///   `'` → say, `"` → say, `>` → tell, `;` → gossip,
-///   `=` → ooc, `.` → whisper, `[` → newbie, `:` → emote
 fn apply_channel_shortcuts(input: &str) -> Cow<'_, str> {
-    if input.is_empty() {
-        return Cow::Borrowed(input);
-    }
-
-    // Single-punctuation shortcuts that don't need a trailing space
-    let first = input.chars().next().unwrap();
-    let rest = &input[first.len_utf8()..].trim_start();
-
-    match first {
-        '\'' => return Cow::Owned(format!("say {rest}")),
-        '"' => return Cow::Owned(format!("say {rest}")),
-        '>' => return Cow::Owned(format!("tell {rest}")),
-        '.' => return Cow::Owned(format!("whisper {rest}")),
-        ':' => return Cow::Owned(format!("emote {rest}")),
-        _ => {}
-    }
-
-    // Channel shortcut prefixes from channel definitions (=, ;, [, etc.)
-    for ch in oxide_core::default_channel_defs() {
-        if ch.shortcut.is_empty() {
-            continue;
-        }
-        if input.starts_with(&ch.shortcut) {
-            let rest = input[ch.shortcut.len()..].trim_start();
-            return Cow::Owned(format!("{} {}", ch.id, rest));
-        }
-    }
-
-    Cow::Borrowed(input)
+    crate::cmd::apply_command_shortcuts(input)
 }
 
 async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: ConnectionContext) {

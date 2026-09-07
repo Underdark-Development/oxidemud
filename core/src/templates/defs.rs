@@ -1313,7 +1313,7 @@ pub fn default_channel_defs() -> Vec<ChannelDef> {
         ChannelDef {
             id: "gossip".into(),
             name: "Gossip".into(),
-            shortcut: ";".into(),
+            shortcut: ".".into(),
             aliases: vec!["goss".into()],
             format: "{green}[Gossip]{/} {player}: {green}{message}{/}".into(),
             is_ooc: true,

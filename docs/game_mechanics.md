@@ -516,20 +516,22 @@ Each channel has a **scope** that determines how far its message travels:
 
 #### Prefix Shortcuts
 
-#### Prefix Shortcuts
+Certain punctuation characters at the start of an input line expand to commands automatically without requiring a space. This rewriting happens at the command dispatch layer.
 
-Certain punctuation characters at the start of an input line expand to channel commands. This rewriting happens at the server layer before command dispatch.
-
-| Shortcut | Expands to |
-| -------- | ---------- |
-| `'`      | `say`      |
-| `"`      | `say`      |
-| `>`      | `tell`     |
-| `;`      | `gossip`   |
-| `=`      | `ooc`      |
-| `.`      | `whisper`  |
-| `:`      | `emote`    |
-| `[`      | `newbie`   |
+| Shortcut | Expands to | Description                   |
+| -------- | ---------- | ----------------------------- |
+| `'`      | `say`      | Say aloud to room             |
+| `"`      | `say`      | Say aloud to room             |
+| `,`      | `emote`    | Perform an emote              |
+| `:`      | `emote`    | Perform an emote              |
+| `/`      | `recall`   | Recall to bound recall point  |
+| `?`      | `help`     | Help lookup                   |
+| `;`      | `gtell`    | Group tell                    |
+| `.`      | `gossip`   | Gossip channel                |
+| `>`      | `tell`     | Directed private message      |
+| `<`      | `reply`    | Reply to last private message |
+| `=`      | `ooc`      | Out-of-character channel      |
+| `[`      | `newbie`   | Newbie channel                |
 
 #### Channel Preferences (ChannelPrefs)
 
