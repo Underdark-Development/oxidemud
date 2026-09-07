@@ -52,6 +52,8 @@ pub fn spawn_area(
                 "portal_out" => f_bits |= oxide_core::ROOM_PORTAL_OUT,
                 "no_teleport_in" => f_bits |= oxide_core::ROOM_NO_TELEPORT_IN,
                 "no_teleport_out" => f_bits |= oxide_core::ROOM_NO_TELEPORT_OUT,
+                "safe" => f_bits |= oxide_core::ROOM_SAFE,
+                "no_recall" => f_bits |= oxide_core::ROOM_NO_RECALL,
                 _ => {}
             }
         }

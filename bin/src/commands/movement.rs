@@ -15,6 +15,12 @@ pub const HELP_LOOK: &str =
 pub const HELP_FOLLOW: &str =
     "Usage: follow [player]\n  start following a player, or stop following with no argument";
 
+pub const HELP_RECALL: &str =
+    "Usage: recall\n  Return to your bound recall point. Consumes 50% of your current stamina.";
+
+pub const HELP_BIND: &str =
+    "Usage: bind\n  Bind your recall point to the current room. Can only be used in a safe room.";
+
 pub fn register(server: &mut Server) {
     server.register_command(Command {
         name: "look",
@@ -202,6 +208,28 @@ pub fn register(server: &mut Server) {
             body: None,
         },
         handler: cmd_move,
+    });
+    server.register_command(Command {
+        name: "recall",
+        aliases: &["rec"],
+        access: AccessLevel::Player,
+        topic: "Movement",
+        help: CommandHelp {
+            short: "Return to your bound recall point",
+            body: Some(HELP_RECALL),
+        },
+        handler: cmd_recall,
+    });
+    server.register_command(Command {
+        name: "bind",
+        aliases: &["setrecall"],
+        access: AccessLevel::Player,
+        topic: "Movement",
+        help: CommandHelp {
+            short: "Set your recall point to this room",
+            body: Some(HELP_BIND),
+        },
+        handler: cmd_bind,
     });
 }
 
@@ -1533,6 +1561,229 @@ pub fn cmd_unfollow(
     }
 }
 
+pub fn cmd_recall(
+    world: &mut World,
+    conn: &mut dyn Connection,
+    _name: &str,
+    _args: &str,
+    registry: &ConnectionRegistry,
+) {
+    let entity = match conn.entity() {
+        Some(e) => e,
+        None => {
+            conn.send_line("You have no form.");
+            return;
+        }
+    };
+
+    if let Ok(mut q) = world.query_one::<&core::PlayerState>(entity) {
+        if let Some(state) = q.get() {
+            match state {
+                core::PlayerState::Dead => {
+                    conn.send_line("You are a ghost! You cannot recall.");
+                    return;
+                }
+                core::PlayerState::Resting(rest) => match rest {
+                    core::RestState::Standing
+                    | core::RestState::Sitting
+                    | core::RestState::Resting => {}
+                    core::RestState::Sleeping => {
+                        conn.send_line("You cannot recall while sleeping.");
+                        return;
+                    }
+                    core::RestState::Unconscious => {
+                        conn.send_line("You cannot recall while unconscious.");
+                        return;
+                    }
+                    core::RestState::Dead => {
+                        conn.send_line("You are a ghost! You cannot recall.");
+                        return;
+                    }
+                },
+                core::PlayerState::Stunned { .. } => {
+                    conn.send_line("You are stunned and cannot recall.");
+                    return;
+                }
+                core::PlayerState::Casting { .. } => {}
+            }
+        }
+    }
+
+    let current_room = match get_pos_room(world, entity) {
+        Some(r) => r,
+        None => {
+            conn.send_line("You are nowhere.");
+            return;
+        }
+    };
+
+    if is_void_room(world, current_room) {
+        conn.send_line("The Void absorbs all attempts to recall.");
+        return;
+    }
+
+    let room_flags = world
+        .query_one::<&core::RoomFlags>(current_room)
+        .ok()
+        .and_then(|mut q| q.get().copied())
+        .unwrap_or_default();
+
+    if room_flags.no_recall() {
+        conn.send_line("You cannot recall from this location.");
+        return;
+    }
+
+    let recall_dest = match world
+        .query_one::<&core::RecallRoom>(entity)
+        .ok()
+        .and_then(|mut q| q.get().copied())
+    {
+        Some(r) => r.0,
+        None => {
+            conn.send_line("You have no recall point bound.");
+            return;
+        }
+    };
+
+    if recall_dest == current_room {
+        conn.send_line("You are already at your recall point.");
+        return;
+    }
+
+    if world.query_one::<&core::Room>(recall_dest).is_err() {
+        conn.send_line("Your recall point has been lost.");
+        return;
+    }
+
+    // 50% stamina cost
+    if let Ok(mut q_stam) = world.query_one::<&mut core::Stamina>(entity) {
+        if let Some(stam) = q_stam.get() {
+            stam.current /= 2;
+        }
+    }
+
+    // Disengage from combat if engaged or fleeing
+    let in_combat = world
+        .query_one::<&core::CombatState>(entity)
+        .ok()
+        .and_then(|mut q| q.get().cloned())
+        .is_some_and(|cs| !matches!(cs, core::CombatState::NotInCombat));
+
+    if in_combat {
+        core::systems::combat::transition_combat_state(
+            world,
+            entity,
+            core::CombatState::NotInCombat,
+        );
+    }
+
+    let name = get_entity_name(world, entity).unwrap_or_else(|| "Someone".to_string());
+    registry.broadcast_to_room(
+        world,
+        current_room,
+        &format!("{name} disappears in a flash of light!"),
+        Some(entity),
+    );
+
+    let _ = world.insert(entity, (Position::new(recall_dest), core::Dirty));
+
+    conn.send_line("You pray for recall and disappear!");
+
+    registry.broadcast_to_room(
+        world,
+        recall_dest,
+        &format!("{name} appears in a flash of light!"),
+        Some(entity),
+    );
+
+    cmd_look(world, conn, "look", "", registry);
+}
+
+pub fn cmd_bind(
+    world: &mut World,
+    conn: &mut dyn Connection,
+    _name: &str,
+    _args: &str,
+    _registry: &ConnectionRegistry,
+) {
+    let entity = match conn.entity() {
+        Some(e) => e,
+        None => {
+            conn.send_line("You have no form.");
+            return;
+        }
+    };
+
+    if let Ok(mut q) = world.query_one::<&core::PlayerState>(entity) {
+        if let Some(state) = q.get() {
+            if matches!(
+                state,
+                core::PlayerState::Dead | core::PlayerState::Resting(core::RestState::Dead)
+            ) {
+                conn.send_line("You are a ghost! You cannot bind your recall point.");
+                return;
+            }
+        }
+    }
+
+    let room = match get_pos_room(world, entity) {
+        Some(r) => r,
+        None => {
+            conn.send_line("You are nowhere.");
+            return;
+        }
+    };
+
+    if is_void_room(world, room) {
+        conn.send_line("You cannot bind your recall point to the Void.");
+        return;
+    }
+
+    let room_flags = world
+        .query_one::<&core::RoomFlags>(room)
+        .ok()
+        .and_then(|mut q| q.get().copied())
+        .unwrap_or_default();
+
+    if room_flags.no_recall() {
+        conn.send_line("Forces here prevent establishing a recall point.");
+        return;
+    }
+
+    if !room_flags.is_safe() {
+        conn.send_line("You can only bind your recall point in a safe area.");
+        return;
+    }
+
+    let room_key = match world
+        .query_one::<&core::RoomKey>(room)
+        .ok()
+        .and_then(|mut q| q.get().map(|k| k.0.clone()))
+    {
+        Some(k) => k,
+        None => {
+            conn.send_line("You cannot bind here.");
+            return;
+        }
+    };
+
+    let _ = world.insert(entity, (core::RecallRoom(room), core::Dirty));
+
+    if let Some(db_id) = world
+        .query_one::<&core::DbId>(entity)
+        .ok()
+        .and_then(|mut q| q.get().copied())
+    {
+        let db_arc = oxide_server::get_db();
+        let db = db_arc.as_ref().and_then(|d| d.try_lock().ok());
+        if let Some(guard) = db {
+            let _ = oxide_data::update_character_recall_room_key(guard.conn(), db_id.0, &room_key);
+        }
+    }
+
+    conn.send_line("Your recall point has been bound to this location.");
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::test_helpers::*;
@@ -1986,5 +2237,224 @@ mod tests {
             !player_line.contains("\x1b["),
             "player should not have ANSI colors"
         );
+    }
+
+    #[test]
+    fn test_bind_restrictions_and_success() {
+        let (mut world, void_room, room_a, _room_b) = test_world();
+        let (player, mut conn, registry) = test_player(&mut world, room_a);
+
+        // 1. Cannot bind in non-safe room
+        cmd_bind(&mut world, &mut conn, "bind", "", &registry);
+        let lines = conn.take_lines();
+        assert!(lines
+            .iter()
+            .any(|l| l.contains("You can only bind your recall point in a safe area.")));
+
+        // Set safe flag on room_a, but no RoomKey yet
+        world
+            .insert(room_a, (core::RoomFlags(core::ROOM_SAFE),))
+            .unwrap();
+        cmd_bind(&mut world, &mut conn, "bind", "", &registry);
+        let lines = conn.take_lines();
+        assert!(lines.iter().any(|l| l.contains("You cannot bind here.")));
+
+        // Set RoomKey on room_a
+        world
+            .insert(room_a, (core::RoomKey("room_a".into()),))
+            .unwrap();
+
+        // 2. Cannot bind if room is safe but has no_recall
+        world
+            .insert(
+                room_a,
+                (core::RoomFlags(core::ROOM_SAFE | core::ROOM_NO_RECALL),),
+            )
+            .unwrap();
+        cmd_bind(&mut world, &mut conn, "bind", "", &registry);
+        let lines = conn.take_lines();
+        assert!(lines
+            .iter()
+            .any(|l| l.contains("Forces here prevent establishing a recall point.")));
+
+        // Restore room_a to safe only
+        world
+            .insert(room_a, (core::RoomFlags(core::ROOM_SAFE),))
+            .unwrap();
+
+        // 3. Dead player cannot bind
+        world.insert(player, (core::PlayerState::Dead,)).unwrap();
+        cmd_bind(&mut world, &mut conn, "bind", "", &registry);
+        let lines = conn.take_lines();
+        assert!(lines
+            .iter()
+            .any(|l| l.contains("You are a ghost! You cannot bind your recall point.")));
+        world
+            .insert(
+                player,
+                (core::PlayerState::Resting(core::RestState::Standing),),
+            )
+            .unwrap();
+
+        // 4. In Void room
+        world.insert(player, (Position::new(void_room),)).unwrap();
+        cmd_bind(&mut world, &mut conn, "bind", "", &registry);
+        let lines = conn.take_lines();
+        assert!(lines
+            .iter()
+            .any(|l| l.contains("You cannot bind your recall point to the Void.")));
+
+        // 5. Successful bind in safe room_a
+        world.insert(player, (Position::new(room_a),)).unwrap();
+        cmd_bind(&mut world, &mut conn, "bind", "", &registry);
+        let lines = conn.take_lines();
+        assert!(lines
+            .iter()
+            .any(|l| l.contains("Your recall point has been bound to this location.")));
+
+        let recall_room = world
+            .query_one::<&core::RecallRoom>(player)
+            .unwrap()
+            .get()
+            .copied()
+            .unwrap();
+        assert_eq!(recall_room.0, room_a);
+    }
+
+    #[test]
+    fn test_recall_restrictions_and_success() {
+        let (mut world, void_room, room_a, room_b) = test_world();
+        let (player, mut conn, registry) = test_player(&mut world, room_b);
+        world.insert(player, (core::Stamina::new(100),)).unwrap();
+
+        // 1. No recall point bound
+        cmd_recall(&mut world, &mut conn, "recall", "", &registry);
+        let lines = conn.take_lines();
+        assert!(lines
+            .iter()
+            .any(|l| l.contains("You have no recall point bound.")));
+
+        // Bind recall to room_a
+        world.insert(player, (core::RecallRoom(room_a),)).unwrap();
+
+        // 2. Already at recall point
+        world.insert(player, (Position::new(room_a),)).unwrap();
+        cmd_recall(&mut world, &mut conn, "recall", "", &registry);
+        let lines = conn.take_lines();
+        assert!(lines
+            .iter()
+            .any(|l| l.contains("You are already at your recall point.")));
+
+        // Put player in room_b
+        world.insert(player, (Position::new(room_b),)).unwrap();
+
+        // 3. Ghost cannot recall
+        world.insert(player, (core::PlayerState::Dead,)).unwrap();
+        cmd_recall(&mut world, &mut conn, "recall", "", &registry);
+        let lines = conn.take_lines();
+        assert!(lines
+            .iter()
+            .any(|l| l.contains("You are a ghost! You cannot recall.")));
+        world
+            .insert(
+                player,
+                (core::PlayerState::Resting(core::RestState::Standing),),
+            )
+            .unwrap();
+
+        // 4. Sleeping player cannot recall
+        world
+            .insert(
+                player,
+                (core::PlayerState::Resting(core::RestState::Sleeping),),
+            )
+            .unwrap();
+        cmd_recall(&mut world, &mut conn, "recall", "", &registry);
+        let lines = conn.take_lines();
+        assert!(lines
+            .iter()
+            .any(|l| l.contains("You cannot recall while sleeping.")));
+        world
+            .insert(
+                player,
+                (core::PlayerState::Resting(core::RestState::Standing),),
+            )
+            .unwrap();
+
+        // 5. Cannot recall from Void
+        world.insert(player, (Position::new(void_room),)).unwrap();
+        cmd_recall(&mut world, &mut conn, "recall", "", &registry);
+        let lines = conn.take_lines();
+        assert!(lines
+            .iter()
+            .any(|l| l.contains("The Void absorbs all attempts to recall.")));
+
+        // 6. Cannot recall from room with no_recall flag
+        world.insert(player, (Position::new(room_b),)).unwrap();
+        world
+            .insert(room_b, (core::RoomFlags(core::ROOM_NO_RECALL),))
+            .unwrap();
+        cmd_recall(&mut world, &mut conn, "recall", "", &registry);
+        let lines = conn.take_lines();
+        assert!(lines
+            .iter()
+            .any(|l| l.contains("You cannot recall from this location.")));
+
+        // Clear no_recall flag on room_b
+        world.insert(room_b, (core::RoomFlags(0),)).unwrap();
+
+        // 7. Successful recall: consumes 50% stamina and moves player to room_a
+        cmd_recall(&mut world, &mut conn, "recall", "", &registry);
+        let lines = conn.take_lines();
+        assert!(lines
+            .iter()
+            .any(|l| l.contains("You pray for recall and disappear!")));
+        assert!(lines.iter().any(|l| l.contains("Room A"))); // auto-look
+
+        assert_eq!(get_pos_room(&world, player), Some(room_a));
+
+        let stam = world
+            .query_one::<&core::Stamina>(player)
+            .unwrap()
+            .get()
+            .copied()
+            .unwrap();
+        assert_eq!(stam.current, 50);
+    }
+
+    #[test]
+    fn test_recall_in_combat_disengages() {
+        let (mut world, _void_room, room_a, room_b) = test_world();
+        let (player, mut conn, registry) = test_player(&mut world, room_b);
+        world.insert(player, (core::RecallRoom(room_a),)).unwrap();
+
+        let enemy = world.spawn(());
+        world
+            .insert(
+                player,
+                (core::CombatState::Engaged {
+                    target: enemy,
+                    round_started: std::time::Instant::now(),
+                    stance: None,
+                },),
+            )
+            .unwrap();
+
+        cmd_recall(&mut world, &mut conn, "recall", "", &registry);
+
+        let lines = conn.take_lines();
+        assert!(lines
+            .iter()
+            .any(|l| l.contains("You pray for recall and disappear!")));
+
+        assert_eq!(get_pos_room(&world, player), Some(room_a));
+
+        let cs = world
+            .query_one::<&core::CombatState>(player)
+            .unwrap()
+            .get()
+            .cloned()
+            .unwrap();
+        assert_eq!(cs, core::CombatState::NotInCombat);
     }
 }

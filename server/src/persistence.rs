@@ -373,6 +373,21 @@ pub fn save_player_progress(world: &mut World, player: Entity, db: &oxide_data::
             let _ = oxide_data::save_player_aliases(conn, db_id, &json);
         }
     }
+
+    // 22. RecallRoom
+    if let Some(recall_room) = world
+        .query_one::<&oxide_core::RecallRoom>(player)
+        .ok()
+        .and_then(|mut q| q.get().copied())
+    {
+        if let Some(room_key) = world
+            .query_one::<&RoomKey>(recall_room.0)
+            .ok()
+            .and_then(|mut q| q.get().map(|k| k.0.clone()))
+        {
+            let _ = oxide_data::update_character_recall_room_key(conn, db_id, &room_key);
+        }
+    }
 }
 
 fn current_xp(world: &World, player: Entity) -> u64 {

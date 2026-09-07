@@ -36,8 +36,8 @@ pub use quest::{ObjectiveProgress, QuestLog, QuestProgress};
 pub use room::{
     Direction, Exit, ExitFlags, FloorItems, PortalExit, Position, Room, RoomAllowRevive, RoomExits,
     RoomFlagBits, RoomFlags, RoomKey, RoomPortals, VoidRoom, EXIT_IS_CLOSED, EXIT_IS_DOOR,
-    EXIT_IS_LOCKED, PORTAL_HIDDEN, ROOM_NO_TELEPORT_IN, ROOM_NO_TELEPORT_OUT, ROOM_PORTAL_IN,
-    ROOM_PORTAL_OUT, ROOM_SILENT,
+    EXIT_IS_LOCKED, PORTAL_HIDDEN, ROOM_NO_RECALL, ROOM_NO_TELEPORT_IN, ROOM_NO_TELEPORT_OUT,
+    ROOM_PORTAL_IN, ROOM_PORTAL_OUT, ROOM_SAFE, ROOM_SILENT,
 };
 pub use script_params::ScriptParams;
 pub use shop::{HaggleCooldown, LastRestock, PendingHaggle, ShopStock, Shopkeeper};

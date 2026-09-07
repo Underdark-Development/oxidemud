@@ -2522,6 +2522,8 @@ pub fn cmd_set(
                     "portal_out" => Some(core::ROOM_PORTAL_OUT),
                     "no_teleport_in" => Some(core::ROOM_NO_TELEPORT_IN),
                     "no_teleport_out" => Some(core::ROOM_NO_TELEPORT_OUT),
+                    "safe" => Some(core::ROOM_SAFE),
+                    "no_recall" => Some(core::ROOM_NO_RECALL),
                     _ => None,
                 };
                 if let Some(b) = bit {

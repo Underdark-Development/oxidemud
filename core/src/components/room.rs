@@ -271,6 +271,10 @@ pub const ROOM_NO_TELEPORT_IN: RoomFlagBits = 0x0004;
 pub const ROOM_NO_TELEPORT_OUT: RoomFlagBits = 0x0008;
 /// Room is silent — sound-based channels (non-Global scope) don't propagate through.
 pub const ROOM_SILENT: RoomFlagBits = 0x0010;
+/// Room is safe — combat is not permitted; can be used to bind recall point.
+pub const ROOM_SAFE: RoomFlagBits = 0x0020;
+/// Room has no_recall — players cannot recall from this room and cannot bind recall here.
+pub const ROOM_NO_RECALL: RoomFlagBits = 0x0040;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct RoomFlags(pub RoomFlagBits);
@@ -294,6 +298,14 @@ impl RoomFlags {
 
     pub fn is_silent(&self) -> bool {
         self.0 & ROOM_SILENT != 0
+    }
+
+    pub fn is_safe(&self) -> bool {
+        self.0 & ROOM_SAFE != 0
+    }
+
+    pub fn no_recall(&self) -> bool {
+        self.0 & ROOM_NO_RECALL != 0
     }
 }
 

@@ -31,7 +31,8 @@ pub use components::{
     ScriptParams, SetMembership, SetTracker, ShortDesc, SkillCooldowns, SkillDef, SkillType,
     Switched, Targeting, TemporaryEffect, Trainer, VoidRoom, Wallet, WanderBounds, Weapon,
     WeaponHands, WeaponRange, Wizin, EXIT_IS_CLOSED, EXIT_IS_DOOR, EXIT_IS_LOCKED, PORTAL_HIDDEN,
-    ROOM_NO_TELEPORT_IN, ROOM_NO_TELEPORT_OUT, ROOM_PORTAL_IN, ROOM_PORTAL_OUT, ROOM_SILENT,
+    ROOM_NO_RECALL, ROOM_NO_TELEPORT_IN, ROOM_NO_TELEPORT_OUT, ROOM_PORTAL_IN, ROOM_PORTAL_OUT,
+    ROOM_SAFE, ROOM_SILENT,
 };
 pub use components::{HaggleCooldown, LastRestock, PendingHaggle, ShopStock, Shopkeeper};
 pub use prompt::PromptVars;

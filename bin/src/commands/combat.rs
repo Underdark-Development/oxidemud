@@ -106,6 +106,15 @@ pub fn cmd_kill(
         }
     };
 
+    if let Ok(mut q) = world.query_one::<&core::RoomFlags>(room) {
+        if let Some(flags) = q.get() {
+            if flags.is_safe() {
+                conn.send_line("Violence is not permitted here.");
+                return;
+            }
+        }
+    }
+
     let target = {
         let mut q = world.query::<(&core::Name, &core::Position, &core::Health)>();
         let candidates: Vec<(String, core::Entity)> = q
