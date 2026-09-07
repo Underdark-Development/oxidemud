@@ -256,7 +256,7 @@ impl App {
             let registry = registry.clone();
             self.registry = registry.clone();
             let idx = id.as_index();
-            if idx < self.screens.len() {
+            if idx < self.screens.len() && idx != entities_idx {
                 self.screens[idx].update_registry(&registry);
                 self.screens[idx].reload();
             }
@@ -345,8 +345,38 @@ impl App {
                 self.set_status("MUD Game Engine — spade v0.1.0");
             }
             CommandAction::SwitchMode(mode) => {
+                let old_mode = self.mode;
                 self.mode = mode;
                 self.set_status(format!("Switched execution mode to {:?}", mode));
+                if mode == Mode::Offline && old_mode != Mode::Offline {
+                    self.reload_content();
+                } else if (mode == Mode::Online || mode == Mode::Split) && old_mode == Mode::Offline
+                {
+                    if self.connection_status() == ConnectionStatus::Connected {
+                        let entities_screen = &mut self.screens[ScreenId::Entities.as_index()];
+                        if let Some(entities) = entities_screen
+                            .as_any_mut()
+                            .downcast_mut::<crate::screens::entities::EntitiesScreen>(
+                        ) {
+                            entities.set_online_status(true);
+                        }
+                        if let Some(rpc) = self.rpc() {
+                            let desc = "fetch remote content catalog".to_string();
+                            let tx = self.rpc_resp_tx.clone();
+                            let params = serde_json::json!({ "include_content": true });
+                            self.add_spade_log(
+                                "[RPC] Auto-fetching remote content (content.list)".to_string(),
+                            );
+                            tokio::spawn(async move {
+                                let res = rpc
+                                    .call("content.list", params)
+                                    .await
+                                    .map_err(|e| e.to_string());
+                                let _ = tx.send((desc, res));
+                            });
+                        }
+                    }
+                }
             }
             CommandAction::ConnectServer => {
                 let host = self.connection_host.clone();
@@ -373,6 +403,7 @@ impl App {
                 self.network_client = None;
                 self.mode = Mode::Offline;
                 self.set_status("Disconnected from server.");
+                self.reload_content();
             }
             ref action => {
                 let active = self.active_screen;
@@ -429,83 +460,98 @@ impl App {
             }
         }
 
-        let action = self.screens[self.active_screen.as_index()].take_action();
-        match action {
-            crate::screens::ScreenAction::Inspect(category, id) => {
-                self.active_screen = ScreenId::Entities;
-                self.screens[ScreenId::Entities.as_index()].inspect_entity(&category, &id);
-                self.set_status(format!("Inspecting {} {}", category, id));
+        let mut actions = Vec::new();
+        for screen in &mut self.screens {
+            let act = screen.take_action();
+            if !matches!(act, crate::screens::ScreenAction::None) {
+                actions.push(act);
             }
-            crate::screens::ScreenAction::LoadScript(path) => {
-                self.active_screen = ScreenId::ScriptConsole;
-                self.screens[ScreenId::ScriptConsole.as_index()].load_script_file(&path);
-                self.set_status(format!("Loaded script {}", path.display()));
-            }
-            crate::screens::ScreenAction::RpcCall {
-                method,
-                params,
-                description,
-            } => {
-                if let Some(rpc) = self.rpc() {
-                    let desc = description.clone();
-                    let tx = self.rpc_resp_tx.clone();
-                    self.add_spade_log(format!("[RPC] Dispatching {description} ({method})"));
-                    tokio::spawn(async move {
-                        let res = rpc.call(&method, params).await.map_err(|e| e.to_string());
-                        let _ = tx.send((desc, res));
-                    });
-                    self.set_status(format!("Sending {description}..."));
-                } else {
-                    self.add_spade_log(format!(
-                        "[RPC ERROR] Cannot {description}: not connected to server RPC"
-                    ));
-                    self.set_status(format!("Cannot {description}: not connected to server RPC"));
-                }
-            }
-            crate::screens::ScreenAction::Reconnect {
-                host,
-                port,
-                tls,
-                api_key,
-                url,
-                save_default,
-            } => {
-                self.add_spade_log(format!(
-                    "[NETWORK] Reconnecting to {}:{} (tls: {})...",
-                    host, port, tls
-                ));
-                self.connection_host = host.clone();
-                self.connection_port = port;
-                self.connection_tls = tls;
-                self.api_key = api_key.clone();
-                self.connection_url = url.clone();
-                self.mode = Mode::Online;
+        }
 
-                if save_default {
-                    let mut cfg = crate::config_file::load_config();
-                    cfg.connection.host = host.clone();
-                    cfg.connection.port = port;
-                    cfg.connection.tls = tls;
-                    cfg.connection.api_key = api_key.clone();
-                    if let Err(e) = crate::config_file::save_config(&cfg) {
-                        self.add_spade_log(format!("[CONFIG ERROR] Failed to save config: {e}"));
-                        self.set_status(format!("Config save error: {e}"));
+        for action in actions {
+            match action {
+                crate::screens::ScreenAction::Inspect(category, id) => {
+                    self.active_screen = ScreenId::Entities;
+                    self.screens[ScreenId::Entities.as_index()].inspect_entity(&category, &id);
+                    self.set_status(format!("Inspecting {} {}", category, id));
+                }
+                crate::screens::ScreenAction::LoadScript(path) => {
+                    self.active_screen = ScreenId::ScriptConsole;
+                    self.screens[ScreenId::ScriptConsole.as_index()].load_script_file(&path);
+                    self.set_status(format!("Loaded script {}", path.display()));
+                }
+                crate::screens::ScreenAction::RpcCall {
+                    method,
+                    params,
+                    description,
+                } => {
+                    if let Some(rpc) = self.rpc() {
+                        let desc = description.clone();
+                        let tx = self.rpc_resp_tx.clone();
+                        self.add_spade_log(format!("[RPC] Dispatching {description} ({method})"));
+                        tokio::spawn(async move {
+                            let res = rpc.call(&method, params).await.map_err(|e| e.to_string());
+                            let _ = tx.send((desc, res));
+                        });
+                        self.set_status(format!("Sending {description}..."));
                     } else {
-                        self.add_spade_log("[CONFIG] Connection saved to config.toml".to_string());
-                        self.set_status("Connection saved to config.toml");
+                        self.add_spade_log(format!(
+                            "[RPC ERROR] Cannot {description}: not connected to server RPC"
+                        ));
+                        self.set_status(format!(
+                            "Cannot {description}: not connected to server RPC"
+                        ));
                     }
                 }
-
-                self.network_client = Some(crate::network::SpadeNetworkClient::connect(
-                    url.as_deref(),
-                    &host,
+                crate::screens::ScreenAction::Reconnect {
+                    host,
                     port,
                     tls,
                     api_key,
-                ));
-                self.set_status(format!("Connecting to {}:{}...", host, port));
+                    url,
+                    save_default,
+                } => {
+                    self.add_spade_log(format!(
+                        "[NETWORK] Reconnecting to {}:{} (tls: {})...",
+                        host, port, tls
+                    ));
+                    self.connection_host = host.clone();
+                    self.connection_port = port;
+                    self.connection_tls = tls;
+                    self.api_key = api_key.clone();
+                    self.connection_url = url.clone();
+                    self.mode = Mode::Online;
+
+                    if save_default {
+                        let mut cfg = crate::config_file::load_config();
+                        cfg.connection.host = host.clone();
+                        cfg.connection.port = port;
+                        cfg.connection.tls = tls;
+                        cfg.connection.api_key = api_key.clone();
+                        if let Err(e) = crate::config_file::save_config(&cfg) {
+                            self.add_spade_log(format!(
+                                "[CONFIG ERROR] Failed to save config: {e}"
+                            ));
+                            self.set_status(format!("Config save error: {e}"));
+                        } else {
+                            self.add_spade_log(
+                                "[CONFIG] Connection saved to config.toml".to_string(),
+                            );
+                            self.set_status("Connection saved to config.toml");
+                        }
+                    }
+
+                    self.network_client = Some(crate::network::SpadeNetworkClient::connect(
+                        url.as_deref(),
+                        &host,
+                        port,
+                        tls,
+                        api_key,
+                    ));
+                    self.set_status(format!("Connecting to {}:{}...", host, port));
+                }
+                crate::screens::ScreenAction::None => {}
             }
-            crate::screens::ScreenAction::None => {}
         }
     }
 
@@ -513,6 +559,7 @@ impl App {
         let mut terminal = init_terminal(self.prefs.mouse)?;
         let _guard = TerminalGuard;
         let mut event_loop = crate::event::EventLoop::new()?;
+        let mut last_conn_status = self.connection_status();
 
         while !self.should_quit {
             while let Ok((desc, res)) = self.rpc_resp_rx.try_recv() {
@@ -528,6 +575,7 @@ impl App {
                         if desc == "fetch remote content catalog" {
                             if let Some(files_val) = val.get("files").and_then(|f| f.as_array()) {
                                 let mut parsed_files = Vec::new();
+                                let mut content_files = Vec::new();
                                 for f in files_val {
                                     if let (Some(path), Some(cat)) = (
                                         f.get("path").and_then(|p| p.as_str()),
@@ -547,6 +595,12 @@ impl App {
                                                     .unwrap_or(0),
                                             },
                                         );
+                                        if let Some(content) =
+                                            f.get("content").and_then(|c| c.as_str())
+                                        {
+                                            content_files
+                                                .push((path.to_string(), content.to_string()));
+                                        }
                                     }
                                 }
                                 let count = parsed_files.len();
@@ -557,8 +611,50 @@ impl App {
                                     .downcast_mut::<crate::screens::entities::EntitiesScreen>(
                                 ) {
                                     entities.apply_remote_catalog(parsed_files);
+                                    if !content_files.is_empty() {
+                                        entities.apply_remote_content(content_files);
+                                    }
                                 }
-                                self.set_status(format!("Remote catalog synced: {count} files"));
+                                if let Some(registry) =
+                                    self.screens[ScreenId::Entities.as_index()].registry()
+                                {
+                                    let registry = registry.clone();
+                                    self.registry = registry.clone();
+                                    for i in 1..self.screens.len() {
+                                        self.screens[i].update_registry(&registry);
+                                    }
+                                }
+                                self.set_status(format!("Remote content synced: {count} files"));
+                            }
+                        } else if let Some(target) = desc.strip_prefix("save remote entity ") {
+                            if let Some((cat, id)) = target.split_once('/') {
+                                let entities_screen =
+                                    &mut self.screens[ScreenId::Entities.as_index()];
+                                if let Some(entities) = entities_screen
+                                    .as_any_mut()
+                                    .downcast_mut::<crate::screens::entities::EntitiesScreen>(
+                                ) {
+                                    entities.commit_saved_entity(cat, id);
+                                }
+                                if let Some(registry) =
+                                    self.screens[ScreenId::Entities.as_index()].registry()
+                                {
+                                    let registry = registry.clone();
+                                    self.registry = registry.clone();
+                                    for i in 1..self.screens.len() {
+                                        self.screens[i].update_registry(&registry);
+                                    }
+                                }
+                            }
+                        } else if desc.starts_with("delete remote entity ") {
+                            if let Some(registry) =
+                                self.screens[ScreenId::Entities.as_index()].registry()
+                            {
+                                let registry = registry.clone();
+                                self.registry = registry.clone();
+                                for i in 1..self.screens.len() {
+                                    self.screens[i].update_registry(&registry);
+                                }
                             }
                         }
 
@@ -572,11 +668,20 @@ impl App {
                     Err(err) => {
                         self.add_spade_log(format!("[RPC ERROR] {desc} failed: {err}"));
                         self.set_status(format!("{desc} failed: {err}"));
+                        if desc == "fetch remote content catalog" {
+                            let entities_screen = &mut self.screens[ScreenId::Entities.as_index()];
+                            if let Some(entities) = entities_screen
+                                .as_any_mut()
+                                .downcast_mut::<crate::screens::entities::EntitiesScreen>(
+                            ) {
+                                entities.set_sync_error(err.clone());
+                            }
+                        }
                     }
                 }
             }
 
-            if let Some(ref mut client) = self.network_client {
+            let current_status = if let Some(ref mut client) = self.network_client {
                 let status = client.status();
                 let ping = client.ping_ms();
 
@@ -604,11 +709,56 @@ impl App {
                         logs.add_log(client_log);
                     }
                 }
+                status
             } else {
                 let screen = &mut self.screens[ScreenId::LiveDashboard.as_index()];
                 if let Some(dash) = screen.as_any_mut().downcast_mut::<LiveDashboardScreen>() {
                     dash.status = ConnectionStatus::Disconnected;
                 }
+                ConnectionStatus::Disconnected
+            };
+
+            // Detect connection status transitions
+            if current_status != last_conn_status {
+                match current_status {
+                    ConnectionStatus::Connected => {
+                        if self.mode == Mode::Online || self.mode == Mode::Split {
+                            let entities_screen = &mut self.screens[ScreenId::Entities.as_index()];
+                            if let Some(entities) = entities_screen
+                                .as_any_mut()
+                                .downcast_mut::<crate::screens::entities::EntitiesScreen>(
+                            ) {
+                                entities.set_online_status(true);
+                            }
+                            // Auto-fetch remote content
+                            if let Some(rpc) = self.rpc() {
+                                let desc = "fetch remote content catalog".to_string();
+                                let tx = self.rpc_resp_tx.clone();
+                                let params = serde_json::json!({ "include_content": true });
+                                self.add_spade_log(
+                                    "[RPC] Auto-fetching remote content (content.list)".to_string(),
+                                );
+                                tokio::spawn(async move {
+                                    let res = rpc
+                                        .call("content.list", params)
+                                        .await
+                                        .map_err(|e| e.to_string());
+                                    let _ = tx.send((desc, res));
+                                });
+                            }
+                        }
+                    }
+                    ConnectionStatus::Disconnected | ConnectionStatus::Connecting => {
+                        let entities_screen = &mut self.screens[ScreenId::Entities.as_index()];
+                        if let Some(entities) = entities_screen
+                            .as_any_mut()
+                            .downcast_mut::<crate::screens::entities::EntitiesScreen>(
+                        ) {
+                            entities.set_online_status(false);
+                        }
+                    }
+                }
+                last_conn_status = current_status;
             }
 
             terminal.draw(|f| crate::ui::render(self, f))?;

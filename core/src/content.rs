@@ -2,7 +2,12 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::templates::{AreaTemplate, RoomTemplate, TemplateRegistry};
+use crate::components::SkillDef;
+use crate::templates::{
+    AffixDef, AreaTemplate, ClassTemplate, DeityTemplate, FactionDef, ItemTemplate, MobTemplate,
+    PassiveDef, QuestDef, RaceTemplate, RecipeDef, RoomTemplate, SetDef, ShopTemplate, SocialDef,
+    StanceDef, TemplateRegistry, WeatherConfig,
+};
 
 pub type FileMap = HashMap<String, HashMap<String, PathBuf>>;
 
@@ -83,6 +88,307 @@ pub fn log_load_errors(errors: &[ContentLoadError]) {
             err.category,
             err.message
         );
+    }
+}
+
+/// Load templates and construct a `FileMap` from an in-memory list of
+/// `(relative_path, toml_content)` pairs without filesystem access.
+pub fn load_registry_from_memory(files: &[(String, String)]) -> ContentLoad {
+    let mut file_map = FileMap::new();
+    let mut registry = TemplateRegistry::new();
+    let mut errors = Vec::new();
+
+    let mut pending_rooms: Vec<(String, &str, &str)> = Vec::new();
+
+    for (rel_path, content) in files {
+        let norm_path = rel_path.replace('\\', "/");
+        let parts: Vec<&str> = norm_path.split('/').collect();
+        if parts.is_empty() {
+            continue;
+        }
+
+        let first = parts[0];
+        let file_name = parts.last().unwrap_or(&"");
+        if !file_name.ends_with(".toml") {
+            continue;
+        }
+        let file_stem = file_name.strip_suffix(".toml").unwrap_or(file_name);
+
+        if first == "weather.toml" {
+            match toml::from_str::<WeatherConfig>(content) {
+                Ok(w) => registry.weather = Some(w),
+                Err(e) => errors.push(ContentLoadError {
+                    category: "weather".into(),
+                    path: PathBuf::from(rel_path),
+                    message: e.to_string(),
+                }),
+            }
+        } else if first == "socials.toml" {
+            match toml::from_str::<HashMap<String, SocialDef>>(content) {
+                Ok(s) => registry.socials = s,
+                Err(e) => errors.push(ContentLoadError {
+                    category: "socials".into(),
+                    path: PathBuf::from(rel_path),
+                    message: e.to_string(),
+                }),
+            }
+        } else if first == "areas" {
+            if parts.len() >= 3 && parts.last() == Some(&"area.toml") {
+                let area_dir_name = parts[1];
+                match toml::from_str::<AreaTemplate>(content) {
+                    Ok(mut area) => {
+                        if area.id.is_empty() {
+                            area.id = area_dir_name.to_string();
+                        }
+                        let id = area.id.clone();
+                        file_map
+                            .entry("areas".to_string())
+                            .or_default()
+                            .insert(id.clone(), PathBuf::from(rel_path));
+                        registry.areas.insert(id, area);
+                    }
+                    Err(e) => errors.push(ContentLoadError {
+                        category: "areas".into(),
+                        path: PathBuf::from(rel_path),
+                        message: e.to_string(),
+                    }),
+                }
+            } else if parts.len() >= 4 && parts[2] == "rooms" {
+                let area_dir_name = parts[1].to_string();
+                pending_rooms.push((area_dir_name, rel_path.as_str(), content.as_str()));
+            }
+        } else {
+            let cat = first;
+            let id = file_stem.to_string();
+            let mut insert_file_map = false;
+
+            match cat {
+                "races" => match toml::from_str::<RaceTemplate>(content) {
+                    Ok(t) => {
+                        registry.races.insert(id.clone(), t);
+                        insert_file_map = true;
+                    }
+                    Err(e) => errors.push(ContentLoadError {
+                        category: cat.into(),
+                        path: PathBuf::from(rel_path),
+                        message: e.to_string(),
+                    }),
+                },
+                "classes" => match toml::from_str::<ClassTemplate>(content) {
+                    Ok(t) => {
+                        registry.classes.insert(id.clone(), t);
+                        insert_file_map = true;
+                    }
+                    Err(e) => errors.push(ContentLoadError {
+                        category: cat.into(),
+                        path: PathBuf::from(rel_path),
+                        message: e.to_string(),
+                    }),
+                },
+                "items" => match toml::from_str::<ItemTemplate>(content) {
+                    Ok(t) => {
+                        registry.items.insert(id.clone(), t);
+                        insert_file_map = true;
+                    }
+                    Err(e) => errors.push(ContentLoadError {
+                        category: cat.into(),
+                        path: PathBuf::from(rel_path),
+                        message: e.to_string(),
+                    }),
+                },
+                "mobs" => match toml::from_str::<MobTemplate>(content) {
+                    Ok(t) => {
+                        registry.mobs.insert(id.clone(), t);
+                        insert_file_map = true;
+                    }
+                    Err(e) => errors.push(ContentLoadError {
+                        category: cat.into(),
+                        path: PathBuf::from(rel_path),
+                        message: e.to_string(),
+                    }),
+                },
+                "stances" => match toml::from_str::<StanceDef>(content) {
+                    Ok(t) => {
+                        registry.stances.insert(id.clone(), t);
+                        insert_file_map = true;
+                    }
+                    Err(e) => errors.push(ContentLoadError {
+                        category: cat.into(),
+                        path: PathBuf::from(rel_path),
+                        message: e.to_string(),
+                    }),
+                },
+                "sets" => match toml::from_str::<SetDef>(content) {
+                    Ok(t) => {
+                        registry.sets.insert(id.clone(), t);
+                        insert_file_map = true;
+                    }
+                    Err(e) => errors.push(ContentLoadError {
+                        category: cat.into(),
+                        path: PathBuf::from(rel_path),
+                        message: e.to_string(),
+                    }),
+                },
+                "affixes" => match toml::from_str::<AffixDef>(content) {
+                    Ok(t) => {
+                        registry.affixes.insert(id.clone(), t);
+                        insert_file_map = true;
+                    }
+                    Err(e) => errors.push(ContentLoadError {
+                        category: cat.into(),
+                        path: PathBuf::from(rel_path),
+                        message: e.to_string(),
+                    }),
+                },
+                "passives" => match toml::from_str::<PassiveDef>(content) {
+                    Ok(t) => {
+                        registry.passives.insert(id.clone(), t);
+                        insert_file_map = true;
+                    }
+                    Err(e) => errors.push(ContentLoadError {
+                        category: cat.into(),
+                        path: PathBuf::from(rel_path),
+                        message: e.to_string(),
+                    }),
+                },
+                "skills" => match toml::from_str::<SkillDef>(content) {
+                    Ok(t) => {
+                        registry.skills.insert(id.clone(), t);
+                        insert_file_map = true;
+                    }
+                    Err(e) => errors.push(ContentLoadError {
+                        category: cat.into(),
+                        path: PathBuf::from(rel_path),
+                        message: e.to_string(),
+                    }),
+                },
+                "shops" => match toml::from_str::<ShopTemplate>(content) {
+                    Ok(t) => {
+                        registry.shops.insert(id.clone(), t);
+                        insert_file_map = true;
+                    }
+                    Err(e) => errors.push(ContentLoadError {
+                        category: cat.into(),
+                        path: PathBuf::from(rel_path),
+                        message: e.to_string(),
+                    }),
+                },
+                "deities" => match toml::from_str::<DeityTemplate>(content) {
+                    Ok(t) => {
+                        registry.deities.insert(id.clone(), t);
+                        insert_file_map = true;
+                    }
+                    Err(e) => errors.push(ContentLoadError {
+                        category: cat.into(),
+                        path: PathBuf::from(rel_path),
+                        message: e.to_string(),
+                    }),
+                },
+                "quests" => match toml::from_str::<QuestDef>(content) {
+                    Ok(t) => {
+                        registry.quests.insert(id.clone(), t);
+                        insert_file_map = true;
+                    }
+                    Err(e) => errors.push(ContentLoadError {
+                        category: cat.into(),
+                        path: PathBuf::from(rel_path),
+                        message: e.to_string(),
+                    }),
+                },
+                "factions" => match toml::from_str::<FactionDef>(content) {
+                    Ok(t) => {
+                        registry.factions.insert(id.clone(), t);
+                        insert_file_map = true;
+                    }
+                    Err(e) => errors.push(ContentLoadError {
+                        category: cat.into(),
+                        path: PathBuf::from(rel_path),
+                        message: e.to_string(),
+                    }),
+                },
+                "recipes" => match toml::from_str::<RecipeDef>(content) {
+                    Ok(t) => {
+                        registry.recipes.insert(id.clone(), t);
+                        insert_file_map = true;
+                    }
+                    Err(e) => errors.push(ContentLoadError {
+                        category: cat.into(),
+                        path: PathBuf::from(rel_path),
+                        message: e.to_string(),
+                    }),
+                },
+                _ => {}
+            }
+
+            if insert_file_map {
+                file_map
+                    .entry(cat.to_string())
+                    .or_default()
+                    .insert(id, PathBuf::from(rel_path));
+            }
+        }
+    }
+
+    // Attach pending rooms to their areas
+    for (area_dir_name, rel_path, content) in pending_rooms {
+        match toml::from_str::<RoomTemplate>(content) {
+            Ok(room) => {
+                let file_stem = Path::new(rel_path)
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("");
+                let room_id = if room.id.is_empty() {
+                    file_stem.to_string()
+                } else {
+                    room.id.clone()
+                };
+                let target_area = if !room.area.is_empty() {
+                    room.area.clone()
+                } else {
+                    area_dir_name.to_string()
+                };
+
+                let composite_key = format!("{target_area}:{room_id}");
+                file_map
+                    .entry("rooms".to_string())
+                    .or_default()
+                    .insert(composite_key, PathBuf::from(rel_path));
+
+                if let Some(area) = registry.areas.get_mut(&target_area) {
+                    area.rooms.insert(room_id, room);
+                } else {
+                    let mut area = AreaTemplate {
+                        id: target_area.clone(),
+                        name: target_area.clone(),
+                        description: String::new(),
+                        level_range: None,
+                        flags: Vec::new(),
+                        weather_zone: None,
+                        no_weather: false,
+                        weather_matrix: HashMap::new(),
+                        reset_interval: None,
+                        credits: None,
+                        spawns: Vec::new(),
+                        rooms: HashMap::new(),
+                    };
+                    area.rooms.insert(room_id, room);
+                    registry.areas.insert(target_area, area);
+                }
+            }
+            Err(e) => errors.push(ContentLoadError {
+                category: "rooms".into(),
+                path: PathBuf::from(rel_path),
+                message: e.to_string(),
+            }),
+        }
+    }
+
+    registry.build_indices();
+
+    ContentLoad {
+        registry,
+        file_map,
+        errors,
     }
 }
 
@@ -512,5 +818,67 @@ mod tests {
         let report = load_registry_report(&tmp);
         assert!(report.errors.is_empty());
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_load_registry_from_memory() {
+        let item_toml = r#"
+id = "iron_sword"
+name = "Iron Sword"
+description = "A standard iron sword."
+item_type = "weapon"
+weight = 3.0
+value = 50
+[weapon]
+damage = "1d8"
+damage_type = "slash"
+"#;
+        let area_toml = r#"
+id = "vale"
+name = "The Starting Vale"
+description = "A peaceful starting vale."
+"#;
+        let room_toml = r#"
+id = "town_square"
+name = "Town Square"
+description = "A busy square with cobblestones."
+area = "vale"
+"#;
+        let files = vec![
+            ("items/iron_sword.toml".to_string(), item_toml.to_string()),
+            ("areas/vale/area.toml".to_string(), area_toml.to_string()),
+            (
+                "areas/vale/rooms/town_square.toml".to_string(),
+                room_toml.to_string(),
+            ),
+        ];
+
+        let load = load_registry_from_memory(&files);
+        assert!(load.errors.is_empty(), "errors: {:?}", load.errors);
+        assert_eq!(load.registry.items.len(), 1);
+        assert_eq!(load.registry.items["iron_sword"].name, "Iron Sword");
+        assert_eq!(load.registry.areas.len(), 1);
+        assert_eq!(load.registry.areas["vale"].rooms.len(), 1);
+        assert_eq!(
+            load.registry.areas["vale"].rooms["town_square"].name,
+            "Town Square"
+        );
+
+        // Verify file_map
+        assert!(load.file_map.contains_key("items"));
+        assert_eq!(
+            load.file_map["items"]["iron_sword"],
+            std::path::PathBuf::from("items/iron_sword.toml")
+        );
+        assert!(load.file_map.contains_key("areas"));
+        assert_eq!(
+            load.file_map["areas"]["vale"],
+            std::path::PathBuf::from("areas/vale/area.toml")
+        );
+        assert!(load.file_map.contains_key("rooms"));
+        assert_eq!(
+            load.file_map["rooms"]["vale:town_square"],
+            std::path::PathBuf::from("areas/vale/rooms/town_square.toml")
+        );
     }
 }

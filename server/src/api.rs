@@ -981,8 +981,9 @@ fn read_content_sync(content_dir: &FsPath, rel: &str) -> Result<serde_json::Valu
     }))
 }
 
-/// `content.list` — params `{ category? }`. Recursively lists template and script files
-/// in the content directory, optionally filtered by category.
+/// `content.list` — params `{ category?, include_content? }`. Recursively lists template and script files
+/// in the content directory, optionally filtered by category. When `include_content` is true,
+/// the file content string is included in each item.
 async fn content_list_method(
     _user: &AuthedUser,
     req: &RpcRequest,
@@ -993,6 +994,12 @@ async fn content_list_method(
         .and_then(|p| p.get("category"))
         .and_then(|v| v.as_str())
         .map(|s| s.to_string());
+    let include_content = req
+        .params
+        .as_ref()
+        .and_then(|p| p.get("include_content"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
 
     if let Some(ref cat) = category {
         if cat.chars().count() > 64 || cat.contains('/') || cat.contains('\\') || cat.contains("..")
@@ -1014,14 +1021,17 @@ async fn content_list_method(
     })?;
 
     let content_dir = content_dir.clone();
-    tokio::task::spawn_blocking(move || list_content_sync(&content_dir, category.as_deref()))
-        .await
-        .map_err(|e| rpc_error(ERR_INTERNAL, format!("content list task failed: {e}"), None))?
+    tokio::task::spawn_blocking(move || {
+        list_content_sync(&content_dir, category.as_deref(), include_content)
+    })
+    .await
+    .map_err(|e| rpc_error(ERR_INTERNAL, format!("content list task failed: {e}"), None))?
 }
 
 fn list_content_sync(
     content_dir: &FsPath,
     filter_category: Option<&str>,
+    include_content: bool,
 ) -> Result<serde_json::Value, RpcErrorBody> {
     if !content_dir.is_dir() {
         return Ok(serde_json::json!({
@@ -1044,7 +1054,7 @@ fn list_content_sync(
     }
 
     let mut files = Vec::new();
-    collect_content_files(&target_dir, content_dir, 0, &mut files)?;
+    collect_content_files(&target_dir, content_dir, 0, include_content, &mut files)?;
     files.sort_by(|a, b| {
         a["path"]
             .as_str()
@@ -1063,6 +1073,7 @@ fn collect_content_files(
     dir: &FsPath,
     base: &FsPath,
     depth: usize,
+    include_content: bool,
     results: &mut Vec<serde_json::Value>,
 ) -> Result<(), RpcErrorBody> {
     if depth > 12 {
@@ -1101,7 +1112,7 @@ fn collect_content_files(
         }
 
         if ft.is_dir() {
-            collect_content_files(&path, base, depth + 1, results)?;
+            collect_content_files(&path, base, depth + 1, include_content, results)?;
         } else if ft.is_file() && (name_str.ends_with(".toml") || name_str.ends_with(".rhai")) {
             let rel = path
                 .strip_prefix(base)
@@ -1124,12 +1135,20 @@ fn collect_content_files(
                 Err(_) => (0, 0),
             };
 
-            results.push(serde_json::json!({
+            let mut file_obj = serde_json::json!({
                 "path": rel,
                 "category": category,
                 "size_bytes": size_bytes,
                 "modified": modified_ts,
-            }));
+            });
+
+            if include_content && (size_bytes as usize) <= MAX_CONTENT_BYTES {
+                if let Ok(content_str) = std::fs::read_to_string(&path) {
+                    file_obj["content"] = serde_json::Value::String(content_str);
+                }
+            }
+
+            results.push(file_obj);
         }
     }
 
@@ -3105,21 +3124,27 @@ triggers = []\n";
         assert!(missing.is_err());
         assert_eq!(missing.unwrap_err().code, ERR_INVALID_PARAMS);
 
-        // 5. Successful list all
-        let all_files = list_content_sync(&content_dir, None).expect("list must succeed");
+        // 5. Successful list all (include_content: false)
+        let all_files = list_content_sync(&content_dir, None, false).expect("list must succeed");
         let list = all_files["files"].as_array().unwrap();
         assert_eq!(list.len(), 2);
         assert_eq!(list[0]["path"], "areas/midgaard/temple.toml");
         assert_eq!(list[0]["category"], "areas");
+        assert!(list[0].get("content").is_none());
         assert_eq!(list[1]["path"], "items/sword.toml");
         assert_eq!(list[1]["category"], "items");
+        assert!(list[1].get("content").is_none());
 
-        // 6. Successful list with category filter
-        let item_files =
-            list_content_sync(&content_dir, Some("items")).expect("list category must succeed");
+        // 6. Successful list with category filter and include_content: true
+        let item_files = list_content_sync(&content_dir, Some("items"), true)
+            .expect("list category must succeed");
         let item_list = item_files["files"].as_array().unwrap();
         assert_eq!(item_list.len(), 1);
         assert_eq!(item_list[0]["path"], "items/sword.toml");
+        assert!(item_list[0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("iron_sword"));
 
         // 7. Traversal in category filter rejected
         let bad_cat = test_req(
@@ -3128,6 +3153,19 @@ triggers = []\n";
         );
         let resp = handle_request(&bad_cat, &admin).await;
         assert_eq!(resp.error.unwrap().code, ERR_INVALID_PARAMS);
+
+        // 8. content.list via RPC with include_content: true
+        let rpc_list = test_req(
+            "content.list",
+            serde_json::json!({ "include_content": true }),
+        );
+        let resp = handle_request(&rpc_list, &admin).await;
+        assert!(resp.error.is_none());
+        let res = resp.result.unwrap();
+        let files = res["files"].as_array().unwrap();
+        assert_eq!(files.len(), 2);
+        assert!(files[0]["content"].as_str().is_some());
+        assert!(files[1]["content"].as_str().is_some());
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

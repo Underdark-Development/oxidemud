@@ -98,6 +98,14 @@ pub fn render(app: &mut App, frame: &mut Frame) {
         // Pass room details if on Room Grid screen
         let selected_room = if app.active_screen == ScreenId::RoomGrid {
             ctx.as_ref().and_then(|c| {
+                if let Some(entities) = app.screens[ScreenId::Entities.as_index()]
+                    .as_any()
+                    .downcast_ref::<crate::screens::entities::EntitiesScreen>()
+                {
+                    if let Some(mod_room) = entities.get_displayed_modified_room(&c.id) {
+                        return Some(mod_room.clone());
+                    }
+                }
                 app.registry
                     .areas
                     .values()

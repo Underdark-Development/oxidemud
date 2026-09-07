@@ -291,6 +291,10 @@ pub trait Screen {
 
     fn update_registry(&mut self, _registry: &TemplateRegistry) {}
 
+    fn as_any(&self) -> &dyn std::any::Any {
+        unimplemented!()
+    }
+
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         unimplemented!()
     }

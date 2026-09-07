@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use oxide_core::templates::TemplateRegistry;
+use oxide_core::templates::{RoomTemplate, TemplateRegistry};
 use ratatui::{
     buffer::Buffer,
     crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind},
@@ -64,7 +64,7 @@ enum EditMode {
 }
 
 pub struct EntityInspectorScreen {
-    registry: TemplateRegistry,
+    pub(crate) registry: TemplateRegistry,
     pub category: String,
     pub template_id: String,
     table: Table,
@@ -784,7 +784,18 @@ impl EntityInspectorScreen {
         Ok(())
     }
 
-    fn serialize_registry_data(&self) -> Result<String, Box<dyn std::error::Error>> {
+    pub fn working_room(&self, room_id: &str) -> Option<&RoomTemplate> {
+        if self.category == "rooms" && self.template_id == room_id && self.dirty {
+            self.registry
+                .areas
+                .values()
+                .find_map(|a| a.rooms.get(room_id))
+        } else {
+            None
+        }
+    }
+
+    pub fn serialize_registry_data(&self) -> Result<String, Box<dyn std::error::Error>> {
         let s = match self.category.as_str() {
             "items" => toml::to_string_pretty(
                 self.registry
@@ -1058,7 +1069,9 @@ impl EntityInspectorScreen {
                 .get("rooms")
                 .and_then(|m| m.get(&room_key))
                 .ok_or_else(|| format!("room file for '{}' not found", self.template_id))?;
-            std::fs::remove_file(path)?;
+            if path.exists() {
+                let _ = std::fs::remove_file(path);
+            }
             return Ok(());
         }
 
@@ -1068,7 +1081,9 @@ impl EntityInspectorScreen {
             .and_then(|m| m.get(&self.template_id))
             .ok_or_else(|| format!("no file mapping for {}/{}", self.category, self.template_id))?;
 
-        std::fs::remove_file(path)?;
+        if path.exists() {
+            let _ = std::fs::remove_file(path);
+        }
         Ok(())
     }
     pub fn apply_changes(&mut self, registry: &mut TemplateRegistry) {

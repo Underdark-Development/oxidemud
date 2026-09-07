@@ -24,6 +24,15 @@ mod tree_builder;
 use oxide_core::format::preview;
 use oxide_core::format::RichText;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RemoteSyncState {
+    Local,
+    Syncing,
+    Synced { count: usize },
+    Disconnected { count: usize },
+    Error(String),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Focus {
     Tree,
@@ -70,6 +79,8 @@ pub struct EntitiesScreen {
     unsaved: HashSet<(String, String)>,
     /// Remote file catalog received via content.list RPC endpoint.
     pub remote_catalog: Option<HashMap<String, RemoteFileInfo>>,
+    /// Remote synchronization and connection state.
+    pub sync_state: RemoteSyncState,
     /// Pending action to be taken by App event loop.
     pub pending_action: crate::screens::ScreenAction,
 }
@@ -103,10 +114,79 @@ impl EntitiesScreen {
             draft_data: HashMap::new(),
             unsaved: HashSet::new(),
             remote_catalog: None,
+            sync_state: RemoteSyncState::Local,
             pending_action: crate::screens::ScreenAction::None,
         };
         screen.rebuild_tree();
         screen
+    }
+
+    pub fn is_online(&self) -> bool {
+        matches!(
+            self.sync_state,
+            RemoteSyncState::Syncing
+                | RemoteSyncState::Synced { .. }
+                | RemoteSyncState::Disconnected { .. }
+        )
+    }
+
+    pub fn set_online_status(&mut self, connected: bool) {
+        match (&self.sync_state, connected) {
+            (RemoteSyncState::Local, true) => {
+                self.sync_state = RemoteSyncState::Syncing;
+            }
+            (RemoteSyncState::Synced { count }, false) => {
+                self.sync_state = RemoteSyncState::Disconnected { count: *count };
+            }
+            (RemoteSyncState::Syncing, false) => {
+                self.sync_state = RemoteSyncState::Disconnected { count: 0 };
+            }
+            (RemoteSyncState::Disconnected { count }, true) => {
+                self.sync_state = RemoteSyncState::Synced { count: *count };
+            }
+            _ => {}
+        }
+    }
+
+    pub fn set_sync_error(&mut self, err: String) {
+        self.sync_state = RemoteSyncState::Error(err);
+    }
+
+    pub fn apply_remote_content(&mut self, files: Vec<(String, String)>) {
+        let count = files.len();
+        let load = crate::content::load_registry_from_memory(&files);
+        self.registry = load.registry;
+        self.file_map = load.file_map;
+        self.unsaved.clear();
+        self.draft_data.clear();
+        self.sync_state = RemoteSyncState::Synced { count };
+        self.rebuild_tree();
+        if let Some(ref detail) = self.detail {
+            let cat = detail.category.clone();
+            let id = detail.template_id.clone();
+            if entity_exists_in_registry(&self.registry, &cat, &id) {
+                self.open_detail(cat, id);
+            } else {
+                self.detail = None;
+                self.focus = Focus::Tree;
+            }
+        }
+    }
+
+    pub fn commit_saved_entity(&mut self, cat: &str, id: &str) {
+        if let Some(ref mut detail) = self.detail {
+            if detail.category == cat && detail.template_id == id {
+                detail.apply_changes(&mut self.registry);
+                detail.dirty = false;
+            }
+        }
+        self.unsaved.remove(&(cat.to_string(), id.to_string()));
+        self.draft_data.remove(&(cat.to_string(), id.to_string()));
+        self.rebuild_tree();
+    }
+
+    pub fn get_displayed_modified_room(&self, room_id: &str) -> Option<&RoomTemplate> {
+        self.detail.as_ref().and_then(|d| d.working_room(room_id))
     }
 
     pub fn apply_remote_catalog(&mut self, files: Vec<RemoteFileInfo>) {
@@ -128,6 +208,7 @@ impl EntitiesScreen {
         self.file_map = file_map;
         self.draft_data = saved_drafts;
         self.unsaved.clear();
+        self.sync_state = RemoteSyncState::Local;
         self.detail = None;
         self.focus = Focus::Tree;
         self.show_help = false;
@@ -147,7 +228,8 @@ impl EntitiesScreen {
     fn sync_detail_changes(&mut self) {
         if let Some(ref mut detail) = self.detail {
             if detail.dirty {
-                detail.apply_changes(&mut self.registry);
+                // Non-destructive in-memory editing: do NOT mutate self.registry here!
+                // The authoritative registry is only updated when the entity is saved.
                 if self
                     .unsaved
                     .insert((detail.category.clone(), detail.template_id.clone()))
@@ -289,11 +371,23 @@ impl EntitiesScreen {
                     }
                 }
             }
-            KeyCode::Char('r') => self.reload(),
+            KeyCode::Char('r') => {
+                if self.is_online() {
+                    self.sync_state = RemoteSyncState::Syncing;
+                    self.pending_action = crate::screens::ScreenAction::RpcCall {
+                        method: "content.list".to_string(),
+                        params: serde_json::json!({ "include_content": true }),
+                        description: "fetch remote content catalog".to_string(),
+                    };
+                } else {
+                    self.reload();
+                }
+            }
             KeyCode::Char('s') => {
+                self.sync_state = RemoteSyncState::Syncing;
                 self.pending_action = crate::screens::ScreenAction::RpcCall {
                     method: "content.list".to_string(),
-                    params: serde_json::json!({}),
+                    params: serde_json::json!({ "include_content": true }),
                     description: "fetch remote content catalog".to_string(),
                 };
             }
@@ -345,6 +439,35 @@ impl EntitiesScreen {
                 if is_draft {
                     // Remove from registry and drafts without reloading disk
                     self.draft_data.remove(&(cat.clone(), id.clone()));
+                    remove_from_registry(&mut self.registry, &cat, &id);
+                    self.rebuild_tree();
+                } else if self.is_online() {
+                    let lookup = if cat == "rooms" {
+                        let area_id = self
+                            .registry
+                            .areas
+                            .values()
+                            .find_map(|a| a.rooms.get(&id))
+                            .map(|r| r.area.as_str())
+                            .unwrap_or("");
+                        format!("{area_id}:{id}")
+                    } else {
+                        id.clone()
+                    };
+                    let rel_path =
+                        if let Some(path) = self.file_map.get(&cat).and_then(|m| m.get(&lookup)) {
+                            path.to_string_lossy().to_string()
+                        } else {
+                            format!("{cat}/{id}.toml")
+                        };
+                    self.pending_action = crate::screens::ScreenAction::RpcCall {
+                        method: "content.delete".to_string(),
+                        params: serde_json::json!({
+                            "path": rel_path,
+                            "confirm": true,
+                        }),
+                        description: format!("delete remote entity {cat}/{id}"),
+                    };
                     remove_from_registry(&mut self.registry, &cat, &id);
                     self.rebuild_tree();
                 } else {
@@ -1001,6 +1124,28 @@ pub(crate) fn remove_from_registry(registry: &mut TemplateRegistry, category: &s
     }
 }
 
+pub fn entity_exists_in_registry(registry: &TemplateRegistry, cat: &str, id: &str) -> bool {
+    match cat {
+        "items" => registry.items.contains_key(id),
+        "mobs" => registry.mobs.contains_key(id),
+        "races" => registry.races.contains_key(id),
+        "classes" => registry.classes.contains_key(id),
+        "skills" => registry.skills.contains_key(id),
+        "stances" => registry.stances.contains_key(id),
+        "sets" => registry.sets.contains_key(id),
+        "affixes" => registry.affixes.contains_key(id),
+        "passives" => registry.passives.contains_key(id),
+        "areas" => registry.areas.contains_key(id),
+        "rooms" => registry.areas.values().any(|a| a.rooms.contains_key(id)),
+        "quests" => registry.quests.contains_key(id),
+        "factions" => registry.factions.contains_key(id),
+        "recipes" => registry.recipes.contains_key(id),
+        "shops" => registry.shops.contains_key(id),
+        "deities" => registry.deities.contains_key(id),
+        _ => false,
+    }
+}
+
 impl Screen for EntitiesScreen {
     fn name(&self) -> &str {
         "Entities Editor"
@@ -1017,6 +1162,10 @@ impl Screen for EntitiesScreen {
 
     fn inspect_entity(&mut self, category: &str, id: &str) {
         self.open_detail(category.to_string(), id.to_string());
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
     }
 
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
@@ -1085,9 +1234,8 @@ impl Screen for EntitiesScreen {
                     return true;
                 }
             }
-            if let Some(mut detail) = self.detail.take() {
+            if let Some(detail) = self.detail.take() {
                 if detail.dirty {
-                    detail.apply_changes(&mut self.registry);
                     self.unsaved
                         .insert((detail.category.clone(), detail.template_id.clone()));
                 }
@@ -1358,6 +1506,39 @@ impl Screen for EntitiesScreen {
                         Some(self.content_path.clone()),
                         is_draft,
                     );
+                    if self.is_online() {
+                        let toml_str = inspector
+                            .serialize_registry_data()
+                            .map_err(|e| e.to_string())?;
+                        let lookup_key = if cat == "rooms" {
+                            let area_id = self
+                                .registry
+                                .areas
+                                .values()
+                                .find_map(|a| a.rooms.get(&id))
+                                .map(|r| r.area.as_str())
+                                .unwrap_or("");
+                            format!("{area_id}:{id}")
+                        } else {
+                            id.clone()
+                        };
+                        let rel_path = if let Some(path) =
+                            self.file_map.get(&cat).and_then(|m| m.get(&lookup_key))
+                        {
+                            path.to_string_lossy().to_string()
+                        } else {
+                            format!("{cat}/{id}.toml")
+                        };
+                        self.pending_action = crate::screens::ScreenAction::RpcCall {
+                            method: "content.write".to_string(),
+                            params: serde_json::json!({
+                                "path": rel_path,
+                                "content": toml_str,
+                            }),
+                            description: format!("save remote entity {cat}/{id}"),
+                        };
+                        return Ok(true);
+                    }
                     inspector.save_to_disk()?;
                     self.draft_data.remove(&(cat.clone(), id.clone()));
                     let lookup_key = if cat == "rooms" {
@@ -1391,6 +1572,46 @@ impl Screen for EntitiesScreen {
                     let d = self.detail.as_ref().unwrap();
                     (d.is_draft, d.category.clone(), d.template_id.clone())
                 };
+
+                if self.is_online() {
+                    let detail = self.detail.as_mut().unwrap();
+                    let toml_str = detail
+                        .serialize_registry_data()
+                        .map_err(|e| e.to_string())?;
+                    let new_id = detail.template_id.clone();
+                    let old_lookup = if cat == "rooms" {
+                        let area_id = self
+                            .registry
+                            .areas
+                            .values()
+                            .find_map(|a| a.rooms.get(&old_id))
+                            .map(|r| r.area.as_str())
+                            .unwrap_or("");
+                        format!("{area_id}:{old_id}")
+                    } else {
+                        old_id.clone()
+                    };
+                    let rel_path = if let Some(path) =
+                        self.file_map.get(&cat).and_then(|m| m.get(&old_lookup))
+                    {
+                        path.to_string_lossy().to_string()
+                    } else if let Ok(path) = detail.resolve_save_path() {
+                        path.to_string_lossy().to_string()
+                    } else {
+                        format!("{cat}/{new_id}.toml")
+                    };
+
+                    self.pending_action = crate::screens::ScreenAction::RpcCall {
+                        method: "content.write".to_string(),
+                        params: serde_json::json!({
+                            "path": rel_path,
+                            "content": toml_str,
+                        }),
+                        description: format!("save remote entity {cat}/{new_id}"),
+                    };
+                    return Ok(true);
+                }
+
                 // Save to disk
                 let detail = self.detail.as_mut().unwrap();
                 detail.save_to_disk()?;
@@ -1750,28 +1971,84 @@ impl Screen for EntitiesScreen {
             );
 
             let mut header_x = area.x + 11;
-            if let Some(ref catalog) = self.remote_catalog {
-                let remote_label = format!("Remote: {} ", catalog.len());
-                let rem_len = remote_label.chars().count() as u16;
-                if header_x + rem_len < area.x + tree_width {
-                    buf.set_string(
-                        header_x,
-                        area.y,
-                        &remote_label,
-                        Style::default().fg(theme::POSITIVE).bg(theme::PANEL),
-                    );
-                    header_x += rem_len + 1;
+            match &self.sync_state {
+                RemoteSyncState::Synced { count } => {
+                    let label = format!(" ● Online ({count}) ");
+                    let len = label.chars().count() as u16;
+                    if header_x + len < area.x + tree_width {
+                        buf.set_string(
+                            header_x,
+                            area.y,
+                            &label,
+                            Style::default().fg(theme::POSITIVE).bg(theme::PANEL),
+                        );
+                        header_x += len + 1;
+                    }
+                }
+                RemoteSyncState::Syncing => {
+                    let label = " ⟳ Syncing... ";
+                    let len = label.chars().count() as u16;
+                    if header_x + len < area.x + tree_width {
+                        buf.set_string(
+                            header_x,
+                            area.y,
+                            label,
+                            Style::default().fg(theme::PRIMARY).bg(theme::PANEL),
+                        );
+                        header_x += len + 1;
+                    }
+                }
+                RemoteSyncState::Disconnected { count } => {
+                    let label = format!(" ⚠ Disconnected ({count}) ");
+                    let len = label.chars().count() as u16;
+                    if header_x + len < area.x + tree_width {
+                        buf.set_string(
+                            header_x,
+                            area.y,
+                            &label,
+                            Style::default().fg(theme::WARNING).bg(theme::PANEL),
+                        );
+                        header_x += len + 1;
+                    }
+                }
+                RemoteSyncState::Error(_) => {
+                    let label = " ✕ Sync Error ";
+                    let len = label.chars().count() as u16;
+                    if header_x + len < area.x + tree_width {
+                        buf.set_string(
+                            header_x,
+                            area.y,
+                            label,
+                            Style::default().fg(theme::DANGER).bg(theme::PANEL),
+                        );
+                        header_x += len + 1;
+                    }
+                }
+                RemoteSyncState::Local => {
+                    let label = " [Local] ";
+                    let len = label.chars().count() as u16;
+                    if header_x + len < area.x + tree_width {
+                        buf.set_string(
+                            header_x,
+                            area.y,
+                            label,
+                            Style::default().fg(theme::FG_MUTED).bg(theme::PANEL),
+                        );
+                        header_x += len + 1;
+                    }
                 }
             }
 
-            let sync_chip = " Sync (s) ";
-            let sync_len = sync_chip.chars().count() as u16;
-            if header_x + sync_len < area.x + tree_width {
-                let style = theme::button_style(
-                    theme::ButtonVariant::Default,
-                    theme::ButtonState::Inactive,
-                );
-                buf.set_string(header_x, area.y, sync_chip, style);
+            if self.is_online() {
+                let sync_chip = " Sync (s) ";
+                let sync_len = sync_chip.chars().count() as u16;
+                if header_x + sync_len < area.x + tree_width {
+                    let style = theme::button_style(
+                        theme::ButtonVariant::Default,
+                        theme::ButtonState::Inactive,
+                    );
+                    buf.set_string(header_x, area.y, sync_chip, style);
+                }
             }
         }
 
@@ -1830,5 +2107,130 @@ impl Screen for EntitiesScreen {
                 detail.render(detail_area, buf, mouse_pos);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_remote_sync_state_transitions() {
+        let mut screen = EntitiesScreen::new_shared(
+            PathBuf::from("/mock/content"),
+            TemplateRegistry::new(),
+            FileMap::new(),
+        );
+
+        assert_eq!(screen.sync_state, RemoteSyncState::Local);
+        assert!(!screen.is_online());
+
+        // Connect
+        screen.set_online_status(true);
+        assert_eq!(screen.sync_state, RemoteSyncState::Syncing);
+        assert!(screen.is_online());
+
+        // Apply content
+        screen.apply_remote_content(vec![]);
+        assert_eq!(screen.sync_state, RemoteSyncState::Synced { count: 0 });
+        assert!(screen.is_online());
+
+        // Disconnect
+        screen.set_online_status(false);
+        assert_eq!(
+            screen.sync_state,
+            RemoteSyncState::Disconnected { count: 0 }
+        );
+        assert!(screen.is_online()); // Retains cache and marks disconnected
+
+        // Reconnect
+        screen.set_online_status(true);
+        assert_eq!(screen.sync_state, RemoteSyncState::Synced { count: 0 });
+
+        // Error
+        screen.set_sync_error("Network timeout".to_string());
+        assert_eq!(
+            screen.sync_state,
+            RemoteSyncState::Error("Network timeout".to_string())
+        );
+    }
+
+    #[test]
+    fn test_apply_remote_content_populates_registry() {
+        let mut screen = EntitiesScreen::new_shared(
+            PathBuf::from("/mock/content"),
+            TemplateRegistry::new(),
+            FileMap::new(),
+        );
+
+        let item_toml = r#"
+id = "magic_wand"
+name = "Magic Wand"
+description = "A shimmering wooden wand."
+item_type = "weapon"
+weight = 1.0
+value = 100
+"#;
+        let files = vec![("items/magic_wand.toml".to_string(), item_toml.to_string())];
+        screen.apply_remote_content(files);
+
+        assert_eq!(screen.sync_state, RemoteSyncState::Synced { count: 1 });
+        assert!(screen.registry.items.contains_key("magic_wand"));
+        assert_eq!(screen.registry.items["magic_wand"].name, "Magic Wand");
+        assert!(screen.file_map.contains_key("items"));
+        assert_eq!(
+            screen.file_map["items"]["magic_wand"],
+            PathBuf::from("items/magic_wand.toml")
+        );
+    }
+
+    #[test]
+    fn test_non_destructive_editing() {
+        let mut screen = EntitiesScreen::new_shared(
+            PathBuf::from("/mock/content"),
+            TemplateRegistry::new(),
+            FileMap::new(),
+        );
+
+        let item_toml = r#"
+id = "dagger"
+name = "Iron Dagger"
+description = "A sharp blade."
+item_type = "weapon"
+weight = 1.0
+value = 25
+"#;
+        screen.apply_remote_content(vec![(
+            "items/dagger.toml".to_string(),
+            item_toml.to_string(),
+        )]);
+        assert_eq!(screen.registry.items["dagger"].name, "Iron Dagger");
+
+        // Open detail
+        screen.open_detail("items".to_string(), "dagger".to_string());
+        assert!(screen.detail.is_some());
+
+        // Modify detail's working copy
+        if let Some(ref mut detail) = screen.detail {
+            detail.dirty = true;
+            if let Some(item) = detail.registry.items.get_mut("dagger") {
+                item.name = "Poisoned Dagger".to_string();
+            }
+        }
+
+        // Authoritative registry in EntitiesScreen MUST STILL HAVE "Iron Dagger"
+        assert_eq!(
+            screen.registry.items["dagger"].name, "Iron Dagger",
+            "Authoritative registry was modified before saving!"
+        );
+
+        // Commit save
+        screen.commit_saved_entity("items", "dagger");
+
+        // Now authoritative registry has "Poisoned Dagger"
+        assert_eq!(
+            screen.registry.items["dagger"].name, "Poisoned Dagger",
+            "Registry should be updated after commit_saved_entity"
+        );
     }
 }
