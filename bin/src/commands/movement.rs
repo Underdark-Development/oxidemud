@@ -301,12 +301,7 @@ pub fn cmd_look(
 
     // Exits
     let exits = get_exits(world, room);
-    if !exits.is_empty() {
-        send_formatted(
-            conn,
-            &core::format::conventions::exit_dir(format!("[Exits: {}]", exits.join(" "))),
-        );
-    }
+    send_formatted(conn, &core::format::conventions::exit_line(&exits));
 
     // Floor items
     if let Ok(mut q) = world.query_one::<&FloorItems>(room) {
@@ -550,7 +545,7 @@ fn look_at_target(
         }
         TargetKind::Player => {
             if let Some(name) = get_name(world, target) {
-                send_formatted(conn, &core::format::conventions::room_name(&name.0));
+                conn.send_line(&name.0);
                 send_formatted(
                     conn,
                     &core::format::conventions::separator("-".repeat(name.0.len().min(40))),
@@ -1554,7 +1549,9 @@ mod tests {
         let lines = conn.take_lines();
         assert!(lines.iter().any(|l| l.contains("Room A")));
         assert!(lines.iter().any(|l| l.contains("This is room A.")));
-        assert!(lines.iter().any(|l| l.contains("[Exits: e]")));
+        assert!(lines
+            .iter()
+            .any(|l| l.contains("[Exits:") && l.contains("e") && l.contains("]")));
     }
 
     #[test]
@@ -1934,5 +1931,60 @@ mod tests {
         assert!(lines
             .iter()
             .any(|l| l.contains("No way! You are fighting for your life!")));
+    }
+
+    #[test]
+    fn test_room_look_color_formatting() {
+        let (mut world, _void, room_a, _room_b) = test_world();
+        let (_player, mut conn, mut registry) = test_player(&mut world, room_a);
+        conn.flags
+            .borrow_mut()
+            .set(oxide_server::ConnectionFlag::Ansi, true);
+
+        let other_player = world.spawn((Position::new(room_a), Name::new("OtherPlayer")));
+        let (tx_other, _rx_other) = tokio::sync::mpsc::unbounded_channel();
+        registry.register(other_player, tx_other);
+
+        cmd_look(&mut world, &mut conn, "look", "", &registry);
+
+        let lines = conn.take_lines();
+        // Room name should be Cyan (ANSI 36)
+        let room_line = lines
+            .iter()
+            .find(|l| l.contains("Room A"))
+            .expect("room name line");
+        assert!(
+            room_line.contains("\x1b[0;36;49mRoom A\x1b[0m"),
+            "room line: {room_line}"
+        );
+
+        // Exits line should follow ROM 2.4 style (Cyan label and Bright Cyan direction)
+        let exits_line = lines
+            .iter()
+            .find(|l| l.contains("[Exits:"))
+            .expect("exits line");
+        assert!(
+            exits_line.contains("\x1b[0;36;49m[Exits:"),
+            "exits label: {exits_line}"
+        );
+        assert!(
+            exits_line.contains("\x1b[0;96;49m e"),
+            "exits direction: {exits_line}"
+        );
+        assert!(
+            exits_line.contains("\x1b[0;36;49m]"),
+            "exits close bracket: {exits_line}"
+        );
+
+        // Player in room should be plain default text (no yellow bold)
+        let player_line = lines
+            .iter()
+            .find(|l| l.contains("OtherPlayer"))
+            .expect("other player line");
+        assert_eq!(player_line, "OtherPlayer is here.");
+        assert!(
+            !player_line.contains("\x1b["),
+            "player should not have ANSI colors"
+        );
     }
 }
