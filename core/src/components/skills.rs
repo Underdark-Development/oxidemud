@@ -462,10 +462,22 @@ impl EntityCommands {
         self.commands.push(cmd);
     }
 
+    pub fn find_exact(&self, name: &str) -> Option<&EntityCommandDef> {
+        let name_lower = name.to_lowercase();
+        self.commands
+            .iter()
+            .find(|c| c.command_name.to_lowercase() == name_lower)
+    }
+
     pub fn find(&self, name: &str) -> Option<&EntityCommandDef> {
         let name_lower = name.to_lowercase();
         self.commands
             .iter()
             .find(|c| c.command_name.to_lowercase() == name_lower)
+            .or_else(|| {
+                self.commands
+                    .iter()
+                    .find(|c| c.command_name.to_lowercase().starts_with(&name_lower))
+            })
     }
 }

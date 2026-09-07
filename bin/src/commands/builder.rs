@@ -3083,6 +3083,39 @@ mod tests {
             },
             handler: |_, _, _, _, _| {},
         });
+        dispatch.register(oxide_server::Command {
+            name: "shutdown",
+            aliases: &[],
+            access: core::AccessLevel::Admin,
+            topic: "Admin",
+            help: oxide_server::CommandHelp {
+                short: "Shutdown description",
+                body: None,
+            },
+            handler: |_, _, _, _, _| {},
+        });
+        dispatch.register(oxide_server::Command {
+            name: "shout",
+            aliases: &[],
+            access: core::AccessLevel::Player,
+            topic: "Communication",
+            help: oxide_server::CommandHelp {
+                short: "Shout description",
+                body: None,
+            },
+            handler: |_, _, _, _, _| {},
+        });
+        dispatch.register(oxide_server::Command {
+            name: "kill",
+            aliases: &[],
+            access: core::AccessLevel::Player,
+            topic: "Combat",
+            help: oxide_server::CommandHelp {
+                short: "Kill description",
+                body: None,
+            },
+            handler: |_, _, _, _, _| {},
+        });
         let _ = oxide_server::set_commands(dispatch);
 
         let mut world = World::new();
@@ -3119,6 +3152,61 @@ mod tests {
         let lines = conn.take_lines();
         assert!(lines.iter().any(|l| l.contains("Builder")));
         assert!(lines.iter().any(|l| l.contains("Immortal")));
+
+        // Partial topic match: "gen" -> "General Commands:"
+        conn.set_access_level(core::AccessLevel::Player);
+        cmd_help(&mut world, &mut conn, "help", "gen", &conn_reg);
+        let lines = conn.take_lines();
+        assert!(lines.iter().any(|l| l.contains("General Commands:")));
+        assert!(lines.iter().any(|l| l.contains("look")));
+
+        // Ambiguous topic match: "co" matches "Combat" and "Communication"
+        cmd_help(&mut world, &mut conn, "help", "co", &conn_reg);
+        let lines = conn.take_lines();
+        assert!(lines
+            .iter()
+            .any(|l| l
+                .contains("Help topic 'co' is ambiguous. Matching topics: Combat, Communication")));
+
+        // Exact command match: "look"
+        cmd_help(&mut world, &mut conn, "help", "look", &conn_reg);
+        let lines = conn.take_lines();
+        assert!(lines.iter().any(|l| l.contains("look - look description")));
+
+        // Partial command match: "loo" -> matches "look"
+        cmd_help(&mut world, &mut conn, "help", "loo", &conn_reg);
+        let lines = conn.take_lines();
+        assert!(lines.iter().any(|l| l.contains("look - look description")));
+
+        // Access level filtering: normal player typing "shou" matches "shout"
+        cmd_help(&mut world, &mut conn, "help", "shou", &conn_reg);
+        let lines = conn.take_lines();
+        assert!(lines
+            .iter()
+            .any(|l| l.contains("shout - Shout description")));
+
+        // Admin typing "shut" matches "shutdown"
+        conn.set_access_level(core::AccessLevel::Admin);
+        cmd_help(&mut world, &mut conn, "help", "shut", &conn_reg);
+        let lines = conn.take_lines();
+        assert!(lines
+            .iter()
+            .any(|l| l.contains("shutdown - Shutdown description")));
+
+        // Contextual room command with partial match
+        let room = world.spawn(());
+        let player = world.spawn((core::Position { room },));
+        conn.set_entity(player);
+        let mut room_cmds = core::EntityCommands::new();
+        room_cmds.add("pull", "script.rhai", "Pull the lever to open door");
+        world.insert(room, (room_cmds,)).unwrap();
+
+        cmd_help(&mut world, &mut conn, "help", "pu", &conn_reg);
+        let lines = conn.take_lines();
+        assert!(lines.iter().any(|l| l.contains("pull (Room Command)")));
+        assert!(lines
+            .iter()
+            .any(|l| l.contains("Pull the lever to open door")));
     }
 
     #[test]

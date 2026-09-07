@@ -147,6 +147,87 @@ fn format_wide_list(items: &[String], max_width: usize) -> Vec<String> {
     lines
 }
 
+fn show_topic_help(
+    conn: &mut dyn Connection,
+    topic: &str,
+    dispatch: &oxide_server::CommandDispatch,
+    conn_access: oxide_core::AccessLevel,
+) {
+    let mut entries: Vec<String> = Vec::new();
+    for cmd in &dispatch.commands {
+        if cmd.topic == topic && conn_access >= cmd.access {
+            let name_col = if cmd.aliases.is_empty() {
+                cmd.name.to_string()
+            } else {
+                format!("{}, {}", cmd.name, cmd.aliases.join(", "))
+            };
+            entries.push(format!("  {:<16}{}", name_col, cmd.help.short));
+        }
+    }
+    core::with_dynamic_skills(|reg| {
+        for skill in reg.skills_for_topic(topic) {
+            let display_name = if let Some(cmd) = &skill.command {
+                if skill.is_spell {
+                    format!("cast {}", cmd)
+                } else {
+                    cmd.clone()
+                }
+            } else {
+                skill.name.clone()
+            };
+            entries.push(format!("  {:<16}{}", display_name, skill.short));
+        }
+    });
+
+    entries.sort();
+    conn.send_line(&format!("  {topic} Commands:"));
+    conn.send_line("");
+    for entry in &entries {
+        conn.send_line(entry);
+    }
+    conn.send_line("");
+}
+
+fn show_command_help(conn: &mut dyn Connection, cmd: &oxide_server::Command) {
+    let header = if cmd.aliases.is_empty() {
+        cmd.name.to_string()
+    } else {
+        format!("{}, {}", cmd.name, cmd.aliases.join(", "))
+    };
+    conn.send_line(&format!("{} - {}", header, cmd.help.short));
+    if let Some(body) = cmd.help.body {
+        for line in body.lines() {
+            conn.send_line(line);
+        }
+    }
+    conn.send_line("");
+}
+
+fn show_skill_help(conn: &mut dyn Connection, skill: &oxide_core::ScriptSkill) {
+    let header = if let Some(cmd) = &skill.command {
+        if skill.is_spell {
+            format!("cast {} - {}", cmd, skill.name)
+        } else {
+            format!("{} - {}", cmd, skill.name)
+        }
+    } else {
+        skill.name.clone()
+    };
+    conn.send_line(&header);
+    for line in skill.help_text.lines() {
+        conn.send_line(line);
+    }
+    conn.send_line("");
+}
+
+fn show_entity_cmd_help(conn: &mut dyn Connection, cmd: &oxide_core::EntityCommandDef) {
+    conn.send_line(&format!("{} (Room Command)", cmd.command_name));
+    for line in cmd.help_text.lines() {
+        conn.send_line(line);
+    }
+    conn.send_line("");
+}
+
 pub fn cmd_help(
     _world: &mut World,
     conn: &mut dyn Connection,
@@ -179,79 +260,26 @@ pub fn cmd_help(
 
     if !query.is_empty() {
         let query_lower = query.to_lowercase();
-        let matched_topic = topics
-            .iter()
-            .find(|t| t.to_lowercase() == query_lower)
-            .cloned();
-        if let Some(topic) = matched_topic {
-            let mut entries: Vec<String> = Vec::new();
-            for cmd in &dispatch.commands {
-                if cmd.topic == topic && conn_access >= cmd.access {
-                    let name_col = if cmd.aliases.is_empty() {
-                        cmd.name.to_string()
-                    } else {
-                        format!("{}, {}", cmd.name, cmd.aliases.join(", "))
-                    };
-                    entries.push(format!("  {:<16}{}", name_col, cmd.help.short));
-                }
-            }
-            core::with_dynamic_skills(|reg| {
-                for skill in reg.skills_for_topic(&topic) {
-                    let display_name = if let Some(cmd) = &skill.command {
-                        if skill.is_spell {
-                            format!("cast {}", cmd)
-                        } else {
-                            cmd.clone()
-                        }
-                    } else {
-                        skill.name.clone()
-                    };
-                    entries.push(format!("  {:<16}{}", display_name, skill.short));
-                }
-            });
 
-            entries.sort();
-            conn.send_line(&format!("  {topic} Commands:"));
-            conn.send_line("");
-            for entry in &entries {
-                conn.send_line(entry);
-            }
-            conn.send_line("");
+        // 1. Exact command match takes top precedence (static commands, skills, entity commands)
+        if let Some(cmd) = dispatch.find_accessible_exact(query, conn_access) {
+            show_command_help(conn, cmd);
             return;
         }
 
-        // 1. Check dynamic skills / spells
-        let dynamic_skill =
-            core::with_dynamic_skills(|reg| reg.find_by_name_or_command(query).cloned());
-        if let Some(skill) = dynamic_skill {
-            let header = if let Some(cmd) = &skill.command {
-                if skill.is_spell {
-                    format!("cast {} - {}", cmd, skill.name)
-                } else {
-                    format!("{} - {}", cmd, skill.name)
-                }
-            } else {
-                skill.name.clone()
-            };
-            conn.send_line(&header);
-            for line in skill.help_text.lines() {
-                conn.send_line(line);
-            }
-            conn.send_line("");
+        let dynamic_skill_exact =
+            core::with_dynamic_skills(|reg| reg.find_by_name_or_command_exact(query).cloned());
+        if let Some(skill) = dynamic_skill_exact {
+            show_skill_help(conn, &skill);
             return;
         }
 
-        // 2. Check contextual entity commands on room / actor
         if let Some(entity) = conn.entity() {
             if let Some(room) = core::get_pos_room(_world, entity) {
                 if let Ok(mut q) = _world.query_one::<&core::EntityCommands>(room) {
                     if let Some(cmds) = q.get() {
-                        if let Some(cmd) = cmds.find(query) {
-                            conn.send_line(&format!("{} (Room Command)", cmd.command_name));
-                            for line in cmd.help_text.lines() {
-                                conn.send_line(line);
-                            }
-                            conn.send_line("");
+                        if let Some(cmd) = cmds.find_exact(query) {
+                            show_entity_cmd_help(conn, cmd);
                             return;
                         }
                     }
@@ -259,23 +287,58 @@ pub fn cmd_help(
             }
         }
 
-        // 3. Check static commands
-        if let Some(cmd) = dispatch.find(query) {
-            if conn_access >= cmd.access {
-                let header = if cmd.aliases.is_empty() {
-                    cmd.name.to_string()
-                } else {
-                    format!("{}, {}", cmd.name, cmd.aliases.join(", "))
-                };
-                conn.send_line(&format!("{} - {}", header, cmd.help.short));
-                if let Some(body) = cmd.help.body {
-                    for line in body.lines() {
-                        conn.send_line(line);
+        // 2. Exact topic match
+        let matched_topic = topics
+            .iter()
+            .find(|t| t.to_lowercase() == query_lower)
+            .cloned();
+        if let Some(topic) = matched_topic {
+            show_topic_help(conn, &topic, &dispatch, conn_access);
+            return;
+        }
+
+        // 3. Partial topic matches
+        let matching_topics: Vec<String> = topics
+            .iter()
+            .filter(|t| t.to_lowercase().starts_with(&query_lower))
+            .cloned()
+            .collect();
+
+        if matching_topics.len() > 1 {
+            conn.send_line(&format!(
+                "Help topic '{query}' is ambiguous. Matching topics: {}",
+                matching_topics.join(", ")
+            ));
+            return;
+        } else if matching_topics.len() == 1 {
+            show_topic_help(conn, &matching_topics[0], &dispatch, conn_access);
+            return;
+        }
+
+        // 4. Partial command matches (skills, entity commands, static commands)
+        let dynamic_skill =
+            core::with_dynamic_skills(|reg| reg.find_by_name_or_command(query).cloned());
+        if let Some(skill) = dynamic_skill {
+            show_skill_help(conn, &skill);
+            return;
+        }
+
+        if let Some(entity) = conn.entity() {
+            if let Some(room) = core::get_pos_room(_world, entity) {
+                if let Ok(mut q) = _world.query_one::<&core::EntityCommands>(room) {
+                    if let Some(cmds) = q.get() {
+                        if let Some(cmd) = cmds.find(query) {
+                            show_entity_cmd_help(conn, cmd);
+                            return;
+                        }
                     }
                 }
-                conn.send_line("");
-                return;
             }
+        }
+
+        if let Some(cmd) = dispatch.find_accessible(query, conn_access) {
+            show_command_help(conn, cmd);
+            return;
         }
 
         conn.send_line(&format!("No help found for '{query}'."));

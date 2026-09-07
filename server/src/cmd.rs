@@ -202,6 +202,54 @@ impl CommandDispatch {
                 .any(|a| a.to_ascii_lowercase().starts_with(&name))
         })
     }
+
+    pub fn find_accessible_exact(&self, name: &str, access: AccessLevel) -> Option<&Command> {
+        let name = name.to_ascii_lowercase();
+        // 1. Exact alias match
+        if let Some(cmd) = self.commands.iter().find(|cmd| {
+            access >= cmd.access && cmd.aliases.iter().any(|a| a.eq_ignore_ascii_case(&name))
+        }) {
+            return Some(cmd);
+        }
+        // 2. Exact name match
+        self.commands
+            .iter()
+            .find(|cmd| access >= cmd.access && cmd.name.eq_ignore_ascii_case(&name))
+    }
+
+    pub fn find_accessible(&self, name: &str, access: AccessLevel) -> Option<&Command> {
+        let name = name.to_ascii_lowercase();
+        // 1. Exact alias match — short aliases always take precedence
+        if let Some(cmd) = self.commands.iter().find(|cmd| {
+            access >= cmd.access && cmd.aliases.iter().any(|a| a.eq_ignore_ascii_case(&name))
+        }) {
+            return Some(cmd);
+        }
+        // 2. Exact name match
+        if let Some(cmd) = self
+            .commands
+            .iter()
+            .find(|cmd| access >= cmd.access && cmd.name.eq_ignore_ascii_case(&name))
+        {
+            return Some(cmd);
+        }
+        // 3. Prefix name match
+        if let Some(cmd) = self
+            .commands
+            .iter()
+            .find(|cmd| access >= cmd.access && cmd.name.to_ascii_lowercase().starts_with(&name))
+        {
+            return Some(cmd);
+        }
+        // 4. Prefix alias match (lowest priority)
+        self.commands.iter().find(|cmd| {
+            access >= cmd.access
+                && cmd
+                    .aliases
+                    .iter()
+                    .any(|a| a.to_ascii_lowercase().starts_with(&name))
+        })
+    }
 }
 
 impl Default for CommandDispatch {
@@ -861,5 +909,66 @@ mod tests {
         );
 
         assert!(check_command_restrictions(&mut world, actor, None, true, &restr).is_ok());
+    }
+
+    #[test]
+    fn test_find_accessible_filtering_and_prefixes() {
+        let mut dispatch = CommandDispatch::new();
+        dispatch.register(Command {
+            name: "shutdown",
+            aliases: &[],
+            access: AccessLevel::Admin,
+            topic: "Admin",
+            help: CommandHelp {
+                short: "admin shutdown",
+                body: None,
+            },
+            handler: |_, _, _, _, _| {},
+        });
+        dispatch.register(Command {
+            name: "shout",
+            aliases: &["sho"],
+            access: AccessLevel::Player,
+            topic: "Communication",
+            help: CommandHelp {
+                short: "player shout",
+                body: None,
+            },
+            handler: |_, _, _, _, _| {},
+        });
+
+        // For player, shutdown is inaccessible, so prefix "sh" resolves to shout
+        assert_eq!(
+            dispatch
+                .find_accessible("sh", AccessLevel::Player)
+                .map(|c| c.name),
+            Some("shout")
+        );
+        // For admin, shutdown was registered first and matches prefix "sh"
+        assert_eq!(
+            dispatch
+                .find_accessible("sh", AccessLevel::Admin)
+                .map(|c| c.name),
+            Some("shutdown")
+        );
+        // Exact match works for both
+        assert_eq!(
+            dispatch
+                .find_accessible_exact("shout", AccessLevel::Player)
+                .map(|c| c.name),
+            Some("shout")
+        );
+        assert_eq!(
+            dispatch
+                .find_accessible_exact("shutdown", AccessLevel::Player)
+                .map(|c| c.name),
+            None
+        );
+        assert_eq!(
+            dispatch
+                .find_accessible_exact("shutdown", AccessLevel::Admin)
+                .map(|c| c.name),
+            Some("shutdown")
+        );
     }
 }

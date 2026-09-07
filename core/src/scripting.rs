@@ -231,6 +231,13 @@ impl DynamicSkillRegistry {
         self.skills.insert(id, skill);
     }
 
+    pub fn find_direct_command_exact(&self, name: &str) -> Option<&ScriptSkill> {
+        let name_lower = name.to_lowercase();
+        self.direct_commands
+            .get(&name_lower)
+            .and_then(|id| self.skills.get(id))
+    }
+
     pub fn find_direct_command(&self, name: &str) -> Option<&ScriptSkill> {
         let name_lower = name.to_lowercase();
         if let Some(id) = self.direct_commands.get(&name_lower) {
@@ -242,6 +249,13 @@ impl DynamicSkillRegistry {
             }
         }
         None
+    }
+
+    pub fn find_spell_exact(&self, name: &str) -> Option<&ScriptSkill> {
+        let name_lower = name.to_lowercase();
+        self.spells
+            .get(&name_lower)
+            .and_then(|id| self.skills.get(id))
     }
 
     pub fn find_spell(&self, name: &str) -> Option<&ScriptSkill> {
@@ -257,7 +271,23 @@ impl DynamicSkillRegistry {
         None
     }
 
+    pub fn find_by_name_or_command_exact(&self, query: &str) -> Option<&ScriptSkill> {
+        let q_lower = query.to_lowercase();
+        if let Some(s) = self.find_direct_command_exact(&q_lower) {
+            return Some(s);
+        }
+        if let Some(s) = self.find_spell_exact(&q_lower) {
+            return Some(s);
+        }
+        self.skills
+            .values()
+            .find(|s| s.id.to_lowercase() == q_lower || s.name.to_lowercase() == q_lower)
+    }
+
     pub fn find_by_name_or_command(&self, query: &str) -> Option<&ScriptSkill> {
+        if let Some(s) = self.find_by_name_or_command_exact(query) {
+            return Some(s);
+        }
         let q_lower = query.to_lowercase();
         if let Some(s) = self.find_direct_command(&q_lower) {
             return Some(s);
@@ -265,9 +295,9 @@ impl DynamicSkillRegistry {
         if let Some(s) = self.find_spell(&q_lower) {
             return Some(s);
         }
-        self.skills
-            .values()
-            .find(|s| s.id.to_lowercase() == q_lower || s.name.to_lowercase() == q_lower)
+        self.skills.values().find(|s| {
+            s.id.to_lowercase().starts_with(&q_lower) || s.name.to_lowercase().starts_with(&q_lower)
+        })
     }
 
     pub fn topics(&self) -> Vec<String> {
