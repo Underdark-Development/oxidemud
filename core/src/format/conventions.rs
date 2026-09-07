@@ -31,9 +31,9 @@ pub fn player_name_segment(text: impl Into<String>) -> Segment {
     Segment::styled(text, Color::Yellow, Color::Default, bold())
 }
 
-/// Say text: default formatting.
+/// Say text: dark green.
 pub fn say_text(text: impl Into<String>) -> RichText {
-    Segment::new(text).into()
+    Segment::colored(text, Color::Green).into()
 }
 
 /// Error message: brightred.
@@ -78,9 +78,9 @@ mod tests {
     }
 
     #[test]
-    fn test_conventions_say_text_default() {
+    fn test_conventions_say_text() {
         let t = say_text("hello");
-        assert_eq!(t.segments()[0].fg, Color::Default);
+        assert_eq!(t.segments()[0].fg, Color::Green);
         assert_eq!(t.segments()[0].modifiers.bits(), 0);
     }
 

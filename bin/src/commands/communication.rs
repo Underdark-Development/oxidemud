@@ -152,6 +152,15 @@ pub fn register(server: &mut Server) {
     });
 }
 
+fn format_speech(color_tag: &str, text: &str, is_ghost: bool) -> String {
+    if is_ghost {
+        let ghost_text = format_ghost_text(text);
+        format!("{{{color_tag}}}\"{{/}}{ghost_text}{{{color_tag}}}\"{{/}}")
+    } else {
+        format!("{{{color_tag}}}\"{text}\"{{/}}")
+    }
+}
+
 pub fn cmd_say(
     world: &mut World,
     conn: &mut dyn Connection,
@@ -188,24 +197,16 @@ pub fn cmd_say(
         .and_then(|mut q| q.get().map(|s| matches!(s, core::PlayerState::Dead)))
         .unwrap_or(false);
 
-    let msg_fmt = if is_ghost {
-        format_ghost_text(args)
-    } else {
-        args.to_string()
-    };
+    let speech = format_speech("green", args, is_ghost);
 
     // Speaker message
-    let speaker_msg = core::format::conventions::say_text(format!("You say, \"{msg_fmt}\""));
-    send_formatted(conn, &speaker_msg);
+    let speaker_msg = format!("You say, {speech}");
+    send_to_conn(conn, &speaker_msg);
 
     // Room broadcast
-    let mut room_msg = core::format::RichText::new();
-    room_msg.push(core::format::conventions::player_name_segment(
-        name.as_str(),
-    ));
-    room_msg.push(core::format::Segment::new(format!(" says, \"{msg_fmt}\"")));
-
-    let rendered = room_msg.render(true, true);
+    let room_msg = format!("{name} says, {speech}");
+    let room_parsed = core::format::parse_tags(&room_msg);
+    let rendered = room_parsed.render(true, true);
     let bytes = format!("{}\r\n", rendered).into_bytes();
 
     let occupants = registry.occupants(world, room);
@@ -311,24 +312,17 @@ pub fn cmd_tell(
         .unwrap_or(Name::new("Someone"))
         .0;
 
-    let msg_fmt = if is_ghost {
-        format_ghost_text(message)
-    } else {
-        message.to_string()
-    };
+    let speech = format_speech("magenta", message, is_ghost);
 
     let _ = world.insert(target_entity, (core::LastMessenger(entity), core::Dirty));
 
     send_to_online_player(
         registry,
         target_entity,
-        &format!("{} tells you, \"{}\"", sender_name, msg_fmt),
+        &format!("{} tells you, {}", sender_name, speech),
     );
 
-    send_to_conn(
-        conn,
-        &format!("You tell {}, \"{}\"", target_name_real, msg_fmt),
-    );
+    send_to_conn(conn, &format!("You tell {}, {}", target_name_real, speech));
 }
 
 pub fn cmd_reply(
@@ -387,24 +381,17 @@ pub fn cmd_reply(
         .unwrap_or(Name::new("Someone"))
         .0;
 
-    let msg_fmt = if is_ghost {
-        format_ghost_text(args)
-    } else {
-        args.to_string()
-    };
+    let speech = format_speech("magenta", args, is_ghost);
 
     let _ = world.insert(target_entity, (core::LastMessenger(entity), core::Dirty));
 
     send_to_online_player(
         registry,
         target_entity,
-        &format!("{} tells you, \"{}\"", sender_name, msg_fmt),
+        &format!("{} tells you, {}", sender_name, speech),
     );
 
-    send_to_conn(
-        conn,
-        &format!("You tell {}, \"{}\"", target_name_real, msg_fmt),
-    );
+    send_to_conn(conn, &format!("You tell {}, {}", target_name_real, speech));
 }
 
 pub fn cmd_shout(
@@ -459,13 +446,9 @@ pub fn cmd_shout(
     };
 
     let sender_name = get_name(world, entity).unwrap_or(Name::new("Someone")).0;
-    let msg_fmt = if is_ghost {
-        format_ghost_text(args)
-    } else {
-        args.to_string()
-    };
+    let speech = format_speech("brightyellow", args, is_ghost);
 
-    let target_msg = format!("{} shouts, \"{}\"", sender_name, msg_fmt);
+    let target_msg = format!("{} shouts, {}", sender_name, speech);
     let target_msg_parsed = core::format::parse_tags(&target_msg);
     let target_msg_rendered = target_msg_parsed.render(true, true);
     let target_msg_bytes = format!("{}\r\n", target_msg_rendered).into_bytes();
@@ -491,7 +474,7 @@ pub fn cmd_shout(
         }
     }
 
-    send_to_conn(conn, &format!("You shout, \"{}\"", msg_fmt));
+    send_to_conn(conn, &format!("You shout, {}", speech));
 }
 
 pub fn cmd_whisper(
@@ -586,21 +569,17 @@ pub fn cmd_whisper(
         .unwrap_or(Name::new("Someone"))
         .0;
 
-    let msg_fmt = if is_ghost {
-        format_ghost_text(message)
-    } else {
-        message.to_string()
-    };
+    let speech = format_speech("cyan", message, is_ghost);
 
     send_to_online_player(
         registry,
         target_entity,
-        &format!("{} whispers to you, \"{}\"", sender_name, msg_fmt),
+        &format!("{} whispers to you, {}", sender_name, speech),
     );
 
     send_to_conn(
         conn,
-        &format!("You whisper to {}, \"{}\"", target_name_real, msg_fmt),
+        &format!("You whisper to {}, {}", target_name_real, speech),
     );
 }
 
@@ -763,7 +742,21 @@ pub(super) fn broadcast_to_group(
         None
     };
 
-    let formatted = format!("[Group] {}: {}\r\n", name, message).into_bytes();
+    let is_ghost = world
+        .query_one::<&core::PlayerState>(entity)
+        .ok()
+        .and_then(|mut q| q.get().map(|s| matches!(s, core::PlayerState::Dead)))
+        .unwrap_or(false);
+
+    let speech = format_speech("brightcyan", message, is_ghost);
+
+    let sender_msg = format!("{{brightcyan}}[Group]{{/}} You: {speech}");
+    let sender_parsed = core::format::parse_tags(&sender_msg);
+    let sender_bytes = format!("{}\r\n", sender_parsed.render(true, true)).into_bytes();
+
+    let other_msg = format!("{{brightcyan}}[Group]{{/}} {name}: {speech}");
+    let other_parsed = core::format::parse_tags(&other_msg);
+    let other_bytes = format!("{}\r\n", other_parsed.render(true, true)).into_bytes();
 
     if let Ok(mut q) = world.query_one::<&core::Group>(gm.group_id) {
         if let Some(group) = q.get() {
@@ -790,8 +783,13 @@ pub(super) fn broadcast_to_group(
                 if void_blocks_delivery(world, entity, m_ent) {
                     continue;
                 }
+                let bytes = if m_ent == entity {
+                    &sender_bytes
+                } else {
+                    &other_bytes
+                };
                 if let Some(tx) = registry.sender(m_ent) {
-                    let _ = tx.send(formatted.clone());
+                    let _ = tx.send(bytes.clone());
                 }
             }
         }
@@ -1293,5 +1291,240 @@ mod tests {
             assert!(msg.contains("Speaker"));
             assert!(msg.contains("Hello room"));
         }
+    }
+
+    #[test]
+    fn test_say_color_formatting() {
+        let (mut world, _void, room_a, _room_b) = test_world();
+        let speaker = world.spawn((Position::new(room_a), Name::new("Speaker")));
+        let mut conn_speaker = MockConnection::new();
+        conn_speaker
+            .flags
+            .borrow_mut()
+            .set(oxide_server::ConnectionFlag::Ansi, true);
+        conn_speaker.set_entity(speaker);
+
+        let listener = world.spawn((Position::new(room_a), Name::new("Listener")));
+        let (tx_speaker, _rx_speaker) = tokio::sync::mpsc::unbounded_channel();
+        let (tx_listener, mut rx_listener) = tokio::sync::mpsc::unbounded_channel();
+
+        let mut registry = ConnectionRegistry::new();
+        registry.register(speaker, tx_speaker);
+        registry.register(listener, tx_listener);
+
+        cmd_say(&mut world, &mut conn_speaker, "", "Hello room!", &registry);
+
+        let lines = conn_speaker.take_lines();
+        let speaker_line = lines
+            .into_iter()
+            .find(|l| l.contains("You say"))
+            .expect("speaker message");
+        // Dark green ANSI code is 32. Quoted text should be green.
+        assert!(
+            speaker_line.contains("\x1b[0;32;49m\"Hello room!\"\x1b[0m"),
+            "speaker line: {speaker_line}"
+        );
+
+        let received = rx_listener.try_recv().expect("listener message");
+        let listener_line = String::from_utf8_lossy(&received);
+        // Listener sees "Speaker says, " without yellow bold on Speaker, and green quotes.
+        assert!(
+            listener_line.contains("Speaker says, \x1b[0;32;49m\"Hello room!\"\x1b[0m"),
+            "listener line: {listener_line}"
+        );
+        assert!(
+            !listener_line.contains("\x1b[0;1;33"),
+            "Speaker name must not be yellow bold"
+        );
+    }
+
+    #[test]
+    fn test_tell_color_formatting() {
+        let (mut world, _void, room_a, _room_b) = test_world();
+        let (_player, mut conn, mut registry) = test_player(&mut world, room_a);
+        conn.flags
+            .borrow_mut()
+            .set(oxide_server::ConnectionFlag::Ansi, true);
+
+        let target = world.spawn((Position::new(room_a), Name::new("Target")));
+        let (tx_target, mut rx_target) = tokio::sync::mpsc::unbounded_channel();
+        registry.register(target, tx_target);
+
+        cmd_tell(&mut world, &mut conn, "", "Target secret info", &registry);
+
+        let lines = conn.take_lines();
+        let sender_line = lines
+            .into_iter()
+            .find(|l| l.contains("You tell"))
+            .expect("sender message");
+        // Magenta ANSI code is 35.
+        assert!(
+            sender_line.contains("\x1b[0;35;49m\"secret info\"\x1b[0m"),
+            "sender line: {sender_line}"
+        );
+
+        let received = rx_target.try_recv().expect("target message");
+        let target_line = String::from_utf8_lossy(&received);
+        assert!(
+            target_line.contains("\x1b[0;35;49m\"secret info\"\x1b[0m"),
+            "target line: {target_line}"
+        );
+        assert!(target_line.contains("TestPlayer tells you, "));
+    }
+
+    #[test]
+    fn test_whisper_color_formatting() {
+        let (mut world, _void, room_a, _room_b) = test_world();
+        let (_player, mut conn, mut registry) = test_player(&mut world, room_a);
+        conn.flags
+            .borrow_mut()
+            .set(oxide_server::ConnectionFlag::Ansi, true);
+
+        let target = world.spawn((Position::new(room_a), Name::new("Target")));
+        let (tx_target, mut rx_target) = tokio::sync::mpsc::unbounded_channel();
+        registry.register(target, tx_target);
+
+        cmd_whisper(&mut world, &mut conn, "", "Target psst", &registry);
+
+        let lines = conn.take_lines();
+        let sender_line = lines
+            .into_iter()
+            .find(|l| l.contains("You whisper"))
+            .expect("sender message");
+        // Cyan ANSI code is 36.
+        assert!(
+            sender_line.contains("\x1b[0;36;49m\"psst\"\x1b[0m"),
+            "sender line: {sender_line}"
+        );
+
+        let received = rx_target.try_recv().expect("target message");
+        let target_line = String::from_utf8_lossy(&received);
+        assert!(
+            target_line.contains("\x1b[0;36;49m\"psst\"\x1b[0m"),
+            "target line: {target_line}"
+        );
+        assert!(target_line.contains("TestPlayer whispers to you, "));
+    }
+
+    #[test]
+    fn test_shout_color_formatting() {
+        let (mut world, _void, room_a, room_b) = test_world();
+        let _ = world.insert(room_a, (core::RoomKey("area_a:room_1".into()),));
+        let _ = world.insert(room_b, (core::RoomKey("area_a:room_2".into()),));
+        let (_player, mut conn, mut registry) = test_player(&mut world, room_a);
+        conn.flags
+            .borrow_mut()
+            .set(oxide_server::ConnectionFlag::Ansi, true);
+
+        let listener = world.spawn((Position::new(room_b), Name::new("Listener")));
+        let (tx_listener, mut rx_listener) = tokio::sync::mpsc::unbounded_channel();
+        registry.register(listener, tx_listener);
+
+        cmd_shout(&mut world, &mut conn, "", "look out!", &registry);
+
+        let lines = conn.take_lines();
+        let sender_line = lines
+            .into_iter()
+            .find(|l| l.contains("You shout"))
+            .expect("sender message");
+        // Bright Yellow ANSI code is 93.
+        assert!(
+            sender_line.contains("\x1b[0;93;49m\"look out!\"\x1b[0m"),
+            "sender line: {sender_line}"
+        );
+
+        let received = rx_listener.try_recv().expect("listener message");
+        let listener_line = String::from_utf8_lossy(&received);
+        assert!(
+            listener_line.contains("\x1b[0;93;49m\"look out!\"\x1b[0m"),
+            "listener line: {listener_line}"
+        );
+        assert!(listener_line.contains("TestPlayer shouts, "));
+    }
+
+    #[test]
+    fn test_group_color_formatting() {
+        let (mut world, _void, room_a, _room_b) = test_world();
+        let (leader, mut conn_leader, mut registry) = test_player(&mut world, room_a);
+        conn_leader
+            .flags
+            .borrow_mut()
+            .set(oxide_server::ConnectionFlag::Ansi, true);
+
+        let member = world.spawn((Position::new(room_a), Name::new("Member")));
+        let (tx_leader, mut rx_leader) = tokio::sync::mpsc::unbounded_channel();
+        let (tx_member, mut rx_member) = tokio::sync::mpsc::unbounded_channel();
+        registry.register(leader, tx_leader);
+        registry.register(member, tx_member);
+
+        let group = world.spawn((core::Group {
+            leader,
+            members: vec![
+                core::GroupMemberInfo {
+                    entity: Some(leader),
+                    db_id: 1,
+                    name: "TestPlayer".into(),
+                    joined_at: std::time::Instant::now(),
+                    disconnected_at: None,
+                },
+                core::GroupMemberInfo {
+                    entity: Some(member),
+                    db_id: 2,
+                    name: "Member".into(),
+                    joined_at: std::time::Instant::now(),
+                    disconnected_at: None,
+                },
+            ],
+            loot_mode: core::LootMode::FreeForAll,
+            formation: core::Formation::Default,
+        },));
+        let _ = world.insert(
+            leader,
+            (core::GroupMember {
+                group_id: group,
+                role: core::GroupRole::Leader,
+            },),
+        );
+        let _ = world.insert(
+            member,
+            (core::GroupMember {
+                group_id: group,
+                role: core::GroupRole::Member,
+            },),
+        );
+
+        cmd_gtell(&mut world, &mut conn_leader, "", "regroup now", &registry);
+
+        let received_leader = rx_leader.try_recv().expect("leader message");
+        let leader_line = String::from_utf8_lossy(&received_leader);
+        // Bright cyan is 96. Leader sees "You: ".
+        assert!(
+            leader_line.contains("\x1b[0;96;49m[Group]"),
+            "leader line missing group tag: {leader_line}"
+        );
+        assert!(
+            leader_line.contains("You: "),
+            "leader line missing sender: {leader_line}"
+        );
+        assert!(
+            leader_line.contains("\x1b[0;96;49m\"regroup now\"\x1b[0m"),
+            "leader line missing quoted message: {leader_line}"
+        );
+
+        let received_member = rx_member.try_recv().expect("member message");
+        let member_line = String::from_utf8_lossy(&received_member);
+        // Member sees leader name: "TestPlayer: ".
+        assert!(
+            member_line.contains("\x1b[0;96;49m[Group]"),
+            "member line missing group tag: {member_line}"
+        );
+        assert!(
+            member_line.contains("TestPlayer: "),
+            "member line missing sender: {member_line}"
+        );
+        assert!(
+            member_line.contains("\x1b[0;96;49m\"regroup now\"\x1b[0m"),
+            "member line missing quoted message: {member_line}"
+        );
     }
 }
