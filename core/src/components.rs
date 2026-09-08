@@ -13,7 +13,7 @@ pub mod skills;
 
 pub use character::{
     AccessLevel, Age, Aliases, Alignment, Appearance, Attributes, BankAccount, ChannelPrefs, Class,
-    Deity, Description, Experience, Following, Friendly, Gender, HolyLight, Immortal,
+    Deity, Description, Experience, Following, Friendly, Gender, HolyLight, Immortal, LastActivity,
     LastMessenger, Level, MultiClassInfo, Name, Npc, PatrolRoute, Player, PlayerState,
     PracticePoints, PrayerCooldown, Race, RecallRoom, RestState, ShortDesc, Switched, Wallet,
     WanderBounds, Wizin,

@@ -346,6 +346,7 @@ async fn ws_spade_handler(ws: WebSocketUpgrade) -> Response {
                                             } else {
                                                 "Unknown".to_string()
                                             };
+                                            let idle_secs = oxide_core::player_idle_secs(&w, entity);
 
                                             players.push(serde_json::json!({
                                                 "name": name,
@@ -353,7 +354,7 @@ async fn ws_spade_handler(ws: WebSocketUpgrade) -> Response {
                                                 "class": class_name,
                                                 "race": race_name,
                                                 "room": room_key,
-                                                "idle_secs": 0,
+                                                "idle_secs": idle_secs,
                                                 "protocol": "Telnet"
                                             }));
                                         }

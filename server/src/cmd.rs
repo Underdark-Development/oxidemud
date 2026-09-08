@@ -138,6 +138,13 @@ impl CommandDispatch {
             return;
         }
 
+        if let Some(entity) = conn.entity() {
+            let _ = world.insert(
+                entity,
+                (oxide_core::LastActivity(std::time::Instant::now()),),
+            );
+        }
+
         let rewritten = apply_command_shortcuts(input);
         let input = rewritten.as_ref();
 
@@ -619,6 +626,36 @@ mod tests {
         let registry = empty_registry();
         dispatch.execute(&mut world, &mut conn, "", &registry);
         // No crash = pass
+    }
+
+    #[test]
+    fn test_command_dispatch_no_activity_on_empty_input() {
+        let dispatch = make_dispatch();
+        let mut world = World::new();
+        let entity = world.spawn((AccessLevel::Player,));
+        let (mut conn, _) = TelnetConnection::new("1".to_string());
+        conn.set_entity(entity);
+        let registry = empty_registry();
+        dispatch.execute(&mut world, &mut conn, "   ", &registry);
+        let has_activity = world
+            .query_one::<&oxide_core::LastActivity>(entity)
+            .ok()
+            .and_then(|mut q| q.get().copied())
+            .is_some();
+        assert!(!has_activity);
+    }
+
+    #[test]
+    fn test_command_dispatch_stamps_last_activity() {
+        let dispatch = make_dispatch();
+        let mut world = World::new();
+        let entity = world.spawn((AccessLevel::Player,));
+        let (mut conn, _rx) = TelnetConnection::new("1".to_string());
+        conn.set_entity(entity);
+        let registry = empty_registry();
+        dispatch.execute(&mut world, &mut conn, "test hello", &registry);
+        let idle = oxide_core::player_idle_secs(&world, entity);
+        assert_eq!(idle, 0);
     }
 
     #[test]

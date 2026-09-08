@@ -2,8 +2,8 @@ use crate::dice::DiceRoll;
 use crate::systems::trigger::process_triggers;
 use crate::{
     Armor, CombatState, Corpse, DamageType, Entity, Equipment, EquipmentSlot, Friendly, Health,
-    Inventory, LastMessenger, Level, LootRule, Name, Npc, Player, PlayerState, Position,
-    RecallRoom, Resistance, RoomExits, Weapon, WeaponHands, World,
+    Inventory, LastActivity, LastMessenger, Level, LootRule, Name, Npc, Player, PlayerState,
+    Position, RecallRoom, Resistance, RoomExits, Weapon, WeaponHands, World,
 };
 
 // ---------------------------------------------------------------------------
@@ -483,6 +483,15 @@ pub fn transition_combat_state(world: &mut World, entity: Entity, new_state: Com
         if new_state == CombatState::NotInCombat {
             // Automatically expire any active script effects configured to expire on ExitCombat
             expire_effects_by_condition(world, entity, crate::EffectExpireCondition::ExitCombat);
+            // Restart idle tracking from the moment combat ended for entities that track activity
+            let tracks_activity = world
+                .query_one::<&LastActivity>(entity)
+                .ok()
+                .and_then(|mut q| q.get().copied())
+                .is_some();
+            if tracks_activity {
+                let _ = world.insert(entity, (LastActivity(std::time::Instant::now()),));
+            }
         }
     }
 }
@@ -1673,6 +1682,45 @@ mod tests {
             .cloned()
             .unwrap();
         assert!(matches!(mob_state, CombatState::Engaged { target, .. } if target == player_b));
+    }
+
+    #[test]
+    fn test_combat_end_refreshes_last_activity() {
+        let mut world = World::new();
+        let stale =
+            crate::LastActivity(std::time::Instant::now() - std::time::Duration::from_secs(300));
+        let player = world.spawn((CombatState::NotInCombat, stale));
+
+        let old_idle = crate::player_idle_secs(&world, player);
+        assert!(old_idle >= 300);
+
+        transition_combat_state(
+            &mut world,
+            player,
+            CombatState::Engaged {
+                target: player,
+                round_started: std::time::Instant::now(),
+                stance: None,
+            },
+        );
+        transition_combat_state(&mut world, player, CombatState::NotInCombat);
+
+        let fresh_idle = crate::player_idle_secs(&world, player);
+        assert!(fresh_idle < 300);
+        assert_eq!(fresh_idle, 0);
+    }
+
+    #[test]
+    fn test_combat_end_does_not_stamp_mobs_without_activity() {
+        let mut world = World::new();
+        let mob = world.spawn((CombatState::NotInCombat, crate::Npc::new("goblin")));
+        transition_combat_state(&mut world, mob, CombatState::NotInCombat);
+        let has_activity = world
+            .query_one::<&crate::LastActivity>(mob)
+            .ok()
+            .and_then(|mut q| q.get().copied())
+            .is_some();
+        assert!(!has_activity);
     }
 
     #[test]

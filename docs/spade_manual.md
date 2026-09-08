@@ -98,6 +98,7 @@ A real-time administrative and diagnostics dashboard for running servers:
 - Displays live performance gauges (CPU tick drift, memory utilization, WAL size, dirty entities).
 - Real-time tail of server audit and engine logs with severity filtering, search, and pause controls.
 - Live character inspector drawer and direct immortal administrative actions.
+- Online player table with an **Idle** column showing seconds since the player's last command or the end of their last combat, whichever is more recent. Players currently engaged in combat are always shown as `0s` (never idle).
 
 ---
 

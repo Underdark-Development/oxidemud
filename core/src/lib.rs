@@ -23,16 +23,16 @@ pub use components::{
     EntityCommands, Equipment, EquipmentSlot, Exit, ExitFlags, Experience, FactionMember,
     FactionStanding, FloorItems, Following, Formation, Friendly, Gender, Group, GroupInvite,
     GroupManager, GroupMember, GroupMemberInfo, GroupRole, Health, HolyLight, Immortal, Inventory,
-    Item, ItemContainer, ItemFlags, ItemSkillRequirement, LastMessenger, LearnedRecipes,
-    LearnedSkills, Level, LootMode, LootRule, MultiClassInfo, Name, Npc, ObjectiveProgress,
-    PatrolRoute, PermanentItemAffects, Player, PlayerState, PortalExit, Position, PracticePoints,
-    PrayerCooldown, QuestLog, QuestProgress, Race, RecallRoom, Resistance, ResourceCost, RestState,
-    Room, RoomAllowRevive, RoomExits, RoomFlagBits, RoomFlags, RoomKey, RoomPortals, RoomTags,
-    ScriptParams, SetMembership, SetTracker, ShortDesc, SkillCooldowns, SkillDef, SkillType,
-    Switched, Targeting, TemporaryEffect, Trainer, VoidRoom, Wallet, WanderBounds, Weapon,
-    WeaponHands, WeaponRange, Wizin, EXIT_IS_CLOSED, EXIT_IS_DOOR, EXIT_IS_LOCKED, PORTAL_HIDDEN,
-    ROOM_NO_RECALL, ROOM_NO_TELEPORT_IN, ROOM_NO_TELEPORT_OUT, ROOM_PORTAL_IN, ROOM_PORTAL_OUT,
-    ROOM_SAFE, ROOM_SILENT,
+    Item, ItemContainer, ItemFlags, ItemSkillRequirement, LastActivity, LastMessenger,
+    LearnedRecipes, LearnedSkills, Level, LootMode, LootRule, MultiClassInfo, Name, Npc,
+    ObjectiveProgress, PatrolRoute, PermanentItemAffects, Player, PlayerState, PortalExit,
+    Position, PracticePoints, PrayerCooldown, QuestLog, QuestProgress, Race, RecallRoom,
+    Resistance, ResourceCost, RestState, Room, RoomAllowRevive, RoomExits, RoomFlagBits, RoomFlags,
+    RoomKey, RoomPortals, RoomTags, ScriptParams, SetMembership, SetTracker, ShortDesc,
+    SkillCooldowns, SkillDef, SkillType, Switched, Targeting, TemporaryEffect, Trainer, VoidRoom,
+    Wallet, WanderBounds, Weapon, WeaponHands, WeaponRange, Wizin, EXIT_IS_CLOSED, EXIT_IS_DOOR,
+    EXIT_IS_LOCKED, PORTAL_HIDDEN, ROOM_NO_RECALL, ROOM_NO_TELEPORT_IN, ROOM_NO_TELEPORT_OUT,
+    ROOM_PORTAL_IN, ROOM_PORTAL_OUT, ROOM_SAFE, ROOM_SILENT,
 };
 pub use components::{HaggleCooldown, LastRestock, PendingHaggle, ShopStock, Shopkeeper};
 pub use prompt::PromptVars;
@@ -41,6 +41,7 @@ pub use scripting::{
     get_message_bridge, get_scripting_bridge, register_dynamic_skill, with_dynamic_skills,
     DynamicSkillRegistry, HitContext, MessageOutputBridge, ScriptSkill, ScriptingBridge,
 };
+pub use systems::activity::player_idle_secs;
 pub use systems::ai::AiState;
 pub use systems::combat::{transition_combat_state, HitResult};
 pub use systems::crafting::{can_craft_recipe, craft_recipe};

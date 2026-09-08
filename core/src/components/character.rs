@@ -185,6 +185,13 @@ pub struct PrayerCooldown {
     pub last_prayed: std::time::Instant,
 }
 
+/// Tracks the last time a player issued a command or exited combat.
+///
+/// Idle time is measured from this stamp unless the player is currently
+/// engaged in combat, in which case they are never considered idle.
+#[derive(Debug, Clone, Copy)]
+pub struct LastActivity(pub std::time::Instant);
+
 /// The entity's race (e.g. "human", "elf").
 #[derive(Debug, Clone)]
 pub struct Race(pub String);

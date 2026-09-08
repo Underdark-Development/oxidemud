@@ -3,8 +3,8 @@ use tokio::sync::Mutex;
 use oxide_core::templates::{SkillResolveError, TemplateRegistry};
 use oxide_core::{
     Alignment, Class, CombatStats, DbId, Description, Equipment, Experience, Gender, Health,
-    Inventory, Level, Mana, Name, Player, PlayerState, Position, PracticePoints, Race, RecallRoom,
-    Stamina, Wallet, World,
+    Inventory, LastActivity, Level, Mana, Name, Player, PlayerState, Position, PracticePoints,
+    Race, RecallRoom, Stamina, Wallet, World,
 };
 
 use crate::registry::ConnectionRegistry;
@@ -1966,6 +1966,7 @@ async fn finalize_character(
             age_comp,
             deity_comp,
             multiclass_info,
+            LastActivity(std::time::Instant::now()),
         ),
     );
 
@@ -2419,6 +2420,7 @@ pub async fn load_character(
             PracticePoints(practice_points),
             combat_stats,
             appearance,
+            LastActivity(std::time::Instant::now()),
         ),
     );
 
