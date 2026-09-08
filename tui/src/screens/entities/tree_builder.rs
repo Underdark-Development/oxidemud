@@ -35,7 +35,7 @@ impl EntitiesScreen {
 
         let mut roots = Vec::new();
 
-        if !self.registry.areas.is_empty() {
+        if !self.working_registry.areas.is_empty() {
             let mut area_count = 0usize;
             let mut area_node = TreeNode::new(
                 "Areas".to_string(),
@@ -44,10 +44,10 @@ impl EntitiesScreen {
                     id: String::new(),
                 },
             );
-            let mut ids: Vec<&String> = self.registry.areas.keys().collect();
+            let mut ids: Vec<&String> = self.working_registry.areas.keys().collect();
             ids.sort();
             for id in ids {
-                let area = &self.registry.areas[id];
+                let area = &self.working_registry.areas[id];
                 let area_matches = matches(&area.name) || filter.is_none();
                 let mut area_child = TreeNode::new(
                     area.name.clone(),
@@ -103,7 +103,7 @@ impl EntitiesScreen {
         let filter_str = filter.as_deref();
         add_group(
             &mut roots,
-            &self.registry.items,
+            &self.working_registry.items,
             "Items",
             "items",
             |i| i.name.clone(),
@@ -112,7 +112,7 @@ impl EntitiesScreen {
         );
         add_group(
             &mut roots,
-            &self.registry.mobs,
+            &self.working_registry.mobs,
             "Mobs",
             "mobs",
             |m| m.name.clone(),
@@ -121,7 +121,7 @@ impl EntitiesScreen {
         );
         add_group(
             &mut roots,
-            &self.registry.quests,
+            &self.working_registry.quests,
             "Quests",
             "quests",
             |q| q.name.clone(),
@@ -130,7 +130,7 @@ impl EntitiesScreen {
         );
         add_group(
             &mut roots,
-            &self.registry.factions,
+            &self.working_registry.factions,
             "Factions",
             "factions",
             |f| f.name.clone(),
@@ -139,7 +139,7 @@ impl EntitiesScreen {
         );
         add_group(
             &mut roots,
-            &self.registry.recipes,
+            &self.working_registry.recipes,
             "Recipes",
             "recipes",
             |r| r.name.clone(),
@@ -148,7 +148,7 @@ impl EntitiesScreen {
         );
         add_group(
             &mut roots,
-            &self.registry.races,
+            &self.working_registry.races,
             "Races",
             "races",
             |r| r.name.clone(),
@@ -157,7 +157,7 @@ impl EntitiesScreen {
         );
         add_group(
             &mut roots,
-            &self.registry.classes,
+            &self.working_registry.classes,
             "Classes",
             "classes",
             |c| c.name.clone(),
@@ -166,7 +166,7 @@ impl EntitiesScreen {
         );
         add_group(
             &mut roots,
-            &self.registry.skills,
+            &self.working_registry.skills,
             "Skills",
             "skills",
             |s| s.name.clone(),
@@ -175,7 +175,7 @@ impl EntitiesScreen {
         );
         add_group(
             &mut roots,
-            &self.registry.stances,
+            &self.working_registry.stances,
             "Stances",
             "stances",
             |s| s.name.clone(),
@@ -184,7 +184,7 @@ impl EntitiesScreen {
         );
         add_group(
             &mut roots,
-            &self.registry.sets,
+            &self.working_registry.sets,
             "Sets",
             "sets",
             |s| s.name.clone(),
@@ -193,7 +193,7 @@ impl EntitiesScreen {
         );
         add_group(
             &mut roots,
-            &self.registry.affixes,
+            &self.working_registry.affixes,
             "Affixes",
             "affixes",
             |a| a.name.clone(),
@@ -202,7 +202,7 @@ impl EntitiesScreen {
         );
         add_group(
             &mut roots,
-            &self.registry.passives,
+            &self.working_registry.passives,
             "Passives",
             "passives",
             |p| p.name.clone(),

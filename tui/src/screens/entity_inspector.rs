@@ -1107,6 +1107,21 @@ impl EntityInspectorScreen {
                     registry.mobs.insert(template_id.clone(), t.clone());
                 }
             }
+            "quests" => {
+                if let Some(t) = self.registry.quests.get(template_id) {
+                    registry.quests.insert(template_id.clone(), t.clone());
+                }
+            }
+            "factions" => {
+                if let Some(t) = self.registry.factions.get(template_id) {
+                    registry.factions.insert(template_id.clone(), t.clone());
+                }
+            }
+            "recipes" => {
+                if let Some(t) = self.registry.recipes.get(template_id) {
+                    registry.recipes.insert(template_id.clone(), t.clone());
+                }
+            }
             "races" => {
                 if let Some(t) = self.registry.races.get(template_id) {
                     registry.races.insert(template_id.clone(), t.clone());

@@ -61,13 +61,13 @@ struct PreviewState {
 pub struct EntitiesScreen {
     tree: Tree<NodeInfo>,
     content_path: PathBuf,
-    registry: TemplateRegistry,
+    pub registry: TemplateRegistry,
+    pub working_registry: TemplateRegistry,
     file_map: FileMap,
     scrollbar: ScrollState,
     last_click: Option<(Instant, usize)>,
-    detail: Option<EntityInspectorScreen>,
-    focus: Focus,
-    previous_focus: Focus,
+    pub detail: Option<EntityInspectorScreen>,
+    pub focus: Focus,
     sidebar_focused: bool,
     show_help: bool,
     search: Option<String>,
@@ -99,13 +99,13 @@ impl EntitiesScreen {
         let mut screen = EntitiesScreen {
             tree: Tree::new(Vec::new()),
             content_path,
+            working_registry: registry.clone(),
             registry,
             file_map,
             scrollbar: ScrollState::new(),
             last_click: None,
             detail: None,
             focus: Focus::Tree,
-            previous_focus: Focus::Tree,
             sidebar_focused: false,
             show_help: false,
             search: None,
@@ -155,19 +155,19 @@ impl EntitiesScreen {
     pub fn apply_remote_content(&mut self, files: Vec<(String, String)>) {
         let count = files.len();
         let load = crate::content::load_registry_from_memory(&files);
-        self.registry = load.registry;
+        self.registry = load.registry.clone();
+        self.working_registry = load.registry;
         self.file_map = load.file_map;
         self.unsaved.clear();
         self.draft_data.clear();
         self.sync_state = RemoteSyncState::Synced { count };
         self.rebuild_tree();
-        if let Some(ref detail) = self.detail {
-            let cat = detail.category.clone();
-            let id = detail.template_id.clone();
+        if let Some(detail) = self.detail.take() {
+            let cat = detail.category;
+            let id = detail.template_id;
             if entity_exists_in_registry(&self.registry, &cat, &id) {
                 self.open_detail(cat, id);
             } else {
-                self.detail = None;
                 self.focus = Focus::Tree;
             }
         }
@@ -176,17 +176,31 @@ impl EntitiesScreen {
     pub fn commit_saved_entity(&mut self, cat: &str, id: &str) {
         if let Some(ref mut detail) = self.detail {
             if detail.category == cat && detail.template_id == id {
-                detail.apply_changes(&mut self.registry);
+                detail.apply_changes(&mut self.working_registry);
                 detail.dirty = false;
             }
         }
+        copy_entity_between_registries(&self.working_registry, &mut self.registry, cat, id);
         self.unsaved.remove(&(cat.to_string(), id.to_string()));
         self.draft_data.remove(&(cat.to_string(), id.to_string()));
         self.rebuild_tree();
     }
 
     pub fn get_displayed_modified_room(&self, room_id: &str) -> Option<&RoomTemplate> {
-        self.detail.as_ref().and_then(|d| d.working_room(room_id))
+        if let Some(room) = self.detail.as_ref().and_then(|d| d.working_room(room_id)) {
+            return Some(room);
+        }
+        if self
+            .unsaved
+            .contains(&("rooms".to_string(), room_id.to_string()))
+        {
+            return self
+                .working_registry
+                .areas
+                .values()
+                .find_map(|a| a.rooms.get(room_id));
+        }
+        None
     }
 
     pub fn apply_remote_catalog(&mut self, files: Vec<RemoteFileInfo>) {
@@ -204,7 +218,8 @@ impl EntitiesScreen {
         for ((cat, id), toml_str) in &saved_drafts {
             insert_draft_into_registry(&mut registry, cat, id, toml_str);
         }
-        self.registry = registry;
+        self.registry = registry.clone();
+        self.working_registry = registry;
         self.file_map = file_map;
         self.draft_data = saved_drafts;
         self.unsaved.clear();
@@ -228,12 +243,18 @@ impl EntitiesScreen {
     fn sync_detail_changes(&mut self) {
         if let Some(ref mut detail) = self.detail {
             if detail.dirty {
-                // Non-destructive in-memory editing: do NOT mutate self.registry here!
-                // The authoritative registry is only updated when the entity is saved.
-                if self
+                let old_id = detail.template_id.clone();
+                detail.apply_changes(&mut self.working_registry);
+                let renamed = detail.template_id != old_id;
+                if renamed {
+                    self.unsaved
+                        .remove(&(detail.category.clone(), old_id.clone()));
+                    self.draft_data.remove(&(detail.category.clone(), old_id));
+                }
+                let inserted = self
                     .unsaved
-                    .insert((detail.category.clone(), detail.template_id.clone()))
-                {
+                    .insert((detail.category.clone(), detail.template_id.clone()));
+                if inserted || renamed {
                     self.rebuild_tree();
                 }
             }
@@ -241,12 +262,21 @@ impl EntitiesScreen {
     }
 
     fn open_detail(&mut self, category: String, template_id: String) {
+        if let Some(ref detail) = self.detail {
+            if detail.category == category && detail.template_id == template_id {
+                self.focus = Focus::Detail;
+                return;
+            }
+        }
         self.sync_detail_changes();
         let is_draft = self
             .draft_data
             .contains_key(&(category.clone(), template_id.clone()));
-        let detail = EntityInspectorScreen::new(
-            self.registry.clone(),
+        let is_dirty = self
+            .unsaved
+            .contains(&(category.clone(), template_id.clone()));
+        let mut detail = EntityInspectorScreen::new(
+            self.working_registry.clone(),
             category,
             template_id,
             self.file_map.clone(),
@@ -257,6 +287,9 @@ impl EntitiesScreen {
             },
             is_draft,
         );
+        if is_dirty {
+            detail.dirty = true;
+        }
         self.detail = Some(detail);
         self.focus = Focus::Detail;
     }
@@ -288,15 +321,19 @@ impl EntitiesScreen {
                     room.area = area_id.to_string();
                     if let Ok(new_toml) = toml::to_string_pretty(&room) {
                         if let Some(area) = self.registry.areas.get_mut(area_id) {
-                            area.rooms.insert(id.clone(), room);
+                            area.rooms.insert(id.clone(), room.clone());
                             self.draft_data
                                 .insert((category.to_string(), id.clone()), new_toml);
+                        }
+                        if let Some(area) = self.working_registry.areas.get_mut(area_id) {
+                            area.rooms.insert(id.clone(), room);
                         }
                     }
                 }
             }
         } else {
             insert_draft_into_registry(&mut self.registry, category, &id, &toml_str);
+            insert_draft_into_registry(&mut self.working_registry, category, &id, &toml_str);
             self.draft_data
                 .insert((category.to_string(), id.clone()), toml_str);
         }
@@ -404,7 +441,7 @@ impl EntitiesScreen {
                         {
                             Some(info.id.clone())
                         } else {
-                            self.registry
+                            self.working_registry
                                 .areas
                                 .iter()
                                 .find(|(_, a)| a.rooms.contains_key(&info.id))
@@ -439,6 +476,7 @@ impl EntitiesScreen {
                 if is_draft {
                     // Remove from registry and drafts without reloading disk
                     self.draft_data.remove(&(cat.clone(), id.clone()));
+                    remove_from_registry(&mut self.working_registry, &cat, &id);
                     remove_from_registry(&mut self.registry, &cat, &id);
                     self.rebuild_tree();
                 } else if self.is_online() {
@@ -468,6 +506,7 @@ impl EntitiesScreen {
                         }),
                         description: format!("delete remote entity {cat}/{id}"),
                     };
+                    remove_from_registry(&mut self.working_registry, &cat, &id);
                     remove_from_registry(&mut self.registry, &cat, &id);
                     self.rebuild_tree();
                 } else {
@@ -708,10 +747,14 @@ impl EntitiesScreen {
             return None;
         }
         if data.category == "areas" {
-            return self.registry.areas.get(&data.id).map(|a| a.name.clone());
+            return self
+                .working_registry
+                .areas
+                .get(&data.id)
+                .map(|a| a.name.clone());
         }
         if data.category == "rooms" {
-            for area in self.registry.areas.values() {
+            for area in self.working_registry.areas.values() {
                 if let Some(room) = area.rooms.get(&data.id) {
                     return Some(room.name.clone());
                 }
@@ -719,18 +762,66 @@ impl EntitiesScreen {
             return None;
         }
         match data.category.as_str() {
-            "mobs" => self.registry.mobs.get(&data.id).map(|m| m.name.clone()),
-            "items" => self.registry.items.get(&data.id).map(|i| i.name.clone()),
-            "quests" => self.registry.quests.get(&data.id).map(|q| q.name.clone()),
-            "factions" => self.registry.factions.get(&data.id).map(|f| f.name.clone()),
-            "recipes" => self.registry.recipes.get(&data.id).map(|r| r.name.clone()),
-            "races" => self.registry.races.get(&data.id).map(|r| r.name.clone()),
-            "classes" => self.registry.classes.get(&data.id).map(|c| c.name.clone()),
-            "skills" => self.registry.skills.get(&data.id).map(|s| s.name.clone()),
-            "stances" => self.registry.stances.get(&data.id).map(|s| s.name.clone()),
-            "sets" => self.registry.sets.get(&data.id).map(|s| s.name.clone()),
-            "affixes" => self.registry.affixes.get(&data.id).map(|a| a.name.clone()),
-            "passives" => self.registry.passives.get(&data.id).map(|p| p.name.clone()),
+            "mobs" => self
+                .working_registry
+                .mobs
+                .get(&data.id)
+                .map(|m| m.name.clone()),
+            "items" => self
+                .working_registry
+                .items
+                .get(&data.id)
+                .map(|i| i.name.clone()),
+            "quests" => self
+                .working_registry
+                .quests
+                .get(&data.id)
+                .map(|q| q.name.clone()),
+            "factions" => self
+                .working_registry
+                .factions
+                .get(&data.id)
+                .map(|f| f.name.clone()),
+            "recipes" => self
+                .working_registry
+                .recipes
+                .get(&data.id)
+                .map(|r| r.name.clone()),
+            "races" => self
+                .working_registry
+                .races
+                .get(&data.id)
+                .map(|r| r.name.clone()),
+            "classes" => self
+                .working_registry
+                .classes
+                .get(&data.id)
+                .map(|c| c.name.clone()),
+            "skills" => self
+                .working_registry
+                .skills
+                .get(&data.id)
+                .map(|s| s.name.clone()),
+            "stances" => self
+                .working_registry
+                .stances
+                .get(&data.id)
+                .map(|s| s.name.clone()),
+            "sets" => self
+                .working_registry
+                .sets
+                .get(&data.id)
+                .map(|s| s.name.clone()),
+            "affixes" => self
+                .working_registry
+                .affixes
+                .get(&data.id)
+                .map(|a| a.name.clone()),
+            "passives" => self
+                .working_registry
+                .passives
+                .get(&data.id)
+                .map(|p| p.name.clone()),
             _ => None,
         }
     }
@@ -1124,6 +1215,94 @@ pub(crate) fn remove_from_registry(registry: &mut TemplateRegistry, category: &s
     }
 }
 
+/// Copy a single entity template from `src` registry into `dst` registry.
+pub(crate) fn copy_entity_between_registries(
+    src: &TemplateRegistry,
+    dst: &mut TemplateRegistry,
+    category: &str,
+    id: &str,
+) {
+    match category {
+        "quests" => {
+            if let Some(t) = src.quests.get(id) {
+                dst.quests.insert(id.to_string(), t.clone());
+            }
+        }
+        "factions" => {
+            if let Some(t) = src.factions.get(id) {
+                dst.factions.insert(id.to_string(), t.clone());
+            }
+        }
+        "recipes" => {
+            if let Some(t) = src.recipes.get(id) {
+                dst.recipes.insert(id.to_string(), t.clone());
+            }
+        }
+        "items" => {
+            if let Some(t) = src.items.get(id) {
+                dst.items.insert(id.to_string(), t.clone());
+            }
+        }
+        "mobs" => {
+            if let Some(t) = src.mobs.get(id) {
+                dst.mobs.insert(id.to_string(), t.clone());
+            }
+        }
+        "races" => {
+            if let Some(t) = src.races.get(id) {
+                dst.races.insert(id.to_string(), t.clone());
+            }
+        }
+        "classes" => {
+            if let Some(t) = src.classes.get(id) {
+                dst.classes.insert(id.to_string(), t.clone());
+            }
+        }
+        "skills" => {
+            if let Some(t) = src.skills.get(id) {
+                dst.skills.insert(id.to_string(), t.clone());
+            }
+        }
+        "stances" => {
+            if let Some(t) = src.stances.get(id) {
+                dst.stances.insert(id.to_string(), t.clone());
+            }
+        }
+        "sets" => {
+            if let Some(t) = src.sets.get(id) {
+                dst.sets.insert(id.to_string(), t.clone());
+            }
+        }
+        "affixes" => {
+            if let Some(t) = src.affixes.get(id) {
+                dst.affixes.insert(id.to_string(), t.clone());
+            }
+        }
+        "passives" => {
+            if let Some(t) = src.passives.get(id) {
+                dst.passives.insert(id.to_string(), t.clone());
+            }
+        }
+        "areas" => {
+            if let Some(t) = src.areas.get(id) {
+                dst.areas.insert(id.to_string(), t.clone());
+            }
+        }
+        "rooms" => {
+            if let Some(room) = src.areas.values().find_map(|a| a.rooms.get(id)).cloned() {
+                let target_area = room.area.clone();
+                for area in dst.areas.values_mut() {
+                    area.rooms.remove(id);
+                }
+                if let Some(area) = dst.areas.get_mut(&target_area) {
+                    area.rooms.insert(id.to_string(), room);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
 pub fn entity_exists_in_registry(registry: &TemplateRegistry, cat: &str, id: &str) -> bool {
     match cat {
         "items" => registry.items.contains_key(id),
@@ -1234,8 +1413,9 @@ impl Screen for EntitiesScreen {
                     return true;
                 }
             }
-            if let Some(detail) = self.detail.take() {
+            if let Some(mut detail) = self.detail.take() {
                 if detail.dirty {
+                    detail.apply_changes(&mut self.working_registry);
                     self.unsaved
                         .insert((detail.category.clone(), detail.template_id.clone()));
                 }
@@ -1248,34 +1428,36 @@ impl Screen for EntitiesScreen {
         match (key.code, key.modifiers) {
             (KeyCode::BackTab, _) | (KeyCode::Tab, KeyModifiers::SHIFT) => match self.focus {
                 Focus::Detail => {
-                    self.previous_focus = self.focus;
                     self.focus = Focus::Tree;
-                    true
+                    return true;
                 }
                 Focus::Tree => {
-                    self.previous_focus = self.focus;
-                    false
+                    if self.detail.is_some() {
+                        self.focus = Focus::Detail;
+                        return true;
+                    }
                 }
             },
             (KeyCode::Tab, _) => match self.focus {
                 Focus::Tree => {
-                    self.previous_focus = self.focus;
-                    self.focus = Focus::Detail;
-                    true
+                    if self.detail.is_some() {
+                        self.focus = Focus::Detail;
+                        return true;
+                    }
                 }
                 Focus::Detail => {
-                    self.previous_focus = self.focus;
-                    false
+                    self.focus = Focus::Tree;
+                    return true;
                 }
             },
-            _ => {
-                match self.focus {
-                    Focus::Tree => self.handle_tree_key(key),
-                    Focus::Detail => self.handle_detail_key(key),
-                }
-                true
-            }
+            _ => {}
         }
+
+        match self.focus {
+            Focus::Tree => self.handle_tree_key(key),
+            Focus::Detail => self.handle_detail_key(key),
+        }
+        true
     }
 
     fn unsaved_count(&self) -> usize {
@@ -1337,10 +1519,21 @@ impl Screen for EntitiesScreen {
             return;
         }
 
-        if mouse.column < area.x + tree_width {
+        let tree_area = Rect::new(
+            area.x,
+            area.y + 1,
+            tree_width,
+            area.height.saturating_sub(1),
+        );
+
+        if mouse.column >= tree_area.x
+            && mouse.column < tree_area.x + tree_area.width
+            && mouse.row >= tree_area.y
+            && mouse.row < tree_area.y + tree_area.height
+        {
             self.focus = Focus::Tree;
-            self.handle_tree_mouse(mouse, area, tree_width);
-        } else if mouse.column > area.x + tree_width {
+            self.handle_tree_mouse(mouse, tree_area, tree_width);
+        } else if mouse.column >= area.x + tree_width {
             if let Some(ref mut detail) = self.detail {
                 self.focus = Focus::Detail;
                 let detail_x = area.x + tree_width + 1;
@@ -1358,6 +1551,7 @@ impl Screen for EntitiesScreen {
                         let id = detail.template_id.clone();
                         self.unsaved.remove(&(cat.clone(), id.clone()));
                         self.draft_data.remove(&(cat.clone(), id.clone()));
+                        remove_from_registry(&mut self.working_registry, &cat, &id);
                         remove_from_registry(&mut self.registry, &cat, &id);
                         self.detail = None;
                         self.focus = Focus::Tree;
@@ -1499,7 +1693,7 @@ impl Screen for EntitiesScreen {
                     let id = data.id.clone();
                     let is_draft = self.draft_data.contains_key(&(cat.clone(), id.clone()));
                     let mut inspector = EntityInspectorScreen::new(
-                        self.registry.clone(),
+                        self.working_registry.clone(),
                         cat.clone(),
                         id.clone(),
                         self.file_map.clone(),
@@ -1540,6 +1734,8 @@ impl Screen for EntitiesScreen {
                         return Ok(true);
                     }
                     inspector.save_to_disk()?;
+                    inspector.apply_changes(&mut self.working_registry);
+                    inspector.apply_changes(&mut self.registry);
                     self.draft_data.remove(&(cat.clone(), id.clone()));
                     let lookup_key = if cat == "rooms" {
                         let area_id = self
@@ -1617,9 +1813,12 @@ impl Screen for EntitiesScreen {
                 detail.save_to_disk()?;
 
                 let new_id = detail.template_id.clone();
+                detail.apply_changes(&mut self.working_registry);
                 detail.apply_changes(&mut self.registry);
+                detail.dirty = false;
 
                 if old_id != new_id {
+                    remove_from_registry(&mut self.working_registry, &cat, &old_id);
                     remove_from_registry(&mut self.registry, &cat, &old_id);
                     self.unsaved.remove(&(cat.clone(), old_id.clone()));
                     self.draft_data.remove(&(cat.clone(), old_id.clone()));
@@ -1708,7 +1907,7 @@ impl Screen for EntitiesScreen {
                     _ => return Ok(false),
                 };
                 let room = match self
-                    .registry
+                    .working_registry
                     .areas
                     .iter()
                     .find_map(|(_, a)| a.rooms.get(&data.id))
@@ -1729,7 +1928,7 @@ impl Screen for EntitiesScreen {
                     .mobs
                     .iter()
                     .filter_map(|m| {
-                        self.registry
+                        self.working_registry
                             .mobs
                             .get(&m.template_id)
                             .map(|mt| mt.name.clone())
@@ -1740,7 +1939,7 @@ impl Screen for EntitiesScreen {
                     .items
                     .iter()
                     .filter_map(|i| {
-                        self.registry
+                        self.working_registry
                             .items
                             .get(&i.template_id)
                             .map(|it| it.name.clone())
@@ -1761,7 +1960,7 @@ impl Screen for EntitiesScreen {
                     Some(d) if d.category == "mobs" && !d.id.is_empty() => d,
                     _ => return Ok(false),
                 };
-                let mob = match self.registry.mobs.get(&data.id) {
+                let mob = match self.working_registry.mobs.get(&data.id) {
                     Some(m) => m,
                     None => return Ok(false),
                 };
@@ -1774,7 +1973,7 @@ impl Screen for EntitiesScreen {
                     Some(d) if d.category == "mobs" && !d.id.is_empty() => d,
                     _ => return Ok(false),
                 };
-                let mob = match self.registry.mobs.get(&data.id) {
+                let mob = match self.working_registry.mobs.get(&data.id) {
                     Some(m) => m,
                     None => return Ok(false),
                 };
@@ -1787,7 +1986,7 @@ impl Screen for EntitiesScreen {
                     Some(d) if d.category == "items" && !d.id.is_empty() => d,
                     _ => return Ok(false),
                 };
-                let item = match self.registry.items.get(&data.id) {
+                let item = match self.working_registry.items.get(&data.id) {
                     Some(i) => i,
                     None => return Ok(false),
                 };
@@ -2289,5 +2488,80 @@ item_type = "weapon"
         assert_eq!(selected_data.category, "items");
         assert_eq!(selected_data.id, "sword");
         assert_eq!(new_selected_idx, sword_idx);
+    }
+
+    #[test]
+    fn test_reselection_preserves_modified_working_copy() {
+        let mut screen = EntitiesScreen::new_shared(
+            PathBuf::from("/mock/content"),
+            TemplateRegistry::new(),
+            FileMap::new(),
+        );
+
+        let item_sword = r#"
+id = "sword"
+name = "Bronze Sword"
+description = "A basic sword."
+item_type = "weapon"
+"#;
+        let item_dagger = r#"
+id = "dagger"
+name = "Iron Dagger"
+description = "A swift dagger."
+item_type = "weapon"
+"#;
+        screen.apply_remote_content(vec![
+            ("items/sword.toml".to_string(), item_sword.to_string()),
+            ("items/dagger.toml".to_string(), item_dagger.to_string()),
+        ]);
+
+        // Open sword entity
+        screen.open_detail("items".to_string(), "sword".to_string());
+        assert!(screen.detail.is_some());
+
+        // Modify sword in detail
+        if let Some(ref mut detail) = screen.detail {
+            detail.dirty = true;
+            if let Some(item) = detail.registry.items.get_mut("sword") {
+                item.name = "Flaming Sword".to_string();
+            }
+        }
+        screen.sync_detail_changes();
+
+        // 1. Authoritative registry must still have original "Bronze Sword"
+        assert_eq!(screen.registry.items["sword"].name, "Bronze Sword");
+        // 2. Working registry must have "Flaming Sword"
+        assert_eq!(screen.working_registry.items["sword"].name, "Flaming Sword");
+
+        // 3. Re-click/re-open sword (same entity already open): should NOT reset the form!
+        screen.open_detail("items".to_string(), "sword".to_string());
+        let current_detail = screen.detail.as_ref().unwrap();
+        assert_eq!(
+            current_detail.registry.items["sword"].name, "Flaming Sword",
+            "Clicking already open entity reset its working form!"
+        );
+        assert!(current_detail.dirty);
+
+        // 4. Switch to dagger
+        screen.open_detail("items".to_string(), "dagger".to_string());
+        assert_eq!(screen.detail.as_ref().unwrap().template_id, "dagger");
+
+        // 5. Switch back to sword: should load from working copy ("Flaming Sword"), not original!
+        screen.open_detail("items".to_string(), "sword".to_string());
+        let reloaded_detail = screen.detail.as_ref().unwrap();
+        assert_eq!(
+            reloaded_detail.registry.items["sword"].name, "Flaming Sword",
+            "Re-opening previously edited entity reset its modified working copy!"
+        );
+        assert!(reloaded_detail.dirty, "Should maintain dirty state");
+
+        // 6. Commit save
+        screen.commit_saved_entity("items", "sword");
+        assert_eq!(screen.registry.items["sword"].name, "Flaming Sword");
+        assert_eq!(screen.working_registry.items["sword"].name, "Flaming Sword");
+        assert!(!screen
+            .unsaved
+            .contains(&("items".to_string(), "sword".to_string())));
+        assert!(!screen.detail.as_ref().unwrap().dirty);
     }
 }
