@@ -126,41 +126,69 @@ impl EntityInspectorScreen {
     pub fn validate_entity(&self) -> Vec<String> {
         let mut errors = Vec::new();
 
-        let room_exists = |room_id: &str| -> bool {
-            if room_id.is_empty() {
+        let room_exists = |room_ref: &str| -> bool {
+            if room_ref.is_empty() {
                 return true;
             }
-            self.registry
-                .areas
-                .values()
-                .any(|a| a.rooms.contains_key(room_id))
+            if let Some((target_area, target_room)) = room_ref.split_once(':') {
+                self.registry.room_exists(target_area, target_room)
+            } else {
+                self.registry
+                    .areas
+                    .values()
+                    .any(|a| a.rooms.contains_key(room_ref))
+            }
         };
 
         match self.category.as_str() {
             "rooms" => {
-                if let Some(room) = self
-                    .registry
-                    .areas
-                    .values()
-                    .find_map(|a| a.rooms.get(&self.template_id))
+                if let Some((containing_area, room)) =
+                    self.registry.areas.iter().find_map(|(aid, a)| {
+                        a.rooms.get(&self.template_id).map(|r| (aid.as_str(), r))
+                    })
                 {
+                    let current_area_id = if !room.area.is_empty() {
+                        room.area.as_str()
+                    } else {
+                        containing_area
+                    };
+
+                    let validate_destination =
+                        |dest: &str, field_prefix: &str, errors: &mut Vec<String>| {
+                            if dest.is_empty() {
+                                return;
+                            }
+                            if let Some((target_area, target_room)) = dest.split_once(':') {
+                                if !self.registry.areas.contains_key(target_area) {
+                                    errors.push(format!(
+                                        "{field_prefix}: references unknown area '{target_area}'"
+                                    ));
+                                } else if !self.registry.room_exists(target_area, target_room) {
+                                    errors.push(format!(
+                                        "{field_prefix}: destination room '{target_room}' does not exist in area '{target_area}'"
+                                    ));
+                                }
+                            } else if !current_area_id.is_empty() {
+                                if !self.registry.room_exists(current_area_id, dest) {
+                                    errors.push(format!(
+                                        "{field_prefix}: destination room '{dest}' does not exist in area '{current_area_id}'"
+                                    ));
+                                }
+                            } else if !room_exists(dest) {
+                                errors.push(format!(
+                                    "{field_prefix}: destination room '{dest}' does not exist"
+                                ));
+                            }
+                        };
+
                     // Validate exits
                     for (dir, exit) in &room.exits {
                         let dest = exit.dest();
-                        if !dest.is_empty() && !room_exists(dest) {
-                            errors.push(format!(
-                                "exit.{dir}: destination room '{dest}' does not exist"
-                            ));
-                        }
+                        validate_destination(dest, &format!("exit.{dir}"), &mut errors);
                     }
                     // Validate portals
                     for (i, portal) in room.portals.iter().enumerate() {
-                        if !portal.dest.is_empty() && !room_exists(&portal.dest) {
-                            errors.push(format!(
-                                "portal[{i}]: destination room '{}' does not exist",
-                                portal.dest
-                            ));
-                        }
+                        validate_destination(&portal.dest, &format!("portal[{i}]"), &mut errors);
                     }
                     // Validate mob spawns
                     for (i, spawn) in room.content.mobs.iter().enumerate() {
@@ -2641,5 +2669,223 @@ fn template_exists_in_registry(registry: &TemplateRegistry, category: &str, id: 
         "affixes" => registry.affixes.contains_key(id),
         "passives" => registry.passives.contains_key(id),
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oxide_core::templates::{AreaTemplate, ExitTemplate, RoomPortalTemplate, RoomTemplate};
+    use std::collections::HashMap;
+
+    fn make_test_inspector(
+        rooms: Vec<RoomTemplate>,
+        target_room_id: &str,
+    ) -> EntityInspectorScreen {
+        let mut registry = TemplateRegistry::default();
+        let mut area = AreaTemplate {
+            id: "starting_vale".to_string(),
+            name: "Starting Vale".to_string(),
+            description: String::new(),
+            rooms: HashMap::new(),
+            level_range: Some([1, 10]),
+            flags: Vec::new(),
+            weather_zone: None,
+            no_weather: false,
+            weather_matrix: HashMap::new(),
+            reset_interval: None,
+            credits: None,
+            spawns: Vec::new(),
+        };
+
+        for r in rooms {
+            area.rooms.insert(r.id.clone(), r);
+        }
+        registry.areas.insert("starting_vale".to_string(), area);
+
+        let mut other_area = AreaTemplate {
+            id: "other_area".to_string(),
+            name: "Other Area".to_string(),
+            description: String::new(),
+            rooms: HashMap::new(),
+            level_range: Some([1, 10]),
+            flags: Vec::new(),
+            weather_zone: None,
+            no_weather: false,
+            weather_matrix: HashMap::new(),
+            reset_interval: None,
+            credits: None,
+            spawns: Vec::new(),
+        };
+        other_area.rooms.insert(
+            "gate".to_string(),
+            RoomTemplate {
+                id: "gate".to_string(),
+                area: "other_area".to_string(),
+                name: "Gate".to_string(),
+                description: String::new(),
+                exits: HashMap::new(),
+                portals: Vec::new(),
+                flags: Vec::new(),
+                content: Default::default(),
+                allow_revive: false,
+                no_weather: false,
+                exclude_weather: Vec::new(),
+                additional_weather: HashMap::new(),
+                script: None,
+                params: HashMap::new(),
+            },
+        );
+        registry.areas.insert("other_area".to_string(), other_area);
+
+        EntityInspectorScreen::new(
+            registry,
+            "rooms".to_string(),
+            target_room_id.to_string(),
+            HashMap::new(),
+            None,
+            false,
+        )
+    }
+
+    #[test]
+    fn test_validate_room_exits_unqualified_and_qualified() {
+        let mut room1 = RoomTemplate {
+            id: "room1".to_string(),
+            area: "starting_vale".to_string(),
+            name: "Room 1".to_string(),
+            description: String::new(),
+            exits: HashMap::new(),
+            portals: Vec::new(),
+            flags: Vec::new(),
+            content: Default::default(),
+            allow_revive: false,
+            no_weather: false,
+            exclude_weather: Vec::new(),
+            additional_weather: HashMap::new(),
+            script: None,
+            params: HashMap::new(),
+        };
+        room1.exits.insert(
+            "north".to_string(),
+            ExitTemplate::Simple("room2".to_string()),
+        );
+        room1.exits.insert(
+            "east".to_string(),
+            ExitTemplate::Simple("starting_vale:room2".to_string()),
+        );
+        room1.exits.insert(
+            "south".to_string(),
+            ExitTemplate::Simple("other_area:gate".to_string()),
+        );
+
+        let room2 = RoomTemplate {
+            id: "room2".to_string(),
+            area: "starting_vale".to_string(),
+            name: "Room 2".to_string(),
+            description: String::new(),
+            exits: HashMap::new(),
+            portals: Vec::new(),
+            flags: Vec::new(),
+            content: Default::default(),
+            allow_revive: false,
+            no_weather: false,
+            exclude_weather: Vec::new(),
+            additional_weather: HashMap::new(),
+            script: None,
+            params: HashMap::new(),
+        };
+
+        let inspector = make_test_inspector(vec![room1, room2], "room1");
+        let errors = inspector.validate_entity();
+        assert!(errors.is_empty(), "expected no errors, got: {:?}", errors);
+    }
+
+    #[test]
+    fn test_validate_room_exits_invalid_destinations() {
+        let mut room1 = RoomTemplate {
+            id: "room1".to_string(),
+            area: "starting_vale".to_string(),
+            name: "Room 1".to_string(),
+            description: String::new(),
+            exits: HashMap::new(),
+            portals: Vec::new(),
+            flags: Vec::new(),
+            content: Default::default(),
+            allow_revive: false,
+            no_weather: false,
+            exclude_weather: Vec::new(),
+            additional_weather: HashMap::new(),
+            script: None,
+            params: HashMap::new(),
+        };
+        room1.exits.insert(
+            "north".to_string(),
+            ExitTemplate::Simple("nonexistent".to_string()),
+        );
+        room1.exits.insert(
+            "east".to_string(),
+            ExitTemplate::Simple("starting_vale:nonexistent".to_string()),
+        );
+        room1.exits.insert(
+            "south".to_string(),
+            ExitTemplate::Simple("missing_area:gate".to_string()),
+        );
+
+        let inspector = make_test_inspector(vec![room1], "room1");
+        let errors = inspector.validate_entity();
+        assert_eq!(errors.len(), 3, "expected 3 errors, got: {:?}", errors);
+        assert!(errors
+            .iter()
+            .any(|e| e.contains("exit.north")
+                && e.contains("does not exist in area 'starting_vale'")));
+        assert!(errors.iter().any(
+            |e| e.contains("exit.east") && e.contains("does not exist in area 'starting_vale'")
+        ));
+        assert!(errors
+            .iter()
+            .any(|e| e.contains("exit.south")
+                && e.contains("references unknown area 'missing_area'")));
+    }
+
+    #[test]
+    fn test_validate_room_portals() {
+        let room1 = RoomTemplate {
+            id: "room1".to_string(),
+            area: "starting_vale".to_string(),
+            name: "Room 1".to_string(),
+            description: String::new(),
+            exits: HashMap::new(),
+            portals: vec![
+                RoomPortalTemplate {
+                    keyword: "portal1".to_string(),
+                    dest: "other_area:gate".to_string(),
+                    description: "A portal".to_string(),
+                    flags: Vec::new(),
+                },
+                RoomPortalTemplate {
+                    keyword: "portal2".to_string(),
+                    dest: "invalid_area:room".to_string(),
+                    description: "Broken portal".to_string(),
+                    flags: Vec::new(),
+                },
+            ],
+            flags: Vec::new(),
+            content: Default::default(),
+            allow_revive: false,
+            no_weather: false,
+            exclude_weather: Vec::new(),
+            additional_weather: HashMap::new(),
+            script: None,
+            params: HashMap::new(),
+        };
+
+        let inspector = make_test_inspector(vec![room1], "room1");
+        let errors = inspector.validate_entity();
+        assert_eq!(errors.len(), 1, "expected 1 error, got: {:?}", errors);
+        assert!(
+            errors[0].contains("portal[1]")
+                && errors[0].contains("references unknown area 'invalid_area'")
+        );
     }
 }
