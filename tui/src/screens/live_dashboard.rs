@@ -809,13 +809,17 @@ impl LiveDashboardScreen {
 
     fn submit_shutdown(&mut self) {
         let delay = self.shutdown_delay_input.trim().parse::<u32>().ok();
+        let delay_desc = match delay {
+            Some(mins) => format!("{mins}m"),
+            None => "immediate".to_string(),
+        };
         self.action = ScreenAction::RpcCall {
             method: "imm.shutdown".into(),
             params: serde_json::json!({
                 "confirm": true,
                 "delay_mins": delay
             }),
-            description: format!("Server Shutdown (delay: {delay:?})"),
+            description: format!("Server Shutdown (delay: {delay_desc})"),
         };
         self.shutdown_dialog_open = false;
         self.shutdown_delay_input.clear();

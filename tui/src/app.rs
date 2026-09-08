@@ -350,31 +350,31 @@ impl App {
                 self.set_status(format!("Switched execution mode to {:?}", mode));
                 if mode == Mode::Offline && old_mode != Mode::Offline {
                     self.reload_content();
-                } else if (mode == Mode::Online || mode == Mode::Split) && old_mode == Mode::Offline
+                } else if (mode == Mode::Online || mode == Mode::Split)
+                    && old_mode == Mode::Offline
+                    && self.connection_status() == ConnectionStatus::Connected
                 {
-                    if self.connection_status() == ConnectionStatus::Connected {
-                        let entities_screen = &mut self.screens[ScreenId::Entities.as_index()];
-                        if let Some(entities) = entities_screen
-                            .as_any_mut()
-                            .downcast_mut::<crate::screens::entities::EntitiesScreen>(
-                        ) {
-                            entities.set_online_status(true);
-                        }
-                        if let Some(rpc) = self.rpc() {
-                            let desc = "fetch remote content catalog".to_string();
-                            let tx = self.rpc_resp_tx.clone();
-                            let params = serde_json::json!({ "include_content": true });
-                            self.add_spade_log(
-                                "[RPC] Auto-fetching remote content (content.list)".to_string(),
-                            );
-                            tokio::spawn(async move {
-                                let res = rpc
-                                    .call("content.list", params)
-                                    .await
-                                    .map_err(|e| e.to_string());
-                                let _ = tx.send((desc, res));
-                            });
-                        }
+                    let entities_screen = &mut self.screens[ScreenId::Entities.as_index()];
+                    if let Some(entities) = entities_screen
+                        .as_any_mut()
+                        .downcast_mut::<crate::screens::entities::EntitiesScreen>(
+                    ) {
+                        entities.set_online_status(true);
+                    }
+                    if let Some(rpc) = self.rpc() {
+                        let desc = "fetch remote content catalog".to_string();
+                        let tx = self.rpc_resp_tx.clone();
+                        let params = serde_json::json!({ "include_content": true });
+                        self.add_spade_log(
+                            "[RPC] Auto-fetching remote content (content.list)".to_string(),
+                        );
+                        tokio::spawn(async move {
+                            let res = rpc
+                                .call("content.list", params)
+                                .await
+                                .map_err(|e| e.to_string());
+                            let _ = tx.send((desc, res));
+                        });
                     }
                 }
             }

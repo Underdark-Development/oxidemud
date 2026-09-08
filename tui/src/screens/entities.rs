@@ -12,7 +12,7 @@ use ratatui::{
     widgets::{Block, Borders, Widget},
 };
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::{entity_inspector::EntityInspectorScreen, EntityContext, Screen};
@@ -492,12 +492,13 @@ impl EntitiesScreen {
                     } else {
                         id.clone()
                     };
-                    let rel_path =
+                    let raw_path =
                         if let Some(path) = self.file_map.get(&cat).and_then(|m| m.get(&lookup)) {
                             path.to_string_lossy().to_string()
                         } else {
                             construct_fallback_path(&cat, &id, area_id)
                         };
+                    let rel_path = clean_remote_path(&raw_path, &self.content_path);
                     self.pending_action = crate::screens::ScreenAction::RpcCall {
                         method: "content.delete".to_string(),
                         params: serde_json::json!({
@@ -1324,6 +1325,21 @@ pub(crate) fn find_room_area<'a>(registry: &'a TemplateRegistry, room_id: &str) 
     })
 }
 
+pub(crate) fn clean_remote_path(path_str: &str, content_path: &Path) -> String {
+    let p = Path::new(path_str);
+    let relative = p.strip_prefix(content_path).unwrap_or(p);
+    let s = relative.to_string_lossy().replace('\\', "/");
+    let trimmed = s.trim_start_matches('/');
+    let without_content = if let Some(rest) = trimmed.strip_prefix("content/") {
+        rest
+    } else if let Some(idx) = trimmed.rfind("/content/") {
+        &trimmed[idx + "/content/".len()..]
+    } else {
+        trimmed
+    };
+    without_content.trim_start_matches('/').to_string()
+}
+
 fn construct_fallback_path(cat: &str, id: &str, area_id: &str) -> String {
     match cat {
         "rooms" => {
@@ -1756,7 +1772,7 @@ impl Screen for EntitiesScreen {
                         } else {
                             id.clone()
                         };
-                        let rel_path = if let Some(path) =
+                        let raw_path = if let Some(path) =
                             self.file_map.get(&cat).and_then(|m| m.get(&lookup_key))
                         {
                             path.to_string_lossy().to_string()
@@ -1765,6 +1781,7 @@ impl Screen for EntitiesScreen {
                         } else {
                             construct_fallback_path(&cat, &id, area_id)
                         };
+                        let rel_path = clean_remote_path(&raw_path, &self.content_path);
                         self.pending_action = crate::screens::ScreenAction::RpcCall {
                             method: "content.write".to_string(),
                             params: serde_json::json!({
@@ -1829,7 +1846,7 @@ impl Screen for EntitiesScreen {
                     } else {
                         old_id.clone()
                     };
-                    let rel_path = if let Some(path) =
+                    let raw_path = if let Some(path) =
                         self.file_map.get(&cat).and_then(|m| m.get(&old_lookup))
                     {
                         path.to_string_lossy().to_string()
@@ -1838,6 +1855,7 @@ impl Screen for EntitiesScreen {
                     } else {
                         construct_fallback_path(&cat, &new_id, area_id)
                     };
+                    let rel_path = clean_remote_path(&raw_path, &self.content_path);
 
                     self.pending_action = crate::screens::ScreenAction::RpcCall {
                         method: "content.write".to_string(),
@@ -2093,7 +2111,7 @@ impl Screen for EntitiesScreen {
                         } else {
                             id.clone()
                         };
-                        let rel_path = if let Some(path) =
+                        let raw_path = if let Some(path) =
                             self.file_map.get(cat).and_then(|m| m.get(&lookup_key))
                         {
                             path.to_string_lossy().to_string()
@@ -2102,6 +2120,7 @@ impl Screen for EntitiesScreen {
                         } else {
                             construct_fallback_path(cat, id, area_id)
                         };
+                        let rel_path = clean_remote_path(&raw_path, &self.content_path);
                         calls.push(crate::screens::ScreenAction::RpcCall {
                             method: "content.write".to_string(),
                             params: serde_json::json!({
@@ -3032,6 +3051,92 @@ item_type = "weapon"
             crate::screens::ScreenAction::RpcCall { method, params, .. } => {
                 assert_eq!(method, "content.delete");
                 assert_eq!(params["path"], "areas/vale/rooms/temple.toml");
+            }
+            other => panic!("Expected RpcCall, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_clean_remote_path_normalizes_content_prefixes() {
+        let content_path = PathBuf::from("content");
+        assert_eq!(
+            clean_remote_path("content/areas/vale/rooms/temple.toml", &content_path),
+            "areas/vale/rooms/temple.toml"
+        );
+        assert_eq!(
+            clean_remote_path(
+                "/mock/content/areas/vale/rooms/temple.toml",
+                &PathBuf::from("/mock/content"),
+            ),
+            "areas/vale/rooms/temple.toml"
+        );
+        assert_eq!(
+            clean_remote_path(
+                "/mock/custom/content/areas/vale/rooms/temple.toml",
+                &content_path,
+            ),
+            "areas/vale/rooms/temple.toml"
+        );
+        assert_eq!(
+            clean_remote_path("areas/vale/rooms/temple.toml", &content_path),
+            "areas/vale/rooms/temple.toml"
+        );
+        assert_eq!(
+            clean_remote_path("content/items/sword.toml", &content_path),
+            "items/sword.toml"
+        );
+    }
+
+    #[test]
+    fn test_room_save_cleans_content_prefix_from_file_map() {
+        let mut screen = EntitiesScreen::new_shared(
+            PathBuf::from("content"),
+            TemplateRegistry::new(),
+            FileMap::new(),
+        );
+
+        let area_toml = "id = \"vale\"\nname = \"Starting Vale\"\ndescription = \"A vale.\"\n";
+        let room_toml = "id = \"temple\"\nname = \"Temple\"\ndescription = \"A temple.\"\n";
+        screen.apply_remote_content(vec![
+            ("areas/vale/area.toml".to_string(), area_toml.to_string()),
+            (
+                "areas/vale/rooms/temple.toml".to_string(),
+                room_toml.to_string(),
+            ),
+        ]);
+        // Overwrite file_map to simulate local content startup prefix
+        let mut rooms_map = HashMap::new();
+        rooms_map.insert(
+            "vale:temple".to_string(),
+            PathBuf::from("content/areas/vale/rooms/temple.toml"),
+        );
+        screen.file_map.insert("rooms".to_string(), rooms_map);
+
+        screen.open_detail("rooms".to_string(), "temple".to_string());
+        if let Some(ref mut detail) = screen.detail {
+            detail.dirty = true;
+            if let Some(r) = detail
+                .registry
+                .areas
+                .get_mut("vale")
+                .and_then(|a| a.rooms.get_mut("temple"))
+            {
+                r.name = "Temple of Light".to_string();
+            }
+        }
+
+        let res = screen.handle_command_action(&CommandAction::SaveEntity);
+        assert_eq!(res, Ok(true));
+
+        let action = screen.take_action();
+        match action {
+            crate::screens::ScreenAction::RpcCall { method, params, .. } => {
+                assert_eq!(method, "content.write");
+                assert_eq!(params["path"], "areas/vale/rooms/temple.toml");
+                assert!(params["content"]
+                    .as_str()
+                    .unwrap()
+                    .contains("Temple of Light"));
             }
             other => panic!("Expected RpcCall, got {other:?}"),
         }
