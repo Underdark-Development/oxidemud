@@ -242,7 +242,6 @@ impl EntitiesScreen {
 
     fn sync_detail_changes(&mut self) {
         if let Some(ref mut detail) = self.detail {
-            detail.commit_edit();
             if detail.dirty {
                 let old_id = detail.template_id.clone();
                 detail.apply_changes(&mut self.working_registry);
@@ -1683,6 +1682,11 @@ impl Screen for EntitiesScreen {
                 Ok(true)
             }
             CommandAction::SaveEntity => {
+                if let Some(ref mut detail) = self.detail {
+                    if detail.is_editing() {
+                        detail.commit_edit();
+                    }
+                }
                 let detail_open = self.detail.is_some();
                 if !detail_open {
                     let data = self
@@ -2014,6 +2018,11 @@ impl Screen for EntitiesScreen {
                 Ok(true)
             }
             CommandAction::SaveAllEntities => {
+                if let Some(ref mut detail) = self.detail {
+                    if detail.is_editing() {
+                        detail.commit_edit();
+                    }
+                }
                 self.sync_detail_changes();
 
                 let mut targets: HashSet<(String, String)> = self.unsaved.iter().cloned().collect();
@@ -2622,6 +2631,59 @@ item_type = "weapon"
             screen.tree.selected,
             Some(2),
             "Click on row 2 should select item 2"
+        );
+    }
+
+    #[test]
+    fn test_edit_mode_not_aborted_by_mouse_events() {
+        use ratatui::crossterm::event::{
+            KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind,
+        };
+        use ratatui::layout::Rect;
+
+        let mut screen = EntitiesScreen::new_shared(
+            PathBuf::from("/mock/content"),
+            TemplateRegistry::new(),
+            FileMap::new(),
+        );
+
+        let item_sword = r#"
+id = "sword"
+name = "Bronze Sword"
+description = "A basic sword."
+item_type = "weapon"
+"#;
+        screen.apply_remote_content(vec![(
+            "items/sword.toml".to_string(),
+            item_sword.to_string(),
+        )]);
+
+        // Open sword entity
+        screen.open_detail("items".to_string(), "sword".to_string());
+        assert!(screen.detail.is_some());
+        assert_eq!(screen.focus, Focus::Detail);
+
+        // Press Enter on the first field to start editing
+        screen.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(
+            screen.detail.as_ref().unwrap().is_editing(),
+            "Detail should be in edit mode after Enter"
+        );
+
+        // Simulate a mouse move over the detail area
+        let area = Rect::new(0, 0, 100, 40);
+        let mouse_move = MouseEvent {
+            kind: MouseEventKind::Moved,
+            column: 50,
+            row: 10,
+            modifiers: KeyModifiers::empty(),
+        };
+        screen.handle_mouse(mouse_move, area);
+
+        // Edit mode MUST NOT be aborted by mouse movement!
+        assert!(
+            screen.detail.as_ref().unwrap().is_editing(),
+            "Edit mode should NOT be aborted by mouse movement"
         );
     }
 
