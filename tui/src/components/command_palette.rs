@@ -84,7 +84,11 @@ impl CommandPalette {
                 Some("Ctrl+Shift+D"),
                 CommandAction::DuplicateEntity,
             ),
-            PaletteItem::new("Save All Entities", None, CommandAction::SaveAllEntities),
+            PaletteItem::new(
+                "Save All Entities",
+                Some("Ctrl+Shift+S"),
+                CommandAction::SaveAllEntities,
+            ),
             PaletteItem::new(
                 "Reload Content Templates",
                 Some("Ctrl+R"),

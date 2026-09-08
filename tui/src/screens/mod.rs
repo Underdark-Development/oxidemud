@@ -209,6 +209,7 @@ pub enum ScreenAction {
         params: serde_json::Value,
         description: String,
     },
+    RpcBatch(Vec<ScreenAction>),
     Reconnect {
         host: String,
         port: u16,

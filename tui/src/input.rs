@@ -119,8 +119,15 @@ pub fn handle_key(app: &mut App, key: KeyEvent) {
         return;
     }
 
-    // Ctrl shortcuts (reload, save)
-    if key.modifiers == KeyModifiers::CONTROL {
+    // Ctrl shortcuts (reload, save, save all)
+    if key.modifiers.contains(KeyModifiers::CONTROL) {
+        if (key.modifiers.contains(KeyModifiers::SHIFT)
+            && matches!(key.code, KeyCode::Char('s') | KeyCode::Char('S')))
+            || (key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('S'))
+        {
+            app.handle_command_action(CommandAction::SaveAllEntities);
+            return;
+        }
         match key.code {
             KeyCode::Char('r') => {
                 app.reload_content();
@@ -334,5 +341,36 @@ mod tests {
 
         handle_key(&mut app, ctrl(KeyCode::Char('b')));
         assert!(!app.sidebar_visible);
+    }
+
+    #[test]
+    fn ctrl_shift_s_triggers_save_all() {
+        let mut app = test_app();
+        // With no unsaved entities, SaveAllEntities produces "Error: No unsaved entities"
+        handle_key(
+            &mut app,
+            KeyEvent::new(
+                KeyCode::Char('s'),
+                KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+            ),
+        );
+        assert!(app
+            .status_message
+            .as_ref()
+            .map(|(msg, _)| msg.as_str())
+            .unwrap_or_default()
+            .contains("No unsaved entities"));
+
+        // Capital S with Ctrl also triggers SaveAllEntities
+        handle_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('S'), KeyModifiers::CONTROL),
+        );
+        assert!(app
+            .status_message
+            .as_ref()
+            .map(|(msg, _)| msg.as_str())
+            .unwrap_or_default()
+            .contains("No unsaved entities"));
     }
 }

@@ -406,8 +406,11 @@ impl App {
                 self.reload_content();
             }
             ref action => {
-                let active = self.active_screen;
-                match self.screens[active.as_index()].handle_command_action(action) {
+                let target_screen = match action {
+                    CommandAction::SaveAllEntities => ScreenId::Entities.as_index(),
+                    _ => self.active_screen.as_index(),
+                };
+                match self.screens[target_screen].handle_command_action(action) {
                     Ok(true) => {
                         if let Some(registry) =
                             self.screens[ScreenId::Entities.as_index()].registry()
@@ -448,6 +451,7 @@ impl App {
                         self.set_status(format!("Error: {e}"));
                     }
                 }
+                self.handle_action();
             }
         }
     }
@@ -501,6 +505,37 @@ impl App {
                         self.set_status(format!(
                             "Cannot {description}: not connected to server RPC"
                         ));
+                    }
+                }
+                crate::screens::ScreenAction::RpcBatch(calls) => {
+                    if let Some(rpc) = self.rpc() {
+                        let total = calls.len();
+                        for action in calls {
+                            if let crate::screens::ScreenAction::RpcCall {
+                                method,
+                                params,
+                                description,
+                            } = action
+                            {
+                                let desc = description.clone();
+                                let tx = self.rpc_resp_tx.clone();
+                                let rpc = rpc.clone();
+                                self.add_spade_log(format!(
+                                    "[RPC] Dispatching {description} ({method})"
+                                ));
+                                tokio::spawn(async move {
+                                    let res =
+                                        rpc.call(&method, params).await.map_err(|e| e.to_string());
+                                    let _ = tx.send((desc, res));
+                                });
+                            }
+                        }
+                        self.set_status(format!("Saving {total} entities remotely..."));
+                    } else {
+                        self.add_spade_log(
+                            "[RPC ERROR] Cannot save entities: not connected to server RPC".into(),
+                        );
+                        self.set_status("Cannot save entities: not connected to server RPC");
                     }
                 }
                 crate::screens::ScreenAction::Reconnect {

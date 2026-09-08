@@ -242,6 +242,7 @@ impl EntitiesScreen {
 
     fn sync_detail_changes(&mut self) {
         if let Some(ref mut detail) = self.detail {
+            detail.commit_edit();
             if detail.dirty {
                 let old_id = detail.template_id.clone();
                 detail.apply_changes(&mut self.working_registry);
@@ -2013,28 +2014,80 @@ impl Screen for EntitiesScreen {
                 Ok(true)
             }
             CommandAction::SaveAllEntities => {
-                let draft_ids: Vec<(String, String)> = if self.draft_data.is_empty() {
-                    // Save all unsaved entities that exist in registry
-                    self.unsaved.iter().cloned().collect()
-                } else {
-                    self.draft_data.keys().cloned().collect()
-                };
-                if draft_ids.is_empty() {
+                self.sync_detail_changes();
+
+                let mut targets: HashSet<(String, String)> = self.unsaved.iter().cloned().collect();
+                targets.extend(self.draft_data.keys().cloned());
+
+                if targets.is_empty() {
                     return Err("No unsaved entities".to_string());
                 }
+
+                if self.is_online() {
+                    let mut calls = Vec::new();
+                    for (cat, id) in &targets {
+                        let is_draft = self.draft_data.contains_key(&(cat.clone(), id.clone()));
+                        let inspector = EntityInspectorScreen::new(
+                            self.working_registry.clone(),
+                            cat.clone(),
+                            id.clone(),
+                            self.file_map.clone(),
+                            Some(self.content_path.clone()),
+                            is_draft,
+                        );
+                        let toml_str = inspector
+                            .serialize_registry_data()
+                            .map_err(|e| e.to_string())?;
+                        let lookup_key = if cat == "rooms" {
+                            let area_id = self
+                                .working_registry
+                                .areas
+                                .values()
+                                .find_map(|a| a.rooms.get(id))
+                                .map(|r| r.area.as_str())
+                                .unwrap_or("");
+                            format!("{area_id}:{id}")
+                        } else {
+                            id.clone()
+                        };
+                        let rel_path = if let Some(path) =
+                            self.file_map.get(cat).and_then(|m| m.get(&lookup_key))
+                        {
+                            path.to_string_lossy().to_string()
+                        } else if let Ok(path) = inspector.resolve_save_path() {
+                            path.to_string_lossy().to_string()
+                        } else {
+                            format!("{cat}/{id}.toml")
+                        };
+                        calls.push(crate::screens::ScreenAction::RpcCall {
+                            method: "content.write".to_string(),
+                            params: serde_json::json!({
+                                "path": rel_path,
+                                "content": toml_str,
+                            }),
+                            description: format!("save remote entity {cat}/{id}"),
+                        });
+                    }
+                    self.pending_action = crate::screens::ScreenAction::RpcBatch(calls);
+                    return Ok(true);
+                }
+
                 let mut errors = Vec::new();
-                for (cat, id) in &draft_ids {
+                for (cat, id) in &targets {
+                    let is_draft = self.draft_data.contains_key(&(cat.clone(), id.clone()));
                     let mut inspector = EntityInspectorScreen::new(
-                        self.registry.clone(),
+                        self.working_registry.clone(),
                         cat.clone(),
                         id.clone(),
                         self.file_map.clone(),
                         Some(self.content_path.clone()),
-                        true,
+                        is_draft,
                     );
                     let result = inspector.save_to_disk();
                     match result {
                         Ok(()) => {
+                            inspector.apply_changes(&mut self.working_registry);
+                            inspector.apply_changes(&mut self.registry);
                             self.draft_data.remove(&(cat.clone(), id.clone()));
                             self.unsaved.remove(&(cat.clone(), id.clone()));
                             let lookup_key = if cat == "rooms" {
@@ -2049,16 +2102,30 @@ impl Screen for EntitiesScreen {
                             } else {
                                 id.clone()
                             };
-                            if let Ok(path) = inspector.resolve_save_path() {
-                                self.file_map
-                                    .entry(cat.clone())
-                                    .or_default()
-                                    .insert(lookup_key, path);
+                            if !self.file_map.contains_key(cat)
+                                || !self.file_map[cat].contains_key(&lookup_key)
+                            {
+                                if let Ok(path) = inspector.resolve_save_path() {
+                                    self.file_map
+                                        .entry(cat.clone())
+                                        .or_default()
+                                        .insert(lookup_key, path);
+                                }
                             }
                         }
                         Err(e) => {
                             errors.push(format!("{cat}/{id}: {e}"));
                         }
+                    }
+                }
+                if let Some(ref mut detail) = self.detail {
+                    let detail_target = (detail.category.clone(), detail.template_id.clone());
+                    if targets.contains(&detail_target)
+                        && !errors.iter().any(|e| {
+                            e.starts_with(&format!("{}/{}:", detail_target.0, detail_target.1))
+                        })
+                    {
+                        detail.dirty = false;
                     }
                 }
                 self.rebuild_tree();
@@ -2067,7 +2134,7 @@ impl Screen for EntitiesScreen {
                 } else {
                     Err(format!(
                         "Saved {} entities, {} errors: {}",
-                        draft_ids.len() - errors.len(),
+                        targets.len() - errors.len(),
                         errors.len(),
                         errors.join("; ")
                     ))
@@ -2556,5 +2623,143 @@ item_type = "weapon"
             Some(2),
             "Click on row 2 should select item 2"
         );
+    }
+
+    #[test]
+    fn test_save_all_entities_offline() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "spade_save_all_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let items_dir = temp_dir.join("items");
+        std::fs::create_dir_all(&items_dir).unwrap();
+
+        let sword_file = items_dir.join("sword.toml");
+        std::fs::write(
+            &sword_file,
+            "id = \"sword\"\nname = \"Bronze Sword\"\ndescription = \"A sword.\"\nitem_type = \"weapon\"\nweight = 1.0\nvalue = 10\n",
+        )
+        .unwrap();
+
+        let dagger_file = items_dir.join("dagger.toml");
+        std::fs::write(
+            &dagger_file,
+            "id = \"dagger\"\nname = \"Iron Dagger\"\ndescription = \"A dagger.\"\nitem_type = \"weapon\"\nweight = 0.5\nvalue = 5\n",
+        )
+        .unwrap();
+
+        let mut screen =
+            EntitiesScreen::new_shared(temp_dir.clone(), TemplateRegistry::new(), FileMap::new());
+        screen.apply_remote_content(vec![
+            (
+                "items/sword.toml".to_string(),
+                std::fs::read_to_string(&sword_file).unwrap(),
+            ),
+            (
+                "items/dagger.toml".to_string(),
+                std::fs::read_to_string(&dagger_file).unwrap(),
+            ),
+        ]);
+        // Switch to offline mode for test
+        screen.remote_catalog = None;
+        screen.sync_state = RemoteSyncState::Local;
+        let mut item_map = HashMap::new();
+        item_map.insert("sword".to_string(), sword_file.clone());
+        item_map.insert("dagger".to_string(), dagger_file.clone());
+        screen.file_map.insert("items".to_string(), item_map);
+
+        // Modify sword in working registry directly
+        screen.working_registry.items.get_mut("sword").unwrap().name = "Flaming Sword".to_string();
+        screen
+            .unsaved
+            .insert(("items".to_string(), "sword".to_string()));
+
+        // Open dagger in detail and modify it
+        screen.open_detail("items".to_string(), "dagger".to_string());
+        if let Some(ref mut detail) = screen.detail {
+            detail.dirty = true;
+            detail.registry.items.get_mut("dagger").unwrap().name = "Poison Dagger".to_string();
+        }
+
+        // Save all entities
+        let res = screen.handle_command_action(&CommandAction::SaveAllEntities);
+        assert_eq!(res, Ok(true));
+
+        // Disk files updated
+        let sword_content = std::fs::read_to_string(&sword_file).unwrap();
+        assert!(sword_content.contains("Flaming Sword"));
+        let dagger_content = std::fs::read_to_string(&dagger_file).unwrap();
+        assert!(dagger_content.contains("Poison Dagger"));
+
+        // In-memory registries updated
+        assert_eq!(screen.registry.items["sword"].name, "Flaming Sword");
+        assert_eq!(screen.registry.items["dagger"].name, "Poison Dagger");
+        assert_eq!(screen.working_registry.items["sword"].name, "Flaming Sword");
+        assert_eq!(
+            screen.working_registry.items["dagger"].name,
+            "Poison Dagger"
+        );
+
+        // Unsaved cleared & detail dirty cleared
+        assert!(screen.unsaved.is_empty());
+        assert!(!screen.detail.as_ref().unwrap().dirty);
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_save_all_entities_online_batch() {
+        let mut screen = EntitiesScreen::new_shared(
+            PathBuf::from("/mock/content"),
+            TemplateRegistry::new(),
+            FileMap::new(),
+        );
+        let item_sword = "id = \"sword\"\nname = \"Bronze Sword\"\ndescription = \"A sword.\"\nitem_type = \"weapon\"\n";
+        let item_dagger = "id = \"dagger\"\nname = \"Iron Dagger\"\ndescription = \"A dagger.\"\nitem_type = \"weapon\"\n";
+        screen.apply_remote_content(vec![
+            ("items/sword.toml".to_string(), item_sword.to_string()),
+            ("items/dagger.toml".to_string(), item_dagger.to_string()),
+        ]);
+
+        screen.working_registry.items.get_mut("sword").unwrap().name = "Sword+1".to_string();
+        screen
+            .unsaved
+            .insert(("items".to_string(), "sword".to_string()));
+
+        screen
+            .working_registry
+            .items
+            .get_mut("dagger")
+            .unwrap()
+            .name = "Dagger+1".to_string();
+        screen
+            .unsaved
+            .insert(("items".to_string(), "dagger".to_string()));
+
+        let res = screen.handle_command_action(&CommandAction::SaveAllEntities);
+        assert_eq!(res, Ok(true));
+
+        let action = screen.take_action();
+        match action {
+            crate::screens::ScreenAction::RpcBatch(calls) => {
+                assert_eq!(calls.len(), 2);
+            }
+            other => panic!("Expected RpcBatch, got: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_save_all_entities_empty_returns_err() {
+        let mut screen = EntitiesScreen::new_shared(
+            PathBuf::from("/mock/content"),
+            TemplateRegistry::new(),
+            FileMap::new(),
+        );
+        let res = screen.handle_command_action(&CommandAction::SaveAllEntities);
+        assert!(res.is_err());
+        assert_eq!(res.unwrap_err(), "No unsaved entities");
     }
 }

@@ -621,7 +621,7 @@ impl EntityInspectorScreen {
         self.edit_mode = self.detect_field_kind(row);
     }
 
-    fn commit_edit(&mut self) {
+    pub(crate) fn commit_edit(&mut self) {
         let (row, value_opt) = match &self.edit_mode {
             EditMode::Idle => return,
             EditMode::Text {
