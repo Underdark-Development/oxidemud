@@ -20,6 +20,16 @@ static SCHEDULED_TASK: OnceLock<Mutex<Option<tokio::task::JoinHandle<()>>>> = On
 /// Bumped on every schedule, cancel, and natural completion so in-flight
 /// countdown tasks can detect that they have been superseded.
 static SCHEDULE_EPOCH: AtomicU64 = AtomicU64::new(0);
+/// 0 = Shutdown, 1 = Restart
+static SHUTDOWN_KIND: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Returns the final message to broadcast when the server actually terminates.
+pub fn final_shutdown_message() -> &'static str {
+    match SHUTDOWN_KIND.load(Ordering::SeqCst) {
+        1 => "Restarting now!",
+        _ => "Shutting down now!",
+    }
+}
 
 /// Errors returned by server shutdown control operations.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,13 +84,6 @@ impl CountdownKind {
         match self {
             Self::Shutdown => "shut down",
             Self::Restart => "restart",
-        }
-    }
-
-    fn final_message(&self) -> &'static str {
-        match self {
-            Self::Shutdown => "Shutting down now!",
-            Self::Restart => "Restarting now!",
         }
     }
 }
@@ -141,6 +144,7 @@ pub fn schedule_delayed_shutdown(
             "delay must be at most {cap} minutes"
         )));
     }
+    SHUTDOWN_KIND.store(0, Ordering::SeqCst);
     let marks = countdown_marks(delay, CountdownKind::Shutdown);
     spawn_countdown_task(marks, delay, reason.to_owned())
 }
@@ -150,6 +154,7 @@ pub fn schedule_delayed_shutdown(
 /// Used by SIGUSR1 / the deploy restart workflow; shares the countdown
 /// machinery with [`schedule_delayed_shutdown`] but uses restart wording.
 pub fn schedule_restart_countdown() -> Result<(), ShutdownControlError> {
+    SHUTDOWN_KIND.store(1, Ordering::SeqCst);
     let delay = Duration::from_secs(FINAL_TAIL_THRESHOLD_SECS);
     let marks = countdown_marks(delay, CountdownKind::Restart);
     spawn_countdown_task(marks, delay, "scheduled restart countdown".to_owned())
@@ -176,6 +181,7 @@ pub fn cancel_scheduled_shutdown(reason: &str) -> bool {
     }
 
     handle.abort();
+    SHUTDOWN_KIND.store(0, Ordering::SeqCst);
     SCHEDULE_EPOCH.fetch_add(1, Ordering::SeqCst);
     SCHEDULED_SHUTDOWN_ACTIVE.store(false, Ordering::SeqCst);
     tracing::warn!(target: "audit", reason, "Scheduled shutdown cancelled");
@@ -242,6 +248,10 @@ fn spawn_countdown_task(
         if SCHEDULE_EPOCH.load(Ordering::SeqCst) != my_epoch {
             return;
         }
+        tokio::time::sleep_until(start + total).await;
+        if SCHEDULE_EPOCH.load(Ordering::SeqCst) != my_epoch {
+            return;
+        }
         if let Err(e) = request_immediate_shutdown(&reason) {
             tracing::error!(error = %e, "Failed to request scheduled shutdown");
         }
@@ -265,7 +275,9 @@ fn countdown_marks(total: Duration, kind: CountdownKind) -> Vec<(Duration, Strin
     let mut marks: BTreeMap<u64, String> = BTreeMap::new();
 
     // Schedule-time announcement.
-    marks.insert(total_secs, remaining_message(kind, total_secs));
+    if total_secs > 0 {
+        marks.insert(total_secs, remaining_message(kind, total_secs));
+    }
 
     // Hourly announcements while more than the final tail remains.
     let mut hours = 1u64;
@@ -294,9 +306,6 @@ fn countdown_marks(total: Duration, kind: CountdownKind) -> Vec<(Duration, Strin
                 .or_insert_with(|| tail_message(kind, secs));
         }
     }
-
-    // The final "now" announcement.
-    marks.insert(0, kind.final_message().to_string());
 
     marks
         .into_iter()
@@ -360,14 +369,15 @@ mod tests {
     fn shutdown_five_minutes_has_full_countdown() {
         let marks = countdown_marks(Duration::from_secs(300), CountdownKind::Shutdown);
         let secs = remaining_secs(&marks);
-        assert_eq!(secs, vec![300, 240, 180, 120, 60, 30, 10, 5, 4, 3, 2, 1, 0]);
+        assert_eq!(secs, vec![300, 240, 180, 120, 60, 30, 10, 5, 4, 3, 2, 1]);
         let msgs = messages(&marks);
         assert_eq!(msgs[0], "Server will shut down in 5 minutes...");
         assert_eq!(msgs[4], "Server will shut down in 1 minute...");
         assert_eq!(msgs[5], "Server will shut down in 30 seconds...");
         assert_eq!(msgs[6], "Server will shut down in 10 seconds...");
         assert_eq!(msgs[7], "5...");
-        assert_eq!(msgs[12], "Shutting down now!");
+        assert_eq!(msgs[11], "1...");
+        assert_eq!(final_shutdown_message(), "Shutting down now!");
     }
 
     #[test]
@@ -376,7 +386,10 @@ mod tests {
         let msgs = messages(&marks);
         assert_eq!(msgs[0], "Server will restart in 5 minutes...");
         assert_eq!(msgs[4], "Server will restart in 1 minute...");
-        assert_eq!(msgs[12], "Restarting now!");
+        assert_eq!(msgs[11], "1...");
+        SHUTDOWN_KIND.store(1, Ordering::SeqCst);
+        assert_eq!(final_shutdown_message(), "Restarting now!");
+        SHUTDOWN_KIND.store(0, Ordering::SeqCst);
     }
 
     #[test]
@@ -410,7 +423,7 @@ mod tests {
     fn one_minute_delay_skips_longer_marks() {
         let marks = countdown_marks(Duration::from_secs(60), CountdownKind::Shutdown);
         let secs = remaining_secs(&marks);
-        assert_eq!(secs, vec![60, 30, 10, 5, 4, 3, 2, 1, 0]);
+        assert_eq!(secs, vec![60, 30, 10, 5, 4, 3, 2, 1]);
         assert_eq!(messages(&marks)[0], "Server will shut down in 1 minute...");
     }
 
@@ -418,7 +431,7 @@ mod tests {
     fn sub_minute_delay_skips_minute_marks() {
         let marks = countdown_marks(Duration::from_secs(45), CountdownKind::Shutdown);
         let secs = remaining_secs(&marks);
-        assert_eq!(secs, vec![45, 30, 10, 5, 4, 3, 2, 1, 0]);
+        assert_eq!(secs, vec![45, 30, 10, 5, 4, 3, 2, 1]);
         assert_eq!(
             messages(&marks)[0],
             "Server will shut down in 45 seconds..."

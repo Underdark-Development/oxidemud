@@ -364,6 +364,9 @@ impl Server {
                 biased;
                 _ = shutdown.changed() => {
                     tracing::info!("Shutdown signal received");
+                    let final_msg = crate::shutdown::final_shutdown_message();
+                    console_broadcast(final_msg).await;
+                    tokio::time::sleep(Duration::from_millis(50)).await;
                     break;
                 }
                 accept = listener.accept() => {
