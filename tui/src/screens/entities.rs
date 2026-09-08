@@ -480,14 +480,14 @@ impl EntitiesScreen {
                     remove_from_registry(&mut self.registry, &cat, &id);
                     self.rebuild_tree();
                 } else if self.is_online() {
+                    let area_id = if cat == "rooms" {
+                        find_room_area(&self.registry, &id)
+                            .or_else(|| find_room_area(&self.working_registry, &id))
+                            .unwrap_or("")
+                    } else {
+                        ""
+                    };
                     let lookup = if cat == "rooms" {
-                        let area_id = self
-                            .registry
-                            .areas
-                            .values()
-                            .find_map(|a| a.rooms.get(&id))
-                            .map(|r| r.area.as_str())
-                            .unwrap_or("");
                         format!("{area_id}:{id}")
                     } else {
                         id.clone()
@@ -496,7 +496,7 @@ impl EntitiesScreen {
                         if let Some(path) = self.file_map.get(&cat).and_then(|m| m.get(&lookup)) {
                             path.to_string_lossy().to_string()
                         } else {
-                            format!("{cat}/{id}.toml")
+                            construct_fallback_path(&cat, &id, area_id)
                         };
                     self.pending_action = crate::screens::ScreenAction::RpcCall {
                         method: "content.delete".to_string(),
@@ -1288,17 +1288,53 @@ pub(crate) fn copy_entity_between_registries(
             }
         }
         "rooms" => {
-            if let Some(room) = src.areas.values().find_map(|a| a.rooms.get(id)).cloned() {
-                let target_area = room.area.clone();
+            if let Some((containing_area, room)) = src
+                .areas
+                .iter()
+                .find_map(|(aid, a)| a.rooms.get(id).map(|r| (aid.as_str(), r.clone())))
+            {
+                let target_area = if !room.area.is_empty() {
+                    room.area.as_str()
+                } else {
+                    containing_area
+                };
                 for area in dst.areas.values_mut() {
                     area.rooms.remove(id);
                 }
-                if let Some(area) = dst.areas.get_mut(&target_area) {
+                if let Some(area) = dst.areas.get_mut(target_area) {
                     area.rooms.insert(id.to_string(), room);
                 }
             }
         }
         _ => {}
+    }
+}
+
+pub(crate) fn find_room_area<'a>(registry: &'a TemplateRegistry, room_id: &str) -> Option<&'a str> {
+    registry.areas.iter().find_map(|(area_id, area)| {
+        if let Some(room) = area.rooms.get(room_id) {
+            if !room.area.is_empty() {
+                Some(room.area.as_str())
+            } else {
+                Some(area_id.as_str())
+            }
+        } else {
+            None
+        }
+    })
+}
+
+fn construct_fallback_path(cat: &str, id: &str, area_id: &str) -> String {
+    match cat {
+        "rooms" => {
+            if !area_id.is_empty() {
+                format!("areas/{area_id}/rooms/{id}.toml")
+            } else {
+                format!("rooms/{id}.toml")
+            }
+        }
+        "areas" => format!("areas/{id}/area.toml"),
+        _ => format!("{cat}/{id}.toml"),
     }
 }
 
@@ -1708,14 +1744,14 @@ impl Screen for EntitiesScreen {
                         let toml_str = inspector
                             .serialize_registry_data()
                             .map_err(|e| e.to_string())?;
+                        let area_id = if cat == "rooms" {
+                            find_room_area(&self.registry, &id)
+                                .or_else(|| find_room_area(&self.working_registry, &id))
+                                .unwrap_or("")
+                        } else {
+                            ""
+                        };
                         let lookup_key = if cat == "rooms" {
-                            let area_id = self
-                                .registry
-                                .areas
-                                .values()
-                                .find_map(|a| a.rooms.get(&id))
-                                .map(|r| r.area.as_str())
-                                .unwrap_or("");
                             format!("{area_id}:{id}")
                         } else {
                             id.clone()
@@ -1724,8 +1760,10 @@ impl Screen for EntitiesScreen {
                             self.file_map.get(&cat).and_then(|m| m.get(&lookup_key))
                         {
                             path.to_string_lossy().to_string()
+                        } else if let Ok(path) = inspector.resolve_save_path() {
+                            path.to_string_lossy().to_string()
                         } else {
-                            format!("{cat}/{id}.toml")
+                            construct_fallback_path(&cat, &id, area_id)
                         };
                         self.pending_action = crate::screens::ScreenAction::RpcCall {
                             method: "content.write".to_string(),
@@ -1741,14 +1779,14 @@ impl Screen for EntitiesScreen {
                     inspector.apply_changes(&mut self.working_registry);
                     inspector.apply_changes(&mut self.registry);
                     self.draft_data.remove(&(cat.clone(), id.clone()));
+                    let area_id = if cat == "rooms" {
+                        find_room_area(&self.registry, &id)
+                            .or_else(|| find_room_area(&self.working_registry, &id))
+                            .unwrap_or("")
+                    } else {
+                        ""
+                    };
                     let lookup_key = if cat == "rooms" {
-                        let area_id = self
-                            .registry
-                            .areas
-                            .values()
-                            .find_map(|a| a.rooms.get(&id))
-                            .map(|r| r.area.as_str())
-                            .unwrap_or("");
                         format!("{area_id}:{id}")
                     } else {
                         id.clone()
@@ -1779,14 +1817,14 @@ impl Screen for EntitiesScreen {
                         .serialize_registry_data()
                         .map_err(|e| e.to_string())?;
                     let new_id = detail.template_id.clone();
+                    let area_id = if cat == "rooms" {
+                        find_room_area(&self.registry, &old_id)
+                            .or_else(|| find_room_area(&self.working_registry, &old_id))
+                            .unwrap_or("")
+                    } else {
+                        ""
+                    };
                     let old_lookup = if cat == "rooms" {
-                        let area_id = self
-                            .registry
-                            .areas
-                            .values()
-                            .find_map(|a| a.rooms.get(&old_id))
-                            .map(|r| r.area.as_str())
-                            .unwrap_or("");
                         format!("{area_id}:{old_id}")
                     } else {
                         old_id.clone()
@@ -1798,7 +1836,7 @@ impl Screen for EntitiesScreen {
                     } else if let Ok(path) = detail.resolve_save_path() {
                         path.to_string_lossy().to_string()
                     } else {
-                        format!("{cat}/{new_id}.toml")
+                        construct_fallback_path(&cat, &new_id, area_id)
                     };
 
                     self.pending_action = crate::screens::ScreenAction::RpcCall {
@@ -1829,12 +1867,8 @@ impl Screen for EntitiesScreen {
                     if let Ok(new_path) = detail.resolve_save_path() {
                         if let Some(cat_map) = self.file_map.get_mut(&cat) {
                             let (old_lookup, new_lookup) = if cat == "rooms" {
-                                let area_id = self
-                                    .registry
-                                    .areas
-                                    .values()
-                                    .find_map(|a| a.rooms.get(&new_id))
-                                    .map(|r| r.area.as_str())
+                                let area_id = find_room_area(&self.registry, &new_id)
+                                    .or_else(|| find_room_area(&self.working_registry, &new_id))
                                     .unwrap_or("");
                                 (format!("{area_id}:{old_id}"), format!("{area_id}:{new_id}"))
                             } else {
@@ -1851,14 +1885,14 @@ impl Screen for EntitiesScreen {
                     d.is_draft = false;
                     d.content_path = None;
                     self.draft_data.remove(&(cat.clone(), new_id.clone()));
+                    let area_id = if cat == "rooms" {
+                        find_room_area(&self.registry, &new_id)
+                            .or_else(|| find_room_area(&self.working_registry, &new_id))
+                            .unwrap_or("")
+                    } else {
+                        ""
+                    };
                     let lookup_key = if cat == "rooms" {
-                        let area_id = self
-                            .registry
-                            .areas
-                            .values()
-                            .find_map(|a| a.rooms.get(&new_id))
-                            .map(|r| r.area.as_str())
-                            .unwrap_or("");
                         format!("{area_id}:{new_id}")
                     } else {
                         new_id.clone()
@@ -2047,14 +2081,14 @@ impl Screen for EntitiesScreen {
                         let toml_str = inspector
                             .serialize_registry_data()
                             .map_err(|e| e.to_string())?;
+                        let area_id = if cat == "rooms" {
+                            find_room_area(&self.working_registry, id)
+                                .or_else(|| find_room_area(&self.registry, id))
+                                .unwrap_or("")
+                        } else {
+                            ""
+                        };
                         let lookup_key = if cat == "rooms" {
-                            let area_id = self
-                                .working_registry
-                                .areas
-                                .values()
-                                .find_map(|a| a.rooms.get(id))
-                                .map(|r| r.area.as_str())
-                                .unwrap_or("");
                             format!("{area_id}:{id}")
                         } else {
                             id.clone()
@@ -2066,7 +2100,7 @@ impl Screen for EntitiesScreen {
                         } else if let Ok(path) = inspector.resolve_save_path() {
                             path.to_string_lossy().to_string()
                         } else {
-                            format!("{cat}/{id}.toml")
+                            construct_fallback_path(cat, id, area_id)
                         };
                         calls.push(crate::screens::ScreenAction::RpcCall {
                             method: "content.write".to_string(),
@@ -2099,14 +2133,14 @@ impl Screen for EntitiesScreen {
                             inspector.apply_changes(&mut self.registry);
                             self.draft_data.remove(&(cat.clone(), id.clone()));
                             self.unsaved.remove(&(cat.clone(), id.clone()));
+                            let area_id = if cat == "rooms" {
+                                find_room_area(&self.registry, id)
+                                    .or_else(|| find_room_area(&self.working_registry, id))
+                                    .unwrap_or("")
+                            } else {
+                                ""
+                            };
                             let lookup_key = if cat == "rooms" {
-                                let area_id = self
-                                    .registry
-                                    .areas
-                                    .values()
-                                    .find_map(|a| a.rooms.get(id))
-                                    .map(|r| r.area.as_str())
-                                    .unwrap_or("");
                                 format!("{area_id}:{id}")
                             } else {
                                 id.clone()
@@ -2823,5 +2857,183 @@ item_type = "weapon"
         let res = screen.handle_command_action(&CommandAction::SaveAllEntities);
         assert!(res.is_err());
         assert_eq!(res.unwrap_err(), "No unsaved entities");
+    }
+
+    #[test]
+    fn test_room_save_path_resolution_with_empty_room_area() {
+        let mut screen = EntitiesScreen::new_shared(
+            PathBuf::from("/mock/content"),
+            TemplateRegistry::new(),
+            FileMap::new(),
+        );
+
+        let area_toml = "id = \"vale\"\nname = \"Starting Vale\"\ndescription = \"A vale.\"\n";
+        let room_toml = "id = \"temple\"\nname = \"Temple\"\ndescription = \"A temple.\"\n";
+        screen.apply_remote_content(vec![
+            ("areas/vale/area.toml".to_string(), area_toml.to_string()),
+            (
+                "areas/vale/rooms/temple.toml".to_string(),
+                room_toml.to_string(),
+            ),
+        ]);
+
+        screen.open_detail("rooms".to_string(), "temple".to_string());
+        if let Some(ref mut detail) = screen.detail {
+            detail.dirty = true;
+            if let Some(r) = detail
+                .registry
+                .areas
+                .get_mut("vale")
+                .and_then(|a| a.rooms.get_mut("temple"))
+            {
+                r.name = "Temple of Light".to_string();
+            }
+        }
+
+        let res = screen.handle_command_action(&CommandAction::SaveEntity);
+        assert_eq!(res, Ok(true));
+
+        let action = screen.take_action();
+        match action {
+            crate::screens::ScreenAction::RpcCall { method, params, .. } => {
+                assert_eq!(method, "content.write");
+                assert_eq!(params["path"], "areas/vale/rooms/temple.toml");
+                assert!(params["content"]
+                    .as_str()
+                    .unwrap()
+                    .contains("Temple of Light"));
+            }
+            other => panic!("Expected RpcCall, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_room_save_fallback_path_with_empty_room_area() {
+        let mut screen = EntitiesScreen::new_shared(
+            PathBuf::from("/mock/content"),
+            TemplateRegistry::new(),
+            FileMap::new(),
+        );
+
+        let area_toml = "id = \"vale\"\nname = \"Starting Vale\"\ndescription = \"A vale.\"\n";
+        let room_toml = "id = \"temple\"\nname = \"Temple\"\ndescription = \"A temple.\"\n";
+        screen.apply_remote_content(vec![
+            ("areas/vale/area.toml".to_string(), area_toml.to_string()),
+            (
+                "areas/vale/rooms/temple.toml".to_string(),
+                room_toml.to_string(),
+            ),
+        ]);
+        // Clear file_map to force fallback path resolution
+        screen.file_map.clear();
+
+        screen.open_detail("rooms".to_string(), "temple".to_string());
+        if let Some(ref mut detail) = screen.detail {
+            detail.dirty = true;
+            if let Some(r) = detail
+                .registry
+                .areas
+                .get_mut("vale")
+                .and_then(|a| a.rooms.get_mut("temple"))
+            {
+                r.name = "Temple of Light".to_string();
+            }
+        }
+
+        let res = screen.handle_command_action(&CommandAction::SaveEntity);
+        assert_eq!(res, Ok(true));
+
+        let action = screen.take_action();
+        match action {
+            crate::screens::ScreenAction::RpcCall { method, params, .. } => {
+                assert_eq!(method, "content.write");
+                assert_eq!(params["path"], "areas/vale/rooms/temple.toml");
+            }
+            other => panic!("Expected RpcCall, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_room_apply_changes_with_empty_room_area() {
+        let mut screen = EntitiesScreen::new_shared(
+            PathBuf::from("/mock/content"),
+            TemplateRegistry::new(),
+            FileMap::new(),
+        );
+
+        let area_toml = "id = \"vale\"\nname = \"Starting Vale\"\ndescription = \"A vale.\"\n";
+        let room_toml = "id = \"temple\"\nname = \"Temple\"\ndescription = \"A temple.\"\n";
+        screen.apply_remote_content(vec![
+            ("areas/vale/area.toml".to_string(), area_toml.to_string()),
+            (
+                "areas/vale/rooms/temple.toml".to_string(),
+                room_toml.to_string(),
+            ),
+        ]);
+
+        screen.open_detail("rooms".to_string(), "temple".to_string());
+        if let Some(ref mut detail) = screen.detail {
+            detail.dirty = true;
+            if let Some(r) = detail
+                .registry
+                .areas
+                .get_mut("vale")
+                .and_then(|a| a.rooms.get_mut("temple"))
+            {
+                r.name = "Temple of Light".to_string();
+            }
+            detail.apply_changes(&mut screen.working_registry);
+        }
+
+        // Verify room is still present in working_registry under vale
+        assert!(screen.working_registry.areas["vale"]
+            .rooms
+            .contains_key("temple"));
+        assert_eq!(
+            screen.working_registry.areas["vale"].rooms["temple"].name,
+            "Temple of Light"
+        );
+
+        // Now commit saved entity
+        screen.commit_saved_entity("rooms", "temple");
+        assert!(screen.registry.areas["vale"].rooms.contains_key("temple"));
+        assert_eq!(
+            screen.registry.areas["vale"].rooms["temple"].name,
+            "Temple of Light"
+        );
+    }
+
+    #[test]
+    fn test_room_delete_path_resolution_with_empty_room_area() {
+        let mut screen = EntitiesScreen::new_shared(
+            PathBuf::from("/mock/content"),
+            TemplateRegistry::new(),
+            FileMap::new(),
+        );
+
+        let area_toml = "id = \"vale\"\nname = \"Starting Vale\"\ndescription = \"A vale.\"\n";
+        let room_toml = "id = \"temple\"\nname = \"Temple\"\ndescription = \"A temple.\"\n";
+        screen.apply_remote_content(vec![
+            ("areas/vale/area.toml".to_string(), area_toml.to_string()),
+            (
+                "areas/vale/rooms/temple.toml".to_string(),
+                room_toml.to_string(),
+            ),
+        ]);
+
+        screen.open_detail("rooms".to_string(), "temple".to_string());
+        if let Some(ref mut detail) = screen.detail {
+            detail.deleted = true;
+        }
+        screen.handle_detail_key(KeyEvent::from(KeyCode::Enter));
+
+        let action = screen.take_action();
+        match action {
+            crate::screens::ScreenAction::RpcCall { method, params, .. } => {
+                assert_eq!(method, "content.delete");
+                assert_eq!(params["path"], "areas/vale/rooms/temple.toml");
+            }
+            other => panic!("Expected RpcCall, got {other:?}"),
+        }
     }
 }

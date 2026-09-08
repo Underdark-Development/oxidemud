@@ -884,9 +884,16 @@ impl EntityInspectorScreen {
             let area_id = self
                 .registry
                 .areas
-                .values()
-                .find_map(|a| a.rooms.get(&self.template_id))
-                .map(|r| r.area.as_str())
+                .iter()
+                .find_map(|(aid, a)| {
+                    a.rooms.get(&self.template_id).map(|r| {
+                        if !r.area.is_empty() {
+                            r.area.as_str()
+                        } else {
+                            aid.as_str()
+                        }
+                    })
+                })
                 .ok_or_else(|| format!("cannot find area for room {}", self.template_id))?;
             format!("{}:{}", area_id, self.template_id)
         } else {
@@ -921,9 +928,16 @@ impl EntityInspectorScreen {
             let area_id = self
                 .registry
                 .areas
-                .values()
-                .find_map(|a| a.rooms.get(&self.template_id))
-                .map(|r| &r.area)
+                .iter()
+                .find_map(|(aid, a)| {
+                    a.rooms.get(&self.template_id).map(|r| {
+                        if !r.area.is_empty() {
+                            r.area.as_str()
+                        } else {
+                            aid.as_str()
+                        }
+                    })
+                })
                 .ok_or_else(|| "cannot resolve area for draft room".to_string())?;
             Ok(cp
                 .join("areas")
@@ -1057,13 +1071,18 @@ impl EntityInspectorScreen {
             return Ok(());
         }
         if self.category == "rooms" {
-            let room = self
+            let (containing_area, room) = self
                 .registry
                 .areas
-                .values()
-                .find_map(|a| a.rooms.get(&self.template_id))
+                .iter()
+                .find_map(|(aid, a)| a.rooms.get(&self.template_id).map(|r| (aid.as_str(), r)))
                 .ok_or_else(|| format!("room '{}' not found in registry", self.template_id))?;
-            let room_key = format!("{}:{}", room.area, self.template_id);
+            let area_id = if !room.area.is_empty() {
+                room.area.as_str()
+            } else {
+                containing_area
+            };
+            let room_key = format!("{}:{}", area_id, self.template_id);
             let path = self
                 .file_map
                 .get("rooms")
@@ -1163,14 +1182,16 @@ impl EntityInspectorScreen {
                 }
             }
             "rooms" => {
-                if let Some(room) = self
-                    .registry
-                    .areas
-                    .values()
-                    .find_map(|a| a.rooms.get(template_id))
-                    .cloned()
+                if let Some((containing_area, room)) =
+                    self.registry.areas.iter().find_map(|(aid, a)| {
+                        a.rooms.get(template_id).map(|r| (aid.clone(), r.clone()))
+                    })
                 {
-                    let target_id = room.area.clone();
+                    let target_id = if !room.area.is_empty() {
+                        room.area.clone()
+                    } else {
+                        containing_area
+                    };
                     for area in registry.areas.values_mut() {
                         area.rooms.remove(&old_id);
                         area.rooms.remove(template_id);
