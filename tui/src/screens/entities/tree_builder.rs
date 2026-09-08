@@ -214,6 +214,7 @@ impl EntitiesScreen {
 
         let mut new_tree = Tree::new(roots);
         new_tree.search_filter = self.search.clone();
+        new_tree.scroll = self.tree.scroll.clone();
 
         // Restore selection: prioritize matching target_info
         let flat = new_tree.flatten();

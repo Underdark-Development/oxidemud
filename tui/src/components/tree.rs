@@ -111,6 +111,9 @@ impl<T> Tree<T> {
             None => return,
         };
         self.scroll.total_lines = self.flatten().len();
+        if self.scroll.visible_lines == 0 {
+            return;
+        }
         if idx < self.scroll.offset {
             self.scroll.offset = idx;
         } else if idx >= self.scroll.offset + self.scroll.visible_lines {

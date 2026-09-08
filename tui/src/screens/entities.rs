@@ -523,8 +523,7 @@ impl EntitiesScreen {
             MouseEventKind::ScrollUp => self.tree.scroll_up(),
             MouseEventKind::ScrollDown => self.tree.scroll_down(),
             MouseEventKind::Down(MouseButton::Left) => {
-                let tree_area_top = area.y + 1;
-                let row_in_tree = mouse.row.saturating_sub(tree_area_top) as usize;
+                let row_in_tree = mouse.row.saturating_sub(area.y) as usize;
                 let idx = row_in_tree.saturating_add(self.tree.scroll.offset);
                 if idx < self.tree.flatten().len() {
                     if let Some((t, last_idx)) = self.last_click {
@@ -2563,5 +2562,80 @@ item_type = "weapon"
             .unsaved
             .contains(&("items".to_string(), "sword".to_string())));
         assert!(!screen.detail.as_ref().unwrap().dirty);
+    }
+
+    #[test]
+    fn test_tree_mouse_click_selection_accuracy() {
+        use ratatui::crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+        use ratatui::layout::Rect;
+
+        let mut screen = EntitiesScreen::new_shared(
+            PathBuf::from("/mock/content"),
+            TemplateRegistry::new(),
+            FileMap::new(),
+        );
+
+        let item_sword = r#"
+id = "sword"
+name = "Bronze Sword"
+description = "A basic sword."
+item_type = "weapon"
+"#;
+        let item_dagger = r#"
+id = "dagger"
+name = "Iron Dagger"
+description = "A swift dagger."
+item_type = "weapon"
+"#;
+        screen.apply_remote_content(vec![
+            ("items/sword.toml".to_string(), item_sword.to_string()),
+            ("items/dagger.toml".to_string(), item_dagger.to_string()),
+        ]);
+
+        let area = Rect::new(0, 0, 100, 40);
+        let flat = screen.tree.flatten();
+        assert!(flat.len() >= 3);
+
+        // Click row 0 in tree (y = area.y + 1 = 1)
+        let mouse_click_0 = MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 5,
+            row: 1,
+            modifiers: KeyModifiers::empty(),
+        };
+        screen.handle_mouse(mouse_click_0, area);
+        assert_eq!(
+            screen.tree.selected,
+            Some(0),
+            "Click on row 0 should select item 0"
+        );
+
+        // Click row 1 in tree (y = area.y + 1 + 1 = 2)
+        let mouse_click_1 = MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 5,
+            row: 2,
+            modifiers: KeyModifiers::empty(),
+        };
+        screen.handle_mouse(mouse_click_1, area);
+        assert_eq!(
+            screen.tree.selected,
+            Some(1),
+            "Click on row 1 should select item 1"
+        );
+
+        // Click row 2 in tree (y = area.y + 1 + 2 = 3)
+        let mouse_click_2 = MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 5,
+            row: 3,
+            modifiers: KeyModifiers::empty(),
+        };
+        screen.handle_mouse(mouse_click_2, area);
+        assert_eq!(
+            screen.tree.selected,
+            Some(2),
+            "Click on row 2 should select item 2"
+        );
     }
 }
