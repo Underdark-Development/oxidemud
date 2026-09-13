@@ -148,6 +148,24 @@ impl EntitiesScreen {
         );
         add_group(
             &mut roots,
+            &self.working_registry.shops,
+            "Shops",
+            "shops",
+            |s| s.name.clone(),
+            filter_str,
+            &self.unsaved,
+        );
+        add_group(
+            &mut roots,
+            &self.working_registry.deities,
+            "Deities",
+            "deities",
+            |d| d.name.clone(),
+            filter_str,
+            &self.unsaved,
+        );
+        add_group(
+            &mut roots,
             &self.working_registry.races,
             "Races",
             "races",
@@ -209,6 +227,8 @@ impl EntitiesScreen {
             filter_str,
             &self.unsaved,
         );
+
+        add_config_assets(&mut roots, &self.file_map);
 
         apply_collapsed_keys(&mut roots, &collapsed_keys, target_info.as_ref());
 
@@ -295,6 +315,43 @@ fn add_group<T, F>(
         node.label = format!("{label} ({count})");
         roots.push(node);
     }
+}
+
+/// Add the "Config & Assets" group: shared-file categories (socials, weather,
+/// motd, banner) that have no per-ID templates. Each is a singleton node whose
+/// category/id match the FileMap key so it resolves for editing and saving.
+fn add_config_assets(roots: &mut Vec<TreeNode<NodeInfo>>, file_map: &crate::content::FileMap) {
+    let mut names: Vec<(&str, &str)> = Vec::new();
+    for cat in ["socials", "weather", "motd", "banner"] {
+        if file_map.contains_key(cat) {
+            names.push((cat, cat));
+        }
+    }
+    if names.is_empty() {
+        return;
+    }
+    let mut node = TreeNode::new(
+        "Config & Assets".to_string(),
+        NodeInfo {
+            category: String::new(),
+            id: String::new(),
+        },
+    );
+    let count = names.len();
+    for (category, id) in names {
+        node.add_child(TreeNode {
+            label: category.to_string(),
+            data: NodeInfo {
+                category: category.to_string(),
+                id: id.to_string(),
+            },
+            children: Vec::new(),
+            collapsed: false,
+            dirty: false,
+        });
+    }
+    node.label = format!("Config & Assets ({count})");
+    roots.push(node);
 }
 
 fn get_node_key(node: &TreeNode<NodeInfo>) -> String {

@@ -14,7 +14,7 @@ use std::time::Instant;
 
 use crate::components::Button;
 use crate::network::{ConnectionStatus, OnlinePlayerInfo, SpadeTelemetry};
-use crate::screens::{Screen, ScreenAction};
+use crate::screens::{has_action_modifier, Screen, ScreenAction};
 use crate::theme::{self, ButtonState, ButtonVariant};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -136,52 +136,10 @@ impl LogFilterTab {
 }
 
 #[derive(Debug, Clone, Default)]
-pub struct LogSearchState {
+pub struct LogFilterState {
     pub active: bool,
     pub query: String,
     pub cursor: usize,
-    pub matches: Vec<usize>,
-    pub selected_match: usize,
-}
-
-impl LogSearchState {
-    pub fn update_matches(&mut self, filtered_logs: &[&String]) {
-        self.matches.clear();
-        let trimmed = self.query.trim();
-        if trimmed.is_empty() {
-            self.selected_match = 0;
-            return;
-        }
-        let q = trimmed.to_lowercase();
-        for (i, log) in filtered_logs.iter().enumerate() {
-            if log.to_lowercase().contains(&q) {
-                self.matches.push(i);
-            }
-        }
-        if !self.matches.is_empty() && self.selected_match >= self.matches.len() {
-            self.selected_match = self.matches.len() - 1;
-        }
-    }
-
-    pub fn next_match(&mut self) -> Option<usize> {
-        if self.matches.is_empty() {
-            return None;
-        }
-        self.selected_match = (self.selected_match + 1) % self.matches.len();
-        Some(self.matches[self.selected_match])
-    }
-
-    pub fn prev_match(&mut self) -> Option<usize> {
-        if self.matches.is_empty() {
-            return None;
-        }
-        self.selected_match = if self.selected_match == 0 {
-            self.matches.len() - 1
-        } else {
-            self.selected_match - 1
-        };
-        Some(self.matches[self.selected_match])
-    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -189,11 +147,11 @@ pub struct LogStreamState {
     pub filter_tab: LogFilterTab,
     pub scroll_offset: usize,
     pub paused: bool,
-    pub search: LogSearchState,
+    pub filter_text: LogFilterState,
     pub toast: Option<(String, Instant)>,
     pub tab_rects: Vec<(LogFilterTab, Rect)>,
     pub pause_chip_rect: Rect,
-    pub search_chip_rect: Rect,
+    pub filter_chip_rect: Rect,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -631,21 +589,26 @@ impl LiveDashboardScreen {
             // Stay pinned to the bottom
             self.log_stream.scroll_offset = 0;
         }
-        if !self.log_stream.search.query.trim().is_empty() {
-            let filtered: Vec<&String> = self
-                .logs
-                .iter()
-                .filter(|l| self.log_stream.filter_tab.matches(l))
-                .collect();
-            self.log_stream.search.update_matches(&filtered);
+    }
+
+    /// Returns `true` if `line` passes both the active severity tab and the
+    /// optional text query (case-insensitive substring).
+    fn log_line_matches_filters(&self, line: &str) -> bool {
+        if !self.log_stream.filter_tab.matches(line) {
+            return false;
         }
+        let query = self.log_stream.filter_text.query.trim();
+        if query.is_empty() {
+            return true;
+        }
+        line.to_lowercase().contains(&query.to_lowercase())
     }
 
     pub fn scroll_log_up(&mut self, lines: usize) {
         let total = self
             .logs
             .iter()
-            .filter(|l| self.log_stream.filter_tab.matches(l))
+            .filter(|l| self.log_line_matches_filters(l))
             .count();
         self.log_stream.scroll_offset = self
             .log_stream
@@ -667,7 +630,7 @@ impl LiveDashboardScreen {
         let total = self
             .logs
             .iter()
-            .filter(|l| self.log_stream.filter_tab.matches(l))
+            .filter(|l| self.log_line_matches_filters(l))
             .count();
         self.log_stream.scroll_offset = total;
         self.log_stream.paused = true;
@@ -680,47 +643,11 @@ impl LiveDashboardScreen {
         self.log_scroll_paused = false;
     }
 
-    pub fn center_on_filtered_index(
-        &mut self,
-        match_idx: usize,
-        total: usize,
-        visible_height: usize,
-    ) {
-        if total == 0 || visible_height == 0 {
-            self.log_stream.scroll_offset = 0;
-            return;
-        }
-        let half_h = visible_height / 2;
-        let end = (match_idx + half_h + 1).min(total);
-        self.log_stream.scroll_offset = total.saturating_sub(end);
-        let max_scroll = total.saturating_sub(visible_height);
-        self.log_stream.scroll_offset = self.log_stream.scroll_offset.min(max_scroll);
-        self.log_stream.paused = true;
-        self.log_scroll_paused = true;
-    }
-
-    pub fn jump_search_match(&mut self, forward: bool, visible_height: usize) {
-        let filtered: Vec<&String> = self
-            .logs
-            .iter()
-            .filter(|l| self.log_stream.filter_tab.matches(l))
-            .collect();
-        self.log_stream.search.update_matches(&filtered);
-        let match_idx = if forward {
-            self.log_stream.search.next_match()
-        } else {
-            self.log_stream.search.prev_match()
-        };
-        if let Some(idx) = match_idx {
-            self.center_on_filtered_index(idx, filtered.len(), visible_height);
-        }
-    }
-
     pub fn export_logs(&mut self) {
         let filtered: Vec<&String> = self
             .logs
             .iter()
-            .filter(|l| self.log_stream.filter_tab.matches(l))
+            .filter(|l| self.log_line_matches_filters(l))
             .collect();
 
         let count = filtered.len();
@@ -1094,7 +1021,7 @@ impl Screen for LiveDashboardScreen {
             || self.gecho_dialog_open
             || self.kick_dialog_open
             || self.shutdown_dialog_open
-            || self.log_stream.search.active
+            || self.log_stream.filter_text.active
             || self.character_inspector.is_open
             || self.character_inspector.advance_dialog_open
             || self.character_inspector.force_cmd_dialog_open
@@ -1300,27 +1227,27 @@ impl Screen for LiveDashboardScreen {
                     self.close_character_inspector();
                     return true;
                 }
-                KeyCode::Char('h') | KeyCode::Char('H') => {
+                KeyCode::Char('h') | KeyCode::Char('H') if !has_action_modifier(&key) => {
                     self.submit_heal();
                     return true;
                 }
-                KeyCode::Char('r') | KeyCode::Char('R') => {
+                KeyCode::Char('r') | KeyCode::Char('R') if !has_action_modifier(&key) => {
                     self.submit_revive();
                     return true;
                 }
-                KeyCode::Char('a') | KeyCode::Char('A') => {
+                KeyCode::Char('a') | KeyCode::Char('A') if !has_action_modifier(&key) => {
                     self.character_inspector.advance_dialog_open = true;
                     self.character_inspector.advance_input = "50".into();
                     self.character_inspector.advance_cursor = 2;
                     return true;
                 }
-                KeyCode::Char('m') | KeyCode::Char('M') => {
+                KeyCode::Char('m') | KeyCode::Char('M') if !has_action_modifier(&key) => {
                     self.character_inspector.force_cmd_dialog_open = true;
                     self.character_inspector.force_cmd_input.clear();
                     self.character_inspector.force_cmd_cursor = 0;
                     return true;
                 }
-                KeyCode::Char('k') | KeyCode::Char('K') => {
+                KeyCode::Char('k') | KeyCode::Char('K') if !has_action_modifier(&key) => {
                     if let Some(ref p) = self.character_inspector.player {
                         self.kick_target = Some(p.name.clone());
                         self.kick_dialog_open = true;
@@ -1331,34 +1258,26 @@ impl Screen for LiveDashboardScreen {
             }
         }
 
-        // Search Input Overlay
-        if self.log_stream.search.active {
+        // Filter Input Overlay
+        if self.log_stream.filter_text.active {
             match key.code {
                 KeyCode::Esc => {
-                    self.log_stream.search.active = false;
+                    self.log_stream.filter_text.query.clear();
+                    self.log_stream.filter_text.cursor = 0;
+                    self.log_stream.filter_text.active = false;
                     return true;
                 }
                 KeyCode::Enter => {
-                    self.log_stream.search.active = false;
+                    self.log_stream.filter_text.active = false;
                     return true;
                 }
                 _ => {
-                    if handle_text_field_key(
-                        &mut self.log_stream.search.query,
-                        &mut self.log_stream.search.cursor,
+                    handle_text_field_key(
+                        &mut self.log_stream.filter_text.query,
+                        &mut self.log_stream.filter_text.cursor,
                         key,
                         false,
-                    ) {
-                        let filtered: Vec<&String> = self
-                            .logs
-                            .iter()
-                            .filter(|l| self.log_stream.filter_tab.matches(l))
-                            .collect();
-                        self.log_stream.search.update_matches(&filtered);
-                        if let Some(idx) = self.log_stream.search.matches.last().copied() {
-                            self.center_on_filtered_index(idx, filtered.len(), 10);
-                        }
-                    }
+                    );
                     return true;
                 }
             }
@@ -1367,11 +1286,18 @@ impl Screen for LiveDashboardScreen {
         // Dedicated Full Log Screen View
         if self.view_mode == DashboardView::FullLog {
             match key.code {
-                KeyCode::Esc | KeyCode::Tab | KeyCode::Char('q') | KeyCode::Char('Q') => {
+                KeyCode::Esc if !self.log_stream.filter_text.query.trim().is_empty() => {
+                    self.log_stream.filter_text.query.clear();
+                    self.log_stream.filter_text.cursor = 0;
+                    return true;
+                }
+                KeyCode::Esc | KeyCode::Tab | KeyCode::Char('q') | KeyCode::Char('Q')
+                    if !has_action_modifier(&key) =>
+                {
                     self.view_mode = DashboardView::Dashboard;
                     return true;
                 }
-                KeyCode::Char('l') | KeyCode::Char('L') => {
+                KeyCode::Char('l') | KeyCode::Char('L') if !has_action_modifier(&key) => {
                     self.view_mode = DashboardView::Dashboard;
                     return true;
                 }
@@ -1379,39 +1305,49 @@ impl Screen for LiveDashboardScreen {
                     self.export_logs();
                     return true;
                 }
-                KeyCode::Char(' ') => {
+                KeyCode::Char(' ') if !has_action_modifier(&key) => {
                     self.log_stream.paused = !self.log_stream.paused;
                     self.log_scroll_paused = self.log_stream.paused;
                     return true;
                 }
-                KeyCode::Char('/') => {
-                    self.log_stream.search.active = true;
-                    self.log_stream.search.cursor = self.log_stream.search.query.len();
+                KeyCode::Char('/') if !has_action_modifier(&key) => {
+                    self.log_stream.filter_text.active = true;
+                    self.log_stream.filter_text.cursor = self.log_stream.filter_text.query.len();
                     return true;
                 }
-                KeyCode::Char('n') => {
-                    self.jump_search_match(true, 15);
-                    return true;
-                }
-                KeyCode::Char('N') => {
-                    self.jump_search_match(false, 15);
-                    return true;
-                }
-                KeyCode::Char('[') | KeyCode::Left => {
+                KeyCode::Char('[') if !has_action_modifier(&key) => {
                     self.log_stream.filter_tab = self.log_stream.filter_tab.prev();
                     self.log_stream.scroll_offset = 0;
                     return true;
                 }
-                KeyCode::Char(']') | KeyCode::Right => {
+                KeyCode::Char(']') if !has_action_modifier(&key) => {
                     self.log_stream.filter_tab = self.log_stream.filter_tab.next();
                     self.log_stream.scroll_offset = 0;
                     return true;
                 }
-                KeyCode::Up | KeyCode::Char('k') => {
+                KeyCode::Left => {
+                    self.log_stream.filter_tab = self.log_stream.filter_tab.prev();
+                    self.log_stream.scroll_offset = 0;
+                    return true;
+                }
+                KeyCode::Right => {
+                    self.log_stream.filter_tab = self.log_stream.filter_tab.next();
+                    self.log_stream.scroll_offset = 0;
+                    return true;
+                }
+                KeyCode::Char('k') if !has_action_modifier(&key) => {
                     self.scroll_log_up(1);
                     return true;
                 }
-                KeyCode::Down | KeyCode::Char('j') => {
+                KeyCode::Char('j') if !has_action_modifier(&key) => {
+                    self.scroll_log_down(1);
+                    return true;
+                }
+                KeyCode::Up => {
+                    self.scroll_log_up(1);
+                    return true;
+                }
+                KeyCode::Down => {
                     self.scroll_log_down(1);
                     return true;
                 }
@@ -1444,39 +1380,44 @@ impl Screen for LiveDashboardScreen {
         // Log-pane specific keys when DashboardPane::Logs is focused
         if self.focused_pane == DashboardPane::Logs {
             match key.code {
-                KeyCode::Char('/') => {
-                    self.log_stream.search.active = true;
-                    self.log_stream.search.cursor = self.log_stream.search.query.len();
+                KeyCode::Esc if !self.log_stream.filter_text.query.trim().is_empty() => {
+                    self.log_stream.filter_text.query.clear();
+                    self.log_stream.filter_text.cursor = 0;
                     return true;
                 }
-                KeyCode::Char(' ') => {
+                KeyCode::Char('/') if !has_action_modifier(&key) => {
+                    self.log_stream.filter_text.active = true;
+                    self.log_stream.filter_text.cursor = self.log_stream.filter_text.query.len();
+                    return true;
+                }
+                KeyCode::Char(' ') if !has_action_modifier(&key) => {
                     self.log_stream.paused = !self.log_stream.paused;
                     self.log_scroll_paused = self.log_stream.paused;
                     return true;
                 }
-                KeyCode::Char('n') => {
-                    self.jump_search_match(true, 8);
-                    return true;
-                }
-                KeyCode::Char('N') => {
-                    self.jump_search_match(false, 8);
-                    return true;
-                }
-                KeyCode::Char('[') => {
+                KeyCode::Char('[') if !has_action_modifier(&key) => {
                     self.log_stream.filter_tab = self.log_stream.filter_tab.prev();
                     self.log_stream.scroll_offset = 0;
                     return true;
                 }
-                KeyCode::Char(']') => {
+                KeyCode::Char(']') if !has_action_modifier(&key) => {
                     self.log_stream.filter_tab = self.log_stream.filter_tab.next();
                     self.log_stream.scroll_offset = 0;
                     return true;
                 }
-                KeyCode::Up | KeyCode::Char('k') => {
+                KeyCode::Char('k') if !has_action_modifier(&key) => {
                     self.scroll_log_up(1);
                     return true;
                 }
-                KeyCode::Down | KeyCode::Char('j') => {
+                KeyCode::Char('j') if !has_action_modifier(&key) => {
+                    self.scroll_log_down(1);
+                    return true;
+                }
+                KeyCode::Up => {
+                    self.scroll_log_up(1);
+                    return true;
+                }
+                KeyCode::Down => {
                     self.scroll_log_down(1);
                     return true;
                 }
@@ -1510,37 +1451,37 @@ impl Screen for LiveDashboardScreen {
                 self.focused_pane = self.focused_pane.prev();
                 true
             }
-            KeyCode::Char('1') => {
+            KeyCode::Char('1') if !has_action_modifier(&key) => {
                 self.focused_pane = DashboardPane::Metrics;
                 true
             }
-            KeyCode::Char('2') => {
+            KeyCode::Char('2') if !has_action_modifier(&key) => {
                 self.focused_pane = DashboardPane::Players;
                 true
             }
-            KeyCode::Char('3') => {
+            KeyCode::Char('3') if !has_action_modifier(&key) => {
                 self.focused_pane = DashboardPane::Logs;
                 true
             }
-            KeyCode::Char('l') | KeyCode::Char('L') => {
+            KeyCode::Char('l') | KeyCode::Char('L') if !has_action_modifier(&key) => {
                 self.view_mode = match self.view_mode {
                     DashboardView::Dashboard => DashboardView::FullLog,
                     DashboardView::FullLog => DashboardView::Dashboard,
                 };
                 true
             }
-            KeyCode::Char('c') | KeyCode::Char('C') => {
+            KeyCode::Char('c') | KeyCode::Char('C') if !has_action_modifier(&key) => {
                 self.connect_dialog.is_open = true;
                 self.connect_dialog.active_field = ConnectField::Host;
                 self.connect_dialog.sync_cursor_to_end();
                 true
             }
-            KeyCode::Char('g') | KeyCode::Char('G') => {
+            KeyCode::Char('g') | KeyCode::Char('G') if !has_action_modifier(&key) => {
                 self.gecho_dialog_open = true;
                 self.gecho_cursor = self.gecho_input.len();
                 true
             }
-            KeyCode::Char('k') | KeyCode::Char('K') => {
+            KeyCode::Char('k') | KeyCode::Char('K') if !has_action_modifier(&key) => {
                 if let Some(ref t) = self.telemetry {
                     if let Some(sel) = self.table_state.selected() {
                         if let Some(p) = t.players.get(sel) {
@@ -1552,13 +1493,13 @@ impl Screen for LiveDashboardScreen {
                 }
                 true
             }
-            KeyCode::Char('s') | KeyCode::Char('S') => {
+            KeyCode::Char('s') | KeyCode::Char('S') if !has_action_modifier(&key) => {
                 self.shutdown_dialog_open = true;
                 self.shutdown_cursor = self.shutdown_delay_input.len();
                 true
             }
-            KeyCode::Char('i') | KeyCode::Char('I') | KeyCode::Enter
-                if self.focused_pane == DashboardPane::Players =>
+            KeyCode::Char('i') | KeyCode::Char('I')
+                if !has_action_modifier(&key) && self.focused_pane == DashboardPane::Players =>
             {
                 if let Some(ref t) = self.telemetry {
                     if let Some(sel) = self.table_state.selected() {
@@ -1570,7 +1511,32 @@ impl Screen for LiveDashboardScreen {
                 }
                 true
             }
-            KeyCode::Down | KeyCode::Char('j') if self.focused_pane == DashboardPane::Players => {
+            KeyCode::Enter if self.focused_pane == DashboardPane::Players => {
+                if let Some(ref t) = self.telemetry {
+                    if let Some(sel) = self.table_state.selected() {
+                        if let Some(p) = t.players.get(sel) {
+                            self.open_character_inspector(p.clone());
+                            return true;
+                        }
+                    }
+                }
+                true
+            }
+            KeyCode::Char('j')
+                if !has_action_modifier(&key) && self.focused_pane == DashboardPane::Players =>
+            {
+                if let Some(ref t) = self.telemetry {
+                    if !t.players.is_empty() {
+                        let i = match self.table_state.selected() {
+                            Some(i) => (i + 1) % t.players.len(),
+                            None => 0,
+                        };
+                        self.table_state.select(Some(i));
+                    }
+                }
+                true
+            }
+            KeyCode::Down if self.focused_pane == DashboardPane::Players => {
                 if let Some(ref t) = self.telemetry {
                     if !t.players.is_empty() {
                         let i = match self.table_state.selected() {
@@ -1974,16 +1940,17 @@ impl Screen for LiveDashboardScreen {
                     }
                     return;
                 }
-                let s_rect = self.log_stream.search_chip_rect;
-                if s_rect.width > 0
-                    && col >= s_rect.x
-                    && col < s_rect.x + s_rect.width
-                    && row >= s_rect.y
-                    && row < s_rect.y + s_rect.height
+                let f_rect = self.log_stream.filter_chip_rect;
+                if f_rect.width > 0
+                    && col >= f_rect.x
+                    && col < f_rect.x + f_rect.width
+                    && row >= f_rect.y
+                    && row < f_rect.y + f_rect.height
                 {
-                    self.log_stream.search.active = !self.log_stream.search.active;
-                    if self.log_stream.search.active {
-                        self.log_stream.search.cursor = self.log_stream.search.query.len();
+                    self.log_stream.filter_text.active = !self.log_stream.filter_text.active;
+                    if self.log_stream.filter_text.active {
+                        self.log_stream.filter_text.cursor =
+                            self.log_stream.filter_text.query.len();
                     }
                     if self.view_mode != DashboardView::FullLog {
                         self.focused_pane = DashboardPane::Logs;
@@ -2353,11 +2320,11 @@ impl LiveDashboardScreen {
             let filtered: Vec<&String> = self
                 .logs
                 .iter()
-                .filter(|l| self.log_stream.filter_tab.matches(l))
+                .filter(|l| self.log_line_matches_filters(l))
                 .collect();
             let total = filtered.len();
 
-            let show_search_prompt = self.log_stream.search.active
+            let show_filter_prompt = self.log_stream.filter_text.active
                 || (self.log_stream.toast.is_some()
                     && self
                         .log_stream
@@ -2366,7 +2333,7 @@ impl LiveDashboardScreen {
                         .map(|(_, t)| t.elapsed().as_secs() < 4)
                         .unwrap_or(false));
 
-            let log_constraints = if show_search_prompt && inner_log.height >= 3 {
+            let log_constraints = if show_filter_prompt && inner_log.height >= 3 {
                 vec![
                     Constraint::Length(1), // Top control tabs
                     Constraint::Min(1),    // Log lines
@@ -2389,6 +2356,7 @@ impl LiveDashboardScreen {
                 buf,
                 &mut self.log_stream,
                 total,
+                self.logs.len(),
                 log_layout[1].height as usize,
                 mouse_pos,
             );
@@ -2408,20 +2376,22 @@ impl LiveDashboardScreen {
                 &filtered[start..end]
             };
 
-            let search_q = &self.log_stream.search.query;
+            let filter_q = &self.log_stream.filter_text.query;
             let items: Vec<ListItem> = slice
                 .iter()
-                .map(|line| ListItem::new(format_log_line(line, search_q)))
+                .map(|line| ListItem::new(format_log_line(line, filter_q)))
                 .collect();
 
             Widget::render(List::new(items), log_layout[1], buf);
 
-            if show_search_prompt && log_layout.len() > 2 {
-                render_log_search_prompt(
+            if show_filter_prompt && log_layout.len() > 2 {
+                render_log_filter_prompt(
                     log_layout[2],
                     buf,
-                    &self.log_stream.search,
+                    &self.log_stream.filter_text,
                     &self.log_stream.toast,
+                    total,
+                    self.logs.len(),
                 );
             }
         }
@@ -2429,7 +2399,7 @@ impl LiveDashboardScreen {
         // --- 4. Footer Action Bar ---
         let footer_text = match self.focused_pane {
             DashboardPane::Logs => {
-                " [Tab] Switch Pane • [L] Full Logs • [/] Search • [Space] Pause • [n/N] Match • [Ctrl+S] Export • [[]/[]] Tab • [C] Settings "
+                " [Tab] Switch Pane • [L] Full Logs • [/] Filter • [Space] Pause • [Ctrl+S] Export • [[]/[]] Tab • [Esc] Clear Filter • [C] Settings "
             }
             DashboardPane::Players => {
                 " [Tab] Switch Pane • [↑↓] Select • [I/Enter] Inspect • [K] Kick • [G] Echo • [L] Logs • [S] Shutdown • [C] Settings "
@@ -2444,7 +2414,7 @@ impl LiveDashboardScreen {
     }
 
     fn render_full_log(&mut self, area: Rect, buf: &mut Buffer, mouse_pos: Option<(u16, u16)>) {
-        let show_search_prompt = self.log_stream.search.active
+        let show_filter_prompt = self.log_stream.filter_text.active
             || (self.log_stream.toast.is_some()
                 && self
                     .log_stream
@@ -2453,7 +2423,7 @@ impl LiveDashboardScreen {
                     .map(|(_, t)| t.elapsed().as_secs() < 4)
                     .unwrap_or(false));
 
-        let constraints = if show_search_prompt {
+        let constraints = if show_filter_prompt {
             vec![
                 Constraint::Length(3), // Header & Tab controls
                 Constraint::Min(5),    // Full log stream
@@ -2478,7 +2448,7 @@ impl LiveDashboardScreen {
         let filtered: Vec<&String> = self
             .logs
             .iter()
-            .filter(|l| self.log_stream.filter_tab.matches(l))
+            .filter(|l| self.log_line_matches_filters(l))
             .collect();
         let total = filtered.len();
 
@@ -2500,6 +2470,7 @@ impl LiveDashboardScreen {
             buf,
             &mut self.log_stream,
             total,
+            self.logs.len(),
             chunks[1].height.saturating_sub(2) as usize,
             mouse_pos,
         );
@@ -2526,27 +2497,29 @@ impl LiveDashboardScreen {
             &filtered[start..end]
         };
 
-        let search_q = &self.log_stream.search.query;
+        let filter_q = &self.log_stream.filter_text.query;
         let items: Vec<ListItem> = slice
             .iter()
-            .map(|line| ListItem::new(format_log_line(line, search_q)))
+            .map(|line| ListItem::new(format_log_line(line, filter_q)))
             .collect();
 
         Widget::render(List::new(items), log_inner, buf);
 
-        let footer_area = if show_search_prompt {
-            render_log_search_prompt(
+        let footer_area = if show_filter_prompt {
+            render_log_filter_prompt(
                 chunks[2],
                 buf,
-                &self.log_stream.search,
+                &self.log_stream.filter_text,
                 &self.log_stream.toast,
+                total,
+                self.logs.len(),
             );
             chunks[3]
         } else {
             chunks[2]
         };
 
-        let footer_text = " [Tab/Esc] Dashboard • [Space] Pause Stream • [/] Search • [n/N] Next/Prev Match • [Ctrl+S] Export • [[]/[]] Filter Tab ";
+        let footer_text = " [Tab/Esc] Dashboard • [Space] Pause Stream • [/] Filter • [Ctrl+S] Export • [[]/[]] Filter Tab • [Esc] Clear Filter ";
         Paragraph::new(footer_text)
             .style(
                 Style::default()
@@ -2593,7 +2566,7 @@ pub fn split_highlight(
     }
 }
 
-pub fn format_log_line(line: &str, search_query: &str) -> Line<'static> {
+pub fn format_log_line(line: &str, filter_query: &str) -> Line<'static> {
     let mut spans = Vec::new();
     let highlight_style = Style::default()
         .bg(theme::PRIMARY)
@@ -2618,7 +2591,7 @@ pub fn format_log_line(line: &str, search_query: &str) -> Line<'static> {
                 let tag = &rest[..=close_bracket];
                 split_highlight(
                     tag,
-                    search_query,
+                    filter_query,
                     Style::default().fg(theme::FG_MUTED),
                     highlight_style,
                     &mut spans,
@@ -2634,7 +2607,7 @@ pub fn format_log_line(line: &str, search_query: &str) -> Line<'static> {
             let ts = &rest[..space_idx];
             split_highlight(
                 ts,
-                search_query,
+                filter_query,
                 Style::default().fg(theme::FG_MUTED),
                 highlight_style,
                 &mut spans,
@@ -2661,7 +2634,7 @@ pub fn format_log_line(line: &str, search_query: &str) -> Line<'static> {
                     .fg(theme::PRIMARY)
                     .add_modifier(Modifier::BOLD)
             };
-            split_highlight(tag, search_query, tag_style, highlight_style, &mut spans);
+            split_highlight(tag, filter_query, tag_style, highlight_style, &mut spans);
             spans.push(Span::raw(" "));
             rest = rest[close_bracket + 1..].trim_start();
         }
@@ -2680,7 +2653,7 @@ pub fn format_log_line(line: &str, search_query: &str) -> Line<'static> {
         Style::default().fg(theme::FG_BRIGHT)
     };
 
-    split_highlight(rest, search_query, body_style, highlight_style, &mut spans);
+    split_highlight(rest, filter_query, body_style, highlight_style, &mut spans);
 
     Line::from(spans)
 }
@@ -2690,6 +2663,7 @@ fn render_log_tab_controls(
     buf: &mut Buffer,
     log_stream: &mut LogStreamState,
     total_lines: usize,
+    raw_total: usize,
     _visible_height: usize,
     mouse_pos: Option<(u16, u16)>,
 ) {
@@ -2741,30 +2715,24 @@ fn render_log_tab_controls(
     let scroll_chip = Button::new(scroll_text, ButtonVariant::Neutral);
     let scroll_w = scroll_chip.width();
 
-    let search_text = if !log_stream.search.query.trim().is_empty() {
-        let count = log_stream.search.matches.len();
-        if count > 0 {
-            format!(
-                "Search (/): \"{}\" ({}/{})",
-                log_stream.search.query,
-                log_stream.search.selected_match + 1,
-                count
-            )
+    let filter_label = if !log_stream.filter_text.query.trim().is_empty() {
+        format!(
+            "Filter (/): \"{}\" — {} / {} lines",
+            log_stream.filter_text.query, total_lines, raw_total,
+        )
+    } else {
+        "Filter (/)".to_string()
+    };
+    let filter_variant =
+        if log_stream.filter_text.active || !log_stream.filter_text.query.trim().is_empty() {
+            ButtonVariant::Default
         } else {
-            format!("Search (/): \"{}\" (0)", log_stream.search.query)
-        }
-    } else {
-        "Search (/)".to_string()
-    };
-    let search_variant = if log_stream.search.active || !log_stream.search.query.trim().is_empty() {
-        ButtonVariant::Default
-    } else {
-        ButtonVariant::Neutral
-    };
-    let search_btn = Button::new(search_text, search_variant);
-    let search_w = search_btn.width();
+            ButtonVariant::Neutral
+        };
+    let filter_btn = Button::new(filter_label, filter_variant);
+    let filter_w = filter_btn.width();
 
-    let total_right_w = pause_w + 2 + scroll_w + 2 + search_w;
+    let total_right_w = pause_w + 2 + scroll_w + 2 + filter_w;
     if area.width > total_right_w + 2 {
         let mut rx = area.x + area.width - pause_w;
         let p_hover = is_chip_hovered(rx, pause_w);
@@ -2778,22 +2746,24 @@ fn render_log_tab_controls(
         rx = rx.saturating_sub(scroll_w + 2);
         let _ = scroll_chip.render(buf, rx, area.y, ButtonState::Inactive);
 
-        rx = rx.saturating_sub(search_w + 2);
-        let s_hover = is_chip_hovered(rx, search_w);
-        let search_state = if log_stream.search.active || s_hover {
+        rx = rx.saturating_sub(filter_w + 2);
+        let f_hover = is_chip_hovered(rx, filter_w);
+        let filter_state = if log_stream.filter_text.active || f_hover {
             ButtonState::Active
         } else {
             ButtonState::Inactive
         };
-        log_stream.search_chip_rect = search_btn.render(buf, rx, area.y, search_state);
+        log_stream.filter_chip_rect = filter_btn.render(buf, rx, area.y, filter_state);
     }
 }
 
-fn render_log_search_prompt(
+fn render_log_filter_prompt(
     area: Rect,
     buf: &mut Buffer,
-    search: &LogSearchState,
+    filter: &LogFilterState,
     toast: &Option<(String, Instant)>,
+    filtered_count: usize,
+    raw_total: usize,
 ) {
     if area.width < 10 || area.height < 1 {
         return;
@@ -2835,11 +2805,11 @@ fn render_log_search_prompt(
     }
 
     let input_x = area.x + prompt_prefix.len() as u16;
-    let query = &search.query;
-    let cursor = search.cursor;
+    let query = &filter.query;
+    let cursor = filter.cursor;
 
     if query.is_empty() {
-        let placeholder = "Search logs... (Enter to filter, Esc to dismiss, n/N for matches)";
+        let placeholder = "Filter logs... (Enter to apply, Esc to clear)";
         let ph_style = Style::default().fg(theme::FG_MUTED).bg(theme::BG_DARK);
         for (i, ch) in placeholder.chars().enumerate() {
             if input_x + i as u16 >= area.x + area.width {
@@ -2882,27 +2852,15 @@ fn render_log_search_prompt(
             }
         }
 
-        let match_info = if search.matches.is_empty() {
-            " [No matches] ".to_string()
-        } else {
-            format!(
-                " [Match {} of {}] ",
-                search.selected_match + 1,
-                search.matches.len()
-            )
-        };
-        let info_w = match_info.chars().count() as u16;
+        let line_info = format!(" [{filtered_count} / {raw_total} lines] ");
+        let info_w = line_info.chars().count() as u16;
         if area.width > info_w + 5 {
             let info_x = area.x + area.width - info_w;
-            let info_style = if search.matches.is_empty() {
-                Style::default().fg(theme::WARNING).bg(theme::BG_DARK)
-            } else {
-                Style::default()
-                    .fg(theme::PRIMARY)
-                    .bg(theme::BG_DARK)
-                    .add_modifier(Modifier::BOLD)
-            };
-            for (i, ch) in match_info.chars().enumerate() {
+            let info_style = Style::default()
+                .fg(theme::PRIMARY)
+                .bg(theme::BG_DARK)
+                .add_modifier(Modifier::BOLD);
+            for (i, ch) in line_info.chars().enumerate() {
                 if let Some(cell) = buf.cell_mut((info_x + i as u16, area.y)) {
                     cell.set_char(ch);
                     cell.set_style(info_style);
@@ -4269,6 +4227,27 @@ mod tests {
     }
 
     #[test]
+    fn test_ctrl_c_does_not_open_connect_dialog_but_bare_c_still_does() {
+        let mut screen = LiveDashboardScreen::new();
+        screen.status = ConnectionStatus::Disconnected;
+
+        let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        assert!(!screen.handle_key(ctrl_c));
+        assert!(
+            !screen.connect_dialog.is_open,
+            "Ctrl+C must not open the connect dialog"
+        );
+        assert!(!screen.modal_overlay_active());
+
+        let bare_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE);
+        assert!(screen.handle_key(bare_c));
+        assert!(
+            screen.connect_dialog.is_open,
+            "bare 'c' must still open the connect dialog"
+        );
+    }
+
+    #[test]
     fn test_mouse_interaction_with_connect_dialog() {
         let mut screen = LiveDashboardScreen::new();
         screen.open_connect_dialog("127.0.0.1", 8080, false, Some("key123"));
@@ -4689,7 +4668,7 @@ mod tests {
     }
 
     #[test]
-    fn test_log_search_matching_and_navigation() {
+    fn test_log_filter_matching_and_clear() {
         let mut screen = LiveDashboardScreen::new();
         screen.add_log("alpha error 1".into());
         screen.add_log("beta warning 2".into());
@@ -4697,30 +4676,75 @@ mod tests {
         screen.add_log("delta info 4".into());
         screen.add_log("epsilon error 5".into());
 
-        // Focus logs pane and press '/' to open search
+        // Focus logs pane and press '/' to open filter
         screen.focused_pane = DashboardPane::Logs;
         screen.handle_key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
-        assert!(screen.log_stream.search.active);
+        assert!(screen.log_stream.filter_text.active);
 
         // Type "error"
         for c in "error".chars() {
             screen.handle_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
         }
-        assert_eq!(screen.log_stream.search.query, "error");
-        assert_eq!(screen.log_stream.search.matches.len(), 3); // lines 0, 2, 4
+        assert_eq!(screen.log_stream.filter_text.query, "error");
 
-        // Press 'n' to navigate matches
-        screen.jump_search_match(true, 5);
-        assert_eq!(screen.log_stream.search.selected_match, 1);
-
-        // Press 'N' to navigate backwards
-        screen.jump_search_match(false, 5);
-        assert_eq!(screen.log_stream.search.selected_match, 0);
-
-        // Commit search with Enter
+        // Commit filter with Enter
         screen.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-        assert!(!screen.log_stream.search.active);
-        assert_eq!(screen.log_stream.search.query, "error");
+        assert!(!screen.log_stream.filter_text.active);
+        assert_eq!(screen.log_stream.filter_text.query, "error");
+
+        // Esc clears the filter query while active
+        screen.handle_key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
+        screen.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(!screen.log_stream.filter_text.active);
+        assert!(screen.log_stream.filter_text.query.is_empty());
+    }
+
+    #[test]
+    fn test_log_text_filter_removes_non_matching_lines() {
+        let mut screen = LiveDashboardScreen::new();
+        screen.add_log("alpha error 1".into());
+        screen.add_log("beta warning 2".into());
+        screen.add_log("gamma error 3".into());
+        screen.add_log("delta info 4".into());
+        screen.add_log("epsilon error 5".into());
+
+        let area = Rect {
+            x: 0,
+            y: 0,
+            width: 120,
+            height: 30,
+        };
+        let mut buf = Buffer::empty(area);
+
+        // Without a query, all 5 lines pass the combined filter.
+        for l in &screen.logs {
+            assert!(screen.log_line_matches_filters(l));
+        }
+
+        // Apply a text filter: only lines containing "error" should remain.
+        screen.log_stream.filter_text.query = "error".to_string();
+        let filtered_count = screen
+            .logs
+            .iter()
+            .filter(|l| screen.log_line_matches_filters(l))
+            .count();
+        assert_eq!(filtered_count, 3);
+        assert!(screen.log_line_matches_filters("alpha error 1"));
+        assert!(!screen.log_line_matches_filters("beta warning 2"));
+        assert!(screen.log_line_matches_filters("gamma error 3"));
+        assert!(!screen.log_line_matches_filters("delta info 4"));
+        assert!(screen.log_line_matches_filters("epsilon error 5"));
+
+        // Render produces no panic and the chip reports the filtered count.
+        screen.render(area, &mut buf, None);
+        let chip_row = screen.log_stream.tab_rects[0].1.y;
+        let mut chip_text = String::new();
+        for x in 0..area.width {
+            if let Some(cell) = buf.cell((x, chip_row)) {
+                chip_text.push_str(cell.symbol());
+            }
+        }
+        assert!(chip_text.contains("3 / 5 lines"), "chip text: {chip_text}");
     }
 
     #[test]

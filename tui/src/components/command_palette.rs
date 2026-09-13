@@ -55,23 +55,18 @@ impl CommandPalette {
                 CommandAction::SwitchScreen(ScreenId::Validation.as_index()),
             ),
             PaletteItem::new(
-                "Switch to File Browser",
-                Some("F4"),
-                CommandAction::SwitchScreen(ScreenId::FileBrowser.as_index()),
-            ),
-            PaletteItem::new(
                 "Switch to Script Console",
-                Some("F5"),
+                Some("F4"),
                 CommandAction::SwitchScreen(ScreenId::ScriptConsole.as_index()),
             ),
             PaletteItem::new(
                 "Switch to Live Dashboard",
-                Some("F6"),
+                Some("F5"),
                 CommandAction::SwitchScreen(ScreenId::LiveDashboard.as_index()),
             ),
             PaletteItem::new(
                 "Switch to Spade Logs",
-                Some("F7"),
+                Some("F6"),
                 CommandAction::SwitchScreen(ScreenId::SpadeLogs.as_index()),
             ),
             PaletteItem::new(

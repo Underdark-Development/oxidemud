@@ -57,10 +57,16 @@ pub fn load_registry_report(content_path: &Path) -> ContentLoad {
 
     // Load standalone weather.toml
     registry.weather = load_standalone_toml(content_path, "weather.toml", &mut errors);
+    insert_standalone_file_map(&mut file_map, "weather", content_path, "weather.toml");
 
     // Load standalone socials.toml
     registry.socials =
         load_standalone_toml(content_path, "socials.toml", &mut errors).unwrap_or_default();
+    insert_standalone_file_map(&mut file_map, "socials", content_path, "socials.toml");
+
+    // Raw text assets (path-only registration for edit/save path resolution).
+    insert_standalone_file_map(&mut file_map, "motd", content_path, "motd.txt");
+    insert_standalone_file_map(&mut file_map, "banner", content_path, "banner.txt");
 
     registry.build_indices();
     ContentLoad {
@@ -116,7 +122,13 @@ pub fn load_registry_from_memory(files: &[(String, String)]) -> ContentLoad {
 
         if first == "weather.toml" {
             match toml::from_str::<WeatherConfig>(content) {
-                Ok(w) => registry.weather = Some(w),
+                Ok(w) => {
+                    registry.weather = Some(w);
+                    file_map
+                        .entry("weather".to_string())
+                        .or_default()
+                        .insert("weather".to_string(), PathBuf::from(rel_path));
+                }
                 Err(e) => errors.push(ContentLoadError {
                     category: "weather".into(),
                     path: PathBuf::from(rel_path),
@@ -125,7 +137,13 @@ pub fn load_registry_from_memory(files: &[(String, String)]) -> ContentLoad {
             }
         } else if first == "socials.toml" {
             match toml::from_str::<HashMap<String, SocialDef>>(content) {
-                Ok(s) => registry.socials = s,
+                Ok(s) => {
+                    registry.socials = s;
+                    file_map
+                        .entry("socials".to_string())
+                        .or_default()
+                        .insert("socials".to_string(), PathBuf::from(rel_path));
+                }
                 Err(e) => errors.push(ContentLoadError {
                     category: "socials".into(),
                     path: PathBuf::from(rel_path),
@@ -468,6 +486,23 @@ fn load_standalone_toml<T: serde::de::DeserializeOwned>(
             });
             None
         }
+    }
+}
+
+/// Register a standalone root-level content file (e.g. `socials.toml`,
+/// `weather.toml`) in the FileMap so its path can be resolved by consumers
+/// (spade TUI) for edit/save operations.
+fn insert_standalone_file_map(
+    file_map: &mut FileMap,
+    category: &str,
+    content_path: &Path,
+    filename: &str,
+) {
+    let path = content_path.join(filename);
+    if path.exists() {
+        let mut path_map = HashMap::new();
+        path_map.insert(category.to_string(), path);
+        file_map.insert(category.to_string(), path_map);
     }
 }
 

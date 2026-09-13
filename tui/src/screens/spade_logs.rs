@@ -10,7 +10,7 @@ use ratatui::{
     widgets::{Block, BorderType, Borders, List, ListItem, Paragraph, Widget},
 };
 
-use crate::screens::{Screen, ScreenAction};
+use crate::screens::{has_action_modifier, Screen, ScreenAction};
 use crate::theme;
 
 pub struct SpadeLogsScreen {
@@ -187,11 +187,11 @@ impl Screen for SpadeLogsScreen {
         }
 
         match key.code {
-            KeyCode::Up | KeyCode::Char('k') => {
+            KeyCode::Up | KeyCode::Char('k') if !has_action_modifier(&key) => {
                 self.scroll_up(1);
                 true
             }
-            KeyCode::Down | KeyCode::Char('j') => {
+            KeyCode::Down | KeyCode::Char('j') if !has_action_modifier(&key) => {
                 self.scroll_down(1);
                 true
             }
@@ -212,14 +212,14 @@ impl Screen for SpadeLogsScreen {
                 self.paused = false;
                 true
             }
-            KeyCode::Char(' ') => {
+            KeyCode::Char(' ') if !has_action_modifier(&key) => {
                 self.paused = !self.paused;
                 if !self.paused {
                     self.scroll_offset = 0;
                 }
                 true
             }
-            KeyCode::Char('c') | KeyCode::Char('C') => {
+            KeyCode::Char('c') | KeyCode::Char('C') if !has_action_modifier(&key) => {
                 self.clear();
                 true
             }
@@ -449,5 +449,26 @@ impl Screen for SpadeLogsScreen {
 
     fn modal_overlay_active(&self) -> bool {
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ctrl_c_does_not_clear_logs_but_bare_c_still_does() {
+        let mut screen = SpadeLogsScreen::new();
+        screen.add_log("one".to_string());
+        screen.add_log("two".to_string());
+        assert_eq!(screen.logs.len(), 2);
+
+        let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        assert!(!screen.handle_key(ctrl_c));
+        assert_eq!(screen.logs.len(), 2, "Ctrl+C must not clear logs");
+
+        let bare_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE);
+        assert!(screen.handle_key(bare_c));
+        assert_eq!(screen.logs.len(), 0, "bare 'c' must still clear logs");
     }
 }

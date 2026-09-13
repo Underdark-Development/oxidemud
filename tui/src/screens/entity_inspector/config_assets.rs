@@ -1,0 +1,47 @@
+use crate::components::Table;
+use crate::screens::entity_inspector::EntityInspectorScreen;
+
+/// Form-mode summary for the shared-file "config & text asset" categories.
+///
+/// These categories are opened directly in raw editor mode (see
+/// `is_raw_content_category`); the form view only shows a short summary so
+/// the user knows where the real content lives.
+impl EntityInspectorScreen {
+    pub(super) fn load_config_asset(&self, table: &mut Table) {
+        match self.category.as_str() {
+            "socials" => {
+                Self::add_field(table, "category", "socials");
+                Self::add_field(table, "definitions", self.registry.socials.len());
+                Self::add_field(table, "edit_mode", "shared socials.toml (Raw TOML)");
+            }
+            "weather" => {
+                let conditions = self
+                    .registry
+                    .weather
+                    .as_ref()
+                    .map_or(0, |w| w.conditions.len());
+                let seasons = self
+                    .registry
+                    .weather
+                    .as_ref()
+                    .map_or(0, |w| w.seasons.len());
+                Self::add_field(table, "category", "weather");
+                Self::add_field(table, "conditions", conditions);
+                Self::add_field(table, "seasons", seasons);
+                Self::add_field(table, "edit_mode", "shared weather.toml (Raw TOML)");
+            }
+            "motd" => {
+                Self::add_field(table, "category", "motd");
+                Self::add_field(table, "edit_mode", "motd.txt (plain text)");
+            }
+            "banner" => {
+                Self::add_field(table, "category", "banner");
+                Self::add_field(table, "edit_mode", "banner.txt (plain text)");
+            }
+            cat => {
+                Self::add_field(table, "category", cat);
+                Self::add_field(table, "edit_mode", "unrecognized config asset");
+            }
+        }
+    }
+}

@@ -8,11 +8,27 @@ use oxide_core::templates::TemplateRegistry;
 
 use ratatui::{
     buffer::Buffer,
-    crossterm::event::{KeyEvent, MouseEvent},
+    crossterm::event::{KeyEvent, KeyModifiers, MouseEvent},
     layout::Rect,
 };
 
 use crate::components::CommandAction;
+
+/// Returns true when the key carries an "action" modifier (Ctrl, Alt, Cmd,
+/// Hyper, Meta). Shift and lock-state bits are intentionally excluded so
+/// uppercase bare-letter shortcuts (e.g. `C`, `D`) keep working.
+///
+/// Bare single-character shortcut arms must guard on this so that, e.g.,
+/// Ctrl+C doesn't trigger the plain "clear logs" `c` action.
+pub(crate) fn has_action_modifier(key: &KeyEvent) -> bool {
+    key.modifiers.intersects(
+        KeyModifiers::CONTROL
+            | KeyModifiers::ALT
+            | KeyModifiers::SUPER
+            | KeyModifiers::HYPER
+            | KeyModifiers::META,
+    )
+}
 
 /// Identifies a screen by kind rather than positional index.
 /// The `as_index()` mapping must match the order in `App::new`'s `screens` Vec.
@@ -21,10 +37,9 @@ pub enum ScreenId {
     Entities = 0,
     RoomGrid = 1,
     Validation = 2,
-    FileBrowser = 3,
-    ScriptConsole = 4,
-    LiveDashboard = 5,
-    SpadeLogs = 6,
+    ScriptConsole = 3,
+    LiveDashboard = 4,
+    SpadeLogs = 5,
 }
 
 impl ScreenId {
@@ -37,7 +52,6 @@ impl ScreenId {
             Self::Entities => "Entities Editor",
             Self::RoomGrid => "Room Grid",
             Self::Validation => "Validation Panel",
-            Self::FileBrowser => "File Browser",
             Self::ScriptConsole => "Script Console",
             Self::LiveDashboard => "Live Dashboard",
             Self::SpadeLogs => "Spade Logs",
@@ -46,7 +60,7 @@ impl ScreenId {
 
     pub fn fkey(self) -> Option<u8> {
         let n = self as usize as u8 + 1;
-        if n <= 7 {
+        if n <= 6 {
             Some(n)
         } else {
             None
@@ -58,10 +72,9 @@ impl ScreenId {
             1 => Some(Self::Entities),
             2 => Some(Self::RoomGrid),
             3 => Some(Self::Validation),
-            4 => Some(Self::FileBrowser),
-            5 => Some(Self::ScriptConsole),
-            6 => Some(Self::LiveDashboard),
-            7 => Some(Self::SpadeLogs),
+            4 => Some(Self::ScriptConsole),
+            5 => Some(Self::LiveDashboard),
+            6 => Some(Self::SpadeLogs),
             _ => None,
         }
     }
@@ -71,10 +84,9 @@ impl ScreenId {
             0 => Some(Self::Entities),
             1 => Some(Self::RoomGrid),
             2 => Some(Self::Validation),
-            3 => Some(Self::FileBrowser),
-            4 => Some(Self::ScriptConsole),
-            5 => Some(Self::LiveDashboard),
-            6 => Some(Self::SpadeLogs),
+            3 => Some(Self::ScriptConsole),
+            4 => Some(Self::LiveDashboard),
+            5 => Some(Self::SpadeLogs),
             _ => None,
         }
     }
@@ -84,7 +96,6 @@ impl ScreenId {
             Self::Entities,
             Self::RoomGrid,
             Self::Validation,
-            Self::FileBrowser,
             Self::ScriptConsole,
             Self::LiveDashboard,
             Self::SpadeLogs,
@@ -112,7 +123,7 @@ impl ScreenId {
             }
         }
 
-        let screens: [(Self, &[&str]); 7] = [
+        let screens: [(Self, &[&str]); 6] = [
             (
                 Self::Entities,
                 &["entities", "entity", "entities_editor", "editor"],
@@ -124,10 +135,6 @@ impl ScreenId {
             (
                 Self::Validation,
                 &["validation", "validate", "validation_panel", "panel"],
-            ),
-            (
-                Self::FileBrowser,
-                &["file_browser", "files", "file", "browser", "filebrowser"],
             ),
             (
                 Self::ScriptConsole,
@@ -303,9 +310,10 @@ pub trait Screen {
     fn inspect_entity(&mut self, _category: &str, _id: &str) {}
 
     fn load_script_file(&mut self, _path: &std::path::Path) {}
+
+    fn save_script_file(&mut self) {}
 }
 
-pub mod file_browser;
 pub mod live_dashboard;
 pub mod room_grid;
 pub mod script_console;
@@ -314,7 +322,6 @@ pub const SCREEN_TITLES: &[&str] = &[
     "Entities Editor",
     "Room Grid",
     "Validation Panel",
-    "File Browser",
     "Script Console",
     "Live Dashboard",
     "Spade Logs",
@@ -387,9 +394,9 @@ mod tests {
             ScreenId::from_pattern("Live Dashboard"),
             Some(ScreenId::LiveDashboard)
         );
-        assert_eq!(ScreenId::from_pattern("6"), Some(ScreenId::LiveDashboard));
-        assert_eq!(ScreenId::from_pattern("f6"), Some(ScreenId::LiveDashboard));
-        assert_eq!(ScreenId::from_pattern("F6"), Some(ScreenId::LiveDashboard));
+        assert_eq!(ScreenId::from_pattern("5"), Some(ScreenId::LiveDashboard));
+        assert_eq!(ScreenId::from_pattern("f5"), Some(ScreenId::LiveDashboard));
+        assert_eq!(ScreenId::from_pattern("F5"), Some(ScreenId::LiveDashboard));
     }
 
     #[test]
@@ -418,13 +425,6 @@ mod tests {
             Some(ScreenId::Validation)
         );
         assert_eq!(ScreenId::from_pattern("panel"), Some(ScreenId::Validation));
-
-        assert_eq!(ScreenId::from_pattern("file"), Some(ScreenId::FileBrowser));
-        assert_eq!(ScreenId::from_pattern("files"), Some(ScreenId::FileBrowser));
-        assert_eq!(
-            ScreenId::from_pattern("browser"),
-            Some(ScreenId::FileBrowser)
-        );
 
         assert_eq!(
             ScreenId::from_pattern("script"),

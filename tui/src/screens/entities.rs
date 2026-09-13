@@ -15,7 +15,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use super::{entity_inspector::EntityInspectorScreen, EntityContext, Screen};
+use super::{entity_inspector::EntityInspectorScreen, has_action_modifier, EntityContext, Screen};
 use crate::components::{CommandAction, ScrollState, Tree};
 use crate::content::{self, FileMap};
 use crate::theme;
@@ -296,6 +296,11 @@ impl EntitiesScreen {
 
     fn create_new_entity(&mut self, category: &str, context_id: Option<&str>) {
         let category = normalize_category(category);
+        // Shared-file categories (socials/weather/motd/banner) have no per-ID
+        // templates, so there is nothing to create.
+        if crate::screens::entity_inspector::is_raw_content_category(category) {
+            return;
+        }
         let ts = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_millis())
@@ -365,7 +370,7 @@ impl EntitiesScreen {
                 }
                 self.rebuild_tree();
             }
-            KeyCode::Char(c) if !c.is_control() => {
+            KeyCode::Char(c) if !c.is_control() && !has_action_modifier(&key) => {
                 self.search.get_or_insert_with(String::new).push(c);
                 self.rebuild_tree();
             }
@@ -408,7 +413,7 @@ impl EntitiesScreen {
                     }
                 }
             }
-            KeyCode::Char('r') => {
+            KeyCode::Char('r') if !has_action_modifier(&key) => {
                 if self.is_online() {
                     self.sync_state = RemoteSyncState::Syncing;
                     self.pending_action = crate::screens::ScreenAction::RpcCall {
@@ -420,7 +425,7 @@ impl EntitiesScreen {
                     self.reload();
                 }
             }
-            KeyCode::Char('s') => {
+            KeyCode::Char('s') if !has_action_modifier(&key) => {
                 self.sync_state = RemoteSyncState::Syncing;
                 self.pending_action = crate::screens::ScreenAction::RpcCall {
                     method: "content.list".to_string(),
@@ -428,7 +433,7 @@ impl EntitiesScreen {
                     description: "fetch remote content catalog".to_string(),
                 };
             }
-            KeyCode::Char('n') => {
+            KeyCode::Char('n') if !has_action_modifier(&key) => {
                 let node_info = self.tree.selected_data().cloned();
                 if let Some(info) = node_info {
                     if info.id.is_empty() {
@@ -455,7 +460,7 @@ impl EntitiesScreen {
                     }
                 }
             }
-            KeyCode::Char('/') => {
+            KeyCode::Char('/') if !has_action_modifier(&key) => {
                 self.search_focus = true;
                 self.search = Some(String::new());
                 self.rebuild_tree();
@@ -505,7 +510,10 @@ impl EntitiesScreen {
                             "path": rel_path,
                             "confirm": true,
                         }),
-                        description: format!("delete remote entity {cat}/{id}"),
+                        description: format!(
+                            "delete remote entity {}",
+                            crate::content::display_ref(&cat, &id)
+                        ),
                     };
                     remove_from_registry(&mut self.working_registry, &cat, &id);
                     remove_from_registry(&mut self.registry, &cat, &id);
@@ -843,6 +851,9 @@ fn normalize_category(category: &str) -> &str {
         ("quest", "quests"),
         ("faction", "factions"),
         ("recipe", "recipes"),
+        ("shop", "shops"),
+        ("deity", "deities"),
+        ("social", "socials"),
     ];
     for (s, p) in MAP {
         if *s == category {
@@ -1072,6 +1083,32 @@ fn generate_default_content(
             script: None,
             params: HashMap::new(),
         })?,
+        "shops" => toml::to_string_pretty(&oxide_core::templates::ShopTemplate {
+            id: id.to_string(),
+            name: id.to_string(),
+            buy_rate: 1.0,
+            sell_rate: 1.0,
+            restock_secs: 300,
+            inventory: Vec::new(),
+            buy_types: Vec::new(),
+            price_mods: HashMap::new(),
+            params: HashMap::new(),
+        })?,
+        "deities" => toml::to_string_pretty(&oxide_core::templates::DeityTemplate {
+            id: id.to_string(),
+            name: id.to_string(),
+            description: String::new(),
+            alignment: None,
+            symbol: String::new(),
+            favored_weapon: None,
+            tenets: Vec::new(),
+            domains: Vec::new(),
+            allowed_races: Vec::new(),
+            allowed_classes: Vec::new(),
+            allowed_alignments: Vec::new(),
+            prayer_effect: None,
+            params: HashMap::new(),
+        })?,
         _ => return Err(format!("unknown category: {category}").into()),
     };
     Ok(content)
@@ -1150,6 +1187,16 @@ pub(super) fn insert_draft_into_registry(
                 registry.areas.insert(id.to_string(), t);
             }
         }
+        "shops" => {
+            if let Ok(t) = toml::from_str::<oxide_core::templates::ShopTemplate>(toml_str) {
+                registry.shops.insert(id.to_string(), t);
+            }
+        }
+        "deities" => {
+            if let Ok(t) = toml::from_str::<oxide_core::templates::DeityTemplate>(toml_str) {
+                registry.deities.insert(id.to_string(), t);
+            }
+        }
         "rooms" => {
             if let Ok(room) = toml::from_str::<RoomTemplate>(toml_str) {
                 let area_id = room.area.clone();
@@ -1205,6 +1252,12 @@ pub(crate) fn remove_from_registry(registry: &mut TemplateRegistry, category: &s
         }
         "areas" => {
             registry.areas.remove(id);
+        }
+        "shops" => {
+            registry.shops.remove(id);
+        }
+        "deities" => {
+            registry.deities.remove(id);
         }
         "rooms" => {
             for area in registry.areas.values_mut() {
@@ -1286,6 +1339,16 @@ pub(crate) fn copy_entity_between_registries(
         "areas" => {
             if let Some(t) = src.areas.get(id) {
                 dst.areas.insert(id.to_string(), t.clone());
+            }
+        }
+        "shops" => {
+            if let Some(t) = src.shops.get(id) {
+                dst.shops.insert(id.to_string(), t.clone());
+            }
+        }
+        "deities" => {
+            if let Some(t) = src.deities.get(id) {
+                dst.deities.insert(id.to_string(), t.clone());
             }
         }
         "rooms" => {
@@ -1437,7 +1500,7 @@ impl Screen for EntitiesScreen {
         // nothing bleeds through to the tree/detail beneath the help or preview.
         if self.show_help || self.preview.is_some() {
             match key.code {
-                KeyCode::Char('?') if self.show_help => {
+                KeyCode::Char('?') if self.show_help && !has_action_modifier(&key) => {
                     self.show_help = false;
                 }
                 KeyCode::Esc => {
@@ -1452,7 +1515,7 @@ impl Screen for EntitiesScreen {
             return true;
         }
 
-        if key.code == KeyCode::Char('?') {
+        if key.code == KeyCode::Char('?') && !has_action_modifier(&key) {
             self.show_help = !self.show_help;
             return true;
         }
@@ -1788,7 +1851,10 @@ impl Screen for EntitiesScreen {
                                 "path": rel_path,
                                 "content": toml_str,
                             }),
-                            description: format!("save remote entity {cat}/{id}"),
+                            description: format!(
+                                "save remote entity {}",
+                                crate::content::display_ref(&cat, &id)
+                            ),
                         };
                         return Ok(true);
                     }
@@ -2127,7 +2193,10 @@ impl Screen for EntitiesScreen {
                                 "path": rel_path,
                                 "content": toml_str,
                             }),
-                            description: format!("save remote entity {cat}/{id}"),
+                            description: format!(
+                                "save remote entity {}",
+                                crate::content::display_ref(cat, id)
+                            ),
                         });
                     }
                     self.pending_action = crate::screens::ScreenAction::RpcBatch(calls);
@@ -2176,7 +2245,7 @@ impl Screen for EntitiesScreen {
                             }
                         }
                         Err(e) => {
-                            errors.push(format!("{cat}/{id}: {e}"));
+                            errors.push(format!("{}: {e}", crate::content::display_ref(cat, id)));
                         }
                     }
                 }
@@ -2184,7 +2253,10 @@ impl Screen for EntitiesScreen {
                     let detail_target = (detail.category.clone(), detail.template_id.clone());
                     if targets.contains(&detail_target)
                         && !errors.iter().any(|e| {
-                            e.starts_with(&format!("{}/{}:", detail_target.0, detail_target.1))
+                            e.starts_with(&format!(
+                                "{}:",
+                                crate::content::display_ref(&detail_target.0, &detail_target.1)
+                            ))
                         })
                     {
                         detail.dirty = false;

@@ -1,6 +1,6 @@
 use crate::app::App;
 use crate::components::CommandAction;
-use crate::screens::ScreenId;
+use crate::screens::{has_action_modifier, ScreenId};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 pub fn handle_key(app: &mut App, key: KeyEvent) {
@@ -155,16 +155,16 @@ pub fn handle_key(app: &mut App, key: KeyEvent) {
                 app.sidebar_focused = false;
                 return;
             }
-            KeyCode::Char('/') => {
+            KeyCode::Char('/') if !has_action_modifier(&key) => {
                 app.handle_command_action(CommandAction::ToggleSearch);
                 app.sidebar_focused = false;
                 return;
             }
-            KeyCode::Char('r') => {
+            KeyCode::Char('r') if !has_action_modifier(&key) => {
                 app.handle_command_action(CommandAction::ReloadContent);
                 return;
             }
-            KeyCode::Char('?') => {
+            KeyCode::Char('?') if !has_action_modifier(&key) => {
                 app.handle_command_action(CommandAction::ToggleHelp);
                 app.sidebar_focused = false;
                 return;

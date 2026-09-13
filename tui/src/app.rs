@@ -6,7 +6,6 @@ use crate::config_file::{PrefsConfig, SpadeConfig};
 use crate::content::{self, FileMap};
 use crate::network::ConnectionStatus;
 use crate::screens::entities::EntitiesScreen;
-use crate::screens::file_browser::FileBrowserScreen;
 use crate::screens::live_dashboard::LiveDashboardScreen;
 use crate::screens::room_grid::RoomGridScreen;
 use crate::screens::script_console::ScriptConsoleScreen;
@@ -109,7 +108,6 @@ impl App {
             EntitiesScreen::new_shared(content_path.clone(), registry.clone(), file_map.clone());
         let room_grid =
             RoomGridScreen::new(content_path.clone(), registry.clone(), file_map.clone());
-        let file_browser = FileBrowserScreen::new(content_path.clone());
         let script_console = ScriptConsoleScreen::new();
         let mut live_dashboard = LiveDashboardScreen::new();
 
@@ -131,7 +129,6 @@ impl App {
             Box::new(entities),
             Box::new(room_grid),
             Box::new(ValidationPanelScreen::new(registry.clone())),
-            Box::new(file_browser),
             Box::new(script_console),
             Box::new(live_dashboard),
             Box::new(SpadeLogsScreen::new()),
@@ -477,7 +474,10 @@ impl App {
                 crate::screens::ScreenAction::Inspect(category, id) => {
                     self.active_screen = ScreenId::Entities;
                     self.screens[ScreenId::Entities.as_index()].inspect_entity(&category, &id);
-                    self.set_status(format!("Inspecting {} {}", category, id));
+                    self.set_status(format!(
+                        "Inspecting {}",
+                        crate::content::display_ref(&category, &id)
+                    ));
                 }
                 crate::screens::ScreenAction::LoadScript(path) => {
                     self.active_screen = ScreenId::ScriptConsole;
@@ -662,23 +662,26 @@ impl App {
                                 self.set_status(format!("Remote content synced: {count} files"));
                             }
                         } else if let Some(target) = desc.strip_prefix("save remote entity ") {
-                            if let Some((cat, id)) = target.split_once('/') {
-                                let entities_screen =
-                                    &mut self.screens[ScreenId::Entities.as_index()];
-                                if let Some(entities) = entities_screen
-                                    .as_any_mut()
-                                    .downcast_mut::<crate::screens::entities::EntitiesScreen>(
-                                ) {
-                                    entities.commit_saved_entity(cat, id);
-                                }
-                                if let Some(registry) =
-                                    self.screens[ScreenId::Entities.as_index()].registry()
-                                {
-                                    let registry = registry.clone();
-                                    self.registry = registry.clone();
-                                    for i in 1..self.screens.len() {
-                                        self.screens[i].update_registry(&registry);
-                                    }
+                            // Singleton config assets (motd, banner) collapse to
+                            // `cat` only; recover cat == id from the plain form.
+                            let (cat, id) = match target.split_once('/') {
+                                Some((c, i)) => (c.to_string(), i.to_string()),
+                                None => (target.to_string(), target.to_string()),
+                            };
+                            let entities_screen = &mut self.screens[ScreenId::Entities.as_index()];
+                            if let Some(entities) = entities_screen
+                                .as_any_mut()
+                                .downcast_mut::<crate::screens::entities::EntitiesScreen>(
+                            ) {
+                                entities.commit_saved_entity(&cat, &id);
+                            }
+                            if let Some(registry) =
+                                self.screens[ScreenId::Entities.as_index()].registry()
+                            {
+                                let registry = registry.clone();
+                                self.registry = registry.clone();
+                                for i in 1..self.screens.len() {
+                                    self.screens[i].update_registry(&registry);
                                 }
                             }
                         } else if desc.starts_with("delete remote entity ") {

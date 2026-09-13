@@ -10,7 +10,7 @@ use crate::components::{
     command_sidebar::CommandSidebar, Badge, BadgeKind, Button, CommandAction, ContextMenu, Dialog,
     Form, FormField, RowBadges, ScrollState, Table, TooltipPopup, Tree, TreeNode,
 };
-use crate::screens::Screen;
+use crate::screens::{has_action_modifier, Screen};
 use crate::theme::{self, ButtonState, ButtonVariant, DialogTone};
 use ratatui::{
     buffer::Buffer,
@@ -101,7 +101,8 @@ impl Screen for DesignPrototypeScreen {
 
     fn handle_key(&mut self, key: KeyEvent) -> bool {
         match key.code {
-            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('Q') => false,
+            KeyCode::Esc => false,
+            KeyCode::Char('q') | KeyCode::Char('Q') if !has_action_modifier(&key) => false,
             KeyCode::Up => {
                 self.scroll.scroll_up(1);
                 true

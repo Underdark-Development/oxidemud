@@ -13,6 +13,20 @@ pub enum ViewMode {
     RawToml,
 }
 
+/// Syntax/validation flavor for the raw editor.
+///
+/// Defaults to [`Mode::Toml`] to preserve the existing entity-editor behavior.
+/// Plain text and Rhai are used by text-file and script editing surfaces.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// TOML with schema validation and TOML syntax highlighting.
+    Toml,
+    /// Plain text with no validation and neutral highlighting.
+    Text,
+    /// Rhai with keyword highlighting and no TOML validation.
+    Rhai,
+}
+
 #[derive(Debug, Clone)]
 pub struct RawEditorError {
     pub line: usize,
@@ -34,6 +48,8 @@ pub struct RawTomlEditor {
     pub selection_end: Option<(usize, usize)>,
     pub is_selecting: bool,
     pub clipboard: String,
+    /// Format flavor controlling validation and highlighting.
+    pub mode: Mode,
 }
 
 impl Default for RawTomlEditor {
@@ -57,7 +73,20 @@ impl RawTomlEditor {
             selection_end: None,
             is_selecting: false,
             clipboard: String::new(),
+            mode: Mode::Toml,
         }
+    }
+
+    /// Construct an editor configured for the given format mode.
+    pub fn for_mode(mode: Mode) -> Self {
+        let mut editor = RawTomlEditor::new();
+        editor.mode = mode;
+        editor
+    }
+
+    /// Whether this editor validates its content (TOML mode only).
+    pub fn validates(&self) -> bool {
+        self.mode == Mode::Toml
     }
 
     pub fn set_content(&mut self, content: &str) {
@@ -311,7 +340,7 @@ impl RawTomlEditor {
                 self.ensure_cursor_visible();
                 true
             }
-            KeyCode::Char(c) => {
+            KeyCode::Char(c) if !crate::screens::has_action_modifier(&key) => {
                 self.push_undo();
                 self.lines[self.cursor_line].insert(self.cursor_col, c);
                 self.cursor_col += 1;
@@ -441,10 +470,16 @@ impl RawTomlEditor {
         }
     }
 
+    /// Validate TOML syntax/schema and update the stored error. No-op in
+    /// non-TOML modes where no validation is expected.
     pub fn validate_with_schema<F>(&mut self, schema_validator: F)
     where
         F: FnOnce(&str) -> Result<(), toml::de::Error>,
     {
+        if !self.validates() {
+            self.error = None;
+            return;
+        }
         let content = self.to_string_content();
         match toml::from_str::<toml::Value>(&content) {
             Ok(_) => {
@@ -519,9 +554,13 @@ impl RawTomlEditor {
             };
             buf.set_string(area.x, y, &num_str, num_style);
 
-            // Render TOML syntax highlighted content
+            // Render syntax highlighted content
             let x_start = area.x + num_width + 1;
-            let mut spans = highlight_toml_line(line_text);
+            let mut spans = match self.mode {
+                Mode::Toml => highlight_toml_line(line_text),
+                Mode::Rhai => highlight_rhai_line(line_text),
+                Mode::Text => vec![Span::raw(line_text.clone())],
+            };
 
             // Check if error is on this line
             let mut line_error = None;
@@ -601,19 +640,25 @@ impl RawTomlEditor {
                 self.cursor_col + 1,
                 err.message
             )
-        } else {
+        } else if self.validates() {
             format!(
                 " Line {}, Col {} | TOML Valid ",
                 self.cursor_line + 1,
                 self.cursor_col + 1
             )
+        } else {
+            format!(
+                " Line {}, Col {} ",
+                self.cursor_line + 1,
+                self.cursor_col + 1
+            )
         };
-        let footer_style = if self.error.is_some() {
+        let status_style = if self.error.is_some() {
             Style::default().fg(theme::FG).bg(theme::DANGER)
         } else {
             Style::default().fg(theme::FG_MUTED).bg(theme::PANEL)
         };
-        buf.set_string(area.x, footer_y, &status_msg, footer_style);
+        buf.set_string(area.x, footer_y, &status_msg, status_style);
 
         // Render TooltipPopup overlay if cursor is on error line
         if let Some(ref err) = self.error {
@@ -690,4 +735,103 @@ fn highlight_toml_value(val: &str) -> Span<'static> {
     } else {
         Span::styled(val.to_string(), Style::default().fg(Color::White))
     }
+}
+
+/// Shallow Rhai keyword highlighter used by the text editor mode.
+fn highlight_rhai_line(line: &str) -> Vec<Span<'static>> {
+    if line.trim().is_empty() {
+        return vec![Span::raw(line.to_string())];
+    }
+    // Comments
+    if line.trim_start().starts_with("//") {
+        return vec![Span::styled(
+            line.to_string(),
+            Style::default().fg(Color::Indexed(242)),
+        )];
+    }
+
+    let mut spans = Vec::new();
+    let mut rest = line.to_string();
+    // Highlight string literals first by splitting on quotes.
+    while !rest.is_empty() {
+        match rest.find(['"', '\'']) {
+            Some(pos) => {
+                if pos > 0 {
+                    spans.extend(highlight_rhai_plain(&rest[..pos]));
+                }
+                let Some(quote) = rest[pos..].chars().next() else {
+                    spans.extend(highlight_rhai_plain(&rest[pos..]));
+                    break;
+                };
+                let close = rest[pos + 1..].find(quote).map(|i| pos + 1 + i);
+                match close {
+                    Some(close) => {
+                        spans.push(Span::styled(
+                            rest[pos..=close].to_string(),
+                            Style::default().fg(Color::Yellow),
+                        ));
+                        rest = rest[close + 1..].to_string();
+                    }
+                    None => {
+                        spans.push(Span::styled(
+                            rest[pos..].to_string(),
+                            Style::default().fg(Color::Yellow),
+                        ));
+                        rest = String::new();
+                    }
+                }
+            }
+            None => {
+                spans.extend(highlight_rhai_plain(&rest));
+                rest = String::new();
+            }
+        }
+    }
+    spans
+}
+
+fn highlight_rhai_plain(text: &str) -> Vec<Span<'static>> {
+    const KEYWORDS: &[&str] = &[
+        "let", "const", "fn", "if", "else", "while", "for", "in", "return", "import", "as",
+        "throw", "try", "catch", "switch",
+    ];
+    if text.is_empty() {
+        return Vec::new();
+    }
+    let mut spans = Vec::new();
+    let mut cur = String::new();
+    for c in text.chars() {
+        if c.is_alphanumeric() || c == '_' {
+            cur.push(c);
+        } else {
+            if !cur.is_empty() {
+                let style = if KEYWORDS.contains(&cur.as_str()) {
+                    Style::default()
+                        .fg(Color::Magenta)
+                        .add_modifier(Modifier::BOLD)
+                } else if cur == "true" || cur == "false" || cur.chars().all(|c| c.is_ascii_digit())
+                {
+                    Style::default().fg(Color::Green)
+                } else {
+                    Style::default().fg(Color::White)
+                };
+                spans.push(Span::styled(cur.clone(), style));
+                cur.clear();
+            }
+            spans.push(Span::raw(c.to_string()));
+        }
+    }
+    if !cur.is_empty() {
+        let style = if KEYWORDS.contains(&cur.as_str()) {
+            Style::default()
+                .fg(Color::Magenta)
+                .add_modifier(Modifier::BOLD)
+        } else if cur == "true" || cur == "false" || cur.chars().all(|c| c.is_ascii_digit()) {
+            Style::default().fg(Color::Green)
+        } else {
+            Style::default().fg(Color::White)
+        };
+        spans.push(Span::styled(cur, style));
+    }
+    spans
 }

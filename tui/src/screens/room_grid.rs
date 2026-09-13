@@ -13,7 +13,7 @@ use ratatui::{
 
 use crate::components::CommandAction;
 use crate::content::FileMap;
-use crate::screens::{EntityContext, Screen, ScreenAction};
+use crate::screens::{has_action_modifier, EntityContext, Screen, ScreenAction};
 use crate::theme;
 
 #[derive(Debug, Clone)]
@@ -232,7 +232,7 @@ impl Screen for RoomGridScreen {
 
     fn handle_key(&mut self, key: KeyEvent) -> bool {
         match key.code {
-            KeyCode::Char(' ') => {
+            KeyCode::Char(' ') if !has_action_modifier(&key) => {
                 if let Some(ref selected) = self.selected_room {
                     self.active_room = Some(selected.clone());
                     self.rebuild_graph();

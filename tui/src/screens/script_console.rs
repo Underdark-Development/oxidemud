@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use ratatui::{
     buffer::Buffer,
@@ -28,6 +28,9 @@ pub struct ScriptConsoleScreen {
     console_scroll: usize,
     focus: Focus,
     action: ScreenAction,
+    /// Path to the `.rhai` file currently being edited, if any. Enables
+    /// save-to-disk from the console.
+    current_file: Option<PathBuf>,
 }
 
 impl Default for ScriptConsoleScreen {
@@ -60,6 +63,7 @@ impl ScriptConsoleScreen {
             console_scroll: 0,
             focus: Focus::Editor,
             action: ScreenAction::None,
+            current_file: None,
         };
         screen.ensure_cursor_visible();
         screen
@@ -220,7 +224,8 @@ impl Screen for ScriptConsoleScreen {
                 }
                 KeyCode::Char(c)
                     if !key.modifiers.contains(KeyModifiers::CONTROL)
-                        && !key.modifiers.contains(KeyModifiers::ALT) =>
+                        && !key.modifiers.contains(KeyModifiers::ALT)
+                        && !key.modifiers.contains(KeyModifiers::SUPER) =>
                 {
                     self.insert_char(c);
                     true
@@ -257,6 +262,10 @@ impl Screen for ScriptConsoleScreen {
                     self.run_script();
                     true
                 }
+                KeyCode::F(2) => {
+                    self.save_script_file();
+                    true
+                }
                 _ => false,
             },
             Focus::Console => match key.code {
@@ -280,13 +289,18 @@ impl Screen for ScriptConsoleScreen {
                     self.run_script();
                     true
                 }
+                KeyCode::F(2) => {
+                    self.save_script_file();
+                    true
+                }
                 _ => false,
             },
         }
     }
 
     fn render(&mut self, area: Rect, buf: &mut Buffer, _mouse_pos: Option<(u16, u16)>) {
-        let instr = " [Tab] Switch pane  [F9] Run script & tests  [Arrows] Move cursor / scroll ";
+        let instr =
+            " [Tab] Switch pane  [F9] Run script  [F2] Save .rhai  [Arrows] Move cursor / scroll ";
         let instr_style = Style::default().fg(theme::FG_MUTED).bg(theme::PANEL);
         set_str_safe(buf, area, area.x as i32, area.y as i32, instr, instr_style);
         for x in (area.x + instr.len() as u16)..area.x + area.width {
@@ -440,6 +454,7 @@ impl Screen for ScriptConsoleScreen {
             self.editor_scroll_y = 0;
             self.editor_scroll_x = 0;
             self.focus = Focus::Editor;
+            self.current_file = Some(path.to_path_buf());
 
             let file_name = path
                 .file_name()
@@ -447,6 +462,32 @@ impl Screen for ScriptConsoleScreen {
                 .to_string_lossy()
                 .into_owned();
             self.log_output(format!("--- Loaded script {} ---", file_name));
+        }
+    }
+
+    /// Write the current buffer back to disk as a `.rhai` script. No-op if no
+    /// file was loaded (unsaved scratch buffer).
+    fn save_script_file(&mut self) {
+        let path = match self.current_file.clone() {
+            Some(p) => p,
+            None => {
+                self.log_output(
+                    "No file loaded — cannot save. Open a .rhai script first.".to_string(),
+                );
+                return;
+            }
+        };
+        let content = self.lines.join("\n");
+        match fs::write(&path, &content) {
+            Ok(_) => {
+                let name = path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned();
+                self.log_output(format!("--- Saved script {name} ---"));
+            }
+            Err(e) => self.log_output(format!("--- Save failed: {e} ---")),
         }
     }
 

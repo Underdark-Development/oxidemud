@@ -11,7 +11,7 @@ use ratatui::{
 use unicode_width::UnicodeWidthStr;
 
 use super::entities::remove_from_registry;
-use super::Screen;
+use super::{has_action_modifier, Screen};
 use crate::components::dropdown::{
     dropdown_item_style, highlight_dropdown_row, render_dropdown_box,
 };
@@ -22,6 +22,8 @@ use crate::theme;
 mod affixes;
 mod areas;
 mod classes;
+mod config_assets;
+mod deities;
 mod factions;
 mod items;
 mod mobs;
@@ -31,6 +33,7 @@ mod races;
 mod recipes;
 mod rooms;
 mod sets;
+mod shops;
 mod skills;
 mod stances;
 
@@ -119,6 +122,20 @@ impl EntityInspectorScreen {
             raw_editor: RawTomlEditor::new(),
         };
         screen.load_table();
+        if is_raw_content_category(&screen.category) {
+            if let Ok(path) = screen.resolve_save_path() {
+                if let Ok(content) = std::fs::read_to_string(&path) {
+                    let mode = if matches!(screen.category.as_str(), "motd" | "banner") {
+                        raw_editor::Mode::Text
+                    } else {
+                        raw_editor::Mode::Toml
+                    };
+                    screen.raw_editor = RawTomlEditor::for_mode(mode);
+                    screen.raw_editor.set_content(&content);
+                    screen.view_mode = ViewMode::RawToml;
+                }
+            }
+        }
         screen.original_path = screen.resolve_save_path().ok();
         screen
     }
@@ -363,6 +380,19 @@ impl EntityInspectorScreen {
                 "classes" => {
                     toml::from_str::<oxide_core::templates::ClassTemplate>(content).map(|_| ())
                 }
+                "shops" => {
+                    toml::from_str::<oxide_core::templates::ShopTemplate>(content).map(|_| ())
+                }
+                "deities" => {
+                    toml::from_str::<oxide_core::templates::DeityTemplate>(content).map(|_| ())
+                }
+                "socials" => toml::from_str::<
+                    std::collections::HashMap<String, oxide_core::templates::SocialDef>,
+                >(content)
+                .map(|_| ()),
+                "weather" => {
+                    toml::from_str::<oxide_core::templates::WeatherConfig>(content).map(|_| ())
+                }
                 _ => Ok(()),
             });
         if self.raw_editor.error.is_none() {
@@ -414,6 +444,9 @@ impl EntityInspectorScreen {
     }
 
     pub fn duplicate_entity(&mut self) {
+        if is_raw_content_category(&self.category) {
+            return;
+        }
         if let Ok(toml_str) = self.serialize_registry_data() {
             let base_id = self.template_id.clone();
             let mut suffix_idx = 1;
@@ -453,6 +486,9 @@ impl EntityInspectorScreen {
             "passives" => self.load_passives(&mut table),
             "areas" => self.load_areas(&mut table),
             "rooms" => self.load_rooms(&mut table),
+            "shops" => self.load_shops(&mut table),
+            "deities" => self.load_deities(&mut table),
+            _ if is_raw_content_category(&self.category) => self.load_config_asset(&mut table),
             _ => {
                 table.add_row(vec![
                     "error".into(),
@@ -898,6 +934,19 @@ impl EntityInspectorScreen {
                     .find_map(|a| a.rooms.get(&self.template_id))
                     .ok_or("room not found")?,
             )?,
+            "shops" => toml::to_string_pretty(
+                self.registry
+                    .shops
+                    .get(&self.template_id)
+                    .ok_or("shop not found")?,
+            )?,
+            "deities" => toml::to_string_pretty(
+                self.registry
+                    .deities
+                    .get(&self.template_id)
+                    .ok_or("deity not found")?,
+            )?,
+            cat if is_raw_content_category(cat) => return Ok(self.raw_editor.to_string_content()),
             cat => return Err(format!("unknown category: {cat}").into()),
         };
         Ok(s)
@@ -908,6 +957,21 @@ impl EntityInspectorScreen {
     }
 
     fn resolve_save_path_for_id(&self, target_id: &str) -> Result<std::path::PathBuf, String> {
+        if is_raw_content_category(&self.category) {
+            // Single shared file per category (may be `.txt`), resolved straight
+            // from the FileMap without deriving a `{id}.toml` sibling name.
+            return self
+                .file_map
+                .get(&self.category)
+                .and_then(|m| m.get(target_id))
+                .cloned()
+                .ok_or_else(|| {
+                    format!(
+                        "no file mapping for {}",
+                        crate::content::display_ref(&self.category, target_id)
+                    )
+                });
+        }
         let lookup_key = if self.category == "rooms" {
             let area_id = self
                 .registry
@@ -1038,6 +1102,17 @@ impl EntityInspectorScreen {
                 .values()
                 .find_map(|a| a.rooms.get(&self.template_id))
                 .map(|r| r.id.clone()),
+            "shops" => self
+                .registry
+                .shops
+                .get(&self.template_id)
+                .map(|s| s.id.clone()),
+            "deities" => self
+                .registry
+                .deities
+                .get(&self.template_id)
+                .map(|d| d.id.clone()),
+            cat if is_raw_content_category(cat) => Some(self.template_id.clone()),
             _ => None,
         }
     }
@@ -1088,14 +1163,35 @@ impl EntityInspectorScreen {
                 toml::from_str::<oxide_core::templates::RoomTemplate>(toml_str)
                     .map_err(|e| format!("invalid RoomTemplate: {e}"))?;
             }
+            "shops" => {
+                toml::from_str::<oxide_core::templates::ShopTemplate>(toml_str)
+                    .map_err(|e| format!("invalid ShopTemplate: {e}"))?;
+            }
+            "deities" => {
+                toml::from_str::<oxide_core::templates::DeityTemplate>(toml_str)
+                    .map_err(|e| format!("invalid DeityTemplate: {e}"))?;
+            }
+            "socials" => {
+                toml::from_str::<std::collections::HashMap<
+                    String,
+                    oxide_core::templates::SocialDef,
+                >>(toml_str)
+                .map_err(|e| format!("invalid socials.toml: {e}"))?;
+            }
+            "weather" => {
+                toml::from_str::<oxide_core::templates::WeatherConfig>(toml_str)
+                    .map_err(|e| format!("invalid weather.toml: {e}"))?;
+            }
+            "motd" | "banner" => {}
             cat => return Err(format!("unknown category: {cat}")),
         }
         Ok(())
     }
 
-    /// Delete the entity file from disk (no-op for drafts).
+    /// Delete the entity file from disk (no-op for drafts and shared-file
+    /// config/text categories like socials, weather, motd, and banner).
     fn delete_from_disk(&self) -> Result<(), Box<dyn std::error::Error>> {
-        if self.is_draft {
+        if self.is_draft || is_raw_content_category(&self.category) {
             return Ok(());
         }
         if self.category == "rooms" {
@@ -1126,7 +1222,12 @@ impl EntityInspectorScreen {
             .file_map
             .get(&self.category)
             .and_then(|m| m.get(&self.template_id))
-            .ok_or_else(|| format!("no file mapping for {}/{}", self.category, self.template_id))?;
+            .ok_or_else(|| {
+                format!(
+                    "no file mapping for {}",
+                    crate::content::display_ref(&self.category, &self.template_id)
+                )
+            })?;
 
         if path.exists() {
             let _ = std::fs::remove_file(path);
@@ -1227,6 +1328,16 @@ impl EntityInspectorScreen {
                     if let Some(target) = registry.areas.get_mut(&target_id) {
                         target.rooms.insert(template_id.clone(), room);
                     }
+                }
+            }
+            "shops" => {
+                if let Some(t) = self.registry.shops.get(template_id) {
+                    registry.shops.insert(template_id.clone(), t.clone());
+                }
+            }
+            "deities" => {
+                if let Some(t) = self.registry.deities.get(template_id) {
+                    registry.deities.insert(template_id.clone(), t.clone());
                 }
             }
             _ => {}
@@ -1558,6 +1669,9 @@ impl EntityInspectorScreen {
             "passives" => self.update_passives(field, value),
             "areas" => self.update_areas(field, value),
             "rooms" => self.update_rooms(field, value),
+            "shops" => self.update_shops(field, value),
+            "deities" => self.update_deities(field, value),
+            "socials" | "weather" | "motd" | "banner" => Ok(()),
             _ => Err(format!("unknown category: {}", self.category)),
         }
     }
@@ -1941,8 +2055,10 @@ impl EntityInspectorScreen {
                     }
                 }
             }
-            KeyCode::Up | KeyCode::Char('k') => self.table.select_prev(),
-            KeyCode::Down | KeyCode::Char('j') => self.table.select_next(),
+            KeyCode::Up => self.table.select_prev(),
+            KeyCode::Down => self.table.select_next(),
+            KeyCode::Char('k') if !has_action_modifier(&key) => self.table.select_prev(),
+            KeyCode::Char('j') if !has_action_modifier(&key) => self.table.select_next(),
             KeyCode::Home => self.table.select_first(),
             KeyCode::End => self.table.select_last(),
             KeyCode::PageUp => self.table.page_up(),
@@ -1952,7 +2068,7 @@ impl EntityInspectorScreen {
                     self.start_edit(row);
                 }
             }
-            KeyCode::Char('+') | KeyCode::Char('=') => {
+            KeyCode::Char('+') | KeyCode::Char('=') if !has_action_modifier(&key) => {
                 if let Some(row) = self.table.selected {
                     let field = self.table.rows[row][0].trim().to_string();
                     if let Some((prefix, idx)) = parse_array_field(&field) {
@@ -1969,7 +2085,7 @@ impl EntityInspectorScreen {
                     }
                 }
             }
-            KeyCode::Char('-') => {
+            KeyCode::Char('-') if !has_action_modifier(&key) => {
                 if let Some(row) = self.table.selected {
                     let field = self.table.rows[row][0].trim().to_string();
                     if let Some((prefix, idx)) = parse_array_field(&field) {
@@ -1991,7 +2107,10 @@ impl EntityInspectorScreen {
                     }
                 }
             }
-            KeyCode::Char('D') => {
+            KeyCode::Char('D') if !has_action_modifier(&key) => {
+                if is_raw_content_category(&self.category) {
+                    return;
+                }
                 self.delete_dialog = Some(Dialog::new(
                     crate::theme::DialogTone::Destructive,
                     "Confirm Delete",
@@ -2018,6 +2137,8 @@ impl EntityInspectorScreen {
             "rooms" => self.add_room_array(prefix, index),
             "races" => self.add_race_array(prefix, index),
             "classes" => self.add_class_array(prefix, index),
+            "shops" => self.add_shop_array(prefix, index),
+            "deities" => self.add_deity_array(prefix, index),
             _ => Err(format!(
                 "adding array entries for category {} not supported",
                 self.category
@@ -2036,6 +2157,8 @@ impl EntityInspectorScreen {
             "rooms" => self.remove_room_array(prefix, index),
             "races" => self.remove_race_array(prefix, index),
             "classes" => self.remove_class_array(prefix, index),
+            "shops" => self.remove_shop_array(prefix, index),
+            "deities" => self.remove_deity_array(prefix, index),
             _ => Err(format!(
                 "removing array entries for category {} not supported",
                 self.category
@@ -2054,6 +2177,8 @@ impl EntityInspectorScreen {
             "rooms" => self.clear_room_array(prefix),
             "races" => self.clear_race_array(prefix),
             "classes" => self.clear_class_array(prefix),
+            "shops" => self.clear_shop_array(prefix),
+            "deities" => self.clear_deity_array(prefix),
             _ => Err(format!(
                 "clearing array for category {} not supported",
                 self.category
@@ -2072,6 +2197,8 @@ impl EntityInspectorScreen {
             "areas" => self.swap_area_array(prefix, i1, i2),
             "races" => self.swap_race_array(prefix, i1, i2),
             "classes" => self.swap_class_array(prefix, i1, i2),
+            "shops" => self.swap_shop_array(prefix, i1, i2),
+            "deities" => self.swap_deity_array(prefix, i1, i2),
             _ => Err(format!(
                 "swapping array entries for category {} not supported",
                 self.category
@@ -2236,7 +2363,7 @@ impl EntityInspectorScreen {
             KeyCode::Backspace => self.backspace_char(),
             KeyCode::Delete => self.delete_char(),
 
-            KeyCode::Char(c) => self.insert_char(c),
+            KeyCode::Char(c) if !has_action_modifier(&key) => self.insert_char(c),
             _ => {}
         }
     }
@@ -2287,7 +2414,7 @@ impl EntityInspectorScreen {
             KeyCode::End => self.cursor_end(),
             KeyCode::Up => self.multiline_scroll_up(),
             KeyCode::Down => self.multiline_scroll_down(),
-            KeyCode::Char(c) => self.insert_char(c),
+            KeyCode::Char(c) if !has_action_modifier(&key) => self.insert_char(c),
             _ => {}
         }
     }
@@ -2637,6 +2764,13 @@ fn cursor_visual_pos(text: &str, cursor: usize, line_width: usize) -> (usize, us
     (visual_row, visual_col)
 }
 
+/// Whether a category is a single shared file edited as a whole rather than
+/// a per-ID template. Socials/weather are singleton TOML config; motd/banner
+/// are plain-text assets. See `config_assets` and `new`.
+pub(super) fn is_raw_content_category(category: &str) -> bool {
+    matches!(category, "socials" | "weather" | "motd" | "banner")
+}
+
 fn parse_array_field(field: &str) -> Option<(String, usize)> {
     let open_bracket = field.find('[')?;
     let close_bracket = field.find(']')?;
@@ -2668,6 +2802,8 @@ fn template_exists_in_registry(registry: &TemplateRegistry, category: &str, id: 
         "sets" => registry.sets.contains_key(id),
         "affixes" => registry.affixes.contains_key(id),
         "passives" => registry.passives.contains_key(id),
+        "shops" => registry.shops.contains_key(id),
+        "deities" => registry.deities.contains_key(id),
         _ => false,
     }
 }
@@ -2676,6 +2812,7 @@ fn template_exists_in_registry(registry: &TemplateRegistry, category: &str, id: 
 mod tests {
     use super::*;
     use oxide_core::templates::{AreaTemplate, ExitTemplate, RoomPortalTemplate, RoomTemplate};
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use std::collections::HashMap;
 
     fn make_test_inspector(
@@ -2886,6 +3023,43 @@ mod tests {
         assert!(
             errors[0].contains("portal[1]")
                 && errors[0].contains("references unknown area 'invalid_area'")
+        );
+    }
+
+    #[test]
+    fn ctrl_c_does_not_insert_inline_char_but_bare_c_still_does() {
+        let room1 = RoomTemplate {
+            id: "room1".to_string(),
+            area: "starting_vale".to_string(),
+            name: "Room 1".to_string(),
+            description: String::new(),
+            exits: HashMap::new(),
+            portals: Vec::new(),
+            flags: Vec::new(),
+            content: Default::default(),
+            allow_revive: false,
+            no_weather: false,
+            exclude_weather: Vec::new(),
+            additional_weather: HashMap::new(),
+            script: None,
+            params: HashMap::new(),
+        };
+        let mut inspector = make_test_inspector(vec![room1], "room1");
+        inspector.start_edit(0);
+        let original = inspector.table.rows[0][1].clone();
+
+        let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        inspector.handle_key_inline(ctrl_c);
+        assert_eq!(
+            inspector.table.rows[0][1], original,
+            "Ctrl+C must not insert 'c' into the inline field"
+        );
+
+        let bare_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE);
+        inspector.handle_key_inline(bare_c);
+        assert!(
+            inspector.table.rows[0][1].ends_with('c'),
+            "bare 'c' must still insert into the inline field"
         );
     }
 }
