@@ -1,16 +1,93 @@
+use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span};
 use toml::Table as TomlTable;
 use toml::Value;
 
 use crate::components::table::{Badge, BadgeKind, RowBadges};
 use crate::components::Table;
+use crate::theme;
 
-/// Flattens an entity's TOML value into Table rows with badges.
+pub const TABLE_INDENT: usize = 2;
+pub const INDEX_COL_WIDTH: usize = 3;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RowMeta {
+    Scalar {
+        field: String,
+        value: String,
+    },
+    ArrayHeader {
+        field: String,
+        count: usize,
+    },
+    TableTopBorder {
+        array_field: String,
+        col_widths: Vec<usize>,
+        actions_width: usize,
+    },
+    SubTableHeader {
+        array_field: String,
+        columns: Vec<String>,
+        col_widths: Vec<usize>,
+        actions_width: usize,
+    },
+    TableHeaderSep {
+        array_field: String,
+        col_widths: Vec<usize>,
+        actions_width: usize,
+    },
+    SubTableRow {
+        array_field: String,
+        index: usize,
+        columns: Vec<String>,
+        col_widths: Vec<usize>,
+        values: Vec<String>,
+        actions_width: usize,
+    },
+    TableBottomBorder {
+        array_field: String,
+        col_widths: Vec<usize>,
+        actions_width: usize,
+    },
+    ArrayPrimitiveRow {
+        array_field: String,
+        index: usize,
+        value: String,
+    },
+}
+
+impl RowMeta {
+    pub fn field_name(&self) -> &str {
+        match self {
+            RowMeta::Scalar { field, .. } => field,
+            RowMeta::ArrayHeader { field, .. } => field,
+            RowMeta::TableTopBorder { array_field, .. } => array_field,
+            RowMeta::SubTableHeader { array_field, .. } => array_field,
+            RowMeta::TableHeaderSep { array_field, .. } => array_field,
+            RowMeta::SubTableRow { array_field, .. } => array_field,
+            RowMeta::TableBottomBorder { array_field, .. } => array_field,
+            RowMeta::ArrayPrimitiveRow { array_field, .. } => array_field,
+        }
+    }
+
+    pub fn is_decoration(&self) -> bool {
+        matches!(
+            self,
+            RowMeta::TableTopBorder { .. }
+                | RowMeta::SubTableHeader { .. }
+                | RowMeta::TableHeaderSep { .. }
+                | RowMeta::TableBottomBorder { .. }
+        )
+    }
+}
+
+/// Flattens an entity's TOML value into Table rows with badges and returns row metadata.
 pub fn populate_dynamic_table(
     table: &mut Table,
     category: &str,
     toml_val: &Value,
     all_known_fields: bool,
-) {
+) -> Vec<RowMeta> {
     let mut rows: Vec<FlattenedRow> = Vec::new();
 
     if let Value::Table(map) = toml_val {
@@ -21,38 +98,39 @@ pub fn populate_dynamic_table(
         inject_missing_fields(&mut rows, category);
     }
 
-    // Sort rows intuitively: id, name, description first, then scalars, objects, arrays, script, params
-    rows.sort_by_key(|r| sort_priority(&r.field));
+    // Sort rows intuitively
+    rows.sort_by(|a, b| a.sort_key.cmp(&b.sort_key));
+
+    let mut row_metas = Vec::with_capacity(rows.len());
 
     // Convert flattened rows to Table rows and badges
     for row in rows {
         let row_idx = table.rows.len();
-        let display_field = if row.is_array_item {
-            format!("  {}", row.field)
-        } else {
-            row.field.clone()
-        };
-        table.add_row(vec![display_field, row.value]);
+        table.add_row(vec![row.display_field, row.display_value]);
 
         if !row.badges.is_empty() {
-            table.set_row_badges(
-                row_idx,
-                RowBadges {
-                    col: 1,
-                    gap: 2,
-                    badges: row.badges,
-                },
-            );
+            let row_badges = if let Some(cx) = row.custom_badge_x {
+                RowBadges::at_x(cx, 1, row.badges)
+            } else {
+                RowBadges::new(1, 2, row.badges)
+            };
+            table.set_row_badges(row_idx, row_badges);
         }
+
+        row_metas.push(row.meta);
     }
+
+    row_metas
 }
 
 #[derive(Debug, Clone)]
-struct FlattenedRow {
-    field: String,
-    value: String,
-    is_array_item: bool,
-    badges: Vec<Badge>,
+pub struct FlattenedRow {
+    pub display_field: String,
+    pub display_value: String,
+    pub badges: Vec<Badge>,
+    pub custom_badge_x: Option<u16>,
+    pub meta: RowMeta,
+    pub sort_key: (usize, String, usize),
 }
 
 pub fn is_script_field_name(field: &str) -> bool {
@@ -69,6 +147,287 @@ pub fn is_script_field_name(field: &str) -> bool {
 
 pub fn is_script_field(field: &str, value: &str) -> bool {
     is_script_field_name(field) || value.ends_with(".rhai")
+}
+
+pub fn format_val_compact(val: &Value) -> String {
+    match val {
+        Value::String(s) => s.clone(),
+        Value::Integer(i) => i.to_string(),
+        Value::Float(f) => {
+            if f.fract() == 0.0 {
+                format!("{:.1}", f)
+            } else {
+                f.to_string()
+            }
+        }
+        Value::Boolean(b) => b.to_string(),
+        Value::Datetime(d) => d.to_string(),
+        Value::Array(a) => format!("[{} items]", a.len()),
+        Value::Table(t) => {
+            if let (Some(min), Some(max)) = (t.get("min"), t.get("max")) {
+                format!("{}-{}", format_val_compact(min), format_val_compact(max))
+            } else {
+                let parts: Vec<String> = t
+                    .iter()
+                    .map(|(k, v)| format!("{k}:{}", format_val_compact(v)))
+                    .collect();
+                format!("{{{}}}", parts.join(", "))
+            }
+        }
+    }
+}
+
+pub fn sort_table_columns(columns: &mut [String]) {
+    fn col_priority(col: &str) -> usize {
+        match col {
+            "id" | "name" | "mob" | "item" | "template_id" | "target" | "room" | "destination" => 0,
+            "kind" | "type" | "tag" | "trigger" | "event" | "hook" | "slot" => 1,
+            "count" | "min_count" | "max_count" | "chance" | "level" | "price" | "amount"
+            | "quantity" | "multiplier" | "reset_secs" | "rep_required" | "pieces_required" => 2,
+            "description" | "script" | "label" | "keyword" | "unlimited" => 3,
+            _ => 4,
+        }
+    }
+    columns.sort_by(|a, b| col_priority(a).cmp(&col_priority(b)).then_with(|| a.cmp(b)));
+}
+
+pub fn format_sub_table_header(columns: &[String], col_widths: &[usize]) -> String {
+    let mut parts = Vec::new();
+    for (col, &w) in columns.iter().zip(col_widths.iter()) {
+        parts.push(format!("{:<width$}", col, width = w));
+    }
+    parts.join(" │ ")
+}
+
+pub fn format_sub_table_row(values: &[String], col_widths: &[usize]) -> String {
+    let mut parts = Vec::new();
+    for (val, &w) in values.iter().zip(col_widths.iter()) {
+        let char_count = val.chars().count();
+        let display = if char_count > w {
+            let truncated: String = val.chars().take(w.saturating_sub(1)).collect();
+            format!("{truncated}…")
+        } else {
+            val.clone()
+        };
+        parts.push(format!("{:<width$}", display, width = w));
+    }
+    parts.join(" │ ")
+}
+
+pub fn build_array_header_line(field: &str, count: usize, is_selected: bool) -> Line<'static> {
+    let arrow = if count > 0 { "▼ " } else { "▶ " };
+    let indicator = if is_selected { "▸ " } else { "  " };
+    let ind_style = if is_selected {
+        Style::default()
+            .fg(theme::PRIMARY)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::default()
+    };
+    let field_style = if is_selected {
+        theme::selected_row()
+    } else {
+        Style::default()
+            .fg(theme::PRIMARY)
+            .add_modifier(Modifier::BOLD)
+    };
+    let count_style = if is_selected {
+        theme::selected_row()
+    } else {
+        Style::default().fg(theme::FG_MUTED)
+    };
+
+    let count_str = if count == 1 {
+        " (1 item)".to_string()
+    } else {
+        format!(" ({count} items)")
+    };
+
+    Line::from(vec![
+        Span::styled(indicator, ind_style),
+        Span::styled(format!("{arrow}{field}"), field_style),
+        Span::styled(count_str, count_style),
+    ])
+}
+
+pub fn build_sub_table_top_border(
+    col_widths: &[usize],
+    actions_w: usize,
+    indent: usize,
+) -> Line<'static> {
+    let border_style = Style::default().fg(theme::BORDER);
+    let mut s = String::with_capacity(64);
+    s.push_str(&" ".repeat(indent));
+    s.push('┌');
+    s.push_str(&"─".repeat(INDEX_COL_WIDTH + 2));
+    for &w in col_widths {
+        s.push('┬');
+        s.push_str(&"─".repeat(w + 2));
+    }
+    s.push('┬');
+    s.push_str(&"─".repeat(actions_w + 2));
+    s.push('┐');
+    Line::from(vec![Span::styled(s, border_style)])
+}
+
+pub fn build_sub_table_header_line(
+    columns: &[String],
+    col_widths: &[usize],
+    actions_w: usize,
+    indent: usize,
+) -> Line<'static> {
+    let border_style = Style::default().fg(theme::BORDER).bg(theme::SURFACE);
+    let header_style = Style::default()
+        .fg(theme::PRIMARY)
+        .bg(theme::SURFACE)
+        .add_modifier(Modifier::BOLD);
+
+    let mut spans = Vec::new();
+    spans.push(Span::raw(" ".repeat(indent)));
+    spans.push(Span::styled("│", border_style));
+    spans.push(Span::styled(
+        format!(" {:^width$} ", "#", width = INDEX_COL_WIDTH),
+        header_style,
+    ));
+    for (col, &w) in columns.iter().zip(col_widths.iter()) {
+        spans.push(Span::styled("│", border_style));
+        spans.push(Span::styled(
+            format!(" {:<width$} ", col, width = w),
+            header_style,
+        ));
+    }
+    spans.push(Span::styled("│", border_style));
+    spans.push(Span::styled(
+        format!(" {:<width$} ", "actions", width = actions_w),
+        header_style,
+    ));
+    spans.push(Span::styled("│", border_style));
+    Line::from(spans)
+}
+
+pub fn build_sub_table_header_sep(
+    col_widths: &[usize],
+    actions_w: usize,
+    indent: usize,
+) -> Line<'static> {
+    let border_style = Style::default().fg(theme::BORDER);
+    let mut s = String::with_capacity(64);
+    s.push_str(&" ".repeat(indent));
+    s.push('├');
+    s.push_str(&"─".repeat(INDEX_COL_WIDTH + 2));
+    for &w in col_widths {
+        s.push('┼');
+        s.push_str(&"─".repeat(w + 2));
+    }
+    s.push('┼');
+    s.push_str(&"─".repeat(actions_w + 2));
+    s.push('┤');
+    Line::from(vec![Span::styled(s, border_style)])
+}
+
+pub fn build_sub_table_row_line(
+    index: usize,
+    values: &[String],
+    col_widths: &[usize],
+    actions_w: usize,
+    is_selected: bool,
+    active_col: usize,
+    indent: usize,
+) -> Line<'static> {
+    let border_style = Style::default().fg(theme::BORDER);
+    let mut spans = Vec::new();
+    if is_selected {
+        spans.push(Span::styled(
+            "▸ ",
+            Style::default()
+                .fg(theme::PRIMARY)
+                .add_modifier(Modifier::BOLD),
+        ));
+    } else {
+        spans.push(Span::raw(" ".repeat(indent)));
+    }
+    spans.push(Span::styled("│", border_style));
+    spans.push(Span::styled(
+        format!(" {:>width$} ", index, width = INDEX_COL_WIDTH),
+        Style::default().fg(theme::FG_MUTED),
+    ));
+
+    for (c_idx, (val, &w)) in values.iter().zip(col_widths.iter()).enumerate() {
+        spans.push(Span::styled("│", border_style));
+        let char_count = val.chars().count();
+        let display = if char_count > w {
+            let truncated: String = val.chars().take(w.saturating_sub(1)).collect();
+            format!("{truncated}…")
+        } else {
+            val.clone()
+        };
+        let text = format!(" {:<width$} ", display, width = w);
+        let cell_style = if is_selected && active_col == c_idx {
+            theme::selected_row()
+        } else if is_selected {
+            Style::default().fg(theme::FG).bg(theme::HOVER)
+        } else {
+            Style::default().fg(theme::FG)
+        };
+        spans.push(Span::styled(text, cell_style));
+    }
+
+    spans.push(Span::styled("│", border_style));
+    spans.push(Span::raw(" ".repeat(actions_w + 2)));
+    spans.push(Span::styled("│", border_style));
+    Line::from(spans)
+}
+
+pub fn build_sub_table_bottom_border(
+    col_widths: &[usize],
+    actions_w: usize,
+    indent: usize,
+) -> Line<'static> {
+    let border_style = Style::default().fg(theme::BORDER);
+    let mut s = String::with_capacity(64);
+    s.push_str(&" ".repeat(indent));
+    s.push('└');
+    s.push_str(&"─".repeat(INDEX_COL_WIDTH + 2));
+    for &w in col_widths {
+        s.push('┴');
+        s.push_str(&"─".repeat(w + 2));
+    }
+    s.push('┴');
+    s.push_str(&"─".repeat(actions_w + 2));
+    s.push('┘');
+    Line::from(vec![Span::styled(s, border_style)])
+}
+
+pub fn sub_table_cell_x(col_widths: &[usize], target_col: usize, indent: usize) -> usize {
+    let mut x = indent + 1 + (INDEX_COL_WIDTH + 2) + 1 + 1;
+    for &w in &col_widths[..target_col.min(col_widths.len())] {
+        x += w + 2 + 1;
+    }
+    x
+}
+
+pub fn sub_table_actions_x(col_widths: &[usize], indent: usize) -> usize {
+    let mut x = indent + 1 + (INDEX_COL_WIDTH + 2) + 1;
+    for &w in col_widths {
+        x += w + 2 + 1;
+    }
+    x + 1
+}
+
+pub fn sub_table_find_col_at_x(col_widths: &[usize], rel_x: usize, indent: usize) -> usize {
+    let col0_start = indent + 1 + (INDEX_COL_WIDTH + 2) + 1;
+    if rel_x < col0_start {
+        return 0;
+    }
+    let mut curr = col0_start;
+    for (i, &w) in col_widths.iter().enumerate() {
+        let next = curr + w + 2 + 1;
+        if rel_x < next {
+            return i;
+        }
+        curr = next;
+    }
+    col_widths.len().saturating_sub(1)
 }
 
 fn flatten_table_recursive(rows: &mut Vec<FlattenedRow>, prefix: &str, map: &TomlTable) {
@@ -88,183 +447,318 @@ fn flatten_table_recursive(rows: &mut Vec<FlattenedRow>, prefix: &str, map: &Tom
                         kind: BadgeKind::OpenScript,
                     });
                 }
+                let prio = sort_priority(&field_path);
                 rows.push(FlattenedRow {
-                    field: field_path,
-                    value: s.clone(),
-                    is_array_item: false,
+                    display_field: field_path.clone(),
+                    display_value: s.clone(),
                     badges,
+                    custom_badge_x: None,
+                    meta: RowMeta::Scalar {
+                        field: field_path.clone(),
+                        value: s.clone(),
+                    },
+                    sort_key: (prio, field_path, 0),
                 });
             }
             Value::Integer(i) => {
+                let prio = sort_priority(&field_path);
                 rows.push(FlattenedRow {
-                    field: field_path,
-                    value: i.to_string(),
-                    is_array_item: false,
+                    display_field: field_path.clone(),
+                    display_value: i.to_string(),
                     badges: Vec::new(),
+                    custom_badge_x: None,
+                    meta: RowMeta::Scalar {
+                        field: field_path.clone(),
+                        value: i.to_string(),
+                    },
+                    sort_key: (prio, field_path, 0),
                 });
             }
             Value::Float(f) => {
+                let prio = sort_priority(&field_path);
+                let val_str = if f.fract() == 0.0 {
+                    format!("{:.1}", f)
+                } else {
+                    f.to_string()
+                };
                 rows.push(FlattenedRow {
-                    field: field_path,
-                    value: f.to_string(),
-                    is_array_item: false,
+                    display_field: field_path.clone(),
+                    display_value: val_str.clone(),
                     badges: Vec::new(),
+                    custom_badge_x: None,
+                    meta: RowMeta::Scalar {
+                        field: field_path.clone(),
+                        value: val_str,
+                    },
+                    sort_key: (prio, field_path, 0),
                 });
             }
             Value::Boolean(b) => {
+                let prio = sort_priority(&field_path);
                 rows.push(FlattenedRow {
-                    field: field_path,
-                    value: b.to_string(),
-                    is_array_item: false,
+                    display_field: field_path.clone(),
+                    display_value: b.to_string(),
                     badges: Vec::new(),
+                    custom_badge_x: None,
+                    meta: RowMeta::Scalar {
+                        field: field_path.clone(),
+                        value: b.to_string(),
+                    },
+                    sort_key: (prio, field_path, 0),
                 });
             }
             Value::Datetime(d) => {
+                let prio = sort_priority(&field_path);
                 rows.push(FlattenedRow {
-                    field: field_path,
-                    value: d.to_string(),
-                    is_array_item: false,
+                    display_field: field_path.clone(),
+                    display_value: d.to_string(),
                     badges: Vec::new(),
+                    custom_badge_x: None,
+                    meta: RowMeta::Scalar {
+                        field: field_path.clone(),
+                        value: d.to_string(),
+                    },
+                    sort_key: (prio, field_path, 0),
                 });
             }
             Value::Array(arr) => {
-                // Add array header with [+] add badge
+                let total = arr.len();
+                let prio = sort_priority(&field_path);
+
+                let mut header_badges = vec![Badge {
+                    text: "+",
+                    kind: BadgeKind::AddEntry,
+                }];
+                if total > 0 {
+                    header_badges.push(Badge {
+                        text: "Clear",
+                        kind: BadgeKind::Clear,
+                    });
+                }
+                let count_str = if total == 1 {
+                    " (1 item)".to_string()
+                } else {
+                    format!(" ({total} items)")
+                };
+                let header_text_len =
+                    2 + 2 + field_path.chars().count() + count_str.chars().count();
                 rows.push(FlattenedRow {
-                    field: field_path.clone(),
-                    value: if arr.is_empty() {
+                    display_field: field_path.clone(),
+                    display_value: if total == 0 {
                         "(array, 0 items)".to_string()
                     } else {
-                        format!("(array, {} items)", arr.len())
+                        format!("(array, {total} items)")
                     },
-                    is_array_item: false,
-                    badges: vec![Badge {
-                        text: "+",
-                        kind: BadgeKind::AddEntry,
-                    }],
+                    badges: header_badges,
+                    custom_badge_x: Some(header_text_len as u16 + 2),
+                    meta: RowMeta::ArrayHeader {
+                        field: field_path.clone(),
+                        count: total,
+                    },
+                    sort_key: (prio, field_path.clone(), 0),
                 });
 
-                let total = arr.len();
-                for (i, elem) in arr.iter().enumerate() {
-                    let mut item_badges = Vec::new();
-                    if i > 0 {
-                        item_badges.push(Badge {
-                            text: "▲",
-                            kind: BadgeKind::MoveUp,
-                        });
-                    }
-                    if i + 1 < total {
-                        item_badges.push(Badge {
-                            text: "▼",
-                            kind: BadgeKind::MoveDown,
-                        });
-                    }
-                    item_badges.push(Badge {
-                        text: "✕",
-                        kind: BadgeKind::Remove,
+                if total > 0 {
+                    let is_table_array = arr.iter().any(|elem| elem.is_table());
+                    let (columns, col_widths) = if is_table_array {
+                        let mut cols: Vec<String> = Vec::new();
+                        for elem in arr {
+                            if let Value::Table(sub) = elem {
+                                for k in sub.keys() {
+                                    if !cols.contains(k) {
+                                        cols.push(k.clone());
+                                    }
+                                }
+                            }
+                        }
+                        sort_table_columns(&mut cols);
+
+                        let mut widths: Vec<usize> = Vec::new();
+                        for col in &cols {
+                            let mut max_w = col.len();
+                            for elem in arr {
+                                if let Value::Table(sub) = elem {
+                                    if let Some(v) = sub.get(col) {
+                                        let s = format_val_compact(v);
+                                        max_w = max_w.max(s.chars().count());
+                                    }
+                                }
+                            }
+                            widths.push(max_w.clamp(6, 22));
+                        }
+                        (cols, widths)
+                    } else {
+                        let mut max_w = "value".len();
+                        for elem in arr {
+                            let s = format_val_compact(elem);
+                            max_w = max_w.max(s.chars().count());
+                        }
+                        (vec!["value".to_string()], vec![max_w.clamp(16, 40)])
+                    };
+
+                    let has_script_col = arr.iter().enumerate().any(|(i, elem)| {
+                        if let Value::Table(sub) = elem {
+                            sub.iter().any(|(k, v)| {
+                                is_script_field(
+                                    &format!("{field_path}[{i}].{k}"),
+                                    &format_val_compact(v),
+                                )
+                            })
+                        } else {
+                            is_script_field(
+                                &format!("{field_path}[{i}]"),
+                                &format_val_compact(elem),
+                            )
+                        }
+                    });
+                    let actions_width = if has_script_col { 26 } else { 12 };
+
+                    // Add top border
+                    rows.push(FlattenedRow {
+                        display_field: String::new(),
+                        display_value: String::new(),
+                        badges: Vec::new(),
+                        custom_badge_x: None,
+                        meta: RowMeta::TableTopBorder {
+                            array_field: field_path.clone(),
+                            col_widths: col_widths.clone(),
+                            actions_width,
+                        },
+                        sort_key: (prio, field_path.clone(), 1),
                     });
 
-                    match elem {
-                        Value::String(s) => {
-                            if is_script_field(&format!("{field_path}[{i}]"), s) {
-                                item_badges.insert(
-                                    0,
-                                    Badge {
+                    // Add sub-table header
+                    let header_display = format_sub_table_header(&columns, &col_widths);
+                    rows.push(FlattenedRow {
+                        display_field: String::new(),
+                        display_value: header_display,
+                        badges: Vec::new(),
+                        custom_badge_x: None,
+                        meta: RowMeta::SubTableHeader {
+                            array_field: field_path.clone(),
+                            columns: columns.clone(),
+                            col_widths: col_widths.clone(),
+                            actions_width,
+                        },
+                        sort_key: (prio, field_path.clone(), 2),
+                    });
+
+                    // Add header separator
+                    rows.push(FlattenedRow {
+                        display_field: String::new(),
+                        display_value: String::new(),
+                        badges: Vec::new(),
+                        custom_badge_x: None,
+                        meta: RowMeta::TableHeaderSep {
+                            array_field: field_path.clone(),
+                            col_widths: col_widths.clone(),
+                            actions_width,
+                        },
+                        sort_key: (prio, field_path.clone(), 3),
+                    });
+
+                    // Add sub-table data rows
+                    let actions_badge_x = sub_table_actions_x(&col_widths, TABLE_INDENT) as u16;
+                    for (i, elem) in arr.iter().enumerate() {
+                        let values = if is_table_array {
+                            let mut row_vals = Vec::new();
+                            for col in &columns {
+                                let val_str = if let Value::Table(sub) = elem {
+                                    sub.get(col).map(format_val_compact).unwrap_or_default()
+                                } else {
+                                    String::new()
+                                };
+                                row_vals.push(val_str);
+                            }
+                            row_vals
+                        } else {
+                            vec![format_val_compact(elem)]
+                        };
+
+                        let mut item_badges = Vec::new();
+                        if is_table_array {
+                            for (c_idx, col) in columns.iter().enumerate() {
+                                if is_script_field(
+                                    &format!("{field_path}[{i}].{col}"),
+                                    &values[c_idx],
+                                ) {
+                                    item_badges.push(Badge {
                                         text: "Open Script",
                                         kind: BadgeKind::OpenScript,
-                                    },
-                                );
-                            }
-                            rows.push(FlattenedRow {
-                                field: format!("{field_path}[{i}]"),
-                                value: s.clone(),
-                                is_array_item: true,
-                                badges: item_badges,
-                            });
-                        }
-                        Value::Integer(v) => {
-                            rows.push(FlattenedRow {
-                                field: format!("{field_path}[{i}]"),
-                                value: v.to_string(),
-                                is_array_item: true,
-                                badges: item_badges,
-                            });
-                        }
-                        Value::Float(v) => {
-                            rows.push(FlattenedRow {
-                                field: format!("{field_path}[{i}]"),
-                                value: v.to_string(),
-                                is_array_item: true,
-                                badges: item_badges,
-                            });
-                        }
-                        Value::Boolean(v) => {
-                            rows.push(FlattenedRow {
-                                field: format!("{field_path}[{i}]"),
-                                value: v.to_string(),
-                                is_array_item: true,
-                                badges: item_badges,
-                            });
-                        }
-                        Value::Table(sub) => {
-                            let mut first = true;
-                            for (sub_k, sub_v) in sub {
-                                let sub_field = format!("{field_path}[{i}].{sub_k}");
-                                let sub_val_str = match sub_v {
-                                    Value::String(s) => s.clone(),
-                                    Value::Integer(n) => n.to_string(),
-                                    Value::Float(f) => f.to_string(),
-                                    Value::Boolean(b) => b.to_string(),
-                                    _ => sub_v.to_string(),
-                                };
-                                let mut badges = if first {
-                                    first = false;
-                                    item_badges.clone()
-                                } else {
-                                    Vec::new()
-                                };
-                                if is_script_field(&sub_field, &sub_val_str) {
-                                    badges.insert(
-                                        0,
-                                        Badge {
-                                            text: "Open Script",
-                                            kind: BadgeKind::OpenScript,
-                                        },
-                                    );
+                                    });
+                                    break;
                                 }
-                                rows.push(FlattenedRow {
-                                    field: sub_field,
-                                    value: sub_val_str,
-                                    is_array_item: true,
-                                    badges,
-                                });
                             }
-                        }
-                        Value::Array(nested_arr) => {
-                            rows.push(FlattenedRow {
-                                field: format!("{field_path}[{i}]"),
-                                value: format!("(nested array, {} items)", nested_arr.len()),
-                                is_array_item: true,
-                                badges: item_badges,
+                        } else if is_script_field(&format!("{field_path}[{i}]"), &values[0]) {
+                            item_badges.push(Badge {
+                                text: "Open Script",
+                                kind: BadgeKind::OpenScript,
                             });
                         }
-                        Value::Datetime(d) => {
-                            rows.push(FlattenedRow {
-                                field: format!("{field_path}[{i}]"),
-                                value: d.to_string(),
-                                is_array_item: true,
-                                badges: item_badges,
+
+                        if i > 0 {
+                            item_badges.push(Badge {
+                                text: "▲",
+                                kind: BadgeKind::MoveUp,
                             });
                         }
+                        if i + 1 < total {
+                            item_badges.push(Badge {
+                                text: "▼",
+                                kind: BadgeKind::MoveDown,
+                            });
+                        }
+                        item_badges.push(Badge {
+                            text: "✕",
+                            kind: BadgeKind::Remove,
+                        });
+
+                        let row_display = format_sub_table_row(&values, &col_widths);
+                        rows.push(FlattenedRow {
+                            display_field: format!("  [{i}]"),
+                            display_value: row_display,
+                            badges: item_badges,
+                            custom_badge_x: Some(actions_badge_x),
+                            meta: RowMeta::SubTableRow {
+                                array_field: field_path.clone(),
+                                index: i,
+                                columns: columns.clone(),
+                                col_widths: col_widths.clone(),
+                                values,
+                                actions_width,
+                            },
+                            sort_key: (prio, field_path.clone(), 4 + i),
+                        });
                     }
+
+                    // Add bottom border
+                    rows.push(FlattenedRow {
+                        display_field: String::new(),
+                        display_value: String::new(),
+                        badges: Vec::new(),
+                        custom_badge_x: None,
+                        meta: RowMeta::TableBottomBorder {
+                            array_field: field_path.clone(),
+                            col_widths: col_widths.clone(),
+                            actions_width,
+                        },
+                        sort_key: (prio, field_path.clone(), 4 + total),
+                    });
                 }
             }
             Value::Table(sub_table) => {
                 if sub_table.is_empty() {
+                    let prio = sort_priority(&field_path);
                     rows.push(FlattenedRow {
-                        field: field_path,
-                        value: String::new(),
-                        is_array_item: false,
+                        display_field: field_path.clone(),
+                        display_value: String::new(),
                         badges: Vec::new(),
+                        custom_badge_x: None,
+                        meta: RowMeta::Scalar {
+                            field: field_path.clone(),
+                            value: String::new(),
+                        },
+                        sort_key: (prio, field_path, 0),
                     });
                 } else {
                     flatten_table_recursive(rows, &field_path, sub_table);
@@ -406,9 +900,8 @@ fn inject_missing_fields(rows: &mut Vec<FlattenedRow>, category: &str) {
 
     for &field in known {
         let exists = rows.iter().any(|r| {
-            r.field == field
-                || r.field.starts_with(&format!("{field}."))
-                || r.field.starts_with(&format!("{field}["))
+            let f = r.meta.field_name();
+            f == field || f.starts_with(&format!("{field}.")) || f.starts_with(&format!("{field}["))
         });
         if !exists {
             let mut badges = Vec::new();
@@ -417,8 +910,10 @@ fn inject_missing_fields(rows: &mut Vec<FlattenedRow>, category: &str) {
                     text: "Open Script",
                     kind: BadgeKind::OpenScript,
                 });
-            } else if field == "allowed_classes"
+            }
+            let is_arr = field == "allowed_classes"
                 || field == "allowed_races"
+                || field == "allowed_alignments"
                 || field == "trainer_types"
                 || field == "patrol_route"
                 || field == "wander_rooms"
@@ -434,54 +929,83 @@ fn inject_missing_fields(rows: &mut Vec<FlattenedRow>, category: &str) {
                 || field == "racial_abilities"
                 || field == "exclude_weather"
                 || field == "flags"
-            {
+                || field == "spawns"
+                || field == "materials"
+                || field == "inventory"
+                || field == "price_mods"
+                || field == "objectives"
+                || field == "ranks"
+                || field == "portals";
+
+            if is_arr {
                 badges.push(Badge {
                     text: "+",
                     kind: BadgeKind::AddEntry,
                 });
             }
+
+            let prio = sort_priority(field);
+            let display_val = if is_arr {
+                "(array, 0 items)".to_string()
+            } else {
+                String::new()
+            };
+            let meta = if is_arr {
+                RowMeta::ArrayHeader {
+                    field: field.to_string(),
+                    count: 0,
+                }
+            } else {
+                RowMeta::Scalar {
+                    field: field.to_string(),
+                    value: String::new(),
+                }
+            };
+            let custom_badge_x = if is_arr {
+                let count_str = " (0 items)";
+                let header_text_len = 2 + 2 + field.chars().count() + count_str.chars().count();
+                Some(header_text_len as u16 + 2)
+            } else {
+                None
+            };
             rows.push(FlattenedRow {
-                field: field.to_string(),
-                value: if badges.iter().any(|b| b.kind == BadgeKind::AddEntry) {
-                    "(array, 0 items)".to_string()
-                } else {
-                    String::new()
-                },
-                is_array_item: false,
+                display_field: field.to_string(),
+                display_value: display_val,
                 badges,
+                custom_badge_x,
+                meta,
+                sort_key: (prio, field.to_string(), 0),
             });
         }
     }
 }
 
-fn sort_priority(field: &str) -> (usize, String) {
+fn sort_priority(field: &str) -> usize {
     let clean = field.trim();
     if clean == "id" {
-        (0, clean.to_string())
+        0
     } else if clean == "name" {
-        (1, clean.to_string())
+        1
     } else if clean == "description" {
-        (2, clean.to_string())
+        2
     } else if clean == "short_desc" {
-        (3, clean.to_string())
+        3
     } else if clean == "skill_type"
         || clean == "item_type"
         || clean == "hit_die"
         || clean == "level"
     {
-        (4, clean.to_string())
+        4
     } else if !clean.contains('.') && !clean.contains('[') {
-        (10, clean.to_string())
+        10
     } else if clean.starts_with("exits.") {
-        (20, clean.to_string())
-    } else if clean.contains('.') && !clean.contains('[') {
-        (30, clean.to_string())
-    } else if clean.contains('[') {
-        (40, clean.to_string())
+        20
+    } else if clean.contains('.') {
+        30
     } else if clean.starts_with("params") {
-        (90, clean.to_string())
+        90
     } else {
-        (50, clean.to_string())
+        40
     }
 }
 
@@ -510,10 +1034,11 @@ pub fn apply_array_add(toml_str: &str, array_path: &str) -> Result<String, Strin
     let parts = parse_path_segments(array_path);
     let arr = get_or_create_array_mut(&mut root, &parts)?;
 
-    let default_val = match array_path.trim() {
+    let clean = array_path.trim();
+    let default_val = match clean {
         "scripts" => {
             let mut m = TomlTable::new();
-            m.insert("hook".to_string(), Value::String("on_spawn".to_string()));
+            m.insert("trigger".to_string(), Value::String("on_spawn".to_string()));
             m.insert("script".to_string(), Value::String(String::new()));
             Value::Table(m)
         }
@@ -528,15 +1053,136 @@ pub fn apply_array_add(toml_str: &str, array_path: &str) -> Result<String, Strin
             let mut m = TomlTable::new();
             m.insert("id".to_string(), Value::String(String::new()));
             m.insert("level".to_string(), Value::Integer(1));
+            m.insert("chance".to_string(), Value::Float(1.0));
             Value::Table(m)
         }
         "materials" => {
             let mut m = TomlTable::new();
-            m.insert("template_id".to_string(), Value::String(String::new()));
-            m.insert("quantity".to_string(), Value::Integer(1));
+            m.insert("item".to_string(), Value::String(String::new()));
+            m.insert("count".to_string(), Value::Integer(1));
             Value::Table(m)
         }
-        _ => Value::String(String::new()),
+        "spawns" => {
+            let mut m = TomlTable::new();
+            m.insert("mob".to_string(), Value::String(String::new()));
+            m.insert("count".to_string(), Value::Integer(1));
+            m.insert("reset_secs".to_string(), Value::Integer(60));
+            m.insert("label".to_string(), Value::String(String::new()));
+            Value::Table(m)
+        }
+        "loot.entries" => {
+            let mut m = TomlTable::new();
+            m.insert("item".to_string(), Value::String(String::new()));
+            m.insert("chance".to_string(), Value::Integer(100));
+            let mut c = TomlTable::new();
+            c.insert("min".to_string(), Value::Integer(1));
+            c.insert("max".to_string(), Value::Integer(1));
+            m.insert("count".to_string(), Value::Table(c));
+            Value::Table(m)
+        }
+        "inventory" => {
+            let mut m = TomlTable::new();
+            m.insert("item".to_string(), Value::String(String::new()));
+            m.insert("price".to_string(), Value::Integer(0));
+            m.insert("unlimited".to_string(), Value::Boolean(false));
+            Value::Table(m)
+        }
+        "price_mods" => {
+            let mut m = TomlTable::new();
+            m.insert("tag".to_string(), Value::String(String::new()));
+            m.insert("multiplier".to_string(), Value::Float(1.0));
+            Value::Table(m)
+        }
+        "objectives" => {
+            let mut m = TomlTable::new();
+            m.insert("kind".to_string(), Value::String("kill".to_string()));
+            m.insert("target".to_string(), Value::String(String::new()));
+            m.insert("count".to_string(), Value::Integer(1));
+            m.insert("description".to_string(), Value::String(String::new()));
+            Value::Table(m)
+        }
+        "rewards.items" => {
+            let mut m = TomlTable::new();
+            m.insert("item".to_string(), Value::String(String::new()));
+            m.insert("count".to_string(), Value::Integer(1));
+            Value::Table(m)
+        }
+        "rewards.faction" => {
+            let mut m = TomlTable::new();
+            m.insert("faction".to_string(), Value::String(String::new()));
+            m.insert("amount".to_string(), Value::Integer(1));
+            Value::Table(m)
+        }
+        "ranks" => {
+            let mut m = TomlTable::new();
+            m.insert("name".to_string(), Value::String(String::new()));
+            m.insert("rep_required".to_string(), Value::Integer(0));
+            Value::Table(m)
+        }
+        "portals" => {
+            let mut m = TomlTable::new();
+            m.insert("keyword".to_string(), Value::String("enter".to_string()));
+            m.insert("dest".to_string(), Value::String(String::new()));
+            m.insert("description".to_string(), Value::String(String::new()));
+            Value::Table(m)
+        }
+        "content.mobs" => {
+            let mut m = TomlTable::new();
+            m.insert("mob".to_string(), Value::String(String::new()));
+            m.insert("count".to_string(), Value::Integer(1));
+            Value::Table(m)
+        }
+        "content.items" => {
+            let mut m = TomlTable::new();
+            m.insert("item".to_string(), Value::String(String::new()));
+            m.insert("count".to_string(), Value::Integer(1));
+            Value::Table(m)
+        }
+        "equipment" => {
+            let mut m = TomlTable::new();
+            m.insert("template_id".to_string(), Value::String(String::new()));
+            m.insert("slot".to_string(), Value::String("weapon".to_string()));
+            Value::Table(m)
+        }
+        "bonuses" => {
+            let mut m = TomlTable::new();
+            m.insert("pieces_required".to_string(), Value::Integer(2));
+            m.insert("stat".to_string(), Value::String("strength".to_string()));
+            m.insert("amount".to_string(), Value::Integer(1));
+            Value::Table(m)
+        }
+        _ => {
+            if let Some(Value::Table(existing)) = arr.first() {
+                let mut m = TomlTable::new();
+                for (k, v) in existing {
+                    let blank_v = match v {
+                        Value::Integer(_) => Value::Integer(0),
+                        Value::Float(_) => Value::Float(0.0),
+                        Value::Boolean(_) => Value::Boolean(false),
+                        Value::Table(sub) => {
+                            let mut sub_m = TomlTable::new();
+                            for (sk, sv) in sub {
+                                sub_m.insert(
+                                    sk.clone(),
+                                    match sv {
+                                        Value::Integer(_) => Value::Integer(0),
+                                        Value::Float(_) => Value::Float(0.0),
+                                        Value::Boolean(_) => Value::Boolean(false),
+                                        _ => Value::String(String::new()),
+                                    },
+                                );
+                            }
+                            Value::Table(sub_m)
+                        }
+                        _ => Value::String(String::new()),
+                    };
+                    m.insert(k.clone(), blank_v);
+                }
+                Value::Table(m)
+            } else {
+                Value::String(String::new())
+            }
+        }
     };
 
     arr.push(default_val);
@@ -773,13 +1419,19 @@ fn coerce_value_by_existing_or_name(
         || leaf == "int"
         || leaf == "wis"
         || leaf == "cha"
+        || leaf == "reset_secs"
+        || leaf == "price"
+        || leaf == "rep_required"
+        || leaf == "pieces_required"
+        || leaf == "min_count"
+        || leaf == "max_count"
     {
         if let Ok(n) = val_str.parse::<i64>() {
             return Value::Integer(n);
         }
     }
 
-    if leaf == "weight" || leaf == "speed" || leaf == "capacity_weight" {
+    if leaf == "weight" || leaf == "speed" || leaf == "capacity_weight" || leaf == "multiplier" {
         if let Ok(f) = val_str.parse::<f64>() {
             return Value::Float(f);
         }
@@ -799,6 +1451,7 @@ fn coerce_value_by_existing_or_name(
         || leaf == "auto_complete"
         || leaf == "prestige"
         || leaf == "quality_scaling"
+        || leaf == "unlimited"
     {
         if let Ok(b) = val_str.parse::<bool>() {
             return Value::Boolean(b);

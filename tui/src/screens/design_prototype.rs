@@ -380,10 +380,10 @@ impl DesignPrototypeScreen {
         }
         table.set_row_badges(
             3,
-            RowBadges {
-                col: 0,
-                gap: 3,
-                badges: vec![
+            RowBadges::new(
+                0,
+                3,
+                vec![
                     Badge {
                         text: "+ Add Entry",
                         kind: BadgeKind::AddEntry,
@@ -405,7 +405,7 @@ impl DesignPrototypeScreen {
                         kind: BadgeKind::Remove,
                     },
                 ],
-            },
+            ),
         );
         table.selected = Some(2);
         table.hovered = mouse_pos.map(|_| 1);

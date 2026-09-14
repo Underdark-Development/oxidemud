@@ -51,6 +51,27 @@ pub struct RowBadges {
     pub col: usize,
     pub gap: u16,
     pub badges: Vec<Badge>,
+    pub custom_x: Option<u16>,
+}
+
+impl RowBadges {
+    pub fn new(col: usize, gap: u16, badges: Vec<Badge>) -> Self {
+        RowBadges {
+            col,
+            gap,
+            badges,
+            custom_x: None,
+        }
+    }
+
+    pub fn at_x(custom_x: u16, gap: u16, badges: Vec<Badge>) -> Self {
+        RowBadges {
+            col: 0,
+            gap,
+            badges,
+            custom_x: Some(custom_x),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -72,6 +93,8 @@ pub struct Table {
     pub muted: bool,
     pub row_errors: std::collections::HashMap<usize, RowErrorInfo>,
     pub overlays: Vec<Option<RowBadges>>,
+    pub custom_col1: std::collections::HashMap<usize, Line<'static>>,
+    pub custom_full_row: std::collections::HashMap<usize, Line<'static>>,
 }
 
 impl Table {
@@ -88,6 +111,8 @@ impl Table {
             muted: false,
             row_errors: std::collections::HashMap::new(),
             overlays: Vec::new(),
+            custom_col1: std::collections::HashMap::new(),
+            custom_full_row: std::collections::HashMap::new(),
         }
     }
 
@@ -226,11 +251,14 @@ impl Table {
         let Some(ov) = self.overlays.get(row).and_then(|o| o.as_ref()) else {
             return spans;
         };
-        let value = &self.rows[row][ov.col];
-        let mut x = self
-            .col_x(ov.col, area)
-            .saturating_add(1)
-            .saturating_add(UnicodeWidthStr::width(value.as_str()) as u16);
+        let mut x = if let Some(cx) = ov.custom_x {
+            area.x.saturating_add(cx)
+        } else {
+            let value = &self.rows[row][ov.col];
+            self.col_x(ov.col, area)
+                .saturating_add(1)
+                .saturating_add(UnicodeWidthStr::width(value.as_str()) as u16)
+        };
         let clip = area.x.saturating_add(area.width);
         for badge in &ov.badges {
             x = x.saturating_add(ov.gap);
@@ -375,6 +403,23 @@ impl Table {
             .column_spacing(0)
             .render(body, buf);
 
+        // Draw custom full-width rows directly across the table area.
+        for i in 0..visible {
+            let idx = offset + i;
+            if idx >= self.rows.len() {
+                break;
+            }
+            let y = body.y + i as u16;
+            if let Some(full_line) = self.custom_full_row.get(&idx) {
+                for x in area.x..area.x + area.width {
+                    if let Some(cell) = buf.cell_mut((x, y)) {
+                        cell.reset();
+                    }
+                }
+                buf.set_line(area.x, y, full_line, area.width);
+            }
+        }
+
         // Inline action chips drawn as overlays at their hit-test positions,
         // so they render as distinct shell buttons and never get clipped
         // mid-chip by the table cell layout.
@@ -427,6 +472,8 @@ impl Table {
                         Span::styled(symbol.to_string(), symbol_style),
                         Span::styled(format!(" {value}"), cell_style),
                     ]))
+                } else if let Some(custom) = self.custom_col1.get(&idx) {
+                    Cell::from(custom.clone())
                 } else {
                     Cell::from(Line::from(vec![Span::styled(
                         format!(" {value}"),
