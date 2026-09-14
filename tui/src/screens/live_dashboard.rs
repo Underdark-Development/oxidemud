@@ -915,7 +915,7 @@ fn handle_text_field_key(
     // Line navigation (Home / Cmd+Left / Ctrl+A)
     if key.code == KeyCode::Home
         || (m.contains(KeyModifiers::SUPER) && key.code == KeyCode::Left)
-        || (m == KeyModifiers::CONTROL && key.code == KeyCode::Char('a'))
+        || (m.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('a'))
     {
         *cursor = 0;
         return true;
@@ -924,7 +924,7 @@ fn handle_text_field_key(
     // Line navigation (End / Cmd+Right / Ctrl+E)
     if key.code == KeyCode::End
         || (m.contains(KeyModifiers::SUPER) && key.code == KeyCode::Right)
-        || (m == KeyModifiers::CONTROL && key.code == KeyCode::Char('e'))
+        || (m.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('e'))
     {
         *cursor = text.len();
         return true;
@@ -950,7 +950,7 @@ fn handle_text_field_key(
 
     // Line deletion to start (Cmd+Backspace / Ctrl+U)
     if (m.contains(KeyModifiers::SUPER) && key.code == KeyCode::Backspace)
-        || (m == KeyModifiers::CONTROL && key.code == KeyCode::Char('u'))
+        || (m.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('u'))
     {
         if *cursor > 0 {
             text.drain(..*cursor);
@@ -961,7 +961,7 @@ fn handle_text_field_key(
 
     // Line deletion to end (Cmd+Delete / Ctrl+K)
     if (m.contains(KeyModifiers::SUPER) && key.code == KeyCode::Delete)
-        || (m == KeyModifiers::CONTROL && key.code == KeyCode::Char('k'))
+        || (m.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('k'))
     {
         if *cursor < text.len() {
             text.truncate(*cursor);
@@ -972,7 +972,7 @@ fn handle_text_field_key(
     // Word deletion backward (Alt+Backspace / Option+Backspace / Ctrl+Backspace / Ctrl+W)
     if (m.contains(KeyModifiers::ALT) && key.code == KeyCode::Backspace)
         || (m.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Backspace)
-        || (m == KeyModifiers::CONTROL && key.code == KeyCode::Char('w'))
+        || (m.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('w'))
     {
         let prev = prev_word_boundary(text, *cursor);
         if prev < *cursor {

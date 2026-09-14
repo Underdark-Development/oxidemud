@@ -318,52 +318,6 @@ pub mod live_dashboard;
 pub mod room_grid;
 pub mod script_console;
 
-pub const SCREEN_TITLES: &[&str] = &[
-    "Entities Editor",
-    "Room Grid",
-    "Validation Panel",
-    "Script Console",
-    "Live Dashboard",
-    "Spade Logs",
-];
-
-pub struct PlaceholderScreen {
-    name: String,
-}
-
-impl PlaceholderScreen {
-    pub fn new(name: &str) -> Self {
-        PlaceholderScreen {
-            name: name.to_string(),
-        }
-    }
-}
-
-impl Screen for PlaceholderScreen {
-    fn name(&self) -> &str {
-        &self.name
-    }
-
-    fn handle_key(&mut self, _key: KeyEvent) -> bool {
-        false
-    }
-    fn reload(&mut self) {}
-
-    fn render(&mut self, area: Rect, buf: &mut Buffer, _mouse_pos: Option<(u16, u16)>) {
-        let msg = format!(" {} — coming soon ", self.name);
-        let x = area.x + (area.width.saturating_sub(msg.len() as u16)) / 2;
-        let y = area.y + area.height / 2;
-        if y < area.y + area.height {
-            buf.set_string(
-                x,
-                y,
-                &msg,
-                ratatui::style::Style::default().fg(crate::theme::FG_MUTED),
-            );
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

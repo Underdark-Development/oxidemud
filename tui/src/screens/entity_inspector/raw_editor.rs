@@ -20,15 +20,13 @@ pub enum ViewMode {
 /// Syntax/validation flavor for the raw editor.
 ///
 /// Defaults to [`Mode::Toml`] to preserve the existing entity-editor behavior.
-/// Plain text and Rhai are used by text-file and script editing surfaces.
+/// Plain text mode is used by text-file editing surfaces.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     /// TOML with schema validation and TOML syntax highlighting.
     Toml,
     /// Plain text with no validation and neutral highlighting.
     Text,
-    /// Rhai with keyword highlighting and no TOML validation.
-    Rhai,
 }
 
 #[derive(Debug, Clone)]
@@ -603,7 +601,6 @@ impl RawTomlEditor {
             let x_start = area.x + num_width + 1;
             let mut spans = match self.mode {
                 Mode::Toml => highlight_toml_line(line_text),
-                Mode::Rhai => highlight_rhai_line(line_text),
                 Mode::Text => vec![Span::raw(line_text.clone())],
             };
 
@@ -780,105 +777,6 @@ fn highlight_toml_value(val: &str) -> Span<'static> {
     } else {
         Span::styled(val.to_string(), Style::default().fg(Color::White))
     }
-}
-
-/// Shallow Rhai keyword highlighter used by the text editor mode.
-fn highlight_rhai_line(line: &str) -> Vec<Span<'static>> {
-    if line.trim().is_empty() {
-        return vec![Span::raw(line.to_string())];
-    }
-    // Comments
-    if line.trim_start().starts_with("//") {
-        return vec![Span::styled(
-            line.to_string(),
-            Style::default().fg(Color::Indexed(242)),
-        )];
-    }
-
-    let mut spans = Vec::new();
-    let mut rest = line.to_string();
-    // Highlight string literals first by splitting on quotes.
-    while !rest.is_empty() {
-        match rest.find(['"', '\'']) {
-            Some(pos) => {
-                if pos > 0 {
-                    spans.extend(highlight_rhai_plain(&rest[..pos]));
-                }
-                let Some(quote) = rest[pos..].chars().next() else {
-                    spans.extend(highlight_rhai_plain(&rest[pos..]));
-                    break;
-                };
-                let close = rest[pos + 1..].find(quote).map(|i| pos + 1 + i);
-                match close {
-                    Some(close) => {
-                        spans.push(Span::styled(
-                            rest[pos..=close].to_string(),
-                            Style::default().fg(Color::Yellow),
-                        ));
-                        rest = rest[close + 1..].to_string();
-                    }
-                    None => {
-                        spans.push(Span::styled(
-                            rest[pos..].to_string(),
-                            Style::default().fg(Color::Yellow),
-                        ));
-                        rest = String::new();
-                    }
-                }
-            }
-            None => {
-                spans.extend(highlight_rhai_plain(&rest));
-                rest = String::new();
-            }
-        }
-    }
-    spans
-}
-
-fn highlight_rhai_plain(text: &str) -> Vec<Span<'static>> {
-    const KEYWORDS: &[&str] = &[
-        "let", "const", "fn", "if", "else", "while", "for", "in", "return", "import", "as",
-        "throw", "try", "catch", "switch",
-    ];
-    if text.is_empty() {
-        return Vec::new();
-    }
-    let mut spans = Vec::new();
-    let mut cur = String::new();
-    for c in text.chars() {
-        if c.is_alphanumeric() || c == '_' {
-            cur.push(c);
-        } else {
-            if !cur.is_empty() {
-                let style = if KEYWORDS.contains(&cur.as_str()) {
-                    Style::default()
-                        .fg(Color::Magenta)
-                        .add_modifier(Modifier::BOLD)
-                } else if cur == "true" || cur == "false" || cur.chars().all(|c| c.is_ascii_digit())
-                {
-                    Style::default().fg(Color::Green)
-                } else {
-                    Style::default().fg(Color::White)
-                };
-                spans.push(Span::styled(cur.clone(), style));
-                cur.clear();
-            }
-            spans.push(Span::raw(c.to_string()));
-        }
-    }
-    if !cur.is_empty() {
-        let style = if KEYWORDS.contains(&cur.as_str()) {
-            Style::default()
-                .fg(Color::Magenta)
-                .add_modifier(Modifier::BOLD)
-        } else if cur == "true" || cur == "false" || cur.chars().all(|c| c.is_ascii_digit()) {
-            Style::default().fg(Color::Green)
-        } else {
-            Style::default().fg(Color::White)
-        };
-        spans.push(Span::styled(cur, style));
-    }
-    spans
 }
 
 #[cfg(test)]

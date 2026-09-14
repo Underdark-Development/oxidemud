@@ -59,7 +59,6 @@ pub struct App {
     pub quit_dialog: Option<crate::components::Dialog>,
     pub notification_history: Vec<(String, String)>,
     pub notification_dialog: Option<crate::components::Dialog>,
-    pub connect_dialog: Option<crate::components::Dialog>,
     pub network_client: Option<crate::network::SpadeNetworkClient>,
     pub rpc_resp_tx:
         tokio::sync::mpsc::UnboundedSender<(String, Result<serde_json::Value, String>)>,
@@ -181,7 +180,6 @@ impl App {
             quit_dialog: None,
             notification_history: Vec::new(),
             notification_dialog: None,
-            connect_dialog: None,
             rpc_resp_tx,
             rpc_resp_rx,
             network_client: if mode != Mode::Offline {
