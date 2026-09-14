@@ -40,6 +40,7 @@ pub enum CommandAction {
     DisconnectServer,
     MoveToRoom(String),
     DigRoom(String),
+    OpenScript(Option<String>),
     Separator,
 }
 

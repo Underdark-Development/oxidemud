@@ -444,24 +444,37 @@ impl Screen for ScriptConsoleScreen {
     }
 
     fn load_script_file(&mut self, path: &Path) {
-        if let Ok(content) = fs::read_to_string(path) {
-            self.lines = content.lines().map(|s| s.to_string()).collect();
-            if self.lines.is_empty() {
-                self.lines.push(String::new());
-            }
-            self.cursor_x = 0;
-            self.cursor_y = 0;
-            self.editor_scroll_y = 0;
-            self.editor_scroll_x = 0;
-            self.focus = Focus::Editor;
-            self.current_file = Some(path.to_path_buf());
+        let exists = path.exists();
+        let content = fs::read_to_string(path).unwrap_or_else(|_| {
+            let name = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("script");
+            format!("// Rhai script: {name}\n\nfn main() {{\n    \n}}\n")
+        });
+        self.lines = content.lines().map(|s| s.to_string()).collect();
+        if self.lines.is_empty() {
+            self.lines.push(String::new());
+        }
+        self.cursor_x = 0;
+        self.cursor_y = 0;
+        self.editor_scroll_y = 0;
+        self.editor_scroll_x = 0;
+        self.focus = Focus::Editor;
+        self.current_file = Some(path.to_path_buf());
 
-            let file_name = path
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned();
+        let file_name = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        if exists {
             self.log_output(format!("--- Loaded script {} ---", file_name));
+        } else {
+            self.log_output(format!(
+                "--- New script target: {} (press Ctrl+W to save) ---",
+                file_name
+            ));
         }
     }
 
@@ -477,6 +490,12 @@ impl Screen for ScriptConsoleScreen {
                 return;
             }
         };
+        if let Some(parent) = path.parent() {
+            if let Err(e) = fs::create_dir_all(parent) {
+                self.log_output(format!("--- Failed to create directories: {e} ---"));
+                return;
+            }
+        }
         let content = self.lines.join("\n");
         match fs::write(&path, &content) {
             Ok(_) => {

@@ -45,6 +45,17 @@ impl SkillType {
             SkillType::Social,
         ]
     }
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            SkillType::Combat => "combat",
+            SkillType::Magic => "magic",
+            SkillType::Craft => "craft",
+            SkillType::Lore => "lore",
+            SkillType::Physical => "physical",
+            SkillType::Social => "social",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]

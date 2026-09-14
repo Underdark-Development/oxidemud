@@ -23,13 +23,17 @@ pub enum BadgeKind {
     MoveUp,
     MoveDown,
     Remove,
+    OpenScript,
 }
 
 impl BadgeKind {
     /// Chip variant for this badge's role in the action language.
     pub fn variant(self) -> ButtonVariant {
         match self {
-            BadgeKind::AddEntry | BadgeKind::MoveUp | BadgeKind::MoveDown => ButtonVariant::Default,
+            BadgeKind::AddEntry
+            | BadgeKind::MoveUp
+            | BadgeKind::MoveDown
+            | BadgeKind::OpenScript => ButtonVariant::Default,
             BadgeKind::Clear => ButtonVariant::Warning,
             BadgeKind::Remove => ButtonVariant::Destructive,
         }

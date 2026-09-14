@@ -138,6 +138,21 @@ impl DamageType {
             DamageType::True => "true",
         }
     }
+
+    pub fn all() -> &'static [DamageType] {
+        &[
+            DamageType::Slash,
+            DamageType::Pierce,
+            DamageType::Bludgeon,
+            DamageType::Fire,
+            DamageType::Cold,
+            DamageType::Lightning,
+            DamageType::Acid,
+            DamageType::Poison,
+            DamageType::Magic,
+            DamageType::True,
+        ]
+    }
 }
 
 impl FromStr for DamageType {

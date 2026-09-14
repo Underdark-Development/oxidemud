@@ -75,6 +75,24 @@ impl FromStr for EquipmentSlot {
 }
 
 impl EquipmentSlot {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            EquipmentSlot::Head => "head",
+            EquipmentSlot::Neck => "neck",
+            EquipmentSlot::Torso => "torso",
+            EquipmentSlot::Arms => "arms",
+            EquipmentSlot::Hands => "hands",
+            EquipmentSlot::Finger => "finger",
+            EquipmentSlot::Legs => "legs",
+            EquipmentSlot::Feet => "feet",
+            EquipmentSlot::Weapon => "weapon",
+            EquipmentSlot::Shield => "shield",
+            EquipmentSlot::Ammo => "ammo",
+            EquipmentSlot::Back => "back",
+            EquipmentSlot::Waist => "waist",
+        }
+    }
+
     pub fn all() -> &'static [EquipmentSlot] {
         &[
             EquipmentSlot::Head,
@@ -133,10 +151,43 @@ pub enum WeaponRange {
     Thrown,
 }
 
+impl WeaponRange {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            WeaponRange::Melee => "melee",
+            WeaponRange::Ranged => "ranged",
+            WeaponRange::Reach => "reach",
+            WeaponRange::Thrown => "thrown",
+        }
+    }
+
+    pub fn all() -> &'static [WeaponRange] {
+        &[
+            WeaponRange::Melee,
+            WeaponRange::Ranged,
+            WeaponRange::Reach,
+            WeaponRange::Thrown,
+        ]
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WeaponHands {
     OneHand,
     TwoHand,
+}
+
+impl WeaponHands {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            WeaponHands::OneHand => "one_hand",
+            WeaponHands::TwoHand => "two_hand",
+        }
+    }
+
+    pub fn all() -> &'static [WeaponHands] {
+        &[WeaponHands::OneHand, WeaponHands::TwoHand]
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -271,6 +322,33 @@ pub enum ConsumableKind {
     Food,
     Drink,
     Other(String),
+}
+
+impl ConsumableKind {
+    pub fn as_str(&self) -> &str {
+        match self {
+            ConsumableKind::Potion => "potion",
+            ConsumableKind::Scroll => "scroll",
+            ConsumableKind::Wand => "wand",
+            ConsumableKind::Food => "food",
+            ConsumableKind::Drink => "drink",
+            ConsumableKind::Other(s) => s.as_str(),
+        }
+    }
+
+    pub fn all_standard() -> &'static [ConsumableKind] {
+        &[
+            ConsumableKind::Potion,
+            ConsumableKind::Scroll,
+            ConsumableKind::Wand,
+            ConsumableKind::Food,
+            ConsumableKind::Drink,
+        ]
+    }
+
+    pub fn all() -> &'static [ConsumableKind] {
+        Self::all_standard()
+    }
 }
 
 #[derive(Debug, Clone)]

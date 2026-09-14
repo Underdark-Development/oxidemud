@@ -280,11 +280,7 @@ impl EntitiesScreen {
             category,
             template_id,
             self.file_map.clone(),
-            if is_draft {
-                Some(self.content_path.clone())
-            } else {
-                None
-            },
+            Some(self.content_path.clone()),
             is_draft,
         );
         if is_dirty {
@@ -1482,6 +1478,12 @@ impl Screen for EntitiesScreen {
     }
 
     fn take_action(&mut self) -> super::ScreenAction {
+        if let Some(detail) = &mut self.detail {
+            let act = detail.take_action();
+            if !matches!(act, super::ScreenAction::None) {
+                return act;
+            }
+        }
         std::mem::replace(&mut self.pending_action, super::ScreenAction::None)
     }
 
@@ -1740,12 +1742,34 @@ impl Screen for EntitiesScreen {
         {
             cmds.push(("Save".to_string(), CommandAction::SaveEntity));
         }
+        if let Some(detail) = &self.detail {
+            if let Some((_field, script_path)) = detail.get_first_script() {
+                cmds.push((
+                    "Open Script".to_string(),
+                    CommandAction::OpenScript(Some(script_path.to_string_lossy().to_string())),
+                ));
+            }
+        }
         cmds.push(("Duplicate".to_string(), CommandAction::DuplicateEntity));
         cmds
     }
 
     fn handle_command_action(&mut self, action: &CommandAction) -> Result<bool, String> {
         match action {
+            CommandAction::OpenScript(path_opt) => {
+                let path = if let Some(p) = path_opt {
+                    std::path::PathBuf::from(p)
+                } else if let Some(detail) = &self.detail {
+                    detail
+                        .get_first_script()
+                        .map(|(_, p)| p)
+                        .unwrap_or_else(|| detail.resolve_script_path(""))
+                } else {
+                    return Ok(false);
+                };
+                self.pending_action = super::ScreenAction::LoadScript(path);
+                Ok(true)
+            }
             CommandAction::ToggleViewMode => {
                 if let Some(ref mut detail) = self.detail {
                     detail.toggle_view_mode();

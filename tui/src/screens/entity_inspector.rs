@@ -15,28 +15,12 @@ use super::{has_action_modifier, Screen};
 use crate::components::dropdown::{
     dropdown_item_style, highlight_dropdown_row, render_dropdown_box,
 };
-use crate::components::{Badge, BadgeKind, Dialog, RowBadges, ScrollState, Table};
+use crate::components::{BadgeKind, Dialog, ScrollState, Table};
 use crate::content::FileMap;
 use crate::theme;
 
-mod affixes;
-mod areas;
-mod classes;
 mod config_assets;
-mod deities;
-mod factions;
-mod items;
-mod mobs;
-mod passives;
-mod quests;
-mod races;
-mod recipes;
-mod rooms;
-mod sets;
-mod shops;
-mod skills;
-mod stances;
-
+pub mod dynamic_form;
 pub mod raw_editor;
 use raw_editor::{RawTomlEditor, ViewMode};
 
@@ -88,6 +72,7 @@ pub struct EntityInspectorScreen {
     original_path: Option<PathBuf>,
     pub view_mode: ViewMode,
     pub raw_editor: RawTomlEditor,
+    pub pending_action: super::ScreenAction,
 }
 
 impl EntityInspectorScreen {
@@ -120,6 +105,7 @@ impl EntityInspectorScreen {
             original_path: None,
             view_mode: ViewMode::Structured,
             raw_editor: RawTomlEditor::new(),
+            pending_action: super::ScreenAction::None,
         };
         screen.load_table();
         if is_raw_content_category(&screen.category) {
@@ -437,29 +423,29 @@ impl EntityInspectorScreen {
     fn load_table(&mut self) {
         let mut table = Table::new(vec!["Field".into(), "Value".into()]);
 
-        match self.category.as_str() {
-            "items" => self.load_items(&mut table),
-            "mobs" => self.load_mobs(&mut table),
-            "quests" => self.load_quests(&mut table),
-            "factions" => self.load_factions(&mut table),
-            "recipes" => self.load_recipes(&mut table),
-            "races" => self.load_races(&mut table),
-            "classes" => self.load_classes(&mut table),
-            "skills" => self.load_skills(&mut table),
-            "stances" => self.load_stances(&mut table),
-            "sets" => self.load_sets(&mut table),
-            "affixes" => self.load_affixes(&mut table),
-            "passives" => self.load_passives(&mut table),
-            "areas" => self.load_areas(&mut table),
-            "rooms" => self.load_rooms(&mut table),
-            "shops" => self.load_shops(&mut table),
-            "deities" => self.load_deities(&mut table),
-            _ if is_raw_content_category(&self.category) => self.load_config_asset(&mut table),
-            _ => {
-                table.add_row(vec![
-                    "error".into(),
-                    format!("unknown category: {}", self.category),
-                ]);
+        if is_raw_content_category(&self.category) {
+            self.load_config_asset(&mut table);
+        } else {
+            match self.serialize_registry_data() {
+                Ok(toml_str) => match toml_str.parse::<toml::Value>() {
+                    Ok(toml_val) => {
+                        dynamic_form::populate_dynamic_table(
+                            &mut table,
+                            &self.category,
+                            &toml_val,
+                            true,
+                        );
+                    }
+                    Err(e) => {
+                        table.add_row(vec!["error".into(), format!("failed to parse TOML: {e}")]);
+                    }
+                },
+                Err(e) => {
+                    table.add_row(vec![
+                        "error".into(),
+                        format!("template not found or serialization failed: {e}"),
+                    ]);
+                }
             }
         }
 
@@ -485,71 +471,6 @@ impl EntityInspectorScreen {
         table.add_row(vec![field.to_string(), value.to_string()]);
     }
 
-    pub(super) fn add_array_header(table: &mut Table, name: &str, count: usize) {
-        let val_str = if count == 0 {
-            "(array, 0 items)".to_string()
-        } else {
-            let item_str = if count == 1 { "item" } else { "items" };
-            format!("(array, {count} {item_str})")
-        };
-        let row = table.rows.len();
-        Self::add_field(table, name, &val_str);
-        let mut badges = vec![Badge {
-            text: "+ Add Entry",
-            kind: BadgeKind::AddEntry,
-        }];
-        if count > 0 {
-            badges.push(Badge {
-                text: "Clear",
-                kind: BadgeKind::Clear,
-            });
-        }
-        table.set_row_badges(
-            row,
-            RowBadges {
-                col: 1,
-                gap: 3,
-                badges,
-            },
-        );
-    }
-
-    pub(super) fn add_array_item(
-        table: &mut Table,
-        field: &str,
-        value: impl std::fmt::Display,
-        index: usize,
-        total: usize,
-    ) {
-        let row = table.rows.len();
-        table.add_row(vec![format!("  {field}"), value.to_string()]);
-        let mut badges = Vec::new();
-        if index > 0 {
-            badges.push(Badge {
-                text: "▲",
-                kind: BadgeKind::MoveUp,
-            });
-        }
-        if index + 1 < total {
-            badges.push(Badge {
-                text: "▼",
-                kind: BadgeKind::MoveDown,
-            });
-        }
-        badges.push(Badge {
-            text: "✕",
-            kind: BadgeKind::Remove,
-        });
-        table.set_row_badges(
-            row,
-            RowBadges {
-                col: 1,
-                gap: 3,
-                badges,
-            },
-        );
-    }
-
     fn detect_field_kind(&self, row: usize) -> EditMode {
         let value = &self.table.rows[row][1];
         let clean_field = self.table.rows[row][0].trim();
@@ -571,12 +492,12 @@ impl EntityInspectorScreen {
             };
         }
 
-        if let Some(options) = dropdown_options(clean_field) {
+        if let Some(options) = self.get_dropdown_options(clean_field) {
             let sel = options.iter().position(|o| o == value).unwrap_or(0);
             return EditMode::Dropdown {
                 row,
                 selection: sel,
-                options: options.iter().map(|&s| s.to_string()).collect(),
+                options,
                 original: value.clone(),
             };
         }
@@ -670,12 +591,16 @@ impl EntityInspectorScreen {
                 scroll: _,
                 original: _,
             } => (*row, Some(self.table.rows[*row][1].clone())),
-            EditMode::Dropdown { row, selection, .. } => {
-                let options = dropdown_options(&self.table.rows[*row][0]);
-                let value = options.map_or_else(
-                    || self.table.rows[*row][1].clone(),
-                    |o| o[*selection].to_string(),
-                );
+            EditMode::Dropdown {
+                row,
+                selection,
+                options,
+                ..
+            } => {
+                let value = options
+                    .get(*selection)
+                    .cloned()
+                    .unwrap_or_else(|| self.table.rows[*row][1].clone());
                 self.table.rows[*row][1] = value.clone();
                 (*row, Some(value))
             }
@@ -698,6 +623,7 @@ impl EntityInspectorScreen {
             if value != old_value {
                 if self.update_registry(&field, &value).is_ok() {
                     self.dirty = true;
+                    self.load_table();
                 } else {
                     self.table.rows[row][1] = old_value;
                 }
@@ -1559,26 +1485,22 @@ impl EntityInspectorScreen {
     }
 
     fn update_registry(&mut self, field: &str, value: &str) -> Result<(), String> {
-        match self.category.as_str() {
-            "items" => self.update_items(field, value),
-            "mobs" => self.update_mobs(field, value),
-            "quests" => self.update_quests(field, value),
-            "factions" => self.update_factions(field, value),
-            "recipes" => self.update_recipes(field, value),
-            "races" => self.update_races(field, value),
-            "classes" => self.update_classes(field, value),
-            "skills" => self.update_skills(field, value),
-            "stances" => self.update_stances(field, value),
-            "sets" => self.update_sets(field, value),
-            "affixes" => self.update_affixes(field, value),
-            "passives" => self.update_passives(field, value),
-            "areas" => self.update_areas(field, value),
-            "rooms" => self.update_rooms(field, value),
-            "shops" => self.update_shops(field, value),
-            "deities" => self.update_deities(field, value),
-            "socials" | "weather" | "motd" | "banner" => Ok(()),
-            _ => Err(format!("unknown category: {}", self.category)),
+        if is_raw_content_category(&self.category) {
+            return Ok(());
         }
+        let current_toml = self.serialize_registry_data().map_err(|e| e.to_string())?;
+        let updated_toml = dynamic_form::apply_field_update(&current_toml, field, value)?;
+        try_deserialize_and_update(
+            &self.category,
+            &self.template_id,
+            &updated_toml,
+            &mut self.registry,
+        )?;
+        Ok(())
+    }
+
+    pub fn take_action(&mut self) -> super::ScreenAction {
+        std::mem::replace(&mut self.pending_action, super::ScreenAction::None)
     }
 }
 
@@ -1595,6 +1517,10 @@ impl Screen for EntityInspectorScreen {
         } else {
             "Entity Inspector"
         }
+    }
+
+    fn take_action(&mut self) -> super::ScreenAction {
+        std::mem::replace(&mut self.pending_action, super::ScreenAction::None)
     }
 
     fn modal_overlay_active(&self) -> bool {
@@ -2031,84 +1957,64 @@ impl EntityInspectorScreen {
         }
     }
 
-    fn add_array_entry(&mut self, prefix: &str, index: usize) -> Result<(), String> {
-        match self.category.as_str() {
-            "items" => self.add_item_array(prefix, index),
-            "mobs" => self.add_mob_array(prefix, index),
-            "quests" => self.add_quest_array(prefix, index),
-            "factions" => self.add_faction_array(prefix, index),
-            "recipes" => self.add_recipe_array(prefix, index),
-            "areas" => self.add_area_array(prefix, index),
-            "rooms" => self.add_room_array(prefix, index),
-            "races" => self.add_race_array(prefix, index),
-            "classes" => self.add_class_array(prefix, index),
-            "shops" => self.add_shop_array(prefix, index),
-            "deities" => self.add_deity_array(prefix, index),
-            _ => Err(format!(
-                "adding array entries for category {} not supported",
-                self.category
-            )),
+    fn add_array_entry(&mut self, prefix: &str, _index: usize) -> Result<(), String> {
+        if is_raw_content_category(&self.category) {
+            return Err("raw content does not support array operations".to_string());
         }
+        let current_toml = self.serialize_registry_data().map_err(|e| e.to_string())?;
+        let updated_toml = dynamic_form::apply_array_add(&current_toml, prefix)?;
+        try_deserialize_and_update(
+            &self.category,
+            &self.template_id,
+            &updated_toml,
+            &mut self.registry,
+        )?;
+        Ok(())
     }
 
     fn remove_array_entry(&mut self, prefix: &str, index: usize) -> Result<(), String> {
-        match self.category.as_str() {
-            "items" => self.remove_item_array(prefix, index),
-            "mobs" => self.remove_mob_array(prefix, index),
-            "quests" => self.remove_quest_array(prefix, index),
-            "factions" => self.remove_faction_array(prefix, index),
-            "recipes" => self.remove_recipe_array(prefix, index),
-            "areas" => self.remove_area_array(prefix, index),
-            "rooms" => self.remove_room_array(prefix, index),
-            "races" => self.remove_race_array(prefix, index),
-            "classes" => self.remove_class_array(prefix, index),
-            "shops" => self.remove_shop_array(prefix, index),
-            "deities" => self.remove_deity_array(prefix, index),
-            _ => Err(format!(
-                "removing array entries for category {} not supported",
-                self.category
-            )),
+        if is_raw_content_category(&self.category) {
+            return Err("raw content does not support array operations".to_string());
         }
+        let current_toml = self.serialize_registry_data().map_err(|e| e.to_string())?;
+        let updated_toml = dynamic_form::apply_array_remove(&current_toml, prefix, index)?;
+        try_deserialize_and_update(
+            &self.category,
+            &self.template_id,
+            &updated_toml,
+            &mut self.registry,
+        )?;
+        Ok(())
     }
 
     fn clear_array(&mut self, prefix: &str) -> Result<(), String> {
-        match self.category.as_str() {
-            "items" => self.clear_item_array(prefix),
-            "mobs" => self.clear_mob_array(prefix),
-            "quests" => self.clear_quest_array(prefix),
-            "factions" => self.clear_faction_array(prefix),
-            "recipes" => self.clear_recipe_array(prefix),
-            "areas" => self.clear_area_array(prefix),
-            "rooms" => self.clear_room_array(prefix),
-            "races" => self.clear_race_array(prefix),
-            "classes" => self.clear_class_array(prefix),
-            "shops" => self.clear_shop_array(prefix),
-            "deities" => self.clear_deity_array(prefix),
-            _ => Err(format!(
-                "clearing array for category {} not supported",
-                self.category
-            )),
+        if is_raw_content_category(&self.category) {
+            return Err("raw content does not support array operations".to_string());
         }
+        let current_toml = self.serialize_registry_data().map_err(|e| e.to_string())?;
+        let updated_toml = dynamic_form::apply_field_update(&current_toml, prefix, "[]")?;
+        try_deserialize_and_update(
+            &self.category,
+            &self.template_id,
+            &updated_toml,
+            &mut self.registry,
+        )?;
+        Ok(())
     }
 
     fn swap_array_entries(&mut self, prefix: &str, i1: usize, i2: usize) -> Result<(), String> {
-        match self.category.as_str() {
-            "items" => self.swap_item_array(prefix, i1, i2),
-            "mobs" => self.swap_mob_array(prefix, i1, i2),
-            "rooms" => self.swap_room_array(prefix, i1, i2),
-            "quests" => self.swap_quest_array(prefix, i1, i2),
-            "factions" => self.swap_faction_array(prefix, i1, i2),
-            "recipes" => self.swap_recipe_array(prefix, i1, i2),
-            "areas" => self.swap_area_array(prefix, i1, i2),
-            "races" => self.swap_race_array(prefix, i1, i2),
-            "classes" => self.swap_class_array(prefix, i1, i2),
-            "shops" => self.swap_shop_array(prefix, i1, i2),
-            "deities" => self.swap_deity_array(prefix, i1, i2),
-            _ => Err(format!(
-                "swapping array entries for category {} not supported",
-                self.category
-            )),
+        if is_raw_content_category(&self.category) {
+            return Err("raw content does not support array operations".to_string());
         }
+        let current_toml = self.serialize_registry_data().map_err(|e| e.to_string())?;
+        let updated_toml = dynamic_form::apply_array_move(&current_toml, prefix, i1, i2)?;
+        try_deserialize_and_update(
+            &self.category,
+            &self.template_id,
+            &updated_toml,
+            &mut self.registry,
+        )?;
+        Ok(())
     }
 
     fn handle_mouse_idle(&mut self, mouse: MouseEvent, area: Rect) {
@@ -2137,6 +2043,32 @@ impl EntityInspectorScreen {
                             continue;
                         }
                         match span.kind {
+                            BadgeKind::OpenScript => {
+                                let field = self
+                                    .table
+                                    .rows
+                                    .get(row)
+                                    .map(|r| r[0].trim().to_string())
+                                    .unwrap_or_default();
+                                let val = self
+                                    .table
+                                    .rows
+                                    .get(row)
+                                    .map(|r| r[1].trim().to_string())
+                                    .unwrap_or_default();
+                                let script_path = if val.is_empty() {
+                                    let rel =
+                                        format!("{}/{}.rhai", self.category, self.template_id);
+                                    let _ = self.update_registry(&field, &rel);
+                                    self.load_table();
+                                    self.dirty = true;
+                                    self.resolve_script_path(&rel)
+                                } else {
+                                    self.resolve_script_path(&val)
+                                };
+                                self.pending_action = super::ScreenAction::LoadScript(script_path);
+                                return;
+                            }
                             BadgeKind::AddEntry => {
                                 let clean_field = field.trim();
                                 let prefix = clean_field.trim_end_matches("[]").to_string();
@@ -2557,6 +2489,209 @@ impl EntityInspectorScreen {
         }
     }
 
+    pub fn resolve_script_path(&self, script_ref: &str) -> PathBuf {
+        let base = if let Some(ref cp) = self.content_path {
+            cp.join("scripts")
+        } else {
+            let derived = self
+                .file_map
+                .values()
+                .flat_map(|m| m.values())
+                .next()
+                .and_then(|p| {
+                    let mut curr = p.as_path();
+                    while let Some(parent) = curr.parent() {
+                        if curr.file_name().and_then(|n| n.to_str()) == Some("content") {
+                            return Some(curr.join("scripts"));
+                        }
+                        curr = parent;
+                    }
+                    None
+                });
+            derived.unwrap_or_else(|| PathBuf::from("content/scripts"))
+        };
+
+        let trimmed = script_ref.trim();
+        if trimmed.is_empty() {
+            return base
+                .join(&self.category)
+                .join(format!("{}.rhai", self.template_id));
+        }
+
+        let rel = if let Some(stripped) = trimmed.strip_prefix("scripts/") {
+            stripped
+        } else {
+            trimmed
+        };
+
+        let rel_with_ext = if !rel.ends_with(".rhai") {
+            format!("{rel}.rhai")
+        } else {
+            rel.to_string()
+        };
+
+        base.join(rel_with_ext)
+    }
+
+    pub fn get_first_script(&self) -> Option<(String, PathBuf)> {
+        for row in &self.table.rows {
+            let field = row[0].trim();
+            let val = row[1].trim();
+            if (dynamic_form::is_script_field_name(field) || val.ends_with(".rhai"))
+                && !val.is_empty()
+            {
+                return Some((field.to_string(), self.resolve_script_path(val)));
+            }
+        }
+        for row in &self.table.rows {
+            let field = row[0].trim();
+            if dynamic_form::is_script_field_name(field) {
+                return Some((field.to_string(), self.resolve_script_path("")));
+            }
+        }
+        if matches!(
+            self.category.as_str(),
+            "skills" | "mobs" | "quests" | "items" | "rooms"
+        ) {
+            Some(("script".to_string(), self.resolve_script_path("")))
+        } else {
+            None
+        }
+    }
+
+    pub fn get_dropdown_options(&self, field: &str) -> Option<Vec<String>> {
+        let clean = field.trim().trim_start_matches("  ");
+        let last_seg = clean.rsplit('.').next().unwrap_or(clean);
+        let base_seg = last_seg.split('[').next().unwrap_or(last_seg);
+
+        match base_seg {
+            "item_type" => Some(
+                vec![
+                    "weapon",
+                    "armor",
+                    "potion",
+                    "scroll",
+                    "food",
+                    "drink",
+                    "container",
+                    "key",
+                    "quest",
+                    "misc",
+                    "treasure",
+                    "light",
+                    "wand",
+                ]
+                .into_iter()
+                .map(String::from)
+                .collect(),
+            ),
+            "skill_type" => Some(
+                oxide_core::components::skills::SkillType::all()
+                    .iter()
+                    .map(|s| s.as_str().to_string())
+                    .collect(),
+            ),
+            "quality" => Some(
+                vec!["poor", "standard", "fine", "masterwork"]
+                    .into_iter()
+                    .map(String::from)
+                    .collect(),
+            ),
+            "ai_mode" => Some(
+                vec!["idle", "wander", "patrol", "aggressive", "guard", "flee"]
+                    .into_iter()
+                    .map(String::from)
+                    .collect(),
+            ),
+            "size" => Some(
+                vec!["tiny", "small", "medium", "large", "huge", "giant"]
+                    .into_iter()
+                    .map(String::from)
+                    .collect(),
+            ),
+            "slot" => Some(
+                oxide_core::components::item::EquipmentSlot::all()
+                    .iter()
+                    .map(|s| s.as_str().to_string())
+                    .collect(),
+            ),
+            "damage_type" => Some(
+                oxide_core::components::combat::DamageType::all()
+                    .iter()
+                    .map(|d| d.as_str().to_string())
+                    .collect(),
+            ),
+            "range" => Some(
+                oxide_core::components::item::WeaponRange::all()
+                    .iter()
+                    .map(|r| r.as_str().to_string())
+                    .collect(),
+            ),
+            "hands" => Some(
+                oxide_core::components::item::WeaponHands::all()
+                    .iter()
+                    .map(|h| h.as_str().to_string())
+                    .collect(),
+            ),
+            "consumable_kind" => Some(
+                oxide_core::components::item::ConsumableKind::all()
+                    .iter()
+                    .map(|k| k.as_str().to_string())
+                    .collect(),
+            ),
+            "type" if clean == "type" || clean.ends_with(".type") => {
+                Some(vec!["prefix".to_string(), "suffix".to_string()])
+            }
+            "quality_min" => Some(
+                vec!["common", "uncommon", "rare", "epic", "legendary"]
+                    .into_iter()
+                    .map(String::from)
+                    .collect(),
+            ),
+            "friendly" | "banker" | "wander_area" | "aggro_players" | "is_locked" | "is_opaque"
+            | "allow_revive" | "allow_rest" | "allow_combat" | "indoors" | "pvp" | "unique"
+            | "two_handed" | "stackable" | "decayable" | "default" => {
+                Some(vec!["true".to_string(), "false".to_string()])
+            }
+            "race" => {
+                let mut opts: Vec<String> = self.registry.races.keys().cloned().collect();
+                opts.sort();
+                Some(opts)
+            }
+            "class" => {
+                let mut opts: Vec<String> = self.registry.classes.keys().cloned().collect();
+                opts.sort();
+                Some(opts)
+            }
+            "faction" => {
+                let mut opts: Vec<String> = self.registry.factions.keys().cloned().collect();
+                opts.sort();
+                Some(opts)
+            }
+            "deity" => {
+                let mut opts: Vec<String> = self.registry.deities.keys().cloned().collect();
+                opts.sort();
+                Some(opts)
+            }
+            "area" => {
+                let mut opts: Vec<String> = self.registry.areas.keys().cloned().collect();
+                opts.sort();
+                Some(opts)
+            }
+            "stance" => {
+                let mut opts: Vec<String> = self.registry.stances.keys().cloned().collect();
+                opts.sort();
+                Some(opts)
+            }
+            "set" => {
+                let mut opts: Vec<String> = self.registry.sets.keys().cloned().collect();
+                opts.sort();
+                Some(opts)
+            }
+            _ => None,
+        }
+    }
+
     // end of EntityInspectorScreen
 }
 
@@ -2621,58 +2756,111 @@ fn category_type_label(category: &str) -> Option<&'static str> {
     }
 }
 
-fn dropdown_options(field: &str) -> Option<Vec<&'static str>> {
-    match field {
-        "item_type" => Some(vec![
-            "weapon",
-            "armor",
-            "potion",
-            "scroll",
-            "food",
-            "drink",
-            "container",
-            "key",
-            "quest",
-            "misc",
-            "treasure",
-            "light",
-            "wand",
-        ]),
-        "quality" => Some(vec!["poor", "standard", "fine", "masterwork"]),
-        "ai_mode" => Some(vec![
-            "idle",
-            "wander",
-            "patrol",
-            "aggressive",
-            "guard",
-            "flee",
-        ]),
-        "size" => Some(vec!["tiny", "small", "medium", "large", "huge", "giant"]),
-        "equipment.slot" | "slot" => Some(vec![
-            "head", "neck", "torso", "back", "arms", "hands", "finger", "legs", "feet", "shield",
-            "weapon", "ranged", "ammo", "wrist", "waist",
-        ]),
-        "weapon.damage_type" | "damage_type" => Some(vec![
-            "slashing",
-            "piercing",
-            "bludgeoning",
-            "fire",
-            "cold",
-            "lightning",
-            "acid",
-            "poison",
-            "holy",
-            "shadow",
-            "arcane",
-        ]),
-        "weapon.range" | "range" => Some(vec!["melee", "short", "medium", "long", "very_long"]),
-        "weapon.hands" | "hands" => Some(vec!["one_hand", "two_hand", "one_or_two_hand"]),
-        "type" => Some(vec!["prefix", "suffix"]),
-        "quality_min" => Some(vec!["common", "uncommon", "rare", "epic", "legendary"]),
-        "friendly" | "banker" | "wander_area" | "aggro_players" | "is_locked" | "is_opaque"
-        | "allow_revive" => Some(vec!["true", "false"]),
-        _ => None,
+fn try_deserialize_and_update(
+    category: &str,
+    template_id: &str,
+    content: &str,
+    registry: &mut TemplateRegistry,
+) -> Result<(), String> {
+    match category {
+        "items" => {
+            let val = toml::from_str::<oxide_core::templates::ItemTemplate>(content)
+                .map_err(|e| e.to_string())?;
+            registry.items.insert(template_id.to_string(), val);
+        }
+        "mobs" => {
+            let val = toml::from_str::<oxide_core::templates::MobTemplate>(content)
+                .map_err(|e| e.to_string())?;
+            registry.mobs.insert(template_id.to_string(), val);
+        }
+        "races" => {
+            let val = toml::from_str::<oxide_core::templates::RaceTemplate>(content)
+                .map_err(|e| e.to_string())?;
+            registry.races.insert(template_id.to_string(), val);
+        }
+        "classes" => {
+            let val = toml::from_str::<oxide_core::templates::ClassTemplate>(content)
+                .map_err(|e| e.to_string())?;
+            registry.classes.insert(template_id.to_string(), val);
+        }
+        "skills" => {
+            let val = toml::from_str::<oxide_core::SkillDef>(content).map_err(|e| e.to_string())?;
+            registry.skills.insert(template_id.to_string(), val);
+        }
+        "stances" => {
+            let val = toml::from_str::<oxide_core::templates::StanceDef>(content)
+                .map_err(|e| e.to_string())?;
+            registry.stances.insert(template_id.to_string(), val);
+        }
+        "sets" => {
+            let val = toml::from_str::<oxide_core::templates::SetDef>(content)
+                .map_err(|e| e.to_string())?;
+            registry.sets.insert(template_id.to_string(), val);
+        }
+        "affixes" => {
+            let val = toml::from_str::<oxide_core::templates::AffixDef>(content)
+                .map_err(|e| e.to_string())?;
+            registry.affixes.insert(template_id.to_string(), val);
+        }
+        "passives" => {
+            let val = toml::from_str::<oxide_core::templates::PassiveDef>(content)
+                .map_err(|e| e.to_string())?;
+            registry.passives.insert(template_id.to_string(), val);
+        }
+        "quests" => {
+            let val = toml::from_str::<oxide_core::templates::QuestDef>(content)
+                .map_err(|e| e.to_string())?;
+            registry.quests.insert(template_id.to_string(), val);
+        }
+        "recipes" => {
+            let val = toml::from_str::<oxide_core::templates::RecipeDef>(content)
+                .map_err(|e| e.to_string())?;
+            registry.recipes.insert(template_id.to_string(), val);
+        }
+        "factions" => {
+            let val = toml::from_str::<oxide_core::templates::FactionDef>(content)
+                .map_err(|e| e.to_string())?;
+            registry.factions.insert(template_id.to_string(), val);
+        }
+        "areas" => {
+            let mut val = toml::from_str::<oxide_core::templates::AreaTemplate>(content)
+                .map_err(|e| e.to_string())?;
+            if let Some(existing) = registry.areas.get(template_id) {
+                val.rooms = existing.rooms.clone();
+            }
+            registry.areas.insert(template_id.to_string(), val);
+        }
+        "rooms" => {
+            let val = toml::from_str::<oxide_core::templates::RoomTemplate>(content)
+                .map_err(|e| e.to_string())?;
+            let area_key = registry.areas.iter().find_map(|(aid, a)| {
+                if a.rooms.contains_key(template_id) {
+                    Some(aid.clone())
+                } else {
+                    None
+                }
+            });
+            if let Some(ak) = area_key {
+                if let Some(area) = registry.areas.get_mut(&ak) {
+                    area.rooms.insert(template_id.to_string(), val);
+                }
+            } else if let Some(area) = registry.areas.get_mut(&val.area) {
+                area.rooms.insert(template_id.to_string(), val);
+            }
+        }
+        "shops" => {
+            let val = toml::from_str::<oxide_core::templates::ShopTemplate>(content)
+                .map_err(|e| e.to_string())?;
+            registry.shops.insert(template_id.to_string(), val);
+        }
+        "deities" => {
+            let val = toml::from_str::<oxide_core::templates::DeityTemplate>(content)
+                .map_err(|e| e.to_string())?;
+            registry.deities.insert(template_id.to_string(), val);
+        }
+        _ => return Err(format!("unsupported category for update: {category}")),
     }
+    Ok(())
 }
 
 pub fn singularize(s: &str) -> String {
@@ -3019,6 +3207,263 @@ mod tests {
         assert!(
             inspector.table.rows[0][1].ends_with('c'),
             "bare 'c' must still insert into the inline field"
+        );
+    }
+
+    #[test]
+    fn test_dynamic_form_skill_shows_all_properties_and_open_script_badge() {
+        let mut registry = TemplateRegistry::default();
+        let mut skill = oxide_core::SkillDef::new(
+            "fireball",
+            "Fireball",
+            "A ball of fire",
+            oxide_core::components::skills::SkillType::Magic,
+        );
+        skill.script = Some("spells/fireball.rhai".to_string());
+        registry.skills.insert("fireball".to_string(), skill);
+
+        let inspector = EntityInspectorScreen::new(
+            registry,
+            "skills".to_string(),
+            "fireball".to_string(),
+            HashMap::new(),
+            Some(std::path::PathBuf::from("/test/content")),
+            false,
+        );
+
+        let field_names: Vec<String> = inspector
+            .table
+            .rows
+            .iter()
+            .map(|r| r[0].trim().to_string())
+            .collect();
+
+        // Must contain all properties including optional ones
+        assert!(field_names.contains(&"id".to_string()));
+        assert!(field_names.contains(&"name".to_string()));
+        assert!(field_names.contains(&"description".to_string()));
+        assert!(field_names.contains(&"skill_type".to_string()));
+        assert!(field_names.contains(&"max_rank".to_string()));
+        assert!(field_names.contains(&"level_requirement".to_string()));
+        assert!(field_names.contains(&"cooldown_secs".to_string()));
+        assert!(field_names.iter().any(|f| f.starts_with("targeting")));
+        assert!(field_names.iter().any(|f| f.starts_with("cost")));
+        assert!(field_names.contains(&"allowed_classes".to_string()));
+        assert!(field_names.contains(&"allowed_races".to_string()));
+        assert!(field_names.contains(&"requires_skill".to_string()));
+        assert!(field_names.contains(&"must_train".to_string()));
+        assert!(field_names.contains(&"trainer_types".to_string()));
+        assert!(field_names.contains(&"use_while_fighting".to_string()));
+        assert!(field_names.contains(&"use_while_sitting".to_string()));
+        assert!(field_names.contains(&"script".to_string()));
+        assert!(field_names.contains(&"params".to_string()));
+
+        // The script field row must have BadgeKind::OpenScript
+        let script_row_idx = inspector
+            .table
+            .rows
+            .iter()
+            .position(|r| r[0].trim() == "script")
+            .expect("script row must exist");
+        let badges = inspector
+            .table
+            .overlays
+            .get(script_row_idx)
+            .and_then(|o| o.as_ref());
+        assert!(badges.is_some(), "script row must have badges");
+        assert!(
+            badges
+                .unwrap()
+                .badges
+                .iter()
+                .any(|b| matches!(b.kind, crate::components::BadgeKind::OpenScript)),
+            "script row must have OpenScript badge"
+        );
+    }
+
+    #[test]
+    fn test_open_script_badge_click_emits_load_script_action() {
+        let mut registry = TemplateRegistry::default();
+        let mut skill = oxide_core::SkillDef::new(
+            "chain_lightning",
+            "Chain Lightning",
+            "Shocking",
+            oxide_core::components::skills::SkillType::Magic,
+        );
+        skill.script = Some("spells/chain_lightning.rhai".to_string());
+        registry.skills.insert("chain_lightning".to_string(), skill);
+
+        let mut inspector = EntityInspectorScreen::new(
+            registry,
+            "skills".to_string(),
+            "chain_lightning".to_string(),
+            HashMap::new(),
+            Some(std::path::PathBuf::from("/workspace/content")),
+            false,
+        );
+
+        let script_row_idx = inspector
+            .table
+            .rows
+            .iter()
+            .position(|r| r[0].trim() == "script")
+            .unwrap();
+
+        // Render table to populate badge render rects
+        let render_rect = Rect::new(0, 1, 80, 20);
+        let spans = inspector.table.badge_spans(script_row_idx, render_rect);
+        let open_script_span = spans
+            .iter()
+            .find(|s| matches!(s.kind, crate::components::BadgeKind::OpenScript))
+            .expect("must have OpenScript badge span");
+
+        // Simulate left click on the badge
+        let mouse_event = MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: open_script_span.x0,
+            row: (script_row_idx as u16) + 2,
+            modifiers: KeyModifiers::NONE,
+        };
+        inspector.handle_mouse_idle(mouse_event, Rect::new(0, 0, 80, 24));
+
+        match inspector.take_action() {
+            super::super::ScreenAction::LoadScript(p) => {
+                assert!(
+                    p.ends_with("content/scripts/spells/chain_lightning.rhai"),
+                    "unexpected script path: {:?}",
+                    p
+                );
+            }
+            other => panic!("expected LoadScript action, got: {:?}", other),
+        }
+    }
+
+    #[test]
+    fn test_dropdown_options_enums_and_registry() {
+        let mut registry = TemplateRegistry::default();
+        let race: oxide_core::templates::RaceTemplate =
+            toml::from_str("id = 'elf'\nname = 'Elf'\ndescription = ''\n").unwrap();
+        registry.races.insert("elf".to_string(), race);
+
+        let class: oxide_core::templates::ClassTemplate =
+            toml::from_str("id = 'mage'\nname = 'Mage'\ndescription = ''\n").unwrap();
+        registry.classes.insert("mage".to_string(), class);
+
+        let inspector = EntityInspectorScreen::new(
+            registry,
+            "races".to_string(),
+            "elf".to_string(),
+            HashMap::new(),
+            None,
+            false,
+        );
+
+        // Enums
+        let skill_types = inspector.get_dropdown_options("skill_type").unwrap();
+        assert!(skill_types.contains(&"combat".to_string()));
+        assert!(skill_types.contains(&"magic".to_string()));
+
+        let damage_types = inspector
+            .get_dropdown_options("weapon.damage_type")
+            .unwrap();
+        assert!(damage_types.contains(&"slash".to_string()));
+        assert!(damage_types.contains(&"fire".to_string()));
+
+        let slots = inspector.get_dropdown_options("equipment.slot").unwrap();
+        assert!(slots.contains(&"head".to_string()));
+        assert!(slots.contains(&"torso".to_string()));
+
+        let ranges = inspector.get_dropdown_options("weapon.range").unwrap();
+        assert!(ranges.contains(&"melee".to_string()));
+        assert!(ranges.contains(&"ranged".to_string()));
+
+        let hands = inspector.get_dropdown_options("weapon.hands").unwrap();
+        assert!(hands.contains(&"one_hand".to_string()));
+        assert!(hands.contains(&"two_hand".to_string()));
+
+        let consumables = inspector.get_dropdown_options("consumable_kind").unwrap();
+        assert!(consumables.contains(&"potion".to_string()));
+        assert!(consumables.contains(&"scroll".to_string()));
+
+        // Registry dynamic foreign keys
+        let races = inspector.get_dropdown_options("race").unwrap();
+        assert!(races.contains(&"elf".to_string()));
+
+        let classes = inspector.get_dropdown_options("class").unwrap();
+        assert!(classes.contains(&"mage".to_string()));
+    }
+
+    #[test]
+    fn test_dynamic_form_update_registry() {
+        let mut registry = TemplateRegistry::default();
+        let skill = oxide_core::SkillDef::new(
+            "heal",
+            "Heal",
+            "Heals wounds",
+            oxide_core::components::skills::SkillType::Magic,
+        );
+        registry.skills.insert("heal".to_string(), skill);
+
+        let mut inspector = EntityInspectorScreen::new(
+            registry,
+            "skills".to_string(),
+            "heal".to_string(),
+            HashMap::new(),
+            None,
+            false,
+        );
+
+        // Update description
+        inspector
+            .update_registry("description", "Restores health points")
+            .unwrap();
+        assert_eq!(
+            inspector.registry.skills.get("heal").unwrap().description,
+            "Restores health points"
+        );
+
+        // Update level_requirement (number)
+        inspector.update_registry("level_requirement", "5").unwrap();
+        assert_eq!(
+            inspector
+                .registry
+                .skills
+                .get("heal")
+                .unwrap()
+                .level_requirement,
+            5
+        );
+
+        // Update must_train (boolean)
+        inspector.update_registry("must_train", "true").unwrap();
+        assert!(inspector.registry.skills.get("heal").unwrap().must_train);
+
+        // Update script
+        inspector
+            .update_registry("script", "spells/heal.rhai")
+            .unwrap();
+        assert_eq!(
+            inspector
+                .registry
+                .skills
+                .get("heal")
+                .unwrap()
+                .script
+                .as_deref(),
+            Some("spells/heal.rhai")
+        );
+
+        // Array operations: add allowed_classes
+        inspector.add_array_entry("allowed_classes", 0).unwrap();
+        assert_eq!(
+            inspector
+                .registry
+                .skills
+                .get("heal")
+                .unwrap()
+                .allowed_classes
+                .len(),
+            1
         );
     }
 }
