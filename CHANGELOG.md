@@ -2,6 +2,36 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## 0.13.0 - 2026-09-14
+#### Features
+- (**cmd**) implement standard MUD prefix shortcuts and aliases - (5e53852) - Kevin Lanni
+- (**communication**) standardize colors and formatting across communication commands - (2b74e9c) - Kevin Lanni
+- (**core**) track player idle time since last command or combat exit - (0f94488) - Kevin Lanni
+- (**movement**) add recall and bind commands with safe room support - (d9ac13f) - Kevin Lanni
+- (**movement**) standardize room look and display elements to ROM 2.4 conventions - (d8a9ae9) - Kevin Lanni
+- (**spade**) add Ctrl+M mouse toggle and sync spade key docs - (8bc9590) - Kevin Lanni
+- (**tui**) load entity templates from server over RPC in online mode - (ec483b1) - Kevin Lanni
+#### Bug Fixes
+- (**general**) allow partial names for help topics and commands - (285dfe8) - Kevin Lanni
+- (**server**) broadcast final shutdown message and eliminate duplicate countdown announcement - (d33b45c) - Kevin Lanni
+- (**spade**) correct cursor handling, key bindings, and validation drift - (27a9b1e) - Kevin Lanni
+- (**spade**) block modifier keys from bare shortcuts and collapse singleton log labels - (d552de8) - Kevin Lanni
+- (**spade**) normalize remote content paths and format shutdown delay - (0da7d01) - Kevin Lanni
+- (**tui**) allow qualified and unqualified exit destinations in entity inspector - (ceaa638) - Kevin Lanni
+- (**tui**) correctly resolve room area and path for remote entity saves - (bf21b77) - Kevin Lanni
+- (**tui**) prevent detail mouse events from prematurely aborting form edit mode - (70405a4) - Kevin Lanni
+- (**tui**) fix Save All entities functionality and add Ctrl+Shift+S shortcut - (af44d72) - Kevin Lanni
+- (**tui**) remove inline sync status badges from Entities sidebar header - (e8faa82) - Kevin Lanni
+- (**tui**) resolve off-by-one mouse click and scroll offset in entity tree - (bd60c16) - Kevin Lanni
+- (**tui**) retain modified entity working copy on re-selection - (13ae682) - Kevin Lanni
+- (**tui**) preserve entity editor sidebar selection and collapse state across rebuilds - (27e6bf7) - Kevin Lanni
+#### Refactoring
+- (**spade**) remove dead Rhai editor mode and unused scaffolding - (5e05a6d) - Kevin Lanni
+- (**spade**) dedupe registry propagation and log/dialog rendering - (5a41ded) - Kevin Lanni
+- <span style="background-color: #d73a49; color: white; padding: 2px 6px; border-radius: 3px; font-weight: bold; font-size: 0.85em;">BREAKING</span>(**spade**) remove Split mode - (0ccbc35) - Kevin Lanni
+
+- - -
+
 ## 0.12.0 - 2026-09-07
 #### Features
 - (**core**) add void room as fallback spawn and disconnected holding area - (d08fee1) - Kevin Lanni
