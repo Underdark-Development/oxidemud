@@ -493,7 +493,6 @@ impl DesignPrototypeScreen {
             (" online ● ", theme::POSITIVE),
             (" connecting ◐ ", theme::WARNING),
             (" disconnected ○ ", theme::DANGER),
-            (" split ", theme::PRIMARY),
         ];
         for (i, (label, color)) in badges.iter().enumerate() {
             buf.set_string(

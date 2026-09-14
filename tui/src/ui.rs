@@ -196,7 +196,6 @@ pub fn render(app: &mut App, frame: &mut Frame) {
                 ),
             }
         }
-        crate::app::Mode::Split => (" split ".to_string(), theme::BG, theme::PRIMARY),
     };
     let badge_x = (status_area.x + status_area.width).saturating_sub(mode_badge.len() as u16 + 1);
 

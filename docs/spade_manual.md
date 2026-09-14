@@ -11,7 +11,6 @@
 | `spade` / `spade --mode offline`      | Offline Builder   | Implemented | Full-screen local TOML template editor, script console, & validation.        |
 | `spade --mode online --url wss://...` | Online Builder    | Implemented | Full-screen online builder syncing template edits to server via WebSockets.  |
 | `spade connect wss://<host>:<port>`   | Standalone Client | Implemented | Full-screen MUD player client (telnet/WebSocket stream, macros, scrollback). |
-| `spade --mode split`                  | Split Mode        | Planned     | Dual-pane view: horizontal split with builder tools top & MUD client bottom. |
 
 ### Runtime Mode Switching
 
@@ -21,15 +20,13 @@ You can switch execution modes dynamically while Spade is running without restar
 2. Type `Switch Mode` to select:
    - `Switch Mode to Offline`
    - `Switch Mode to Online (WSS)`
-   - `Switch Mode to Client`
-   - `Switch Mode to Split`
-3. The bottom status bar immediately updates to reflect the active mode (e.g. `[OFFLINE]`, `[ONLINE]`, `[CLIENT]`, `[SPLIT]`).
+3. The bottom status bar immediately updates to reflect the active mode (e.g. `[OFFLINE]`, `[ONLINE]`).
 
 ---
 
 ## Workspace Layout & Execution Modes
 
-Spade supports four primary operational modes designed for different workflows:
+Spade supports three primary operational modes designed for different workflows:
 
 1. **Offline Builder Mode (`spade` / `spade --mode offline`)**:
    - Dedicated full-screen workspace for offline content creation.
@@ -37,13 +34,9 @@ Spade supports four primary operational modes designed for different workflows:
 2. **Online Builder Mode (`spade --mode online`)**:
    - Full-screen builder environment connected to a live server via WebSockets.
    - Synchronizes template changes, area edits, and live validation results directly with the server runtime.
-3. **Standalone Client Mode (`spade connect` / `spade --mode client`)**:
+3. **Standalone Client Mode (`spade connect`)**:
    - Full-screen player terminal interface focused purely on playing the game.
    - Provides clean ANSI output stream, command input history, macros, and scrollback navigation.
-4. **Split Mode (`spade --mode split`)**:
-   - Hybrid workspace combining world builder tools and the live game client into a single interface.
-   - **Horizontal Split Layout**: The screen is divided vertically into top and bottom regions (builder tools occupying the top pane, live game client stream occupying the bottom pane).
-   - _Design Rationale_: A vertical (side-by-side) split is intentionally avoided because narrow column bounds make builder tree views, form inspectors, and client text log outputs unreadably cramped in standard terminal widths.
 
 ---
 
@@ -175,7 +168,6 @@ sidebar_open = true
 | **Online Client**     | Macro sidebar                                                | Planned     |
 | **Online Client**     | Scrollback buffer                                            | Planned     |
 | **Online Client**     | Command history                                              | Planned     |
-| **Split Mode**        | Top/bottom split (builder top, client bottom)                | Planned     |
 | **F6 Live Dashboard** | Performance gauges, log tail                                 | Planned     |
 | **Right-click Menus** | Context menus on entities                                    | Planned     |
 | **Pane Resizing**     | Drag panel borders                                           | Planned     |

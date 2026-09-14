@@ -32,7 +32,6 @@ type Tui = Terminal<CrosstermBackend<io::Stdout>>;
 pub enum Mode {
     Offline,
     Online,
-    Split,
 }
 
 pub struct App {
@@ -347,7 +346,7 @@ impl App {
                 self.set_status(format!("Switched execution mode to {:?}", mode));
                 if mode == Mode::Offline && old_mode != Mode::Offline {
                     self.reload_content();
-                } else if (mode == Mode::Online || mode == Mode::Split)
+                } else if mode == Mode::Online
                     && old_mode == Mode::Offline
                     && self.connection_status() == ConnectionStatus::Connected
                 {
@@ -760,7 +759,7 @@ impl App {
             if current_status != last_conn_status {
                 match current_status {
                     ConnectionStatus::Connected => {
-                        if self.mode == Mode::Online || self.mode == Mode::Split {
+                        if self.mode == Mode::Online {
                             let entities_screen = &mut self.screens[ScreenId::Entities.as_index()];
                             if let Some(entities) = entities_screen
                                 .as_any_mut()

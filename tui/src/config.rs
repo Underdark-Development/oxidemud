@@ -4,7 +4,7 @@ use clap::Parser;
 #[derive(Parser, Debug, Clone)]
 #[command(name = "spade", about = "MUD Game Engine Builder TUI & MUD Client")]
 pub struct Config {
-    /// Execution mode: offline, online, or split (defaults to online if URL/host/api-key provided, else offline)
+    /// Execution mode: offline or online (defaults to online if URL/host/api-key provided, else offline)
     #[arg(short, long, value_enum)]
     pub mode: Option<Mode>,
 
