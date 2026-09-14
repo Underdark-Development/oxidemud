@@ -95,6 +95,7 @@ pub struct Table {
     pub overlays: Vec<Option<RowBadges>>,
     pub custom_col1: std::collections::HashMap<usize, Line<'static>>,
     pub custom_full_row: std::collections::HashMap<usize, Line<'static>>,
+    pub editing_cell: Option<(usize, usize)>,
 }
 
 impl Table {
@@ -113,6 +114,7 @@ impl Table {
             overlays: Vec::new(),
             custom_col1: std::collections::HashMap::new(),
             custom_full_row: std::collections::HashMap::new(),
+            editing_cell: None,
         }
     }
 
@@ -462,12 +464,15 @@ impl Table {
             .iter()
             .enumerate()
             .map(|(col, value)| {
-                let cell_style = if col == 0 && is_array_header {
+                let is_editing = self.editing_cell == Some((idx, col));
+                let cell_style = if is_editing {
+                    theme::edit_cell()
+                } else if col == 0 && is_array_header {
                     row_style.fg(theme::PRIMARY).add_modifier(Modifier::BOLD)
                 } else {
                     row_style
                 };
-                if col == 0 {
+                let cell = if col == 0 {
                     Cell::from(Line::from(vec![
                         Span::styled(symbol.to_string(), symbol_style),
                         Span::styled(format!(" {value}"), cell_style),
@@ -479,6 +484,11 @@ impl Table {
                         format!(" {value}"),
                         cell_style,
                     )]))
+                };
+                if is_editing {
+                    cell.style(cell_style)
+                } else {
+                    cell
                 }
             })
             .collect()

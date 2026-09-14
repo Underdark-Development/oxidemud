@@ -99,6 +99,11 @@ pub fn selected_row() -> Style {
         .add_modifier(Modifier::BOLD)
 }
 
+/// Active in-place edit cell: high-contrast dark field with bright text.
+pub fn edit_cell() -> Style {
+    Style::default().fg(FG).bg(BG)
+}
+
 /// Accent (focused) border style.
 pub fn border_accent() -> Style {
     Style::default().fg(BORDER_FOCUS)
@@ -315,6 +320,13 @@ mod tests {
         assert_eq!(style.fg, Some(BG));
         assert_eq!(style.bg, Some(PRIMARY));
         assert!(style.add_modifier.contains(Modifier::BOLD));
+    }
+
+    #[test]
+    fn edit_cell_uses_dark_background_and_bright_text() {
+        let style = edit_cell();
+        assert_eq!(style.fg, Some(FG));
+        assert_eq!(style.bg, Some(BG));
     }
 
     #[test]

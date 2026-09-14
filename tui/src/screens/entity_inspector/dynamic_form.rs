@@ -330,12 +330,13 @@ pub fn build_sub_table_row_line(
     values: &[String],
     col_widths: &[usize],
     actions_w: usize,
-    is_selected: bool,
-    active_col: usize,
+    active_col: Option<usize>,
     indent: usize,
+    is_editing: bool,
 ) -> Line<'static> {
     let border_style = Style::default().fg(theme::BORDER);
     let mut spans = Vec::new();
+    let is_selected = active_col.is_some();
     if is_selected {
         spans.push(Span::styled(
             "▸ ",
@@ -362,8 +363,12 @@ pub fn build_sub_table_row_line(
             val.clone()
         };
         let text = format!(" {:<width$} ", display, width = w);
-        let cell_style = if is_selected && active_col == c_idx {
-            theme::selected_row()
+        let cell_style = if active_col == Some(c_idx) {
+            if is_editing {
+                theme::edit_cell()
+            } else {
+                theme::selected_row()
+            }
         } else if is_selected {
             Style::default().fg(theme::FG).bg(theme::HOVER)
         } else {

@@ -1,11 +1,11 @@
 use std::path::PathBuf;
+use std::time::Instant;
 
 use oxide_core::templates::{RoomTemplate, TemplateRegistry};
 use ratatui::{
     buffer::Buffer,
     crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind},
     layout::{Constraint, Rect},
-    style::Style,
     widgets::{Block, BorderType, Borders, Widget},
 };
 use unicode_width::UnicodeWidthStr;
@@ -58,7 +58,7 @@ pub struct EntityInspectorScreen {
     scrollbar: ScrollState,
     edit_mode: EditMode,
     pub dirty: bool,
-    cursor_char: u8,
+    cursor_blink_start: Instant,
     file_map: FileMap,
     pub deleted: bool,
     pub delete_dialog: Option<Dialog>,
@@ -94,7 +94,7 @@ impl EntityInspectorScreen {
             scrollbar: ScrollState::new(),
             edit_mode: EditMode::Idle,
             dirty: false,
-            cursor_char: 0,
+            cursor_blink_start: Instant::now(),
             file_map,
             deleted: false,
             delete_dialog: None,
@@ -484,12 +484,21 @@ impl EntityInspectorScreen {
         self.table.custom_col1.clear();
         self.table.custom_full_row.clear();
         let selected_row = self.table.selected;
+        let is_inline_editing = matches!(
+            self.edit_mode,
+            EditMode::Text { .. } | EditMode::Number { .. }
+        );
         let editing_row = match &self.edit_mode {
             EditMode::Text { row, .. }
             | EditMode::Number { row, .. }
             | EditMode::Multiline { row, .. }
             | EditMode::Dropdown { row, .. } => Some(*row),
             EditMode::Idle => None,
+        };
+        self.table.editing_cell = if is_inline_editing {
+            editing_row.map(|r| (r, 1))
+        } else {
+            None
         };
 
         for (row_idx, meta) in self.row_metadata.iter().enumerate() {
@@ -565,14 +574,21 @@ impl EntityInspectorScreen {
                         values.clone()
                     };
 
+                    let is_cell_editing =
+                        is_selected && is_inline_editing && editing_row == Some(row_idx);
+                    let active_col = if is_selected {
+                        Some(self.active_sub_col)
+                    } else {
+                        None
+                    };
                     let line = dynamic_form::build_sub_table_row_line(
                         *index,
                         &display_values,
                         col_widths,
                         *actions_width,
-                        is_selected,
-                        self.active_sub_col,
+                        active_col,
                         dynamic_form::TABLE_INDENT,
+                        is_cell_editing,
                     );
                     self.table.custom_full_row.insert(row_idx, line);
                 }
@@ -770,7 +786,17 @@ impl EntityInspectorScreen {
         }
     }
 
+    fn reset_cursor_blink(&mut self) {
+        self.cursor_blink_start = Instant::now();
+    }
+
+    fn cursor_is_visible(&self) -> bool {
+        let elapsed = self.cursor_blink_start.elapsed().as_millis();
+        (elapsed / 500).is_multiple_of(2)
+    }
+
     fn start_edit(&mut self, row: usize) {
+        self.reset_cursor_blink();
         if row >= self.table.rows.len() {
             return;
         }
@@ -2679,6 +2705,7 @@ impl EntityInspectorScreen {
     // Inline (Text / Number) edit handlers
     // ---------------------------------------------------------------------------
     fn handle_key_inline(&mut self, key: KeyEvent) {
+        self.reset_cursor_blink();
         let m = key.modifiers;
         match key.code {
             KeyCode::Esc => self.cancel_edit(),
@@ -2749,7 +2776,7 @@ impl EntityInspectorScreen {
             return;
         }
 
-        let (cell_x, c_cursor) =
+        let (cell_x, c_cursor, max_x) =
             if let Some(dynamic_form::RowMeta::SubTableRow { col_widths, .. }) =
                 self.row_metadata.get(row)
             {
@@ -2758,25 +2785,49 @@ impl EntityInspectorScreen {
                     self.active_sub_col,
                     dynamic_form::TABLE_INDENT,
                 ) as u16;
-                let value = &self.table.rows[row][1];
-                (area.x + offset, cursor.min(value.len()))
+                let w = col_widths.get(self.active_sub_col).copied().unwrap_or(16) as u16;
+                let value = self
+                    .table
+                    .rows
+                    .get(row)
+                    .and_then(|r| r.get(1))
+                    .map(|s| s.as_str())
+                    .unwrap_or("");
+                (
+                    area.x + offset,
+                    cursor.min(value.len()),
+                    area.x + offset + w,
+                )
             } else {
                 let base_x = self.table.col_x(1, area) + 1;
-                let value = &self.table.rows[row][1];
-                (base_x, cursor.min(value.len()))
+                let w = self.table.col_width(1, area);
+                let value = self
+                    .table
+                    .rows
+                    .get(row)
+                    .and_then(|r| r.get(1))
+                    .map(|s| s.as_str())
+                    .unwrap_or("");
+                (
+                    base_x,
+                    cursor.min(value.len()),
+                    base_x + w.saturating_sub(1),
+                )
             };
 
         let x = cell_x + c_cursor as u16;
 
-        if x >= area.x + area.width {
+        if x >= max_x || x >= area.x + area.width {
             return;
         }
 
-        let show = (self.cursor_char / 8).is_multiple_of(2);
+        let show = self.cursor_is_visible();
         if show {
-            buf.set_string(x, y, "▎", Style::default().fg(theme::PRIMARY));
+            if let Some(cell) = buf.cell_mut((x, y)) {
+                cell.set_bg(theme::PRIMARY);
+                cell.set_fg(theme::BG);
+            }
         }
-        self.cursor_char = self.cursor_char.wrapping_add(1);
     }
 }
 
@@ -2785,6 +2836,7 @@ impl EntityInspectorScreen {
 // ---------------------------------------------------------------------------
 impl EntityInspectorScreen {
     fn handle_key_multiline(&mut self, key: KeyEvent) {
+        self.reset_cursor_blink();
         match key.code {
             KeyCode::Esc => self.cancel_edit(),
             KeyCode::F(2) => self.commit_edit(),
@@ -2877,11 +2929,13 @@ impl EntityInspectorScreen {
             let y = inner.y + render_row as u16;
             let x = inner.x + cursor_visual_col as u16;
             if x < inner.x + inner.width && y < inner.y + inner.height {
-                let show = (self.cursor_char / 8).is_multiple_of(2);
+                let show = self.cursor_is_visible();
                 if show {
-                    buf.set_string(x, y, "▎", Style::default().fg(theme::PRIMARY));
+                    if let Some(cell) = buf.cell_mut((x, y)) {
+                        cell.set_bg(theme::PRIMARY);
+                        cell.set_fg(theme::BG);
+                    }
                 }
-                self.cursor_char = self.cursor_char.wrapping_add(1);
             }
         }
     }
@@ -4414,5 +4468,77 @@ mod tests {
             .get("flag_room")
             .unwrap();
         assert_eq!(room_after.flags[0], "indoorsX");
+    }
+
+    #[test]
+    fn test_inline_edit_cell_styling_and_cursor() {
+        let room = RoomTemplate {
+            id: "style_room".to_string(),
+            area: "starting_vale".to_string(),
+            name: "Style Room".to_string(),
+            description: "A room for testing edit style".to_string(),
+            exits: HashMap::new(),
+            portals: Vec::new(),
+            flags: vec!["indoors".to_string()],
+            content: Default::default(),
+            allow_revive: false,
+            no_weather: false,
+            exclude_weather: Vec::new(),
+            additional_weather: HashMap::new(),
+            script: None,
+            params: HashMap::new(),
+        };
+
+        let mut inspector = make_test_inspector(vec![room], "style_room");
+
+        // 1. Scalar row edit: edit 'name'
+        let name_row = inspector
+            .table
+            .rows
+            .iter()
+            .position(|r| r[0].trim() == "name")
+            .expect("name row should exist");
+
+        inspector.table.selected = Some(name_row);
+        assert_eq!(inspector.table.editing_cell, None);
+
+        // Enter edit mode
+        inspector.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(inspector.is_editing());
+        inspector.rebuild_custom_lines();
+        assert_eq!(inspector.table.editing_cell, Some((name_row, 1)));
+
+        // Cancel edit
+        inspector.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(!inspector.is_editing());
+        inspector.rebuild_custom_lines();
+        assert_eq!(inspector.table.editing_cell, None);
+
+        // 2. SubTableRow edit: edit flags[0]
+        let flag_row = inspector
+            .table
+            .rows
+            .iter()
+            .position(|r| r[0].trim() == "[0]")
+            .expect("flag row 0 should exist");
+
+        inspector.table.selected = Some(flag_row);
+        inspector.active_sub_col = 0;
+
+        // Enter edit mode
+        inspector.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(inspector.is_editing());
+        inspector.rebuild_custom_lines();
+
+        // The sub_table_row custom line for flag_row should be present in custom_full_row
+        let custom_line = inspector.table.custom_full_row.get(&flag_row).unwrap();
+        // In the custom line, the span for "indoors" should have theme::edit_cell() style (bg is BG / Black)
+        let cell_span = custom_line
+            .spans
+            .iter()
+            .find(|s| s.content.contains("indoors"))
+            .expect("span containing indoors should exist");
+        assert_eq!(cell_span.style.bg, Some(theme::BG));
+        assert_eq!(cell_span.style.fg, Some(theme::FG));
     }
 }
