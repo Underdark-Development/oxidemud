@@ -4,8 +4,12 @@ use ratatui::{
     style::{Color, Modifier, Style},
     text::{Line, Span},
 };
+use unicode_width::UnicodeWidthChar;
 
 use crate::theme;
+
+/// Width of the line-number gutter (right-aligned number + separator).
+const GUTTER_WIDTH: usize = 4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ViewMode {
@@ -112,6 +116,45 @@ impl RawTomlEditor {
         self.lines.join("\n")
     }
 
+    /// Number of characters (not bytes) in the given line.
+    fn char_len(&self, line: usize) -> usize {
+        self.lines[line].chars().count()
+    }
+
+    /// Byte offset of a char index in a line, clamped to the end of the line.
+    fn byte_offset(&self, line: usize, char_idx: usize) -> usize {
+        self.lines[line]
+            .char_indices()
+            .nth(char_idx)
+            .map(|(byte, _)| byte)
+            .unwrap_or(self.lines[line].len())
+    }
+
+    /// Terminal display cells consumed by the first `char_idx` chars of a line.
+    fn display_col(&self, line: usize, char_idx: usize) -> usize {
+        self.lines[line]
+            .chars()
+            .take(char_idx)
+            .map(|c| c.width().unwrap_or(0))
+            .sum()
+    }
+
+    /// Nearest char-index boundary for a terminal column click position.
+    ///
+    /// Clicks never land mid-char; the column maps to the char that starts at
+    /// or just after that display cell.
+    fn char_index_at_display_col(&self, line: usize, col: usize) -> usize {
+        let mut width = 0usize;
+        for (i, c) in self.lines[line].chars().enumerate() {
+            let w = c.width().unwrap_or(0);
+            if col < width + w {
+                return i;
+            }
+            width += w;
+        }
+        self.char_len(line)
+    }
+
     pub fn push_undo(&mut self) {
         if self.undo_stack.len() >= 50 {
             self.undo_stack.remove(0);
@@ -166,18 +209,18 @@ impl RawTomlEditor {
                     break;
                 }
                 let line_str = &self.lines[l];
-                let c_start = if l == start.0 {
-                    start.1.min(line_str.len())
+                let c_start_byte = if l == start.0 {
+                    self.byte_offset(l, start.1)
                 } else {
                     0
                 };
-                let c_end = if l == end.0 {
-                    end.1.min(line_str.len())
+                let c_end_byte = if l == end.0 {
+                    self.byte_offset(l, end.1)
                 } else {
                     line_str.len()
                 };
-                if c_start < c_end {
-                    extracted.push(line_str[c_start..c_end].to_string());
+                if c_start_byte < c_end_byte {
+                    extracted.push(line_str[c_start_byte..c_end_byte].to_string());
                 }
             }
             self.clipboard = extracted.join("\n");
@@ -191,17 +234,15 @@ impl RawTomlEditor {
         if let Some((start, end)) = self.get_selection_range() {
             self.push_undo();
             if start.0 == end.0 {
-                let l_str = &mut self.lines[start.0];
-                let s = start.1.min(l_str.len());
-                let e = end.1.min(l_str.len());
-                l_str.drain(s..e);
-                self.cursor_col = s;
+                let s = self.byte_offset(start.0, start.1);
+                let e = self.byte_offset(start.0, end.1);
+                self.lines[start.0].drain(s..e);
+                self.cursor_col = start.1;
             } else {
+                let last_idx = end.0.min(self.lines.len() - 1);
                 let remaining =
-                    self.lines[start.0][..start.1.min(self.lines[start.0].len())].to_string();
-                let end_rem = self.lines[end.0.min(self.lines.len() - 1)]
-                    [end.1.min(self.lines[end.0.min(self.lines.len() - 1)].len())..]
-                    .to_string();
+                    self.lines[start.0][..self.byte_offset(start.0, start.1)].to_string();
+                let end_rem = self.lines[last_idx][self.byte_offset(last_idx, end.1)..].to_string();
                 let mut joined = remaining;
                 joined.push_str(&end_rem);
                 for _ in start.0..end.0 {
@@ -226,16 +267,18 @@ impl RawTomlEditor {
         self.push_undo();
         let clip_lines: Vec<&str> = self.clipboard.lines().collect();
         if clip_lines.len() == 1 {
-            self.lines[self.cursor_line].insert_str(self.cursor_col, clip_lines[0]);
-            self.cursor_col += clip_lines[0].len();
+            let byte = self.byte_offset(self.cursor_line, self.cursor_col);
+            self.lines[self.cursor_line].insert_str(byte, clip_lines[0]);
+            self.cursor_col += clip_lines[0].chars().count();
         } else if !clip_lines.is_empty() {
-            let remainder = self.lines[self.cursor_line].split_off(self.cursor_col);
+            let byte = self.byte_offset(self.cursor_line, self.cursor_col);
+            let remainder = self.lines[self.cursor_line].split_off(byte);
             self.lines[self.cursor_line].push_str(clip_lines[0]);
             for cl in clip_lines.iter().skip(1) {
                 self.cursor_line += 1;
                 self.lines.insert(self.cursor_line, cl.to_string());
             }
-            self.cursor_col = self.lines[self.cursor_line].len();
+            self.cursor_col = self.char_len(self.cursor_line);
             self.lines[self.cursor_line].push_str(&remainder);
         }
         self.dirty = true;
@@ -304,13 +347,13 @@ impl RawTomlEditor {
                     self.cursor_col -= 1;
                 } else if self.cursor_line > 0 {
                     self.cursor_line -= 1;
-                    self.cursor_col = self.lines[self.cursor_line].len();
+                    self.cursor_col = self.char_len(self.cursor_line);
                     self.ensure_cursor_visible();
                 }
                 true
             }
             KeyCode::Right => {
-                let line_len = self.lines[self.cursor_line].len();
+                let line_len = self.char_len(self.cursor_line);
                 if self.cursor_col < line_len {
                     self.cursor_col += 1;
                 } else if self.cursor_line + 1 < self.lines.len() {
@@ -325,7 +368,7 @@ impl RawTomlEditor {
                 true
             }
             KeyCode::End => {
-                self.cursor_col = self.lines[self.cursor_line].len();
+                self.cursor_col = self.char_len(self.cursor_line);
                 true
             }
             KeyCode::PageUp => {
@@ -342,7 +385,8 @@ impl RawTomlEditor {
             }
             KeyCode::Char(c) if !crate::screens::has_action_modifier(&key) => {
                 self.push_undo();
-                self.lines[self.cursor_line].insert(self.cursor_col, c);
+                let byte = self.byte_offset(self.cursor_line, self.cursor_col);
+                self.lines[self.cursor_line].insert(byte, c);
                 self.cursor_col += 1;
                 self.dirty = true;
                 true
@@ -350,14 +394,15 @@ impl RawTomlEditor {
             KeyCode::Backspace => {
                 if self.cursor_col > 0 {
                     self.push_undo();
-                    self.lines[self.cursor_line].remove(self.cursor_col - 1);
+                    let byte = self.byte_offset(self.cursor_line, self.cursor_col - 1);
+                    self.lines[self.cursor_line].remove(byte);
                     self.cursor_col -= 1;
                     self.dirty = true;
                 } else if self.cursor_line > 0 {
                     self.push_undo();
                     let cur_line = self.lines.remove(self.cursor_line);
                     self.cursor_line -= 1;
-                    self.cursor_col = self.lines[self.cursor_line].len();
+                    self.cursor_col = self.char_len(self.cursor_line);
                     self.lines[self.cursor_line].push_str(&cur_line);
                     self.dirty = true;
                     self.ensure_cursor_visible();
@@ -365,10 +410,11 @@ impl RawTomlEditor {
                 true
             }
             KeyCode::Delete => {
-                let line_len = self.lines[self.cursor_line].len();
+                let line_len = self.char_len(self.cursor_line);
                 if self.cursor_col < line_len {
                     self.push_undo();
-                    self.lines[self.cursor_line].remove(self.cursor_col);
+                    let byte = self.byte_offset(self.cursor_line, self.cursor_col);
+                    self.lines[self.cursor_line].remove(byte);
                     self.dirty = true;
                 } else if self.cursor_line + 1 < self.lines.len() {
                     self.push_undo();
@@ -380,7 +426,8 @@ impl RawTomlEditor {
             }
             KeyCode::Enter => {
                 self.push_undo();
-                let remainder = self.lines[self.cursor_line].split_off(self.cursor_col);
+                let byte = self.byte_offset(self.cursor_line, self.cursor_col);
+                let remainder = self.lines[self.cursor_line].split_off(byte);
                 self.cursor_line += 1;
                 self.lines.insert(self.cursor_line, remainder);
                 self.cursor_col = 0;
@@ -393,7 +440,7 @@ impl RawTomlEditor {
     }
 
     fn clamp_cursor_col(&mut self) {
-        let line_len = self.lines[self.cursor_line].len();
+        let line_len = self.char_len(self.cursor_line);
         if self.cursor_col > line_len {
             self.cursor_col = line_len;
         }
@@ -426,10 +473,9 @@ impl RawTomlEditor {
                 let target_line = self.scroll + rel_row;
                 if target_line < self.lines.len() {
                     self.cursor_line = target_line;
-                    let num_width = 4;
-                    let text_start_x = area.x as usize + num_width + 1;
+                    let text_start_x = area.x as usize + GUTTER_WIDTH + 1;
                     let rel_col = (mouse.column as usize).saturating_sub(text_start_x);
-                    self.cursor_col = rel_col.min(self.lines[self.cursor_line].len());
+                    self.cursor_col = self.char_index_at_display_col(self.cursor_line, rel_col);
                     self.selection_start = Some((self.cursor_line, self.cursor_col));
                     self.selection_end = Some((self.cursor_line, self.cursor_col));
                     self.is_selecting = true;
@@ -442,10 +488,9 @@ impl RawTomlEditor {
                     let rel_row = (mouse.row as usize).saturating_sub(area.y as usize);
                     let target_line =
                         (self.scroll + rel_row).min(self.lines.len().saturating_sub(1));
-                    let num_width = 4;
-                    let text_start_x = area.x as usize + num_width + 1;
+                    let text_start_x = area.x as usize + GUTTER_WIDTH + 1;
                     let rel_col = (mouse.column as usize).saturating_sub(text_start_x);
-                    let target_col = rel_col.min(self.lines[target_line].len());
+                    let target_col = self.char_index_at_display_col(target_line, rel_col);
                     self.selection_end = Some((target_line, target_col));
                     self.cursor_line = target_line;
                     self.cursor_col = target_col;
@@ -524,7 +569,7 @@ impl RawTomlEditor {
             return;
         }
 
-        let num_width = 4;
+        let num_width: u16 = GUTTER_WIDTH as u16;
         let editor_width = area.width.saturating_sub(num_width + 1);
 
         let visible_lines = (area.height as usize).saturating_sub(1); // reserve 1 row for status line
@@ -605,10 +650,10 @@ impl RawTomlEditor {
                     let e_col = if line_idx == e_pos.0 {
                         e_pos.1
                     } else {
-                        line_text.len()
+                        self.char_len(line_idx)
                     };
                     for col in s_col..e_col {
-                        let sel_x = x_start + col as u16;
+                        let sel_x = x_start + self.display_col(line_idx, col) as u16;
                         if sel_x < area.x + area.width {
                             if let Some(cell) = buf.cell_mut((sel_x, y)) {
                                 cell.set_bg(theme::FG_FAINT);
@@ -621,7 +666,7 @@ impl RawTomlEditor {
 
             // Render text cursor if focused
             if is_focused && is_cur_line {
-                let cursor_x = x_start + self.cursor_col as u16;
+                let cursor_x = x_start + self.display_col(self.cursor_line, self.cursor_col) as u16;
                 if cursor_x < area.x + area.width {
                     if let Some(cell) = buf.cell_mut((cursor_x, y)) {
                         cell.set_bg(Color::White);
@@ -669,7 +714,7 @@ impl RawTomlEditor {
                     crate::components::TooltipPopup::render(
                         buf,
                         area,
-                        area.x + 4,
+                        area.x + GUTTER_WIDTH as u16,
                         err_y,
                         &err.message,
                         err.is_syntax,
@@ -834,4 +879,148 @@ fn highlight_rhai_plain(text: &str) -> Vec<Span<'static>> {
         spans.push(Span::styled(cur, style));
     }
     spans
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
+
+    fn key(code: KeyCode) -> KeyEvent {
+        KeyEvent::new(code, KeyModifiers::empty())
+    }
+
+    fn editor_with(content: &str) -> RawTomlEditor {
+        let mut ed = RawTomlEditor::new();
+        ed.set_content(content);
+        ed
+    }
+
+    #[test]
+    fn cursor_steps_by_char_not_byte() {
+        let mut ed = editor_with("café");
+        ed.cursor_col = 0;
+        // Right steps once over the 2-byte 'é'.
+        ed.handle_key(key(KeyCode::Right));
+        ed.handle_key(key(KeyCode::Right));
+        assert_eq!(ed.cursor_col, 2);
+        ed.handle_key(key(KeyCode::Right));
+        ed.handle_key(key(KeyCode::Right));
+        assert_eq!(ed.cursor_col, 4);
+        assert_eq!(ed.to_string_content(), "café");
+    }
+
+    #[test]
+    fn typing_mid_multibyte_line_does_not_panic() {
+        let mut ed = editor_with("café");
+        ed.cursor_col = 0;
+        ed.handle_key(key(KeyCode::Right));
+        ed.handle_key(key(KeyCode::Right));
+        ed.handle_key(key(KeyCode::Right));
+        ed.handle_key(key(KeyCode::Char('x')));
+        assert_eq!(ed.to_string_content(), "cafxé");
+        assert_eq!(ed.cursor_col, 4);
+    }
+
+    #[test]
+    fn backspace_removes_whole_multibyte_char() {
+        let mut ed = editor_with("café");
+        ed.cursor_col = 4;
+        ed.handle_key(key(KeyCode::Backspace));
+        assert_eq!(ed.to_string_content(), "caf");
+        assert_eq!(ed.cursor_col, 3);
+    }
+
+    #[test]
+    fn enter_split_after_multibyte_keeps_content() {
+        let mut ed = editor_with("naïve");
+        ed.cursor_col = 2;
+        ed.handle_key(key(KeyCode::Enter));
+        assert_eq!(ed.lines[0], "na");
+        assert_eq!(ed.lines[1], "ïve");
+    }
+
+    #[test]
+    fn copy_selection_spans_multibyte() {
+        let mut ed = editor_with("déjà vu");
+        ed.cursor_col = 0;
+        for _ in 0..5 {
+            ed.handle_key(key(KeyCode::Right));
+        }
+        ed.cursor_line = 0;
+        ed.selection_start = Some((0, 0));
+        ed.selection_end = Some((0, 5));
+        ed.copy_selection();
+        assert_eq!(ed.clipboard, "déjà ");
+    }
+
+    #[test]
+    fn cut_selection_across_multibyte_chars() {
+        let mut ed = editor_with("déjà vu");
+        ed.selection_start = Some((0, 0));
+        ed.selection_end = Some((0, 4));
+        ed.cut_selection();
+        assert_eq!(ed.to_string_content(), " vu");
+        assert_eq!(ed.cursor_col, 0);
+    }
+
+    #[test]
+    fn paste_clipboard_at_multibyte_boundary() {
+        let mut ed = editor_with("café");
+        ed.clipboard = "é".to_string();
+        ed.cursor_col = 2;
+        ed.paste_clipboard();
+        assert_eq!(ed.to_string_content(), "caéfé");
+        assert_eq!(ed.cursor_col, 3);
+    }
+
+    #[test]
+    fn mouse_click_lands_on_char_boundary() {
+        let mut ed = editor_with("caféx");
+        let area = Rect::new(0, 0, 40, 10);
+        // text_start_x = GUTTER_WIDTH + 1 = 5. 'caf' are 1 cell each, 'é' is 1 cell.
+        // Clicking one cell past 'é' (col 5 + 4 = 9) maps to char index 4.
+        let down = MouseEvent {
+            kind: MouseEventKind::Down(ratatui::crossterm::event::MouseButton::Left),
+            column: 9,
+            row: 0,
+            modifiers: KeyModifiers::empty(),
+        };
+        assert!(ed.handle_mouse(down, area));
+        assert_eq!(ed.cursor_col, 4);
+        // Typing at a char-boundary cursor must not panic.
+        ed.handle_key(key(KeyCode::Char('Z')));
+        assert_eq!(ed.to_string_content(), "caféZx");
+    }
+
+    #[test]
+    fn selection_drag_does_not_panic_on_multibyte() {
+        let mut ed = editor_with("ümläüt");
+        let area = Rect::new(0, 0, 40, 10);
+        let down = MouseEvent {
+            kind: MouseEventKind::Down(ratatui::crossterm::event::MouseButton::Left),
+            column: 6,
+            row: 0,
+            modifiers: KeyModifiers::empty(),
+        };
+        assert!(ed.handle_mouse(down, area));
+        let drag = MouseEvent {
+            kind: MouseEventKind::Drag(ratatui::crossterm::event::MouseButton::Left),
+            column: 11,
+            row: 0,
+            modifiers: KeyModifiers::empty(),
+        };
+        assert!(ed.handle_mouse(drag, area));
+        ed.copy_selection();
+        assert_eq!(ed.clipboard, "mläüt");
+    }
+
+    #[test]
+    fn gutter_width_const_matches_render_offset() {
+        assert_eq!(GUTTER_WIDTH, 4);
+        let mut ed = editor_with("héllo");
+        ed.cursor_col = 3;
+        ed.handle_key(key(KeyCode::Right));
+        assert_eq!(ed.cursor_col, 4);
+    }
 }

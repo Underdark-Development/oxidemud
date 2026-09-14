@@ -211,7 +211,7 @@ impl EntitiesScreen {
         self.remote_catalog = Some(map);
     }
 
-    pub fn reload(&mut self) {
+    pub fn reload_from_disk(&mut self) {
         let saved_drafts = std::mem::take(&mut self.draft_data);
         let (mut registry, file_map) = content::load_templates(&self.content_path);
         // Re-insert draft entities into the new registry
@@ -422,7 +422,7 @@ impl EntitiesScreen {
                         description: "fetch remote content catalog".to_string(),
                     };
                 } else {
-                    self.reload();
+                    self.reload_from_disk();
                 }
             }
             KeyCode::Char('s') if !has_action_modifier(&key) => {
@@ -470,61 +470,72 @@ impl EntitiesScreen {
     }
 
     fn handle_detail_key(&mut self, key: KeyEvent) {
+        let mut deleted_data = None;
         if let Some(ref mut detail) = self.detail {
             detail.handle_key(key);
             if detail.deleted {
-                let cat = detail.category.clone();
-                let id = detail.template_id.clone();
-                let is_draft = detail.is_draft;
-                self.detail = None;
-                self.unsaved.remove(&(cat.clone(), id.clone()));
-                if is_draft {
-                    // Remove from registry and drafts without reloading disk
-                    self.draft_data.remove(&(cat.clone(), id.clone()));
-                    remove_from_registry(&mut self.working_registry, &cat, &id);
-                    remove_from_registry(&mut self.registry, &cat, &id);
-                    self.rebuild_tree();
-                } else if self.is_online() {
-                    let area_id = if cat == "rooms" {
-                        find_room_area(&self.registry, &id)
-                            .or_else(|| find_room_area(&self.working_registry, &id))
-                            .unwrap_or("")
-                    } else {
-                        ""
-                    };
-                    let lookup = if cat == "rooms" {
-                        format!("{area_id}:{id}")
-                    } else {
-                        id.clone()
-                    };
-                    let raw_path =
-                        if let Some(path) = self.file_map.get(&cat).and_then(|m| m.get(&lookup)) {
-                            path.to_string_lossy().to_string()
-                        } else {
-                            construct_fallback_path(&cat, &id, area_id)
-                        };
-                    let rel_path = clean_remote_path(&raw_path, &self.content_path);
-                    self.pending_action = crate::screens::ScreenAction::RpcCall {
-                        method: "content.delete".to_string(),
-                        params: serde_json::json!({
-                            "path": rel_path,
-                            "confirm": true,
-                        }),
-                        description: format!(
-                            "delete remote entity {}",
-                            crate::content::display_ref(&cat, &id)
-                        ),
-                    };
-                    remove_from_registry(&mut self.working_registry, &cat, &id);
-                    remove_from_registry(&mut self.registry, &cat, &id);
-                    self.rebuild_tree();
-                } else {
-                    self.reload();
-                }
-                self.focus = Focus::Tree;
+                deleted_data = Some((
+                    detail.category.clone(),
+                    detail.template_id.clone(),
+                    detail.is_draft,
+                ));
             }
         }
+        if let Some((cat, id, is_draft)) = deleted_data {
+            self.apply_detail_deletion(&cat, &id, is_draft);
+        }
         self.sync_detail_changes();
+    }
+
+    /// Apply the post-delete bookkeeping shared by keyboard and mouse deletes:
+    /// clears the open detail, drops unsaved/draft state, and removes the
+    /// entity from disk (local or remote).
+    fn apply_detail_deletion(&mut self, cat: &str, id: &str, is_draft: bool) {
+        self.detail = None;
+        self.unsaved.remove(&(cat.to_string(), id.to_string()));
+        if is_draft {
+            // Remove from registry and drafts without reloading disk
+            self.draft_data.remove(&(cat.to_string(), id.to_string()));
+            remove_from_registry(&mut self.working_registry, cat, id);
+            remove_from_registry(&mut self.registry, cat, id);
+            self.rebuild_tree();
+        } else if self.is_online() {
+            let area_id = if cat == "rooms" {
+                find_room_area(&self.registry, id)
+                    .or_else(|| find_room_area(&self.working_registry, id))
+                    .unwrap_or("")
+            } else {
+                ""
+            };
+            let lookup = if cat == "rooms" {
+                format!("{area_id}:{id}")
+            } else {
+                id.to_string()
+            };
+            let raw_path = if let Some(path) = self.file_map.get(cat).and_then(|m| m.get(&lookup)) {
+                path.to_string_lossy().to_string()
+            } else {
+                construct_fallback_path(cat, id, area_id)
+            };
+            let rel_path = clean_remote_path(&raw_path, &self.content_path);
+            self.pending_action = crate::screens::ScreenAction::RpcCall {
+                method: "content.delete".to_string(),
+                params: serde_json::json!({
+                    "path": rel_path,
+                    "confirm": true,
+                }),
+                description: format!(
+                    "delete remote entity {}",
+                    crate::content::display_ref(cat, id)
+                ),
+            };
+            remove_from_registry(&mut self.working_registry, cat, id);
+            remove_from_registry(&mut self.registry, cat, id);
+            self.rebuild_tree();
+        } else {
+            self.reload_from_disk();
+        }
+        self.focus = Focus::Tree;
     }
 
     fn handle_tree_mouse(&mut self, mouse: MouseEvent, area: Rect, _tree_width: u16) {
@@ -921,7 +932,8 @@ fn generate_default_content(
             description: String::new(),
             item_type: "misc".to_string(),
             subtype: String::new(),
-            quality: "common".to_string(),
+            rarity: "common".to_string(),
+            quality: "standard".to_string(),
             level_requirement: 1,
             weight: 1.0,
             value: 0,
@@ -1444,6 +1456,10 @@ impl Screen for EntitiesScreen {
         "Entities Editor"
     }
 
+    fn reload(&mut self) {
+        self.reload_from_disk();
+    }
+
     fn registry(&self) -> Option<&TemplateRegistry> {
         Some(&self.registry)
     }
@@ -1648,30 +1664,28 @@ impl Screen for EntitiesScreen {
             self.focus = Focus::Tree;
             self.handle_tree_mouse(mouse, tree_area, tree_width);
         } else if mouse.column >= area.x + tree_width {
+            self.focus = Focus::Detail;
+            let detail_x = area.x + tree_width + 1;
+            let detail_area = Rect::new(
+                detail_x,
+                area.y + 1,
+                area.width.saturating_sub(tree_width).saturating_sub(1),
+                area.height.saturating_sub(1),
+            );
+            let mut deleted_data = None;
             if let Some(ref mut detail) = self.detail {
-                self.focus = Focus::Detail;
-                let detail_x = area.x + tree_width + 1;
-                let detail_area = Rect::new(
-                    detail_x,
-                    area.y + 1,
-                    area.width.saturating_sub(tree_width).saturating_sub(1),
-                    area.height.saturating_sub(1),
-                );
                 detail.handle_mouse(mouse, detail_area);
-                self.sync_detail_changes();
-                if let Some(ref detail) = self.detail {
-                    if detail.deleted {
-                        let cat = detail.category.clone();
-                        let id = detail.template_id.clone();
-                        self.unsaved.remove(&(cat.clone(), id.clone()));
-                        self.draft_data.remove(&(cat.clone(), id.clone()));
-                        remove_from_registry(&mut self.working_registry, &cat, &id);
-                        remove_from_registry(&mut self.registry, &cat, &id);
-                        self.detail = None;
-                        self.focus = Focus::Tree;
-                        self.rebuild_tree();
-                    }
+                if detail.deleted {
+                    deleted_data = Some((
+                        detail.category.clone(),
+                        detail.template_id.clone(),
+                        detail.is_draft,
+                    ));
                 }
+            }
+            self.sync_detail_changes();
+            if let Some((cat, id, is_draft)) = deleted_data {
+                self.apply_detail_deletion(&cat, &id, is_draft);
             }
         }
     }
@@ -1890,12 +1904,12 @@ impl Screen for EntitiesScreen {
                 }
                 // Take save data before mutating
                 let (is_draft, cat, old_id) = {
-                    let d = self.detail.as_ref().unwrap();
+                    let d = self.detail.as_ref().ok_or("No entity selected")?;
                     (d.is_draft, d.category.clone(), d.template_id.clone())
                 };
 
                 if self.is_online() {
-                    let detail = self.detail.as_mut().unwrap();
+                    let detail = self.detail.as_mut().ok_or("No entity selected")?;
                     let toml_str = detail
                         .serialize_registry_data()
                         .map_err(|e| e.to_string())?;
@@ -1935,7 +1949,7 @@ impl Screen for EntitiesScreen {
                 }
 
                 // Save to disk
-                let detail = self.detail.as_mut().unwrap();
+                let detail = self.detail.as_mut().ok_or("No entity selected")?;
                 detail.save_to_disk()?;
 
                 let new_id = detail.template_id.clone();
@@ -1965,7 +1979,7 @@ impl Screen for EntitiesScreen {
                 }
 
                 if is_draft {
-                    let d = self.detail.as_mut().unwrap();
+                    let d = self.detail.as_mut().ok_or("No entity selected")?;
                     d.is_draft = false;
                     d.content_path = None;
                     self.draft_data.remove(&(cat.clone(), new_id.clone()));
@@ -2275,7 +2289,7 @@ impl Screen for EntitiesScreen {
                 }
             }
             CommandAction::ReloadContent => {
-                self.reload();
+                self.reload_from_disk();
                 Ok(true)
             }
             CommandAction::ToggleHelp => {

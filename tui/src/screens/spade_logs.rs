@@ -181,7 +181,7 @@ impl Screen for SpadeLogsScreen {
     fn reload(&mut self) {}
 
     fn handle_key(&mut self, key: KeyEvent) -> bool {
-        if key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('s') {
+        if key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('e') {
             self.export_logs();
             return true;
         }
@@ -433,7 +433,7 @@ impl Screen for SpadeLogsScreen {
         Widget::render(List::new(items), log_inner, buf);
 
         // 3. Footer Bar
-        let footer_text = " [F1-F7] Switch Screens • [↑↓/PgUp/PgDn] Scroll • [Space] Pause • [C] Clear • [Ctrl+S] Export ";
+        let footer_text = " [F1-F6] Switch Screens • [↑↓/PgUp/PgDn] Scroll • [Space] Pause • [C] Clear • [Ctrl+E] Export ";
         Paragraph::new(footer_text)
             .style(Style::default().bg(theme::BG_DARK).fg(theme::FG_BRIGHT))
             .render(chunks[2], buf);

@@ -43,7 +43,7 @@ impl ScriptConsoleScreen {
     pub fn new() -> Self {
         let mut screen = ScriptConsoleScreen {
             lines: vec![
-                "// Press F5 to run this script or its test block".to_string(),
+                "// Press F9 to run this script or its test block".to_string(),
                 "fn test_math() {".to_string(),
                 "    let x = 2 + 3;".to_string(),
                 "    if x != 5 { throw \"Math is broken\"; }".to_string(),
@@ -58,7 +58,7 @@ impl ScriptConsoleScreen {
             editor_scroll_x: 0,
             console_logs: vec![
                 "Welcome to the Rhai Script Console.".to_string(),
-                "Type your script above. Press Tab to switch panes, F5 to run.".to_string(),
+                "Type your script above. Press Tab to switch panes, F9 to run.".to_string(),
             ],
             console_scroll: 0,
             focus: Focus::Editor,
@@ -262,7 +262,7 @@ impl Screen for ScriptConsoleScreen {
                     self.run_script();
                     true
                 }
-                KeyCode::F(2) => {
+                KeyCode::Char('w') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                     self.save_script_file();
                     true
                 }
@@ -289,7 +289,7 @@ impl Screen for ScriptConsoleScreen {
                     self.run_script();
                     true
                 }
-                KeyCode::F(2) => {
+                KeyCode::Char('w') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                     self.save_script_file();
                     true
                 }
@@ -300,7 +300,7 @@ impl Screen for ScriptConsoleScreen {
 
     fn render(&mut self, area: Rect, buf: &mut Buffer, _mouse_pos: Option<(u16, u16)>) {
         let instr =
-            " [Tab] Switch pane  [F9] Run script  [F2] Save .rhai  [Arrows] Move cursor / scroll ";
+            " [Tab] Switch pane  [F9] Run script  [Ctrl+W] Save .rhai  [Arrows] Move cursor / scroll ";
         let instr_style = Style::default().fg(theme::FG_MUTED).bg(theme::PANEL);
         set_str_safe(buf, area, area.x as i32, area.y as i32, instr, instr_style);
         for x in (area.x + instr.len() as u16)..area.x + area.width {

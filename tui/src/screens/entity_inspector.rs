@@ -244,6 +244,9 @@ impl EntityInspectorScreen {
                         "key",
                         "quest",
                         "misc",
+                        "treasure",
+                        "light",
+                        "wand",
                     ];
                     if !item.item_type.is_empty() && !valid_types.contains(&item.item_type.as_str())
                     {
@@ -355,46 +358,9 @@ impl EntityInspectorScreen {
 
     pub fn validate_raw_editor(&mut self) {
         let category = self.category.clone();
-        self.raw_editor
-            .validate_with_schema(|content| match category.as_str() {
-                "items" => {
-                    toml::from_str::<oxide_core::templates::ItemTemplate>(content).map(|_| ())
-                }
-                "mobs" => toml::from_str::<oxide_core::templates::MobTemplate>(content).map(|_| ()),
-                "quests" => toml::from_str::<oxide_core::templates::QuestDef>(content).map(|_| ()),
-                "recipes" => {
-                    toml::from_str::<oxide_core::templates::RecipeDef>(content).map(|_| ())
-                }
-                "factions" => {
-                    toml::from_str::<oxide_core::templates::FactionDef>(content).map(|_| ())
-                }
-                "areas" => {
-                    toml::from_str::<oxide_core::templates::AreaTemplate>(content).map(|_| ())
-                }
-                "rooms" => {
-                    toml::from_str::<oxide_core::templates::RoomTemplate>(content).map(|_| ())
-                }
-                "races" => {
-                    toml::from_str::<oxide_core::templates::RaceTemplate>(content).map(|_| ())
-                }
-                "classes" => {
-                    toml::from_str::<oxide_core::templates::ClassTemplate>(content).map(|_| ())
-                }
-                "shops" => {
-                    toml::from_str::<oxide_core::templates::ShopTemplate>(content).map(|_| ())
-                }
-                "deities" => {
-                    toml::from_str::<oxide_core::templates::DeityTemplate>(content).map(|_| ())
-                }
-                "socials" => toml::from_str::<
-                    std::collections::HashMap<String, oxide_core::templates::SocialDef>,
-                >(content)
-                .map(|_| ()),
-                "weather" => {
-                    toml::from_str::<oxide_core::templates::WeatherConfig>(content).map(|_| ())
-                }
-                _ => Ok(()),
-            });
+        self.raw_editor.validate_with_schema(|content| {
+            try_parse_category(&category, content).unwrap_or(Ok(()))
+        });
         if self.raw_editor.error.is_none() {
             let sem_errors = self.validate_entity();
             if let Some(err) = sem_errors.first() {
@@ -1118,74 +1084,13 @@ impl EntityInspectorScreen {
     }
 
     fn validate_toml(&self, toml_str: &str) -> Result<(), String> {
-        match self.category.as_str() {
-            "items" => {
-                toml::from_str::<oxide_core::templates::ItemTemplate>(toml_str)
-                    .map_err(|e| format!("invalid ItemTemplate: {e}"))?;
-            }
-            "mobs" => {
-                toml::from_str::<oxide_core::templates::MobTemplate>(toml_str)
-                    .map_err(|e| format!("invalid MobTemplate: {e}"))?;
-            }
-            "races" => {
-                toml::from_str::<oxide_core::templates::RaceTemplate>(toml_str)
-                    .map_err(|e| format!("invalid RaceTemplate: {e}"))?;
-            }
-            "classes" => {
-                toml::from_str::<oxide_core::templates::ClassTemplate>(toml_str)
-                    .map_err(|e| format!("invalid ClassTemplate: {e}"))?;
-            }
-            "skills" => {
-                toml::from_str::<oxide_core::SkillDef>(toml_str)
-                    .map_err(|e| format!("invalid SkillDef: {e}"))?;
-            }
-            "stances" => {
-                toml::from_str::<oxide_core::templates::StanceDef>(toml_str)
-                    .map_err(|e| format!("invalid StanceDef: {e}"))?;
-            }
-            "sets" => {
-                toml::from_str::<oxide_core::templates::SetDef>(toml_str)
-                    .map_err(|e| format!("invalid SetDef: {e}"))?;
-            }
-            "affixes" => {
-                toml::from_str::<oxide_core::templates::AffixDef>(toml_str)
-                    .map_err(|e| format!("invalid AffixDef: {e}"))?;
-            }
-            "passives" => {
-                toml::from_str::<oxide_core::templates::PassiveDef>(toml_str)
-                    .map_err(|e| format!("invalid PassiveDef: {e}"))?;
-            }
-            "areas" => {
-                toml::from_str::<oxide_core::templates::AreaTemplate>(toml_str)
-                    .map_err(|e| format!("invalid AreaTemplate: {e}"))?;
-            }
-            "rooms" => {
-                toml::from_str::<oxide_core::templates::RoomTemplate>(toml_str)
-                    .map_err(|e| format!("invalid RoomTemplate: {e}"))?;
-            }
-            "shops" => {
-                toml::from_str::<oxide_core::templates::ShopTemplate>(toml_str)
-                    .map_err(|e| format!("invalid ShopTemplate: {e}"))?;
-            }
-            "deities" => {
-                toml::from_str::<oxide_core::templates::DeityTemplate>(toml_str)
-                    .map_err(|e| format!("invalid DeityTemplate: {e}"))?;
-            }
-            "socials" => {
-                toml::from_str::<std::collections::HashMap<
-                    String,
-                    oxide_core::templates::SocialDef,
-                >>(toml_str)
-                .map_err(|e| format!("invalid socials.toml: {e}"))?;
-            }
-            "weather" => {
-                toml::from_str::<oxide_core::templates::WeatherConfig>(toml_str)
-                    .map_err(|e| format!("invalid weather.toml: {e}"))?;
-            }
-            "motd" | "banner" => {}
-            cat => return Err(format!("unknown category: {cat}")),
+        match category_type_label(&self.category) {
+            Some(label) => try_parse_category(&self.category, toml_str)
+                .ok_or_else(|| format!("unknown category: {}", self.category))
+                .and_then(|r| r.map_err(|e| format!("invalid {label}: {e}"))),
+            None if matches!(self.category.as_str(), "motd" | "banner") => Ok(()),
+            None => Err(format!("unknown category: {}", self.category)),
         }
-        Ok(())
     }
 
     /// Delete the entity file from disk (no-op for drafts and shared-file
@@ -2658,6 +2563,64 @@ impl EntityInspectorScreen {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+/// Parse category content as that category's template type.
+///
+/// Returns `None` for categories without a parseable template type
+/// (`motd`, `banner`, unknown). Both the structured save path and the raw
+/// editor share this mapping so their coverage cannot drift.
+fn try_parse_category(category: &str, content: &str) -> Option<Result<(), toml::de::Error>> {
+    let parsed: Result<(), toml::de::Error> = match category {
+        "items" => toml::from_str::<oxide_core::templates::ItemTemplate>(content).map(|_| ()),
+        "mobs" => toml::from_str::<oxide_core::templates::MobTemplate>(content).map(|_| ()),
+        "races" => toml::from_str::<oxide_core::templates::RaceTemplate>(content).map(|_| ()),
+        "classes" => toml::from_str::<oxide_core::templates::ClassTemplate>(content).map(|_| ()),
+        "skills" => toml::from_str::<oxide_core::SkillDef>(content).map(|_| ()),
+        "stances" => toml::from_str::<oxide_core::templates::StanceDef>(content).map(|_| ()),
+        "sets" => toml::from_str::<oxide_core::templates::SetDef>(content).map(|_| ()),
+        "affixes" => toml::from_str::<oxide_core::templates::AffixDef>(content).map(|_| ()),
+        "passives" => toml::from_str::<oxide_core::templates::PassiveDef>(content).map(|_| ()),
+        "quests" => toml::from_str::<oxide_core::templates::QuestDef>(content).map(|_| ()),
+        "recipes" => toml::from_str::<oxide_core::templates::RecipeDef>(content).map(|_| ()),
+        "factions" => toml::from_str::<oxide_core::templates::FactionDef>(content).map(|_| ()),
+        "areas" => toml::from_str::<oxide_core::templates::AreaTemplate>(content).map(|_| ()),
+        "rooms" => toml::from_str::<oxide_core::templates::RoomTemplate>(content).map(|_| ()),
+        "shops" => toml::from_str::<oxide_core::templates::ShopTemplate>(content).map(|_| ()),
+        "deities" => toml::from_str::<oxide_core::templates::DeityTemplate>(content).map(|_| ()),
+        "socials" => toml::from_str::<
+            std::collections::HashMap<String, oxide_core::templates::SocialDef>,
+        >(content)
+        .map(|_| ()),
+        "weather" => toml::from_str::<oxide_core::templates::WeatherConfig>(content).map(|_| ()),
+        _ => return None,
+    };
+    Some(parsed)
+}
+
+/// Human label for a category's template type, used in validation messages.
+fn category_type_label(category: &str) -> Option<&'static str> {
+    match category {
+        "items" => Some("ItemTemplate"),
+        "mobs" => Some("MobTemplate"),
+        "races" => Some("RaceTemplate"),
+        "classes" => Some("ClassTemplate"),
+        "skills" => Some("SkillDef"),
+        "stances" => Some("StanceDef"),
+        "sets" => Some("SetDef"),
+        "affixes" => Some("AffixDef"),
+        "passives" => Some("PassiveDef"),
+        "quests" => Some("QuestDef"),
+        "recipes" => Some("RecipeDef"),
+        "factions" => Some("FactionDef"),
+        "areas" => Some("AreaTemplate"),
+        "rooms" => Some("RoomTemplate"),
+        "shops" => Some("ShopTemplate"),
+        "deities" => Some("DeityTemplate"),
+        "socials" => Some("socials.toml"),
+        "weather" => Some("WeatherConfig"),
+        _ => None,
+    }
+}
+
 fn dropdown_options(field: &str) -> Option<Vec<&'static str>> {
     match field {
         "item_type" => Some(vec![
@@ -2671,15 +2634,11 @@ fn dropdown_options(field: &str) -> Option<Vec<&'static str>> {
             "key",
             "quest",
             "misc",
+            "treasure",
+            "light",
+            "wand",
         ]),
-        "quality" => Some(vec![
-            "common",
-            "uncommon",
-            "rare",
-            "epic",
-            "legendary",
-            "artifact",
-        ]),
+        "quality" => Some(vec!["poor", "standard", "fine", "masterwork"]),
         "ai_mode" => Some(vec![
             "idle",
             "wander",

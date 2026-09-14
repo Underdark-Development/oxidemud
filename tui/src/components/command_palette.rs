@@ -76,7 +76,7 @@ impl CommandPalette {
             ),
             PaletteItem::new(
                 "Duplicate Active Entity",
-                Some("Ctrl+Shift+D"),
+                None,
                 CommandAction::DuplicateEntity,
             ),
             PaletteItem::new(

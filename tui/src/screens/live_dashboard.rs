@@ -1301,7 +1301,7 @@ impl Screen for LiveDashboardScreen {
                     self.view_mode = DashboardView::Dashboard;
                     return true;
                 }
-                KeyCode::Char('s') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                KeyCode::Char('e') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                     self.export_logs();
                     return true;
                 }
@@ -1372,7 +1372,7 @@ impl Screen for LiveDashboardScreen {
         }
 
         // Export hotkey works anywhere in Dashboard
-        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('s') {
+        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('e') {
             self.export_logs();
             return true;
         }
@@ -2399,7 +2399,7 @@ impl LiveDashboardScreen {
         // --- 4. Footer Action Bar ---
         let footer_text = match self.focused_pane {
             DashboardPane::Logs => {
-                " [Tab] Switch Pane • [L] Full Logs • [/] Filter • [Space] Pause • [Ctrl+S] Export • [[]/[]] Tab • [Esc] Clear Filter • [C] Settings "
+                " [Tab] Switch Pane • [L] Full Logs • [/] Filter • [Space] Pause • [Ctrl+E] Export • [[]/[]] Tab • [Esc] Clear Filter • [C] Settings "
             }
             DashboardPane::Players => {
                 " [Tab] Switch Pane • [↑↓] Select • [I/Enter] Inspect • [K] Kick • [G] Echo • [L] Logs • [S] Shutdown • [C] Settings "
@@ -2519,7 +2519,7 @@ impl LiveDashboardScreen {
             chunks[2]
         };
 
-        let footer_text = " [Tab/Esc] Dashboard • [Space] Pause Stream • [/] Filter • [Ctrl+S] Export • [[]/[]] Filter Tab • [Esc] Clear Filter ";
+        let footer_text = " [Tab/Esc] Dashboard • [Space] Pause Stream • [/] Filter • [Ctrl+E] Export • [[]/[]] Filter Tab • [Esc] Clear Filter ";
         Paragraph::new(footer_text)
             .style(
                 Style::default()

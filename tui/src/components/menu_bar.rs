@@ -281,10 +281,9 @@ impl MenuBar {
         if self.open_menu.is_none() {
             return;
         }
-        let menu_idx = self.open_menu.unwrap();
-        if menu_idx >= self.menus.len() {
+        let Some(menu_idx) = self.open_menu else {
             return;
-        }
+        };
         let menu = &self.menus[menu_idx];
 
         let items: Vec<&MenuItem> = menu.items.iter().collect();

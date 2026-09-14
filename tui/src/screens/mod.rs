@@ -105,7 +105,7 @@ impl ScreenId {
     /// Resolves a screen ID from a user query string using flexible pattern matching.
     ///
     /// Supports:
-    /// - F-key / index notation (`"1"`..`"7"`, `"f1"`..`"f7"`)
+    /// - F-key / index notation (`"1"`..`"6"`, `"f1"`..`"f6"`)
     /// - Exact alias matches (e.g. `"dash"`, `"dashboard"`, `"live"`, `"entities"`, `"room"`, `"grid"`, `"logs"`)
     /// - Prefix matches (e.g. `"ent"`, `"val"`, `"scr"`)
     /// - Substring matches (e.g. `"board"`, `"browser"`)
@@ -115,7 +115,7 @@ impl ScreenId {
             return None;
         }
 
-        // 1. Direct index or F-key: "1".."7" or "f1".."f7"
+        // 1. Direct index or F-key: "1".."6" or "f1".."f6"
         let fkey_candidate = q.strip_prefix('f').unwrap_or(&q);
         if let Ok(n) = fkey_candidate.parse::<u8>() {
             if let Some(id) = Self::from_fkey(n) {
@@ -447,5 +447,17 @@ mod tests {
         assert_eq!(ScreenId::from_pattern("nonexistent"), None);
         assert_eq!(ScreenId::from_pattern("99"), None);
         assert_eq!(ScreenId::from_pattern("f9"), None);
+        assert_eq!(ScreenId::from_pattern("7"), None);
+        assert_eq!(ScreenId::from_pattern("f7"), None);
+        assert_eq!(ScreenId::from_pattern("F7"), None);
+    }
+
+    #[test]
+    fn test_screen_id_fkey_bounds() {
+        assert_eq!(ScreenId::fkey(ScreenId::Entities), Some(1));
+        assert_eq!(ScreenId::fkey(ScreenId::SpadeLogs), Some(6));
+        assert_eq!(ScreenId::from_fkey(1), Some(ScreenId::Entities));
+        assert_eq!(ScreenId::from_fkey(6), Some(ScreenId::SpadeLogs));
+        assert_eq!(ScreenId::from_fkey(7), None);
     }
 }

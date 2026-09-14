@@ -584,7 +584,7 @@ impl Screen for RoomGridScreen {
 
                 let ts = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
+                    .unwrap_or_default()
                     .as_secs();
                 let new_room_id = format!("room_{ts}");
 

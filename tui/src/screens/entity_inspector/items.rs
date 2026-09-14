@@ -265,7 +265,7 @@ impl EntityInspectorScreen {
                         } else if field == "weapon.range" {
                             w.range = String::new();
                         } else if field == "weapon.hands" {
-                            w.hands = "OneHand".to_string();
+                            w.hands = "one_hand".to_string();
                         }
                     }
                 } else {
