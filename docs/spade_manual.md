@@ -76,7 +76,7 @@ An execution environment for Rhai scripting:
 - Write and execute multi-line Rhai scripts in a built-in editor with syntax highlighting (keyword colors, string highlighting, comment dimming).
 - **Console Output** pane shows script results and error messages.
 - Press `F9` to run the script. The engine discovers test functions (any function whose name starts with `test_`) and runs them in a try/catch harness.
-- Press `F2` to save the current `.rhai` buffer back to the file it was loaded from.
+- Press `Ctrl+W` to save the current `.rhai` buffer back to the file it was loaded from.
 
 ### F5: Live Dashboard
 
@@ -111,7 +111,7 @@ A real-time administrative and diagnostics dashboard for running servers:
 ### Script Console
 
 - `F9` — Run the current script and its test functions.
-- `F2` — Save the current script to disk (`motd`/`banner` style plain-text and config files in the Entities Editor use `Ctrl+E` + save).
+- `Ctrl+W` — Save the current script to disk (`motd`/`banner` style plain-text and config files in the Entities Editor use `Ctrl+E` + save).
 - `Tab` — Switch focus between the script editor (top) and console output (bottom).
 
 ### General

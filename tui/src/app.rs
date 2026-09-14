@@ -292,6 +292,33 @@ impl App {
         }
     }
 
+    pub fn toggle_mouse(&mut self) {
+        self.prefs.mouse = !self.prefs.mouse;
+        let mut stdout = io::stdout();
+        use std::io::Write;
+        let result = if self.prefs.mouse {
+            execute!(stdout, ratatui::crossterm::event::EnableMouseCapture)
+                .and_then(|_| write!(stdout, "\x1b[?1003h"))
+                .and_then(|_| stdout.flush())
+        } else {
+            write!(stdout, "\x1b[?1003l")
+                .and_then(|_| execute!(stdout, ratatui::crossterm::event::DisableMouseCapture))
+                .map(|_| ())
+        };
+        match result {
+            Ok(()) => {
+                self.set_status(if self.prefs.mouse {
+                    "Mouse input: on"
+                } else {
+                    "Mouse input: off"
+                });
+            }
+            Err(e) => {
+                self.add_spade_log(format!("[ERROR] Failed to toggle mouse capture: {e}"));
+            }
+        }
+    }
+
     pub fn clear_hover(&mut self) {
         self.mouse_pos = None;
     }

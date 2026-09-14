@@ -327,7 +327,7 @@ Outline for an offline transpiler and runner architecture (`lpc-to-oxide`) to co
 
 ### 6. Spade Live Dashboard Future Enhancements (Planned)
 
-Future usability and cross-tooling capabilities planned for the Spade Live Dashboard (`F6`):
+Future usability and cross-tooling capabilities planned for the Spade Live Dashboard (`F5`):
 
 - **Studio Bridge (Grid & Editor Links):**
   - **Jump to Room in Grid:** Cross-link from online player rows and the character inspector to **Room Grid (`F2`)**, centering the map viewport on the selected player's current room.

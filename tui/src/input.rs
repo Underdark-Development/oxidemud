@@ -119,6 +119,14 @@ pub fn handle_key(app: &mut App, key: KeyEvent) {
         return;
     }
 
+    // Global: Ctrl+M to toggle mouse capture
+    if (key.code == KeyCode::Char('m') || key.code == KeyCode::Char('M'))
+        && key.modifiers == KeyModifiers::CONTROL
+    {
+        app.toggle_mouse();
+        return;
+    }
+
     // Ctrl shortcuts (reload, save, save all)
     if key.modifiers.contains(KeyModifiers::CONTROL) {
         if (key.modifiers.contains(KeyModifiers::SHIFT)
@@ -372,5 +380,30 @@ mod tests {
             .map(|(msg, _)| msg.as_str())
             .unwrap_or_default()
             .contains("No unsaved entities"));
+    }
+
+    #[test]
+    fn ctrl_m_toggles_mouse_capture() {
+        let mut app = test_app();
+        assert!(app.prefs.mouse);
+
+        handle_key(&mut app, ctrl(KeyCode::Char('m')));
+        assert!(!app.prefs.mouse);
+        assert!(app
+            .status_message
+            .as_ref()
+            .map(|(msg, _)| msg.as_str())
+            .unwrap_or_default()
+            .contains("Mouse input: off"));
+
+        // Capital M with Ctrl also toggles.
+        handle_key(&mut app, ctrl(KeyCode::Char('M')));
+        assert!(app.prefs.mouse);
+        assert!(app
+            .status_message
+            .as_ref()
+            .map(|(msg, _)| msg.as_str())
+            .unwrap_or_default()
+            .contains("Mouse input: on"));
     }
 }
