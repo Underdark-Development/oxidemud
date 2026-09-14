@@ -248,9 +248,7 @@ impl App {
             self.sidebar_focused = false;
         }
         let entities_idx = ScreenId::Entities.as_index();
-        if let Some(registry) = self.screens[entities_idx].registry() {
-            let registry = registry.clone();
-            self.registry = registry.clone();
+        if let Some(registry) = self.snapshot_entities_registry() {
             let idx = id.as_index();
             if idx < self.screens.len() && idx != entities_idx {
                 self.screens[idx].update_registry(&registry);
@@ -260,11 +258,24 @@ impl App {
     }
 
     pub fn reload_content(&mut self) {
-        let entities_idx = ScreenId::Entities.as_index();
-        self.screens[entities_idx].reload();
-        if let Some(registry) = self.screens[entities_idx].registry() {
-            let registry = registry.clone();
-            self.registry = registry.clone();
+        self.screens[ScreenId::Entities.as_index()].reload();
+        self.propagate_registry();
+    }
+
+    /// Clones the Entities screen's registry into `self.registry` and returns
+    /// the snapshot so callers can fan it out to other screens.
+    fn snapshot_entities_registry(&mut self) -> Option<TemplateRegistry> {
+        let registry = self.screens[ScreenId::Entities.as_index()]
+            .registry()?
+            .clone();
+        self.registry = registry.clone();
+        Some(registry)
+    }
+
+    /// Pushes the current Entities screen registry snapshot to every other
+    /// screen. Called after any mutation that rebuilds the registry contents.
+    fn propagate_registry(&mut self) {
+        if let Some(registry) = self.snapshot_entities_registry() {
             for i in 1..self.screens.len() {
                 self.screens[i].update_registry(&registry);
             }
@@ -408,15 +419,7 @@ impl App {
                 };
                 match self.screens[target_screen].handle_command_action(action) {
                     Ok(true) => {
-                        if let Some(registry) =
-                            self.screens[ScreenId::Entities.as_index()].registry()
-                        {
-                            let registry = registry.clone();
-                            self.registry = registry.clone();
-                            for i in 1..self.screens.len() {
-                                self.screens[i].update_registry(&registry);
-                            }
-                        }
+                        self.propagate_registry();
 
                         let msg = match action {
                             CommandAction::CreateEntity(cat) => format!("Created new {cat}"),
@@ -649,15 +652,7 @@ impl App {
                                         entities.apply_remote_content(content_files);
                                     }
                                 }
-                                if let Some(registry) =
-                                    self.screens[ScreenId::Entities.as_index()].registry()
-                                {
-                                    let registry = registry.clone();
-                                    self.registry = registry.clone();
-                                    for i in 1..self.screens.len() {
-                                        self.screens[i].update_registry(&registry);
-                                    }
-                                }
+                                self.propagate_registry();
                                 self.set_status(format!("Remote content synced: {count} files"));
                             }
                         } else if let Some(target) = desc.strip_prefix("save remote entity ") {
@@ -674,25 +669,9 @@ impl App {
                             ) {
                                 entities.commit_saved_entity(&cat, &id);
                             }
-                            if let Some(registry) =
-                                self.screens[ScreenId::Entities.as_index()].registry()
-                            {
-                                let registry = registry.clone();
-                                self.registry = registry.clone();
-                                for i in 1..self.screens.len() {
-                                    self.screens[i].update_registry(&registry);
-                                }
-                            }
+                            self.propagate_registry();
                         } else if desc.starts_with("delete remote entity ") {
-                            if let Some(registry) =
-                                self.screens[ScreenId::Entities.as_index()].registry()
-                            {
-                                let registry = registry.clone();
-                                self.registry = registry.clone();
-                                for i in 1..self.screens.len() {
-                                    self.screens[i].update_registry(&registry);
-                                }
-                            }
+                            self.propagate_registry();
                         }
 
                         let screen = &mut self.screens[ScreenId::LiveDashboard.as_index()];

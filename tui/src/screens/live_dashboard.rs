@@ -604,12 +604,54 @@ impl LiveDashboardScreen {
         line.to_lowercase().contains(&query.to_lowercase())
     }
 
-    pub fn scroll_log_up(&mut self, lines: usize) {
-        let total = self
-            .logs
+    /// All log lines that pass the active severity tab and text query.
+    fn filtered_log_lines(&self) -> Vec<&String> {
+        self.logs
             .iter()
             .filter(|l| self.log_line_matches_filters(l))
-            .count();
+            .collect()
+    }
+
+    /// True while the filter prompt or a toast occupies the one-row strip
+    /// beneath the log feed.
+    fn log_filter_prompt_active(&self) -> bool {
+        self.log_stream.filter_text.active
+            || (self.log_stream.toast.is_some()
+                && self
+                    .log_stream
+                    .toast
+                    .as_ref()
+                    .map(|(_, t)| t.elapsed().as_secs() < 4)
+                    .unwrap_or(false))
+    }
+
+    /// Returns the visible slice of the (severity/text-filtered) log feed for a
+    /// `visible_h`-tall region, the filtered line count, and the scroll offset
+    /// clamped to the valid range. The caller assigns the clamped offset. The
+    /// slice is owned so it does not borrow `self` past this call.
+    fn log_window(&self, visible_h: usize) -> (Vec<String>, usize, usize) {
+        let filtered = self.filtered_log_lines();
+        let total = filtered.len();
+        let max_scroll = total.saturating_sub(visible_h);
+        let clamped = self.log_stream.scroll_offset.min(max_scroll);
+        let slice = if total == 0 {
+            Vec::new()
+        } else if clamped == 0 {
+            let start = total.saturating_sub(visible_h);
+            filtered[start..total]
+                .iter()
+                .map(|s| (*s).clone())
+                .collect()
+        } else {
+            let end = total - clamped;
+            let start = end.saturating_sub(visible_h);
+            filtered[start..end].iter().map(|s| (*s).clone()).collect()
+        };
+        (slice, total, clamped)
+    }
+
+    pub fn scroll_log_up(&mut self, lines: usize) {
+        let total = self.filtered_log_lines().len();
         self.log_stream.scroll_offset = self
             .log_stream
             .scroll_offset
@@ -627,11 +669,7 @@ impl LiveDashboardScreen {
     }
 
     pub fn scroll_log_to_top(&mut self) {
-        let total = self
-            .logs
-            .iter()
-            .filter(|l| self.log_line_matches_filters(l))
-            .count();
+        let total = self.filtered_log_lines().len();
         self.log_stream.scroll_offset = total;
         self.log_stream.paused = true;
         self.log_scroll_paused = true;
@@ -644,11 +682,7 @@ impl LiveDashboardScreen {
     }
 
     pub fn export_logs(&mut self) {
-        let filtered: Vec<&String> = self
-            .logs
-            .iter()
-            .filter(|l| self.log_line_matches_filters(l))
-            .collect();
+        let filtered = self.filtered_log_lines();
 
         let count = filtered.len();
         let now_secs = std::time::SystemTime::now()
@@ -2317,21 +2351,7 @@ impl LiveDashboardScreen {
         Widget::render(log_block, chunks[2], buf);
 
         if inner_log.height >= 2 {
-            let filtered: Vec<&String> = self
-                .logs
-                .iter()
-                .filter(|l| self.log_line_matches_filters(l))
-                .collect();
-            let total = filtered.len();
-
-            let show_filter_prompt = self.log_stream.filter_text.active
-                || (self.log_stream.toast.is_some()
-                    && self
-                        .log_stream
-                        .toast
-                        .as_ref()
-                        .map(|(_, t)| t.elapsed().as_secs() < 4)
-                        .unwrap_or(false));
+            let show_filter_prompt = self.log_filter_prompt_active();
 
             let log_constraints = if show_filter_prompt && inner_log.height >= 3 {
                 vec![
@@ -2351,30 +2371,20 @@ impl LiveDashboardScreen {
                 .constraints(log_constraints)
                 .split(inner_log);
 
+            let visible_h = log_layout[1].height as usize;
+            let (slice, total, clamped) = self.log_window(visible_h);
+            self.log_stream.scroll_offset = clamped;
+            let raw_total = self.logs.len();
+
             render_log_tab_controls(
                 log_layout[0],
                 buf,
                 &mut self.log_stream,
                 total,
-                self.logs.len(),
-                log_layout[1].height as usize,
+                raw_total,
+                visible_h,
                 mouse_pos,
             );
-
-            let visible_h = log_layout[1].height as usize;
-            let max_scroll = total.saturating_sub(visible_h);
-            self.log_stream.scroll_offset = self.log_stream.scroll_offset.min(max_scroll);
-
-            let slice: &[&String] = if total == 0 {
-                &[]
-            } else if self.log_stream.scroll_offset == 0 {
-                let start = total.saturating_sub(visible_h);
-                &filtered[start..total]
-            } else {
-                let end = total - self.log_stream.scroll_offset;
-                let start = end.saturating_sub(visible_h);
-                &filtered[start..end]
-            };
 
             let filter_q = &self.log_stream.filter_text.query;
             let items: Vec<ListItem> = slice
@@ -2391,7 +2401,7 @@ impl LiveDashboardScreen {
                     &self.log_stream.filter_text,
                     &self.log_stream.toast,
                     total,
-                    self.logs.len(),
+                    raw_total,
                 );
             }
         }
@@ -2414,14 +2424,7 @@ impl LiveDashboardScreen {
     }
 
     fn render_full_log(&mut self, area: Rect, buf: &mut Buffer, mouse_pos: Option<(u16, u16)>) {
-        let show_filter_prompt = self.log_stream.filter_text.active
-            || (self.log_stream.toast.is_some()
-                && self
-                    .log_stream
-                    .toast
-                    .as_ref()
-                    .map(|(_, t)| t.elapsed().as_secs() < 4)
-                    .unwrap_or(false));
+        let show_filter_prompt = self.log_filter_prompt_active();
 
         let constraints = if show_filter_prompt {
             vec![
@@ -2445,12 +2448,7 @@ impl LiveDashboardScreen {
 
         self.logs_rect = chunks[1];
 
-        let filtered: Vec<&String> = self
-            .logs
-            .iter()
-            .filter(|l| self.log_line_matches_filters(l))
-            .collect();
-        let total = filtered.len();
+        let total = self.filtered_log_lines().len();
 
         let header_block = Block::default()
             .borders(Borders::ALL)
@@ -2483,19 +2481,8 @@ impl LiveDashboardScreen {
         Widget::render(log_block, chunks[1], buf);
 
         let visible_h = log_inner.height as usize;
-        let max_scroll = total.saturating_sub(visible_h);
-        self.log_stream.scroll_offset = self.log_stream.scroll_offset.min(max_scroll);
-
-        let slice: &[&String] = if total == 0 {
-            &[]
-        } else if self.log_stream.scroll_offset == 0 {
-            let start = total.saturating_sub(visible_h);
-            &filtered[start..total]
-        } else {
-            let end = total - self.log_stream.scroll_offset;
-            let start = end.saturating_sub(visible_h);
-            &filtered[start..end]
-        };
+        let (slice, _, clamped) = self.log_window(visible_h);
+        self.log_stream.scroll_offset = clamped;
 
         let filter_q = &self.log_stream.filter_text.query;
         let items: Vec<ListItem> = slice
@@ -3149,25 +3136,64 @@ fn render_dialog_buttons(
     rects
 }
 
+/// Standard 7-row confirm/input dialog geometry: centered horizontally at
+/// width/4..3/4, dropped to the lower third of the area.
+fn standard_dialog_area(area: Rect) -> Rect {
+    Rect {
+        x: area.x + area.width / 4,
+        y: area.y + area.height / 3,
+        width: area.width / 2,
+        height: 7,
+    }
+}
+
+/// Content area inset inside a dialog border (1 column/row each side).
+fn dialog_inner(dialog_area: Rect) -> Rect {
+    Rect {
+        x: dialog_area.x + 2,
+        y: dialog_area.y + 1,
+        width: dialog_area.width.saturating_sub(4),
+        height: dialog_area.height.saturating_sub(2),
+    }
+}
+
+/// Renders a `" > "` prompt line with `value` and a block cursor at `row`,
+/// matching the style used by all dashboard prompt-input dialogs.
+fn render_prompt_input(buf: &mut Buffer, inner: Rect, value: &str, cursor: usize, row: u16) {
+    let value_x = inner.x + 3;
+    buf.set_string(inner.x, row, " > ", theme::prompt_style());
+    if value.is_empty() {
+        buf.set_string(value_x, row, "█", theme::prompt_style());
+        return;
+    }
+    let cursor = cursor.min(value.len());
+    let before = &value[..cursor];
+    let after = &value[cursor..];
+    let value_style = Style::default().fg(theme::FG).bg(theme::BG_DARK);
+    buf.set_string(value_x, row, before, value_style);
+    buf.set_string(
+        value_x + before.chars().count() as u16,
+        row,
+        "█",
+        theme::prompt_style(),
+    );
+    buf.set_string(
+        value_x + before.chars().count() as u16 + 1,
+        row,
+        after,
+        value_style,
+    );
+}
+
 impl LiveDashboardScreen {
     fn render_kick_dialog(&mut self, area: Rect, buf: &mut Buffer, mouse_pos: Option<(u16, u16)>) {
-        let dialog_area = Rect {
-            x: area.x + area.width / 4,
-            y: area.y + area.height / 3,
-            width: area.width / 2,
-            height: 7,
-        };
+        let dialog_area = standard_dialog_area(area);
 
         self.kick_dialog_rect = dialog_area;
         clear_and_fill_dialog(dialog_area, "Confirm Kick Player", theme::DANGER, buf);
 
         let target_name = self.kick_target.as_deref().unwrap_or("Unknown");
-        let inner = Rect {
-            x: dialog_area.x + 2,
-            y: dialog_area.y + 1,
-            width: dialog_area.width.saturating_sub(4),
-            height: dialog_area.height.saturating_sub(2),
-        };
+        let inner = dialog_inner(dialog_area);
         let msg = format!("Disconnect player '{target_name}'?");
         buf.set_string(
             inner.x,
@@ -3186,22 +3212,12 @@ impl LiveDashboardScreen {
         buf: &mut Buffer,
         mouse_pos: Option<(u16, u16)>,
     ) {
-        let dialog_area = Rect {
-            x: area.x + area.width / 4,
-            y: area.y + area.height / 3,
-            width: area.width / 2,
-            height: 7,
-        };
+        let dialog_area = standard_dialog_area(area);
 
         self.shutdown_dialog_rect = dialog_area;
         clear_and_fill_dialog(dialog_area, "Server Shutdown (Admin)", theme::DANGER, buf);
 
-        let inner = Rect {
-            x: dialog_area.x + 2,
-            y: dialog_area.y + 1,
-            width: dialog_area.width.saturating_sub(4),
-            height: dialog_area.height.saturating_sub(2),
-        };
+        let inner = dialog_inner(dialog_area);
         buf.set_string(
             inner.x,
             inner.y,
@@ -3209,42 +3225,20 @@ impl LiveDashboardScreen {
             Style::default().fg(theme::FG).bg(theme::BG_DARK),
         );
 
-        let prompt_x = inner.x;
-        let value_x = prompt_x + 3;
-        buf.set_string(prompt_x, inner.y + 1, " > ", theme::prompt_style());
-        if self.shutdown_delay_input.is_empty() {
-            buf.set_string(value_x, inner.y + 1, "█", theme::prompt_style());
-        } else {
-            let cursor = self.shutdown_cursor.min(self.shutdown_delay_input.len());
-            let before = &self.shutdown_delay_input[..cursor];
-            let after = &self.shutdown_delay_input[cursor..];
-            let value_style = Style::default().fg(theme::FG).bg(theme::BG_DARK);
-            buf.set_string(value_x, inner.y + 1, before, value_style);
-            buf.set_string(
-                value_x + before.chars().count() as u16,
-                inner.y + 1,
-                "█",
-                theme::prompt_style(),
-            );
-            buf.set_string(
-                value_x + before.chars().count() as u16 + 1,
-                inner.y + 1,
-                after,
-                value_style,
-            );
-        }
+        render_prompt_input(
+            buf,
+            inner,
+            &self.shutdown_delay_input,
+            self.shutdown_cursor,
+            inner.y + 1,
+        );
 
         let row_y = inner.y + inner.height - 1;
         render_dialog_buttons(buf, dialog_area, row_y, &SHUTDOWN_BUTTONS, 1, mouse_pos);
     }
 
     fn render_gecho_dialog(&mut self, area: Rect, buf: &mut Buffer, mouse_pos: Option<(u16, u16)>) {
-        let dialog_area = Rect {
-            x: area.x + area.width / 4,
-            y: area.y + area.height / 3,
-            width: area.width / 2,
-            height: 7,
-        };
+        let dialog_area = standard_dialog_area(area);
 
         self.gecho_dialog_rect = dialog_area;
         clear_and_fill_dialog(
@@ -3254,12 +3248,7 @@ impl LiveDashboardScreen {
             buf,
         );
 
-        let inner = Rect {
-            x: dialog_area.x + 2,
-            y: dialog_area.y + 1,
-            width: dialog_area.width.saturating_sub(4),
-            height: dialog_area.height.saturating_sub(2),
-        };
+        let inner = dialog_inner(dialog_area);
         buf.set_string(
             inner.x,
             inner.y,
@@ -3267,30 +3256,13 @@ impl LiveDashboardScreen {
             Style::default().fg(theme::FG).bg(theme::BG_DARK),
         );
 
-        let prompt_x = inner.x;
-        let value_x = prompt_x + 3;
-        buf.set_string(prompt_x, inner.y + 1, " > ", theme::prompt_style());
-        if self.gecho_input.is_empty() {
-            buf.set_string(value_x, inner.y + 1, "█", theme::prompt_style());
-        } else {
-            let cursor = self.gecho_cursor.min(self.gecho_input.len());
-            let before = &self.gecho_input[..cursor];
-            let after = &self.gecho_input[cursor..];
-            let value_style = Style::default().fg(theme::FG).bg(theme::BG_DARK);
-            buf.set_string(value_x, inner.y + 1, before, value_style);
-            buf.set_string(
-                value_x + before.chars().count() as u16,
-                inner.y + 1,
-                "█",
-                theme::prompt_style(),
-            );
-            buf.set_string(
-                value_x + before.chars().count() as u16 + 1,
-                inner.y + 1,
-                after,
-                value_style,
-            );
-        }
+        render_prompt_input(
+            buf,
+            inner,
+            &self.gecho_input,
+            self.gecho_cursor,
+            inner.y + 1,
+        );
 
         let row_y = inner.y + inner.height - 1;
         render_dialog_buttons(buf, dialog_area, row_y, &GECHO_BUTTONS, 0, mouse_pos);
@@ -3408,12 +3380,7 @@ impl LiveDashboardScreen {
         buf: &mut Buffer,
         mouse_pos: Option<(u16, u16)>,
     ) {
-        let dialog_area = Rect {
-            x: area.x + area.width / 4,
-            y: area.y + area.height / 3,
-            width: area.width / 2,
-            height: 7,
-        };
+        let dialog_area = standard_dialog_area(area);
 
         self.character_inspector.advance_dialog_rect = dialog_area;
         let target_name = self
@@ -3429,12 +3396,7 @@ impl LiveDashboardScreen {
             buf,
         );
 
-        let inner = Rect {
-            x: dialog_area.x + 2,
-            y: dialog_area.y + 1,
-            width: dialog_area.width.saturating_sub(4),
-            height: dialog_area.height.saturating_sub(2),
-        };
+        let inner = dialog_inner(dialog_area);
         buf.set_string(
             inner.x,
             inner.y,
@@ -3442,33 +3404,13 @@ impl LiveDashboardScreen {
             Style::default().fg(theme::FG).bg(theme::BG_DARK),
         );
 
-        let prompt_x = inner.x;
-        let value_x = prompt_x + 3;
-        buf.set_string(prompt_x, inner.y + 1, " > ", theme::prompt_style());
-        if self.character_inspector.advance_input.is_empty() {
-            buf.set_string(value_x, inner.y + 1, "█", theme::prompt_style());
-        } else {
-            let cursor = self
-                .character_inspector
-                .advance_cursor
-                .min(self.character_inspector.advance_input.len());
-            let before = &self.character_inspector.advance_input[..cursor];
-            let after = &self.character_inspector.advance_input[cursor..];
-            let value_style = Style::default().fg(theme::FG).bg(theme::BG_DARK);
-            buf.set_string(value_x, inner.y + 1, before, value_style);
-            buf.set_string(
-                value_x + before.chars().count() as u16,
-                inner.y + 1,
-                "█",
-                theme::prompt_style(),
-            );
-            buf.set_string(
-                value_x + before.chars().count() as u16 + 1,
-                inner.y + 1,
-                after,
-                value_style,
-            );
-        }
+        render_prompt_input(
+            buf,
+            inner,
+            &self.character_inspector.advance_input,
+            self.character_inspector.advance_cursor,
+            inner.y + 1,
+        );
 
         let row_y = inner.y + inner.height - 1;
         render_dialog_buttons(buf, dialog_area, row_y, &ADVANCE_BUTTONS, 0, mouse_pos);
@@ -3480,12 +3422,7 @@ impl LiveDashboardScreen {
         buf: &mut Buffer,
         mouse_pos: Option<(u16, u16)>,
     ) {
-        let dialog_area = Rect {
-            x: area.x + area.width / 4,
-            y: area.y + area.height / 3,
-            width: area.width / 2,
-            height: 7,
-        };
+        let dialog_area = standard_dialog_area(area);
 
         self.character_inspector.force_cmd_dialog_rect = dialog_area;
         let target_name = self
@@ -3501,12 +3438,7 @@ impl LiveDashboardScreen {
             buf,
         );
 
-        let inner = Rect {
-            x: dialog_area.x + 2,
-            y: dialog_area.y + 1,
-            width: dialog_area.width.saturating_sub(4),
-            height: dialog_area.height.saturating_sub(2),
-        };
+        let inner = dialog_inner(dialog_area);
         buf.set_string(
             inner.x,
             inner.y,
@@ -3514,33 +3446,13 @@ impl LiveDashboardScreen {
             Style::default().fg(theme::FG).bg(theme::BG_DARK),
         );
 
-        let prompt_x = inner.x;
-        let value_x = prompt_x + 3;
-        buf.set_string(prompt_x, inner.y + 1, " > ", theme::prompt_style());
-        if self.character_inspector.force_cmd_input.is_empty() {
-            buf.set_string(value_x, inner.y + 1, "█", theme::prompt_style());
-        } else {
-            let cursor = self
-                .character_inspector
-                .force_cmd_cursor
-                .min(self.character_inspector.force_cmd_input.len());
-            let before = &self.character_inspector.force_cmd_input[..cursor];
-            let after = &self.character_inspector.force_cmd_input[cursor..];
-            let value_style = Style::default().fg(theme::FG).bg(theme::BG_DARK);
-            buf.set_string(value_x, inner.y + 1, before, value_style);
-            buf.set_string(
-                value_x + before.chars().count() as u16,
-                inner.y + 1,
-                "█",
-                theme::prompt_style(),
-            );
-            buf.set_string(
-                value_x + before.chars().count() as u16 + 1,
-                inner.y + 1,
-                after,
-                value_style,
-            );
-        }
+        render_prompt_input(
+            buf,
+            inner,
+            &self.character_inspector.force_cmd_input,
+            self.character_inspector.force_cmd_cursor,
+            inner.y + 1,
+        );
 
         let row_y = inner.y + inner.height - 1;
         render_dialog_buttons(buf, dialog_area, row_y, &FORCE_CMD_BUTTONS, 0, mouse_pos);
