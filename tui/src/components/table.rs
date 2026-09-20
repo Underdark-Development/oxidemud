@@ -24,6 +24,7 @@ pub enum BadgeKind {
     MoveDown,
     Remove,
     OpenScript,
+    Edit,
 }
 
 impl BadgeKind {
@@ -33,7 +34,8 @@ impl BadgeKind {
             BadgeKind::AddEntry
             | BadgeKind::MoveUp
             | BadgeKind::MoveDown
-            | BadgeKind::OpenScript => ButtonVariant::Default,
+            | BadgeKind::OpenScript
+            | BadgeKind::Edit => ButtonVariant::Default,
             BadgeKind::Clear => ButtonVariant::Warning,
             BadgeKind::Remove => ButtonVariant::Destructive,
         }

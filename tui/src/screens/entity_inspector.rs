@@ -6,7 +6,8 @@ use ratatui::{
     buffer::Buffer,
     crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind},
     layout::{Constraint, Rect},
-    widgets::{Block, BorderType, Borders, Widget},
+    style::{Color, Modifier, Style},
+    widgets::{Block, BorderType, Borders, Clear, Widget},
 };
 use unicode_width::UnicodeWidthStr;
 
@@ -15,9 +16,9 @@ use super::{has_action_modifier, Screen};
 use crate::components::dropdown::{
     dropdown_item_style, highlight_dropdown_row, render_dropdown_box,
 };
-use crate::components::{BadgeKind, Dialog, ScrollState, Table};
+use crate::components::{BadgeKind, Button, Dialog, ScrollState, Table};
 use crate::content::FileMap;
-use crate::theme;
+use crate::theme::{self, ButtonState, ButtonVariant};
 
 mod config_assets;
 pub mod dynamic_form;
@@ -48,6 +49,54 @@ enum EditMode {
         options: Vec<String>,
         original: String,
     },
+    MultiSelect {
+        row: usize,
+        selection: usize,
+        options: Vec<String>,
+        selected: std::collections::HashSet<String>,
+        original: String,
+    },
+    SpawnDetail(Box<SpawnDetailModalState>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SpawnModalField {
+    Label,
+    Room,
+    Description,
+    AllowedClasses,
+    AllowedRaces,
+    AllowedAlignments,
+    CancelBtn,
+    SaveBtn,
+}
+
+#[derive(Debug, Clone)]
+pub struct SpawnDetailModalState {
+    pub spawn_index: usize,
+    pub label: String,
+    pub label_cursor: usize,
+    pub room: String,
+    pub room_cursor: usize,
+    pub description: String,
+    pub desc_cursor: usize,
+    pub desc_scroll: usize,
+    pub allowed_classes: std::collections::BTreeSet<String>,
+    pub class_options: Vec<String>,
+    pub class_cursor: usize,
+    pub allowed_races: std::collections::BTreeSet<String>,
+    pub race_options: Vec<String>,
+    pub race_cursor: usize,
+    pub allowed_alignments: std::collections::BTreeSet<String>,
+    pub alignment_options: Vec<String>,
+    pub alignment_cursor: usize,
+    pub focused_field: SpawnModalField,
+    pub field_rects: std::collections::HashMap<SpawnModalField, Rect>,
+    pub class_chip_rects: Vec<Rect>,
+    pub race_chip_rects: Vec<Rect>,
+    pub alignment_chip_rects: Vec<Rect>,
+    pub cancel_btn_rect: Option<Rect>,
+    pub save_btn_rect: Option<Rect>,
 }
 
 pub struct EntityInspectorScreen {
@@ -492,8 +541,9 @@ impl EntityInspectorScreen {
             EditMode::Text { row, .. }
             | EditMode::Number { row, .. }
             | EditMode::Multiline { row, .. }
-            | EditMode::Dropdown { row, .. } => Some(*row),
-            EditMode::Idle => None,
+            | EditMode::Dropdown { row, .. }
+            | EditMode::MultiSelect { row, .. } => Some(*row),
+            EditMode::Idle | EditMode::SpawnDetail(_) => None,
         };
         self.table.editing_cell = if is_inline_editing {
             editing_row.map(|r| (r, 1))
@@ -581,6 +631,7 @@ impl EntityInspectorScreen {
                     } else {
                         None
                     };
+                    let is_hovered = self.table.hovered == Some(row_idx);
                     let line = dynamic_form::build_sub_table_row_line(
                         *index,
                         &display_values,
@@ -589,6 +640,7 @@ impl EntityInspectorScreen {
                         active_col,
                         dynamic_form::TABLE_INDENT,
                         is_cell_editing,
+                        is_hovered,
                     );
                     self.table.custom_full_row.insert(row_idx, line);
                 }
@@ -813,6 +865,10 @@ impl EntityInspectorScreen {
                     values,
                     ..
                 } => {
+                    if array_field == "spawns" {
+                        self.open_spawn_detail_modal(*index);
+                        return;
+                    }
                     if columns.is_empty() {
                         return;
                     }
@@ -822,6 +878,7 @@ impl EntityInspectorScreen {
                     let col = &columns[self.active_sub_col];
                     let val = values.get(self.active_sub_col).cloned().unwrap_or_default();
                     let is_primitive = columns.len() == 1 && col == "value";
+                    let is_nested_array = !is_primitive && dynamic_form::is_array_field_name(col);
                     let full_field = if is_primitive {
                         format!("{array_field}[{index}]")
                     } else {
@@ -837,6 +894,38 @@ impl EntityInspectorScreen {
                         self.get_dropdown_options(col)
                             .or_else(|| self.get_dropdown_options(&full_field))
                     };
+
+                    if is_nested_array {
+                        let mut selected = std::collections::HashSet::new();
+                        for item in val.split(',') {
+                            let trimmed = item.trim();
+                            if !trimmed.is_empty() {
+                                selected.insert(trimmed.to_string());
+                            }
+                        }
+
+                        if let Some(mut options) = dropdown_opts {
+                            for s in &selected {
+                                if !options.contains(s) {
+                                    options.push(s.clone());
+                                }
+                            }
+                            self.edit_mode = EditMode::MultiSelect {
+                                row,
+                                selection: 0,
+                                options,
+                                selected,
+                                original: val,
+                            };
+                        } else {
+                            self.edit_mode = EditMode::Text {
+                                row,
+                                cursor: val.len(),
+                                original: val,
+                            };
+                        }
+                        return;
+                    }
 
                     if let Some(options) = dropdown_opts {
                         let sel = options.iter().position(|o| o == &val).unwrap_or(0);
@@ -934,8 +1023,12 @@ impl EntityInspectorScreen {
     }
 
     pub(crate) fn commit_edit(&mut self) {
+        if matches!(self.edit_mode, EditMode::SpawnDetail(_)) {
+            self.save_spawn_modal();
+            return;
+        }
         let (row, value_opt) = match &self.edit_mode {
-            EditMode::Idle => return,
+            EditMode::Idle | EditMode::SpawnDetail(_) => return,
             EditMode::Text { row, .. } | EditMode::Number { row, .. } => {
                 (*row, Some(self.table.rows[*row][1].clone()))
             }
@@ -953,6 +1046,26 @@ impl EntityInspectorScreen {
                 self.table.rows[*row][1] = value.clone();
                 (*row, Some(value))
             }
+            EditMode::MultiSelect {
+                row,
+                options,
+                selected,
+                ..
+            } => {
+                let mut chosen: Vec<String> = options
+                    .iter()
+                    .filter(|o| selected.contains(*o))
+                    .cloned()
+                    .collect();
+                for s in selected {
+                    if !options.contains(s) {
+                        chosen.push(s.clone());
+                    }
+                }
+                let value = chosen.join(", ");
+                self.table.rows[*row][1] = value.clone();
+                (*row, Some(value))
+            }
         };
 
         let old_value = match &self.edit_mode {
@@ -961,7 +1074,8 @@ impl EntityInspectorScreen {
                 EditMode::Text { original, .. }
                 | EditMode::Number { original, .. }
                 | EditMode::Multiline { original, .. }
-                | EditMode::Dropdown { original, .. } => original.clone(),
+                | EditMode::Dropdown { original, .. }
+                | EditMode::MultiSelect { original, .. } => original.clone(),
                 _ => return,
             },
         };
@@ -1015,6 +1129,176 @@ impl EntityInspectorScreen {
             }) = self.row_metadata.get(row)
             {
                 self.table.rows[row][1] = dynamic_form::format_sub_table_row(values, col_widths);
+            }
+        }
+    }
+
+    pub(crate) fn open_spawn_detail_modal(&mut self, spawn_index: usize) {
+        let (label, room, description, allowed_classes, allowed_races, allowed_alignments) =
+            if let Some(area) = self.registry.areas.get(&self.template_id) {
+                if let Some(spawn) = area.spawns.get(spawn_index) {
+                    (
+                        spawn.label.clone(),
+                        spawn.room.clone(),
+                        spawn.description.clone(),
+                        spawn
+                            .allowed_classes
+                            .iter()
+                            .cloned()
+                            .collect::<std::collections::BTreeSet<_>>(),
+                        spawn
+                            .allowed_races
+                            .iter()
+                            .cloned()
+                            .collect::<std::collections::BTreeSet<_>>(),
+                        spawn
+                            .allowed_alignments
+                            .iter()
+                            .cloned()
+                            .collect::<std::collections::BTreeSet<_>>(),
+                    )
+                } else {
+                    Default::default()
+                }
+            } else if let Ok(toml_str) = self.serialize_registry_data() {
+                if let Ok(val) = toml_str.parse::<toml::Value>() {
+                    if let Some(spawns) = val.get("spawns").and_then(|v| v.as_array()) {
+                        if let Some(toml::Value::Table(tbl)) = spawns.get(spawn_index) {
+                            let label = tbl
+                                .get("label")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string();
+                            let room = tbl
+                                .get("room")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string();
+                            let description = tbl
+                                .get("description")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string();
+                            let classes = tbl
+                                .get("allowed_classes")
+                                .and_then(|v| v.as_array())
+                                .map(|arr| {
+                                    arr.iter()
+                                        .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                                        .collect()
+                                })
+                                .unwrap_or_default();
+                            let races = tbl
+                                .get("allowed_races")
+                                .and_then(|v| v.as_array())
+                                .map(|arr| {
+                                    arr.iter()
+                                        .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                                        .collect()
+                                })
+                                .unwrap_or_default();
+                            let aligns = tbl
+                                .get("allowed_alignments")
+                                .and_then(|v| v.as_array())
+                                .map(|arr| {
+                                    arr.iter()
+                                        .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                                        .collect()
+                                })
+                                .unwrap_or_default();
+                            (label, room, description, classes, races, aligns)
+                        } else {
+                            Default::default()
+                        }
+                    } else {
+                        Default::default()
+                    }
+                } else {
+                    Default::default()
+                }
+            } else {
+                Default::default()
+            };
+
+        let mut class_options: Vec<String> = self.registry.classes.keys().cloned().collect();
+        class_options.sort();
+        let mut race_options: Vec<String> = self.registry.races.keys().cloned().collect();
+        race_options.sort();
+        let alignment_options: Vec<String> = oxide_core::components::Alignment::ALL
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+
+        let label_cursor = label.chars().count();
+        let room_cursor = room.chars().count();
+        let desc_cursor = description.chars().count();
+
+        self.edit_mode = EditMode::SpawnDetail(Box::new(SpawnDetailModalState {
+            spawn_index,
+            label,
+            label_cursor,
+            room,
+            room_cursor,
+            description,
+            desc_cursor,
+            desc_scroll: 0,
+            allowed_classes,
+            class_options,
+            class_cursor: 0,
+            allowed_races,
+            race_options,
+            race_cursor: 0,
+            allowed_alignments,
+            alignment_options,
+            alignment_cursor: 0,
+            focused_field: SpawnModalField::Label,
+            field_rects: std::collections::HashMap::new(),
+            class_chip_rects: Vec::new(),
+            race_chip_rects: Vec::new(),
+            alignment_chip_rects: Vec::new(),
+            cancel_btn_rect: None,
+            save_btn_rect: None,
+        }));
+    }
+
+    pub(crate) fn update_spawn_entry(
+        &mut self,
+        state: &SpawnDetailModalState,
+    ) -> Result<(), String> {
+        let current_toml = self.serialize_registry_data().map_err(|e| e.to_string())?;
+        let classes: Vec<String> = state.allowed_classes.iter().cloned().collect();
+        let races: Vec<String> = state.allowed_races.iter().cloned().collect();
+        let alignments: Vec<String> = state.allowed_alignments.iter().cloned().collect();
+
+        let updated_toml = dynamic_form::apply_spawn_update(
+            &current_toml,
+            state.spawn_index,
+            &state.label,
+            &state.room,
+            &state.description,
+            &classes,
+            &races,
+            &alignments,
+        )?;
+
+        try_deserialize_and_update(
+            &self.category,
+            &self.template_id,
+            &updated_toml,
+            &mut self.registry,
+        )?;
+
+        self.dirty = true;
+        self.load_table();
+        Ok(())
+    }
+
+    fn save_spawn_modal(&mut self) {
+        if let EditMode::SpawnDetail(ref state) = self.edit_mode {
+            let state_clone = (**state).clone();
+            self.edit_mode = EditMode::Idle;
+            if let Err(e) = self.update_spawn_entry(&state_clone) {
+                tracing::error!("Failed to update spawn entry: {e}");
             }
         }
     }
@@ -1564,12 +1848,17 @@ impl EntityInspectorScreen {
     }
 
     fn cancel_edit(&mut self) {
+        if matches!(self.edit_mode, EditMode::SpawnDetail(_)) {
+            self.edit_mode = EditMode::Idle;
+            return;
+        }
         let (row, original) = match &self.edit_mode {
-            EditMode::Idle => return,
+            EditMode::Idle | EditMode::SpawnDetail(_) => return,
             EditMode::Text { row, original, .. }
             | EditMode::Number { row, original, .. }
             | EditMode::Multiline { row, original, .. }
-            | EditMode::Dropdown { row, original, .. } => (*row, original.clone()),
+            | EditMode::Dropdown { row, original, .. }
+            | EditMode::MultiSelect { row, original, .. } => (*row, original.clone()),
         };
         self.edit_mode = EditMode::Idle;
 
@@ -1920,7 +2209,7 @@ impl Screen for EntityInspectorScreen {
     }
 
     fn modal_overlay_active(&self) -> bool {
-        self.delete_dialog.is_some()
+        self.delete_dialog.is_some() || matches!(self.edit_mode, EditMode::SpawnDetail(_))
     }
 
     fn handle_key(&mut self, key: KeyEvent) -> bool {
@@ -1965,6 +2254,10 @@ impl Screen for EntityInspectorScreen {
             EditMode::Text { .. } | EditMode::Number { .. } => self.handle_key_inline(key),
             EditMode::Multiline { .. } => self.handle_key_multiline(key),
             EditMode::Dropdown { .. } => self.handle_key_dropdown(key),
+            EditMode::MultiSelect { .. } => self.handle_key_multiselect(key),
+            EditMode::SpawnDetail(_) => {
+                self.handle_key_spawn_modal(key);
+            }
         }
         true
     }
@@ -2043,6 +2336,8 @@ impl Screen for EntityInspectorScreen {
         match self.edit_mode {
             EditMode::Idle => self.handle_mouse_idle(mouse, area),
             EditMode::Dropdown { .. } => self.handle_mouse_dropdown(mouse, area),
+            EditMode::MultiSelect { .. } => self.handle_mouse_multiselect(mouse, area),
+            EditMode::SpawnDetail(_) => self.handle_mouse_spawn_modal(mouse, area),
             _ => {}
         }
     }
@@ -2141,7 +2436,7 @@ impl Screen for EntityInspectorScreen {
         self.table.update_scroll(content_lines);
 
         self.table.hovered = match self.edit_mode {
-            EditMode::Dropdown { .. } => None,
+            EditMode::Dropdown { .. } | EditMode::SpawnDetail(_) => None,
             _ => mouse_pos.and_then(|(col, row)| {
                 let table_top = area.y + 2;
                 if row >= table_top
@@ -2218,13 +2513,38 @@ impl Screen for EntityInspectorScreen {
                 }
                 self.render_dropdown(area, buf, *row, *selection);
             }
-            EditMode::Idle => {
+            EditMode::MultiSelect { row, selection, .. } => {
+                if let Some(rect) = self.dropdown_rect {
+                    let inner_top = rect.y + 1;
+                    let inner_bottom = rect.y + rect.height - 1;
+                    self.dropdown_hovered = mouse_pos.and_then(|(col, row_pos)| {
+                        let inside_inner = col > rect.x
+                            && col < rect.x + rect.width - 1
+                            && row_pos >= inner_top
+                            && row_pos < inner_bottom;
+                        if inside_inner {
+                            let idx = self.dropdown_scroll + (row_pos - inner_top) as usize;
+                            if let EditMode::MultiSelect { options, .. } = &self.edit_mode {
+                                (idx < options.len()).then_some(idx)
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        }
+                    });
+                }
+                self.render_multiselect(area, buf, *row, *selection);
+            }
+            EditMode::Idle | EditMode::SpawnDetail(_) => {
                 self.dropdown_hovered = None;
             }
         }
 
         if let Some(ref mut dialog) = self.delete_dialog {
             dialog.render(area, buf, mouse_pos);
+        } else if matches!(self.edit_mode, EditMode::SpawnDetail(_)) {
+            self.render_spawn_modal(area, buf);
         }
     }
 }
@@ -2589,6 +2909,14 @@ impl EntityInspectorScreen {
                                 self.pending_action = super::ScreenAction::LoadScript(script_path);
                                 return;
                             }
+                            BadgeKind::Edit => {
+                                if let Some((prefix, idx)) = self.get_array_info_at_row(row) {
+                                    if prefix == "spawns" {
+                                        self.open_spawn_detail_modal(idx);
+                                        return;
+                                    }
+                                }
+                            }
                             BadgeKind::AddEntry => {
                                 let prefix = if let Some(dynamic_form::RowMeta::ArrayHeader {
                                     field,
@@ -2605,6 +2933,10 @@ impl EntityInspectorScreen {
                                 } else {
                                     self.dirty = true;
                                     self.load_table();
+                                    if prefix == "spawns" {
+                                        self.open_spawn_detail_modal(idx);
+                                        return;
+                                    }
                                 }
                                 self.table.selected = Some(row);
                                 return;
@@ -3102,6 +3434,828 @@ impl EntityInspectorScreen {
         }
     }
 
+    fn handle_key_multiselect(&mut self, key: KeyEvent) {
+        match key.code {
+            KeyCode::Esc => self.cancel_edit(),
+            KeyCode::Enter => self.commit_edit(),
+            KeyCode::Char(' ') => {
+                if let EditMode::MultiSelect {
+                    selection,
+                    options,
+                    selected,
+                    ..
+                } = &mut self.edit_mode
+                {
+                    if let Some(opt) = options.get(*selection) {
+                        if selected.contains(opt) {
+                            selected.remove(opt);
+                        } else {
+                            selected.insert(opt.clone());
+                        }
+                    }
+                }
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                if let EditMode::MultiSelect { selection, .. } = &mut self.edit_mode {
+                    *selection = selection.saturating_sub(1);
+                }
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                if let EditMode::MultiSelect {
+                    selection, options, ..
+                } = &mut self.edit_mode
+                {
+                    let max = options.len().saturating_sub(1);
+                    *selection = (*selection + 1).min(max);
+                }
+            }
+            KeyCode::Char(c) if c.is_ascii_alphanumeric() => {
+                if let EditMode::MultiSelect {
+                    selection, options, ..
+                } = &mut self.edit_mode
+                {
+                    if let Some(pos) = options
+                        .iter()
+                        .position(|o| o.starts_with(c))
+                        .filter(|&p| p != *selection)
+                    {
+                        *selection = pos;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn handle_mouse_multiselect(&mut self, mouse: MouseEvent, _area: Rect) {
+        let rect = match self.dropdown_rect {
+            Some(r) => r,
+            None => return,
+        };
+
+        let col = mouse.column;
+        let row = mouse.row;
+        let inside_inner = col > rect.x
+            && col < rect.x + rect.width - 1
+            && row > rect.y
+            && row < rect.y + rect.height - 1;
+
+        match mouse.kind {
+            MouseEventKind::Down(MouseButton::Left) => {
+                if inside_inner {
+                    if let EditMode::MultiSelect {
+                        selection,
+                        options,
+                        selected,
+                        ..
+                    } = &mut self.edit_mode
+                    {
+                        let clicked_idx = self.dropdown_scroll + (row - (rect.y + 1)) as usize;
+                        if clicked_idx < options.len() {
+                            *selection = clicked_idx;
+                            let opt = options[clicked_idx].clone();
+                            if selected.contains(&opt) {
+                                selected.remove(&opt);
+                            } else {
+                                selected.insert(opt);
+                            }
+                        }
+                    }
+                } else {
+                    self.commit_edit();
+                }
+            }
+            MouseEventKind::ScrollUp => {
+                if let EditMode::MultiSelect { selection, .. } = &mut self.edit_mode {
+                    *selection = selection.saturating_sub(1);
+                }
+            }
+            MouseEventKind::ScrollDown => {
+                if let EditMode::MultiSelect {
+                    selection, options, ..
+                } = &mut self.edit_mode
+                {
+                    let max = options.len().saturating_sub(1);
+                    *selection = (*selection + 1).min(max);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn render_multiselect(&mut self, area: Rect, buf: &mut Buffer, row: usize, selection: usize) {
+        let (options, selected) = match &self.edit_mode {
+            EditMode::MultiSelect {
+                options, selected, ..
+            } => (options.clone(), selected.clone()),
+            _ => return,
+        };
+
+        if options.is_empty() {
+            return;
+        }
+
+        let visible_row = row.saturating_sub(self.table.scroll.offset);
+        let row_y = area.y + 1 + 1 + visible_row as u16;
+
+        let max_option_len = options.iter().map(|o| o.len()).max().unwrap_or(10);
+        let col_width = self.table.col_width(1, area);
+        let max_width = ((max_option_len + 12) as u16)
+            .max(col_width)
+            .max(30)
+            .min(area.width.saturating_sub(4));
+
+        let box_height = (options.len() as u16).min(10).saturating_add(2);
+        let mut box_y = row_y + 1;
+        if box_y + box_height > area.y + area.height {
+            box_y = row_y.saturating_sub(box_height);
+        }
+
+        let cell_x = if let Some(dynamic_form::RowMeta::SubTableRow { col_widths, .. }) =
+            self.row_metadata.get(row)
+        {
+            area.x
+                + dynamic_form::sub_table_cell_x(
+                    col_widths,
+                    self.active_sub_col,
+                    dynamic_form::TABLE_INDENT,
+                ) as u16
+        } else {
+            self.table.col_x(1, area) + 1
+        };
+
+        let mut box_x = cell_x;
+        if box_x + max_width > area.x + area.width {
+            box_x = (area.x + area.width).saturating_sub(max_width);
+        }
+        let overlay = Rect::new(box_x, box_y, max_width, box_height);
+        self.dropdown_rect = Some(overlay);
+
+        render_dropdown_box(buf, overlay, theme::border_accent());
+
+        let hint = " Space: toggle ";
+        if overlay.width as usize > hint.len() + 4 {
+            buf.set_string(overlay.x + 2, overlay.y, hint, theme::border_accent());
+        }
+
+        let visible_count = (overlay.height.saturating_sub(2)) as usize;
+        let scroll = selection.saturating_sub(visible_count.saturating_sub(1));
+        self.dropdown_scroll = scroll;
+
+        for i in 0..visible_count {
+            let idx = scroll + i;
+            if idx >= options.len() {
+                break;
+            }
+            let y = overlay.y + 1 + i as u16;
+            let is_selected = idx == selection;
+            let is_hovered = self.dropdown_hovered == Some(idx);
+            let highlighted = is_selected || is_hovered;
+
+            if highlighted {
+                highlight_dropdown_row(buf, overlay, y);
+            }
+
+            let item_style = dropdown_item_style(highlighted);
+            let is_checked = selected.contains(&options[idx]);
+            let check_mark = if is_checked { "[x] " } else { "[ ] " };
+            let prefix = if is_selected { "▸ " } else { "  " };
+            let text = format!("{prefix}{check_mark}{}", options[idx]);
+            buf.set_string(overlay.x + 2, y, &text, item_style);
+        }
+    }
+
+    fn handle_key_spawn_modal(&mut self, key: KeyEvent) -> bool {
+        self.reset_cursor_blink();
+        let state = match &mut self.edit_mode {
+            EditMode::SpawnDetail(s) => s,
+            _ => return false,
+        };
+
+        match key.code {
+            KeyCode::Esc => {
+                self.edit_mode = EditMode::Idle;
+                true
+            }
+            KeyCode::Tab => {
+                state.focused_field = match state.focused_field {
+                    SpawnModalField::Label => SpawnModalField::Room,
+                    SpawnModalField::Room => SpawnModalField::Description,
+                    SpawnModalField::Description => SpawnModalField::AllowedClasses,
+                    SpawnModalField::AllowedClasses => SpawnModalField::AllowedRaces,
+                    SpawnModalField::AllowedRaces => SpawnModalField::AllowedAlignments,
+                    SpawnModalField::AllowedAlignments => SpawnModalField::CancelBtn,
+                    SpawnModalField::CancelBtn => SpawnModalField::SaveBtn,
+                    SpawnModalField::SaveBtn => SpawnModalField::Label,
+                };
+                true
+            }
+            KeyCode::BackTab => {
+                state.focused_field = match state.focused_field {
+                    SpawnModalField::Label => SpawnModalField::SaveBtn,
+                    SpawnModalField::Room => SpawnModalField::Label,
+                    SpawnModalField::Description => SpawnModalField::Room,
+                    SpawnModalField::AllowedClasses => SpawnModalField::Description,
+                    SpawnModalField::AllowedRaces => SpawnModalField::AllowedClasses,
+                    SpawnModalField::AllowedAlignments => SpawnModalField::AllowedRaces,
+                    SpawnModalField::CancelBtn => SpawnModalField::AllowedAlignments,
+                    SpawnModalField::SaveBtn => SpawnModalField::CancelBtn,
+                };
+                true
+            }
+            KeyCode::Enter => {
+                match state.focused_field {
+                    SpawnModalField::CancelBtn => {
+                        self.edit_mode = EditMode::Idle;
+                    }
+                    SpawnModalField::SaveBtn
+                    | SpawnModalField::Label
+                    | SpawnModalField::Room
+                    | SpawnModalField::Description => {
+                        self.save_spawn_modal();
+                    }
+                    SpawnModalField::AllowedClasses
+                    | SpawnModalField::AllowedRaces
+                    | SpawnModalField::AllowedAlignments => {
+                        self.save_spawn_modal();
+                    }
+                }
+                true
+            }
+            KeyCode::Left => {
+                match state.focused_field {
+                    SpawnModalField::Label => {
+                        state.label_cursor = state.label_cursor.saturating_sub(1);
+                    }
+                    SpawnModalField::Room => {
+                        state.room_cursor = state.room_cursor.saturating_sub(1);
+                    }
+                    SpawnModalField::Description => {
+                        state.desc_cursor = state.desc_cursor.saturating_sub(1);
+                    }
+                    SpawnModalField::AllowedClasses => {
+                        state.class_cursor = state.class_cursor.saturating_sub(1);
+                    }
+                    SpawnModalField::AllowedRaces => {
+                        state.race_cursor = state.race_cursor.saturating_sub(1);
+                    }
+                    SpawnModalField::AllowedAlignments => {
+                        state.alignment_cursor = state.alignment_cursor.saturating_sub(1);
+                    }
+                    SpawnModalField::CancelBtn | SpawnModalField::SaveBtn => {
+                        state.focused_field = SpawnModalField::CancelBtn;
+                    }
+                }
+                true
+            }
+            KeyCode::Right => {
+                match state.focused_field {
+                    SpawnModalField::Label => {
+                        if state.label_cursor < state.label.len() {
+                            state.label_cursor += 1;
+                        }
+                    }
+                    SpawnModalField::Room => {
+                        if state.room_cursor < state.room.len() {
+                            state.room_cursor += 1;
+                        }
+                    }
+                    SpawnModalField::Description => {
+                        if state.desc_cursor < state.description.len() {
+                            state.desc_cursor += 1;
+                        }
+                    }
+                    SpawnModalField::AllowedClasses => {
+                        if state.class_cursor + 1 < state.class_options.len() {
+                            state.class_cursor += 1;
+                        }
+                    }
+                    SpawnModalField::AllowedRaces => {
+                        if state.race_cursor + 1 < state.race_options.len() {
+                            state.race_cursor += 1;
+                        }
+                    }
+                    SpawnModalField::AllowedAlignments => {
+                        if state.alignment_cursor + 1 < state.alignment_options.len() {
+                            state.alignment_cursor += 1;
+                        }
+                    }
+                    SpawnModalField::CancelBtn | SpawnModalField::SaveBtn => {
+                        state.focused_field = SpawnModalField::SaveBtn;
+                    }
+                }
+                true
+            }
+            KeyCode::Up => {
+                match state.focused_field {
+                    SpawnModalField::Label => {}
+                    SpawnModalField::Room => state.focused_field = SpawnModalField::Label,
+                    SpawnModalField::Description => state.focused_field = SpawnModalField::Room,
+                    SpawnModalField::AllowedClasses => {
+                        state.focused_field = SpawnModalField::Description
+                    }
+                    SpawnModalField::AllowedRaces => {
+                        state.focused_field = SpawnModalField::AllowedClasses
+                    }
+                    SpawnModalField::AllowedAlignments => {
+                        state.focused_field = SpawnModalField::AllowedRaces
+                    }
+                    SpawnModalField::CancelBtn | SpawnModalField::SaveBtn => {
+                        state.focused_field = SpawnModalField::AllowedAlignments;
+                    }
+                }
+                true
+            }
+            KeyCode::Down => {
+                match state.focused_field {
+                    SpawnModalField::Label => state.focused_field = SpawnModalField::Room,
+                    SpawnModalField::Room => state.focused_field = SpawnModalField::Description,
+                    SpawnModalField::Description => {
+                        state.focused_field = SpawnModalField::AllowedClasses
+                    }
+                    SpawnModalField::AllowedClasses => {
+                        state.focused_field = SpawnModalField::AllowedRaces
+                    }
+                    SpawnModalField::AllowedRaces => {
+                        state.focused_field = SpawnModalField::AllowedAlignments
+                    }
+                    SpawnModalField::AllowedAlignments => {
+                        state.focused_field = SpawnModalField::CancelBtn
+                    }
+                    SpawnModalField::CancelBtn | SpawnModalField::SaveBtn => {}
+                }
+                true
+            }
+            KeyCode::Char(' ') => {
+                match state.focused_field {
+                    SpawnModalField::AllowedClasses => {
+                        if let Some(c) = state.class_options.get(state.class_cursor) {
+                            if state.allowed_classes.contains(c) {
+                                state.allowed_classes.remove(c);
+                            } else {
+                                state.allowed_classes.insert(c.clone());
+                            }
+                        }
+                    }
+                    SpawnModalField::AllowedRaces => {
+                        if let Some(r) = state.race_options.get(state.race_cursor) {
+                            if state.allowed_races.contains(r) {
+                                state.allowed_races.remove(r);
+                            } else {
+                                state.allowed_races.insert(r.clone());
+                            }
+                        }
+                    }
+                    SpawnModalField::AllowedAlignments => {
+                        if let Some(a) = state.alignment_options.get(state.alignment_cursor) {
+                            if state.allowed_alignments.contains(a) {
+                                state.allowed_alignments.remove(a);
+                            } else {
+                                state.allowed_alignments.insert(a.clone());
+                            }
+                        }
+                    }
+                    SpawnModalField::CancelBtn => {
+                        self.edit_mode = EditMode::Idle;
+                    }
+                    SpawnModalField::SaveBtn => {
+                        self.save_spawn_modal();
+                    }
+                    SpawnModalField::Label => {
+                        let idx = state.label_cursor.min(state.label.len());
+                        state.label.insert(idx, ' ');
+                        state.label_cursor += 1;
+                    }
+                    SpawnModalField::Room => {
+                        let idx = state.room_cursor.min(state.room.len());
+                        state.room.insert(idx, ' ');
+                        state.room_cursor += 1;
+                    }
+                    SpawnModalField::Description => {
+                        let idx = state.desc_cursor.min(state.description.len());
+                        state.description.insert(idx, ' ');
+                        state.desc_cursor += 1;
+                    }
+                }
+                true
+            }
+            KeyCode::Char(c) => {
+                match state.focused_field {
+                    SpawnModalField::Label => {
+                        let idx = state.label_cursor.min(state.label.len());
+                        state.label.insert(idx, c);
+                        state.label_cursor += 1;
+                    }
+                    SpawnModalField::Room => {
+                        let idx = state.room_cursor.min(state.room.len());
+                        state.room.insert(idx, c);
+                        state.room_cursor += 1;
+                    }
+                    SpawnModalField::Description => {
+                        let idx = state.desc_cursor.min(state.description.len());
+                        state.description.insert(idx, c);
+                        state.desc_cursor += 1;
+                    }
+                    _ => {}
+                }
+                true
+            }
+            KeyCode::Backspace => {
+                match state.focused_field {
+                    SpawnModalField::Label => {
+                        if state.label_cursor > 0 && !state.label.is_empty() {
+                            state.label_cursor -= 1;
+                            state.label.remove(state.label_cursor);
+                        }
+                    }
+                    SpawnModalField::Room => {
+                        if state.room_cursor > 0 && !state.room.is_empty() {
+                            state.room_cursor -= 1;
+                            state.room.remove(state.room_cursor);
+                        }
+                    }
+                    SpawnModalField::Description
+                        if state.desc_cursor > 0 && !state.description.is_empty() =>
+                    {
+                        state.desc_cursor -= 1;
+                        state.description.remove(state.desc_cursor);
+                    }
+                    _ => {}
+                }
+                true
+            }
+            KeyCode::Delete => {
+                match state.focused_field {
+                    SpawnModalField::Label => {
+                        if state.label_cursor < state.label.len() {
+                            state.label.remove(state.label_cursor);
+                        }
+                    }
+                    SpawnModalField::Room => {
+                        if state.room_cursor < state.room.len() {
+                            state.room.remove(state.room_cursor);
+                        }
+                    }
+                    SpawnModalField::Description if state.desc_cursor < state.description.len() => {
+                        state.description.remove(state.desc_cursor);
+                    }
+                    _ => {}
+                }
+                true
+            }
+            KeyCode::Home => {
+                match state.focused_field {
+                    SpawnModalField::Label => state.label_cursor = 0,
+                    SpawnModalField::Room => state.room_cursor = 0,
+                    SpawnModalField::Description => state.desc_cursor = 0,
+                    _ => {}
+                }
+                true
+            }
+            KeyCode::End => {
+                match state.focused_field {
+                    SpawnModalField::Label => state.label_cursor = state.label.len(),
+                    SpawnModalField::Room => state.room_cursor = state.room.len(),
+                    SpawnModalField::Description => state.desc_cursor = state.description.len(),
+                    _ => {}
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn handle_mouse_spawn_modal(&mut self, mouse: MouseEvent, _area: Rect) {
+        if !matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left)) {
+            return;
+        }
+        let col = mouse.column;
+        let row = mouse.row;
+
+        let state = match &mut self.edit_mode {
+            EditMode::SpawnDetail(s) => s,
+            _ => return,
+        };
+
+        if let Some(r) = state.cancel_btn_rect {
+            if col >= r.x && col < r.x + r.width && row >= r.y && row < r.y + r.height {
+                self.edit_mode = EditMode::Idle;
+                return;
+            }
+        }
+
+        if let Some(r) = state.save_btn_rect {
+            if col >= r.x && col < r.x + r.width && row >= r.y && row < r.y + r.height {
+                self.save_spawn_modal();
+                return;
+            }
+        }
+
+        for (i, r) in state.class_chip_rects.iter().enumerate() {
+            if col >= r.x && col < r.x + r.width && row >= r.y && row < r.y + r.height {
+                state.focused_field = SpawnModalField::AllowedClasses;
+                state.class_cursor = i;
+                if let Some(c) = state.class_options.get(i) {
+                    if state.allowed_classes.contains(c) {
+                        state.allowed_classes.remove(c);
+                    } else {
+                        state.allowed_classes.insert(c.clone());
+                    }
+                }
+                return;
+            }
+        }
+
+        for (i, r) in state.race_chip_rects.iter().enumerate() {
+            if col >= r.x && col < r.x + r.width && row >= r.y && row < r.y + r.height {
+                state.focused_field = SpawnModalField::AllowedRaces;
+                state.race_cursor = i;
+                if let Some(race) = state.race_options.get(i) {
+                    if state.allowed_races.contains(race) {
+                        state.allowed_races.remove(race);
+                    } else {
+                        state.allowed_races.insert(race.clone());
+                    }
+                }
+                return;
+            }
+        }
+
+        for (i, r) in state.alignment_chip_rects.iter().enumerate() {
+            if col >= r.x && col < r.x + r.width && row >= r.y && row < r.y + r.height {
+                state.focused_field = SpawnModalField::AllowedAlignments;
+                state.alignment_cursor = i;
+                if let Some(a) = state.alignment_options.get(i) {
+                    if state.allowed_alignments.contains(a) {
+                        state.allowed_alignments.remove(a);
+                    } else {
+                        state.allowed_alignments.insert(a.clone());
+                    }
+                }
+                return;
+            }
+        }
+
+        for (field, r) in &state.field_rects {
+            if col >= r.x && col < r.x + r.width && row >= r.y && row < r.y + r.height {
+                state.focused_field = *field;
+                return;
+            }
+        }
+    }
+
+    fn render_spawn_modal(&mut self, area: Rect, buf: &mut Buffer) {
+        let state = match &mut self.edit_mode {
+            EditMode::SpawnDetail(s) => s,
+            _ => return,
+        };
+
+        state.field_rects.clear();
+        state.class_chip_rects.clear();
+        state.race_chip_rects.clear();
+        state.alignment_chip_rects.clear();
+        state.cancel_btn_rect = None;
+        state.save_btn_rect = None;
+
+        let width = 72.min(area.width.saturating_sub(2)).max(50);
+        let height = 23.min(area.height.saturating_sub(2)).max(18);
+        let x = area.x + (area.width.saturating_sub(width)) / 2;
+        let y = area.y + (area.height.saturating_sub(height)) / 2;
+        let modal_area = Rect::new(x, y, width, height);
+
+        let title = format!("Edit Spawn: #{}", state.spawn_index);
+        clear_and_fill_modal(modal_area, &title, theme::PRIMARY, buf);
+
+        let inner_x = modal_area.x + 3;
+        let inner_w = modal_area.width.saturating_sub(6);
+        let field_box_w = (inner_w.saturating_sub(16)).min(48) as usize;
+        let mut curr_y = modal_area.y + 2;
+
+        // 1. Text Fields (label, room, description)
+        let is_label_focused = state.focused_field == SpawnModalField::Label;
+        render_modal_text_field(
+            buf,
+            inner_x,
+            curr_y,
+            "label",
+            &state.label,
+            state.label_cursor,
+            field_box_w,
+            Some("e.g. default_spawn"),
+            is_label_focused,
+        );
+        state.field_rects.insert(
+            SpawnModalField::Label,
+            Rect::new(inner_x, curr_y, inner_w, 1),
+        );
+        curr_y += 1;
+
+        let is_room_focused = state.focused_field == SpawnModalField::Room;
+        render_modal_text_field(
+            buf,
+            inner_x,
+            curr_y,
+            "room",
+            &state.room,
+            state.room_cursor,
+            field_box_w,
+            Some("room template id"),
+            is_room_focused,
+        );
+        state.field_rects.insert(
+            SpawnModalField::Room,
+            Rect::new(inner_x, curr_y, inner_w, 1),
+        );
+        curr_y += 1;
+
+        let is_desc_focused = state.focused_field == SpawnModalField::Description;
+        render_modal_text_field(
+            buf,
+            inner_x,
+            curr_y,
+            "description",
+            &state.description,
+            state.desc_cursor,
+            field_box_w,
+            Some("optional spawn description"),
+            is_desc_focused,
+        );
+        state.field_rects.insert(
+            SpawnModalField::Description,
+            Rect::new(inner_x, curr_y, inner_w, 1),
+        );
+        curr_y += 1;
+
+        // BLANK LINE separating text fields from restrictions
+        curr_y += 1;
+
+        // 2. Allowed Classes
+        let is_classes_focused = state.focused_field == SpawnModalField::AllowedClasses;
+        let class_ind = if is_classes_focused { "▸ " } else { "  " };
+        let class_hdr_style = if is_classes_focused {
+            Style::default()
+                .fg(theme::PRIMARY)
+                .add_modifier(Modifier::BOLD)
+        } else {
+            Style::default().fg(theme::FG_BRIGHT)
+        };
+        buf.set_stringn(
+            inner_x,
+            curr_y,
+            class_ind,
+            2,
+            Style::default()
+                .fg(theme::PRIMARY)
+                .add_modifier(Modifier::BOLD),
+        );
+        buf.set_stringn(inner_x + 2, curr_y, "allowed_classes:", 16, class_hdr_style);
+        curr_y += 1;
+
+        let mut chip_x = inner_x + 2;
+        for (i, class_name) in state.class_options.iter().enumerate() {
+            let is_checked = state.allowed_classes.contains(class_name);
+            let is_active = is_classes_focused && state.class_cursor == i;
+            let chip_w = 4 + class_name.chars().count() as u16;
+            if chip_x + chip_w > inner_x + inner_w {
+                curr_y += 1;
+                chip_x = inner_x + 2;
+            }
+            render_checkbox_chip(buf, chip_x, curr_y, class_name, is_checked, is_active);
+            state
+                .class_chip_rects
+                .push(Rect::new(chip_x, curr_y, chip_w, 1));
+            chip_x += chip_w + 2;
+        }
+        curr_y += 1;
+
+        // BLANK LINE separating classes from races
+        curr_y += 1;
+
+        // 3. Allowed Races
+        let is_races_focused = state.focused_field == SpawnModalField::AllowedRaces;
+        let race_ind = if is_races_focused { "▸ " } else { "  " };
+        let race_hdr_style = if is_races_focused {
+            Style::default()
+                .fg(theme::PRIMARY)
+                .add_modifier(Modifier::BOLD)
+        } else {
+            Style::default().fg(theme::FG_BRIGHT)
+        };
+        buf.set_stringn(
+            inner_x,
+            curr_y,
+            race_ind,
+            2,
+            Style::default()
+                .fg(theme::PRIMARY)
+                .add_modifier(Modifier::BOLD),
+        );
+        buf.set_stringn(inner_x + 2, curr_y, "allowed_races:", 14, race_hdr_style);
+        curr_y += 1;
+
+        let mut race_x = inner_x + 2;
+        for (i, race_name) in state.race_options.iter().enumerate() {
+            let is_checked = state.allowed_races.contains(race_name);
+            let is_active = is_races_focused && state.race_cursor == i;
+            let chip_w = 4 + race_name.chars().count() as u16;
+            if race_x + chip_w > inner_x + inner_w {
+                curr_y += 1;
+                race_x = inner_x + 2;
+            }
+            render_checkbox_chip(buf, race_x, curr_y, race_name, is_checked, is_active);
+            state
+                .race_chip_rects
+                .push(Rect::new(race_x, curr_y, chip_w, 1));
+            race_x += chip_w + 2;
+        }
+        curr_y += 1;
+
+        // BLANK LINE separating races from alignments
+        curr_y += 1;
+
+        // 4. Allowed Alignments
+        let is_align_focused = state.focused_field == SpawnModalField::AllowedAlignments;
+        let align_ind = if is_align_focused { "▸ " } else { "  " };
+        let align_hdr_style = if is_align_focused {
+            Style::default()
+                .fg(theme::PRIMARY)
+                .add_modifier(Modifier::BOLD)
+        } else {
+            Style::default().fg(theme::FG_BRIGHT)
+        };
+        buf.set_stringn(
+            inner_x,
+            curr_y,
+            align_ind,
+            2,
+            Style::default()
+                .fg(theme::PRIMARY)
+                .add_modifier(Modifier::BOLD),
+        );
+        buf.set_stringn(
+            inner_x + 2,
+            curr_y,
+            "allowed_alignments:",
+            19,
+            align_hdr_style,
+        );
+        curr_y += 1;
+
+        let mut align_x = inner_x + 2;
+        for (i, align_name) in state.alignment_options.iter().enumerate() {
+            let is_checked = state.allowed_alignments.contains(align_name);
+            let is_active = is_align_focused && state.alignment_cursor == i;
+            let chip_w = 4 + align_name.chars().count() as u16;
+            if align_x + chip_w > inner_x + inner_w {
+                curr_y += 1;
+                align_x = inner_x + 2;
+            }
+            render_checkbox_chip(buf, align_x, curr_y, align_name, is_checked, is_active);
+            state
+                .alignment_chip_rects
+                .push(Rect::new(align_x, curr_y, chip_w, 1));
+            align_x += chip_w + 2;
+        }
+
+        // 5. Footer buttons (right-aligned)
+        let footer_y = modal_area.y + modal_area.height - 3;
+        let cancel_btn = Button::new("Cancel (Esc)", ButtonVariant::Neutral);
+        let save_btn = Button::new("Save (Enter)", ButtonVariant::Default);
+        let gap = 2u16;
+
+        let buttons_total_w = cancel_btn.width() + gap + save_btn.width();
+        let buttons_x = inner_x + inner_w.saturating_sub(buttons_total_w);
+
+        let cancel_state = if state.focused_field == SpawnModalField::CancelBtn {
+            ButtonState::Active
+        } else {
+            ButtonState::Inactive
+        };
+        let save_state = if state.focused_field == SpawnModalField::SaveBtn {
+            ButtonState::Active
+        } else {
+            ButtonState::Inactive
+        };
+
+        let cancel_rect = cancel_btn.render(buf, buttons_x, footer_y, cancel_state);
+        state.cancel_btn_rect = Some(cancel_rect);
+
+        let save_x = buttons_x + cancel_btn.width() + gap;
+        let save_rect = save_btn.render(buf, save_x, footer_y, save_state);
+        state.save_btn_rect = Some(save_rect);
+
+        // 6. Centered keyboard navigation hints
+        let hint_line = "Tab/Shift+Tab Navigate  •  Space Toggle  •  Enter Save  •  Esc Cancel";
+        let hint_len = hint_line.chars().count() as u16;
+        let hint_x = modal_area.x + (modal_area.width.saturating_sub(hint_len)) / 2;
+        buf.set_string(
+            hint_x,
+            modal_area.y + modal_area.height - 2,
+            hint_line,
+            Style::default().fg(theme::FG_MUTED).bg(theme::BG_DARK),
+        );
+    }
+
     pub fn resolve_script_path(&self, script_ref: &str) -> PathBuf {
         let base = if let Some(ref cp) = self.content_path {
             cp.join("scripts")
@@ -3315,7 +4469,23 @@ impl EntityInspectorScreen {
             "event" => Some(vec![
                 "on_hit".to_string(),
                 "on_equip".to_string(),
+                "on_unequip".to_string(),
                 "on_use".to_string(),
+                "on_tick".to_string(),
+                "on_kill".to_string(),
+                "on_death".to_string(),
+                "on_damage".to_string(),
+            ]),
+            "target" => Some(vec![
+                "target".to_string(),
+                "self".to_string(),
+                "room".to_string(),
+                "attacker".to_string(),
+            ]),
+            "condition" => Some(vec![
+                "none".to_string(),
+                "equipped".to_string(),
+                "held".to_string(),
             ]),
             "type" if clean == "type" || clean.ends_with(".type") => {
                 Some(vec!["prefix".to_string(), "suffix".to_string()])
@@ -3403,6 +4573,195 @@ impl EntityInspectorScreen {
     }
 
     // end of EntityInspectorScreen
+}
+
+// ---------------------------------------------------------------------------
+// Spawn Modal Helpers
+// ---------------------------------------------------------------------------
+
+fn clear_and_fill_modal(area: Rect, title: &str, border_color: Color, buf: &mut Buffer) {
+    Clear.render(area, buf);
+    for y in area.y..area.y + area.height {
+        for x in area.x..area.x + area.width {
+            if let Some(cell) = buf.cell_mut((x, y)) {
+                cell.set_char(' ');
+                cell.set_style(Style::default().bg(theme::BG_DARK));
+            }
+        }
+    }
+    Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .style(Style::default().fg(border_color).bg(theme::BG_DARK))
+        .render(area, buf);
+
+    let title_w = title.chars().count() as u16;
+    if area.width >= title_w + 2 {
+        for cx in (area.x + 1)..(area.x + area.width - 1) {
+            if let Some(cell) = buf.cell_mut((cx, area.y)) {
+                cell.set_char(' ');
+                cell.set_style(Style::default().bg(theme::BG_DARK));
+            }
+        }
+        let title_x = area.x + (area.width - title_w) / 2;
+        buf.set_string(
+            title_x,
+            area.y,
+            title,
+            Style::default()
+                .fg(border_color)
+                .bg(theme::BG_DARK)
+                .add_modifier(Modifier::BOLD),
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_modal_text_field(
+    buf: &mut Buffer,
+    x: u16,
+    y: u16,
+    label: &str,
+    value: &str,
+    cursor: usize,
+    field_width: usize,
+    placeholder: Option<&str>,
+    is_focused: bool,
+) {
+    let label_style = if is_focused {
+        Style::default()
+            .fg(theme::PRIMARY)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::default().fg(theme::FG_MUTED)
+    };
+
+    let bracket_style = if is_focused {
+        Style::default()
+            .fg(theme::PRIMARY)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::default().fg(theme::HOVER)
+    };
+
+    let bg_color = if is_focused {
+        theme::BG
+    } else {
+        theme::BG_DARK
+    };
+
+    let text_style = if is_focused {
+        Style::default().fg(theme::FG).bg(bg_color)
+    } else {
+        Style::default().fg(theme::FG_BRIGHT).bg(bg_color)
+    };
+
+    let label_str = format!("{:<13}", label);
+    buf.set_string(x, y, &label_str, label_style);
+
+    let input_x = x + 13;
+    buf.set_string(input_x, y, "[", bracket_style);
+
+    let interior_x = input_x + 1;
+    for i in 0..field_width {
+        if let Some(cell) = buf.cell_mut((interior_x + i as u16, y)) {
+            cell.set_char(' ');
+            cell.set_style(Style::default().bg(bg_color));
+        }
+    }
+
+    let max_chars = field_width.saturating_sub(2);
+    let total_chars = value.chars().count();
+    let char_cursor = value[..cursor.min(value.len())].chars().count();
+    let scroll_offset = if char_cursor >= max_chars {
+        char_cursor + 1 - max_chars
+    } else {
+        0
+    };
+
+    if value.is_empty() {
+        if let Some(ph) = placeholder {
+            let ph_disp: String = ph.chars().take(max_chars).collect();
+            buf.set_string(
+                interior_x + 1,
+                y,
+                &ph_disp,
+                Style::default().fg(theme::FG_FAINT).bg(bg_color),
+            );
+        }
+    } else {
+        let val_disp: String = value.chars().skip(scroll_offset).take(max_chars).collect();
+        buf.set_string(interior_x + 1, y, &val_disp, text_style);
+    }
+
+    if is_focused {
+        let cursor_col = char_cursor.saturating_sub(scroll_offset);
+        let cursor_offset = interior_x + 1 + (cursor_col.min(max_chars) as u16);
+        if let Some(cell) = buf.cell_mut((cursor_offset, y)) {
+            if cursor_col < max_chars && char_cursor < total_chars && !value.is_empty() {
+                cell.set_style(
+                    Style::default()
+                        .fg(theme::BG)
+                        .bg(theme::PRIMARY)
+                        .add_modifier(Modifier::BOLD),
+                );
+            } else {
+                cell.set_char('█');
+                cell.set_style(Style::default().fg(theme::PRIMARY).bg(bg_color));
+            }
+        }
+    }
+
+    buf.set_string(interior_x + field_width as u16, y, "]", bracket_style);
+}
+
+fn render_checkbox_chip(
+    buf: &mut Buffer,
+    x: u16,
+    y: u16,
+    label: &str,
+    is_checked: bool,
+    is_cursor_active: bool,
+) -> u16 {
+    let bracket_style = if is_cursor_active {
+        Style::default()
+            .fg(theme::PRIMARY)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::default().fg(theme::HOVER)
+    };
+
+    let text_style = if is_cursor_active {
+        Style::default()
+            .fg(theme::PRIMARY)
+            .add_modifier(Modifier::BOLD)
+    } else if is_checked {
+        Style::default().fg(theme::FG_BRIGHT)
+    } else {
+        Style::default().fg(theme::FG_MUTED)
+    };
+
+    buf.set_string(x, y, "[", bracket_style);
+
+    if let Some(cell) = buf.cell_mut((x + 1, y)) {
+        if is_checked {
+            cell.set_char('X');
+            cell.set_style(
+                Style::default()
+                    .fg(theme::POSITIVE)
+                    .bg(theme::BG_DARK)
+                    .add_modifier(Modifier::BOLD),
+            );
+        } else {
+            cell.set_char(' ');
+            cell.set_style(Style::default().bg(theme::BG_DARK));
+        }
+    }
+
+    buf.set_string(x + 2, y, "]", bracket_style);
+    buf.set_string(x + 4, y, label, text_style);
+
+    4 + label.chars().count() as u16
 }
 
 // ---------------------------------------------------------------------------
@@ -4540,5 +5899,217 @@ mod tests {
             .expect("span containing indoors should exist");
         assert_eq!(cell_span.style.bg, Some(theme::BG));
         assert_eq!(cell_span.style.fg, Some(theme::FG));
+    }
+
+    #[test]
+    fn test_area_spawns_sub_table_columns_and_multiselect() {
+        let mut registry = TemplateRegistry::default();
+        let class_mage: oxide_core::templates::ClassTemplate =
+            toml::from_str("id = 'mage'\nname = 'Mage'\ndescription = ''\n").unwrap();
+        let class_warrior: oxide_core::templates::ClassTemplate =
+            toml::from_str("id = 'warrior'\nname = 'Warrior'\ndescription = ''\n").unwrap();
+        registry.classes.insert("mage".to_string(), class_mage);
+        registry
+            .classes
+            .insert("warrior".to_string(), class_warrior);
+
+        let area = oxide_core::templates::AreaTemplate {
+            id: "vale".to_string(),
+            name: "The Vale".to_string(),
+            description: "A valley".to_string(),
+            level_range: None,
+            flags: Vec::new(),
+            weather_zone: None,
+            no_weather: false,
+            weather_matrix: HashMap::new(),
+            reset_interval: None,
+            credits: None,
+            spawns: vec![oxide_core::templates::SpawnEntry {
+                room: "town_square".to_string(),
+                label: "Village Square".to_string(),
+                description: "Starting location".to_string(),
+                allowed_classes: vec!["mage".to_string()],
+                allowed_races: Vec::new(),
+                allowed_alignments: Vec::new(),
+            }],
+            rooms: HashMap::new(),
+        };
+        registry.areas.insert("vale".to_string(), area);
+
+        let mut inspector = EntityInspectorScreen::new(
+            registry,
+            "areas".to_string(),
+            "vale".to_string(),
+            HashMap::new(),
+            None,
+            false,
+        );
+
+        // Find spawns sub_table row
+        let sub_row_idx = inspector
+            .table
+            .rows
+            .iter()
+            .position(|r| r[0].trim() == "[0]")
+            .expect("spawn row 0 should exist");
+
+        // Verify columns on SubTableRow
+        if let Some(dynamic_form::RowMeta::SubTableRow {
+            columns, values, ..
+        }) = inspector.row_metadata.get(sub_row_idx)
+        {
+            assert!(columns.contains(&"room".to_string()));
+            assert!(columns.contains(&"label".to_string()));
+            assert!(columns.contains(&"restrictions".to_string()));
+
+            let restr_col = columns.iter().position(|c| c == "restrictions").unwrap();
+            assert_eq!(values[restr_col], "class: mage");
+
+            inspector.table.selected = Some(sub_row_idx);
+        } else {
+            panic!("expected SubTableRow at sub_row_idx");
+        }
+
+        // Press Enter on spawn row -> should open SpawnDetail modal!
+        inspector.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(inspector.is_editing());
+
+        match &mut inspector.edit_mode {
+            EditMode::SpawnDetail(state) => {
+                assert_eq!(state.label, "Village Square");
+                assert_eq!(state.room, "town_square");
+                assert!(state.allowed_classes.contains("mage"));
+                assert!(!state.allowed_classes.contains("warrior"));
+                assert!(state.class_options.contains(&"mage".to_string()));
+                assert!(state.class_options.contains(&"warrior".to_string()));
+
+                // Focus AllowedClasses and cursor on warrior
+                state.focused_field = SpawnModalField::AllowedClasses;
+                state.class_cursor = state
+                    .class_options
+                    .iter()
+                    .position(|c| c == "warrior")
+                    .unwrap();
+            }
+            other => panic!(
+                "expected SpawnDetail mode, got discriminant {:?}",
+                std::mem::discriminant(other)
+            ),
+        }
+
+        // Toggle warrior on with Space
+        inspector.handle_key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+
+        // Switch to Save button and press Enter
+        if let EditMode::SpawnDetail(ref mut state) = inspector.edit_mode {
+            state.focused_field = SpawnModalField::SaveBtn;
+        }
+        inspector.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(!inspector.is_editing());
+        assert!(inspector.dirty);
+
+        // Verify that registry now has both mage and warrior in allowed_classes
+        let area_after = inspector.registry.areas.get("vale").unwrap();
+        assert_eq!(area_after.spawns.len(), 1);
+        assert!(area_after.spawns[0]
+            .allowed_classes
+            .contains(&"mage".to_string()));
+        assert!(area_after.spawns[0]
+            .allowed_classes
+            .contains(&"warrior".to_string()));
+
+        // Verify the sub-table row in the table now displays updated restrictions
+        let sub_row_after = &inspector.table.rows[sub_row_idx];
+        assert!(sub_row_after[1].contains("mage") && sub_row_after[1].contains("warrior"));
+    }
+
+    #[test]
+    fn test_spawn_modal_render_and_dropdown_event_options() {
+        let mut registry = TemplateRegistry::default();
+        let class_mage: oxide_core::templates::ClassTemplate =
+            toml::from_str("id = 'mage'\nname = 'Mage'\ndescription = ''\n").unwrap();
+        registry.classes.insert("mage".to_string(), class_mage);
+
+        let area = oxide_core::templates::AreaTemplate {
+            id: "vale".to_string(),
+            name: "The Vale".to_string(),
+            description: "A valley".to_string(),
+            level_range: None,
+            flags: Vec::new(),
+            weather_zone: None,
+            no_weather: false,
+            weather_matrix: HashMap::new(),
+            reset_interval: None,
+            credits: None,
+            spawns: vec![oxide_core::templates::SpawnEntry {
+                room: "town_square".to_string(),
+                label: "Village Square".to_string(),
+                description: "Starting location".to_string(),
+                allowed_classes: vec!["mage".to_string()],
+                allowed_races: Vec::new(),
+                allowed_alignments: Vec::new(),
+            }],
+            rooms: HashMap::new(),
+        };
+        registry.areas.insert("vale".to_string(), area);
+
+        let mut inspector = EntityInspectorScreen::new(
+            registry,
+            "areas".to_string(),
+            "vale".to_string(),
+            HashMap::new(),
+            None,
+            false,
+        );
+
+        // Verify dropdown options for event, target, condition
+        let event_opts = inspector
+            .get_dropdown_options("event")
+            .expect("event options");
+        assert!(event_opts.contains(&"on_hit".to_string()));
+        assert!(event_opts.contains(&"on_damage".to_string()));
+        assert!(event_opts.contains(&"on_equip".to_string()));
+
+        let target_opts = inspector
+            .get_dropdown_options("target")
+            .expect("target options");
+        assert!(target_opts.contains(&"target".to_string()));
+        assert!(target_opts.contains(&"self".to_string()));
+
+        let cond_opts = inspector
+            .get_dropdown_options("condition")
+            .expect("condition options");
+        assert!(cond_opts.contains(&"none".to_string()));
+        assert!(cond_opts.contains(&"equipped".to_string()));
+
+        // Open modal
+        inspector.open_spawn_detail_modal(0);
+        assert!(matches!(inspector.edit_mode, EditMode::SpawnDetail(_)));
+
+        let mut buf = Buffer::empty(Rect::new(0, 0, 80, 30));
+        inspector.render(Rect::new(0, 0, 80, 30), &mut buf, None);
+
+        // Find cell containing "mage" in the modal area
+        let mut found_mage_cell = false;
+        for y in 0..30 {
+            for x in 0..75 {
+                let cell = buf.cell((x, y)).unwrap();
+                if cell.symbol() == "m" {
+                    let next_a = buf.cell((x + 1, y)).map(|c| c.symbol()).unwrap_or("");
+                    let next_g = buf.cell((x + 2, y)).map(|c| c.symbol()).unwrap_or("");
+                    let next_e = buf.cell((x + 3, y)).map(|c| c.symbol()).unwrap_or("");
+                    if next_a == "a" && next_g == "g" && next_e == "e" {
+                        found_mage_cell = true;
+                        // Crucial UX check: checkbox chips must NOT have grey theme::SURFACE background!
+                        assert_ne!(cell.style().bg, Some(theme::SURFACE));
+                        assert_eq!(cell.style().bg, Some(theme::BG_DARK));
+                    }
+                }
+            }
+        }
+        assert!(
+            found_mage_cell,
+            "mage checkbox chip should be rendered in modal"
+        );
     }
 }
