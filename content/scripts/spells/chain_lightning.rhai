@@ -3,16 +3,16 @@
 // Restrictions (allowed_classes: ["mage", "wizard"]) enforced automatically by CommandRestrictions.
 // Hits 1st target for 3d8 lightning damage, 75% chance to bounce to 2nd target for 2d6, 50% chance to bounce to 3rd for 1d6.
 
-fn on_cast() {
+fn on_use() {
     if is_on_cooldown(actor, "chain_lightning") {
         send("Your hands are still tingling from the last spell cast.");
         return;
     }
 
-    let occupants = actor.room().entities();
+    let occupants = entities_in_room();
     let targets = [];
     for ent in occupants {
-        if ent != actor && ent.is_alive() {
+        if ent != actor && get_hp(ent) > 0 {
             targets.push(ent);
         }
     }
@@ -29,8 +29,8 @@ fn on_cast() {
     echo_except(actor.name() + " unleashes a blinding arc of chain lightning at " + primary_name + "!", [actor]);
 
     let dmg1 = rand(3, 24);
-    primary.damage(dmg1, "lightning");
-    primary.send("A devastating bolt of lightning strikes you for " + dmg1 + " damage!");
+    let dealt1 = damage(primary, dmg1, "lightning");
+    primary.send("A devastating bolt of lightning strikes you for " + dealt1 + " damage!");
 
     set_cooldown(actor, "chain_lightning", 10);
 
@@ -39,16 +39,35 @@ fn on_cast() {
         let sec_name = sec.name();
         let dmg2 = rand(2, 12);
         echo("The lightning arcs sharply from " + primary_name + " to strike " + sec_name + "!");
-        sec.damage(dmg2, "lightning");
-        sec.send("The arcing lightning shocks you for " + dmg2 + " damage!");
+        let dealt2 = damage(sec, dmg2, "lightning");
+        sec.send("The arcing lightning shocks you for " + dealt2 + " damage!");
 
         if targets.len() > 2 && rand(1, 100) <= 50 {
             let tert = targets[2];
             let tert_name = tert.name();
             let dmg3 = rand(1, 6);
             echo("A residual spark jumps from " + sec_name + " to singe " + tert_name + "!");
-            tert.damage(dmg3, "lightning");
-            tert.send("A residual spark singes you for " + dmg3 + " damage!");
+            let dealt3 = damage(tert, dmg3, "lightning");
+            tert.send("A residual spark singes you for " + dealt3 + " damage!");
         }
     }
 }
+
+fn test_chain_lightning_cast_and_cooldown() {
+    let hp_before = get_hp(target);
+    assert(hp_before > 0);
+    assert(!is_on_cooldown(actor, "chain_lightning"));
+
+    on_use();
+
+    // Damage must have been applied to target via combat loop
+    assert(get_hp(target) < hp_before);
+    assert(is_on_cooldown(actor, "chain_lightning"));
+
+    // Second cast should be rejected while on cooldown
+    let hp_after_first = get_hp(target);
+    on_use();
+    assert(get_hp(target) == hp_after_first);
+}
+
+

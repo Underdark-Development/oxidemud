@@ -2,6 +2,19 @@ use oxide_core::{Entity, World};
 
 thread_local! {
     pub(crate) static CURRENT_SCRIPT_CONTEXT: std::cell::RefCell<Option<ScriptExecContext>> = const { std::cell::RefCell::new(None) };
+    pub(crate) static CURRENT_TEST_VARS: std::cell::RefCell<std::collections::HashMap<String, rhai::Dynamic>> = std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+pub fn set_test_var(name: impl Into<String>, val: rhai::Dynamic) {
+    CURRENT_TEST_VARS.with(|vars| {
+        vars.borrow_mut().insert(name.into(), val);
+    });
+}
+
+pub fn clear_test_vars() {
+    CURRENT_TEST_VARS.with(|vars| {
+        vars.borrow_mut().clear();
+    });
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -18,6 +31,7 @@ pub struct ScriptContextGuard;
 impl Drop for ScriptContextGuard {
     fn drop(&mut self) {
         CURRENT_SCRIPT_CONTEXT.with(|c| *c.borrow_mut() = None);
+        clear_test_vars();
     }
 }
 

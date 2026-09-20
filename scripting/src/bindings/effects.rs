@@ -90,6 +90,46 @@ pub fn register(engine: &mut Engine) {
     );
 
     engine.register_fn(
+        "apply_script_effect",
+        |target: Entity, id: String, source: String, duration_secs: i64| {
+            with_current_world(|w| {
+                let mut expire_conditions = Vec::new();
+                if duration_secs > 0 {
+                    expire_conditions.push(oxide_core::EffectExpireCondition::Timer);
+                }
+                let effect = oxide_core::ActiveScriptEffect {
+                    id: id.clone(),
+                    display_name: source.clone(),
+                    source,
+                    description: String::new(),
+                    remaining_secs: duration_secs.max(0) as u32,
+                    expire_message: None,
+                    affects_display: None,
+                    show_remaining_time: true,
+                    visible_in_affects: true,
+                    name_prefix: None,
+                    name_suffix: None,
+                    short_desc_override: None,
+                    visible_on_look: false,
+                    look_aura: None,
+                    expire_conditions,
+                    params: HashMap::new(),
+                };
+                if let Ok(mut q) = w.query_one::<&mut oxide_core::ActiveScriptEffects>(target) {
+                    if let Some(active) = q.get() {
+                        active.effects.retain(|e| e.id != id);
+                        active.effects.push(effect);
+                        return;
+                    }
+                }
+                let mut active = oxide_core::ActiveScriptEffects::default();
+                active.effects.push(effect);
+                let _ = w.insert(target, (active,));
+            });
+        },
+    );
+
+    engine.register_fn(
         "apply_script_effect_full",
         |target: Entity,
          id: String,

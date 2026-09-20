@@ -27,3 +27,15 @@ fn on_command() {
 
     set_cooldown(actor, "envenom", 45);
 }
+
+fn test_envenom_command_applies_effect() {
+    assert(!has_script_effect(self, "envenomed_blade"));
+    assert(!is_on_cooldown(actor, "envenom"));
+
+    on_command();
+
+    assert(has_script_effect(self, "envenomed_blade"));
+    assert(is_on_cooldown(actor, "envenom"));
+}
+
+

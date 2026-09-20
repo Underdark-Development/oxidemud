@@ -11,3 +11,30 @@ fn on_say() {
         }
     }
 }
+
+fn test_open_sesame_say_unlocks_and_opens_exit() {
+    set_self(room);
+    set_exit_closed(room, "north", true);
+    set_exit_locked(room, "north", true);
+    assert(is_exit_closed(room, "north"));
+    assert(is_exit_locked(room, "north"));
+
+    set_message("open sesame");
+    on_say();
+
+    assert(!is_exit_closed(room, "north"));
+    assert(!is_exit_locked(room, "north"));
+}
+
+fn test_open_sesame_wrong_phrase_leaves_closed() {
+    set_self(room);
+    set_exit_closed(room, "north", true);
+    set_exit_locked(room, "north", true);
+
+    set_message("abracadabra");
+    on_say();
+
+    assert(is_exit_closed(room, "north"));
+    assert(is_exit_locked(room, "north"));
+}
+

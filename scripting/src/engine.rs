@@ -91,10 +91,91 @@ impl ScriptEngine {
             // Fallback: run test_* functions if any
             let test_fns = find_test_functions(script);
             if !test_fns.is_empty() {
-                let mut scope = rhai::Scope::new();
                 match self.engine.compile(script) {
                     Ok(ast) => {
                         for test_name in test_fns {
+                            let mut world = oxide_core::World::new();
+                            let room = world.spawn((
+                                oxide_core::Room::new("Test Room", "A test room."),
+                                oxide_core::RoomKey("test:room".to_string()),
+                                oxide_core::RoomExits(vec![oxide_core::Exit::new(
+                                    oxide_core::Direction::North,
+                                    hecs::Entity::DANGLING,
+                                )]),
+                            ));
+                            let mut skills = oxide_core::LearnedSkills::new();
+                            skills.set_rank("parry", 100);
+                            skills.set_rank("meditation", 100);
+                            skills.set_rank("tactics", 100);
+                            skills.set_rank("power_attack", 100);
+                            skills.set_rank("shield_bash", 100);
+                            skills.set_rank("magic_missile", 100);
+                            skills.set_rank("identify", 100);
+                            skills.set_rank("enchant", 100);
+                            skills.set_rank("chain_lightning", 100);
+
+                            let actor = world.spawn((
+                                oxide_core::Name("Tester".to_string()),
+                                oxide_core::Level(10),
+                                oxide_core::Health::new(100),
+                                oxide_core::Mana::new(100),
+                                oxide_core::Stamina::new(100),
+                                skills,
+                                oxide_core::ActiveScriptEffects::default(),
+                                oxide_core::SkillCooldowns::default(),
+                                oxide_core::Position::new(room),
+                            ));
+
+                            let target = world.spawn((
+                                oxide_core::Name("Target".to_string()),
+                                oxide_core::Level(10),
+                                oxide_core::Health::new(100),
+                                oxide_core::Mana::new(100),
+                                oxide_core::Stamina::new(100),
+                                oxide_core::LearnedSkills::default(),
+                                oxide_core::ActiveScriptEffects::default(),
+                                oxide_core::SkillCooldowns::default(),
+                                oxide_core::Position::new(room),
+                            ));
+
+                            let _guard = crate::context::push_script_context(
+                                actor,
+                                Some(actor),
+                                Some(target),
+                                &mut world,
+                            );
+
+                            let init_hit_ctx = oxide_core::HitContext {
+                                attacker: actor,
+                                target,
+                                is_offhand: false,
+                                is_aborted: false,
+                                abort_reason: None,
+                                hit_modifier: 0,
+                                override_hit: None,
+                            };
+
+                            crate::context::set_test_var("self", rhai::Dynamic::from(actor));
+                            crate::context::set_test_var("actor", rhai::Dynamic::from(actor));
+                            crate::context::set_test_var("target", rhai::Dynamic::from(target));
+                            crate::context::set_test_var("room", rhai::Dynamic::from(room));
+                            crate::context::set_test_var(
+                                "message",
+                                rhai::Dynamic::from("open sesame".to_string()),
+                            );
+                            crate::context::set_test_var(
+                                "hit_ctx",
+                                rhai::Dynamic::from(init_hit_ctx.clone()),
+                            );
+
+                            let mut scope = rhai::Scope::new();
+                            scope.push("self", actor);
+                            scope.push("actor", actor);
+                            scope.push("target", target);
+                            scope.push("room", room);
+                            scope.push("message", "open sesame".to_string());
+                            scope.push("hit_ctx", init_hit_ctx);
+
                             match self.engine.call_fn::<()>(&mut scope, &ast, &test_name, ()) {
                                 Ok(_) => results.push(TestResult {
                                     name: test_name,

@@ -2,7 +2,7 @@
 // Weapon on_hit proc trigger script for Venomous Serpent Dagger.
 
 fn on_trigger() {
-    if target.is_alive() {
+    if get_hp(target) > 0 {
         target.send("You feel a burning poison enter your bloodstream!");
         echo_except(target.name() + " gasps as venom enters their wounds!", [target]);
 
@@ -21,6 +21,19 @@ fn on_trigger() {
             #{}
         );
 
-        target.damage(5, "poison");
+        damage(target, 5, "poison");
     }
 }
+
+fn test_poison_proc_trigger_applies_damage_and_effect() {
+    let hp_before = get_hp(target);
+    assert(hp_before > 0);
+    assert(!has_script_effect(target, "serpent_poison"));
+
+    on_trigger();
+
+    assert(get_hp(target) < hp_before);
+    assert(has_script_effect(target, "serpent_poison"));
+}
+
+

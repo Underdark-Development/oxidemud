@@ -1,6 +1,7 @@
-use crate::context::with_current_world;
-use oxide_core::Entity;
+use crate::context::{with_current_world, CURRENT_SCRIPT_CONTEXT};
+use oxide_core::{DamageType, Entity};
 use rhai::Engine;
+use std::str::FromStr;
 
 pub fn register(engine: &mut Engine) {
     // Spawning / Despawning
@@ -261,4 +262,85 @@ pub fn register(engine: &mut Engine) {
             .unwrap_or(hecs::Entity::DANGLING)
         },
     );
+
+    // Entities in room
+    engine.register_fn("entities_in_room", || -> rhai::Array {
+        CURRENT_SCRIPT_CONTEXT.with(|c| {
+            if let Some(ctx) = *c.borrow() {
+                if let Some(room) = ctx.room {
+                    return with_current_world(|w| {
+                        oxide_core::util::entities_in_room(w, room)
+                            .into_iter()
+                            .map(rhai::Dynamic::from)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                }
+            }
+            Vec::new()
+        })
+    });
+
+    engine.register_fn("entities_in_room", |room: Entity| -> rhai::Array {
+        with_current_world(|w| {
+            oxide_core::util::entities_in_room(w, room)
+                .into_iter()
+                .map(rhai::Dynamic::from)
+                .collect()
+        })
+        .unwrap_or_default()
+    });
+
+    engine.register_fn("entities", |room: Entity| -> rhai::Array {
+        with_current_world(|w| {
+            oxide_core::util::entities_in_room(w, room)
+                .into_iter()
+                .map(rhai::Dynamic::from)
+                .collect()
+        })
+        .unwrap_or_default()
+    });
+
+    // Combat-integrated damage dealing
+    engine.register_fn(
+        "damage",
+        |target: Entity, amount: i64, damage_type_str: String| -> i64 {
+            let dtype = DamageType::from_str(&damage_type_str).unwrap_or(DamageType::Magic);
+            let attacker = CURRENT_SCRIPT_CONTEXT
+                .with(|c| c.borrow().and_then(|ctx| ctx.actor.or(Some(ctx.entity))))
+                .unwrap_or(target);
+
+            with_current_world(|w| {
+                let (final_dmg, _killed, _unconscious, _xp, _corpse) =
+                    oxide_core::systems::combat::apply_damage(
+                        w,
+                        attacker,
+                        target,
+                        amount as i32,
+                        dtype,
+                    );
+                final_dmg as i64
+            })
+            .unwrap_or(0)
+        },
+    );
+
+    engine.register_fn("damage", |target: Entity, amount: i64| -> i64 {
+        let attacker = CURRENT_SCRIPT_CONTEXT
+            .with(|c| c.borrow().and_then(|ctx| ctx.actor.or(Some(ctx.entity))))
+            .unwrap_or(target);
+
+        with_current_world(|w| {
+            let (final_dmg, _killed, _unconscious, _xp, _corpse) =
+                oxide_core::systems::combat::apply_damage(
+                    w,
+                    attacker,
+                    target,
+                    amount as i32,
+                    DamageType::True,
+                );
+            final_dmg as i64
+        })
+        .unwrap_or(0)
+    });
 }

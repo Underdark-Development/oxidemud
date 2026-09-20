@@ -491,4 +491,62 @@ fn test_fail() {
             .unwrap();
         assert_eq!(final_dmg, 20);
     }
+
+    #[test]
+    fn test_all_content_scripts_compile_and_pass_test_functions() {
+        let scripts_dir = std::path::Path::new("../content/scripts");
+        if !scripts_dir.exists() {
+            return;
+        }
+
+        let engine = ScriptEngine::new(scripts_dir);
+
+        let mut script_files = Vec::new();
+        fn collect_scripts(dir: &std::path::Path, list: &mut Vec<std::path::PathBuf>) {
+            if let Ok(entries) = std::fs::read_dir(dir) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.is_dir() {
+                        collect_scripts(&path, list);
+                    } else if path.extension().is_some_and(|ext| ext == "rhai") {
+                        list.push(path);
+                    }
+                }
+            }
+        }
+        collect_scripts(scripts_dir, &mut script_files);
+
+        assert!(
+            !script_files.is_empty(),
+            "Expected to find Rhai script files in content/scripts"
+        );
+
+        for file_path in script_files {
+            let rel_path = file_path
+                .strip_prefix(scripts_dir)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+
+            let content = std::fs::read_to_string(&file_path)
+                .unwrap_or_else(|e| panic!("Failed to read {}: {}", rel_path, e));
+
+            let compile_res = engine.engine().compile(&content);
+            assert!(
+                compile_res.is_ok(),
+                "Script {} failed compilation: {:?}",
+                rel_path,
+                compile_res.err()
+            );
+
+            let test_results = engine.run_tests(&content);
+            for res in test_results {
+                assert!(
+                    res.success,
+                    "Script {} test {} failed: {:?}",
+                    rel_path, res.name, res.error
+                );
+            }
+        }
+    }
 }

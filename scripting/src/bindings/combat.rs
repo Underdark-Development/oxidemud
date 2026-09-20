@@ -3,8 +3,16 @@ use rhai::Engine;
 
 pub fn register(engine: &mut Engine) {
     // HitContext bindings
-    engine.register_get("attacker", |ctx: &mut HitContext| ctx.attacker);
-    engine.register_get("target", |ctx: &mut HitContext| ctx.target);
+    engine.register_get_set(
+        "attacker",
+        |ctx: &mut HitContext| ctx.attacker,
+        |ctx: &mut HitContext, val: oxide_core::Entity| ctx.attacker = val,
+    );
+    engine.register_get_set(
+        "target",
+        |ctx: &mut HitContext| ctx.target,
+        |ctx: &mut HitContext, val: oxide_core::Entity| ctx.target = val,
+    );
     engine.register_get("is_offhand", |ctx: &mut HitContext| ctx.is_offhand);
     engine.register_get_set(
         "is_aborted",
