@@ -53,16 +53,20 @@ fn on_combat_hit() {
 }
 
 fn test_tactics_buff_and_combat_hit() {
-    // Before activation: no tactical_awareness effect and no hit bonus
     assert(!has_script_effect(actor, "tactical_awareness"));
-    let unbuffed_ctx = on_combat_hit();
+    let unbuffed_ctx = simulate_combat_hit(actor, target);
     assert(unbuffed_ctx.hit_modifier == 0);
 
     // Activate tactics
-    on_use();
+    simulate_skill_use();
     assert(has_script_effect(actor, "tactical_awareness"));
+    assert(get_last_message(actor).contains("anticipating your enemy's movements"));
 
-    // After activation: attacker gains hit_modifier bonus (2 + 100/25 = 6 at rank 100)
-    let buffed_ctx = on_combat_hit();
+    // Re-activating warns player
+    simulate_skill_use();
+    assert(get_last_message(actor).contains("already actively assessing"));
+
+    // In combat, attacker gains hit_modifier bonus (2 + 100/25 = 6 at rank 100)
+    let buffed_ctx = simulate_combat_hit(actor, target);
     assert(buffed_ctx.hit_modifier == 6);
 }

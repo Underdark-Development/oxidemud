@@ -48,13 +48,20 @@ fn test_magic_missile_strike() {
     assert(!is_on_cooldown(actor, "magic_missile"));
 
     // Cast spell to damage target and trigger cooldown
-    on_use();
+    simulate_skill_use(target);
 
     assert(get_hp(target) < hp_before);
     assert(is_on_cooldown(actor, "magic_missile"));
+    assert(get_last_message(actor).contains("arcane damage"));
 
     // Second cast while on cooldown must be rejected without dealing further damage
     let hp_after_first = get_hp(target);
-    on_use();
+    simulate_skill_use(target);
     assert(get_hp(target) == hp_after_first);
+    assert(get_last_message(actor).contains("arcane focus has not yet recovered"));
+}
+
+fn test_magic_missile_no_target_warning() {
+    simulate_skill_use(());
+    assert(get_last_message(actor).contains("Whom do you wish to target"));
 }

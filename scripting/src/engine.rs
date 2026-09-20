@@ -94,6 +94,7 @@ impl ScriptEngine {
                 match self.engine.compile(script) {
                     Ok(ast) => {
                         for test_name in test_fns {
+                            crate::context::clear_captured_messages();
                             let mut world = oxide_core::World::new();
                             let room = world.spawn((
                                 oxide_core::Room::new("Test Room", "A test room."),
@@ -103,24 +104,27 @@ impl ScriptEngine {
                                     hecs::Entity::DANGLING,
                                 )]),
                             ));
-                            let mut skills = oxide_core::LearnedSkills::new();
-                            skills.set_rank("parry", 100);
-                            skills.set_rank("meditation", 100);
-                            skills.set_rank("tactics", 100);
-                            skills.set_rank("power_attack", 100);
-                            skills.set_rank("shield_bash", 100);
-                            skills.set_rank("magic_missile", 100);
-                            skills.set_rank("identify", 100);
-                            skills.set_rank("enchant", 100);
-                            skills.set_rank("chain_lightning", 100);
+
+                            let item = world.spawn((
+                                oxide_core::Name("Test Dagger".to_string()),
+                                oxide_core::Item::new("test:dagger"),
+                                oxide_core::ActiveScriptEffects::default(),
+                                oxide_core::ScriptParams::default(),
+                            ));
+
+                            let mut actor_inv = oxide_core::Inventory::new();
+                            actor_inv.0.push(item);
 
                             let actor = world.spawn((
                                 oxide_core::Name("Tester".to_string()),
                                 oxide_core::Level(10),
+                                oxide_core::Attributes::default(),
                                 oxide_core::Health::new(100),
                                 oxide_core::Mana::new(100),
                                 oxide_core::Stamina::new(100),
-                                skills,
+                                oxide_core::LearnedSkills::new(),
+                                actor_inv,
+                                oxide_core::Equipment::default(),
                                 oxide_core::ActiveScriptEffects::default(),
                                 oxide_core::SkillCooldowns::default(),
                                 oxide_core::Position::new(room),
@@ -129,10 +133,13 @@ impl ScriptEngine {
                             let target = world.spawn((
                                 oxide_core::Name("Target".to_string()),
                                 oxide_core::Level(10),
+                                oxide_core::Attributes::default(),
                                 oxide_core::Health::new(100),
                                 oxide_core::Mana::new(100),
                                 oxide_core::Stamina::new(100),
                                 oxide_core::LearnedSkills::default(),
+                                oxide_core::Inventory::default(),
+                                oxide_core::Equipment::default(),
                                 oxide_core::ActiveScriptEffects::default(),
                                 oxide_core::SkillCooldowns::default(),
                                 oxide_core::Position::new(room),
@@ -159,6 +166,7 @@ impl ScriptEngine {
                             crate::context::set_test_var("actor", rhai::Dynamic::from(actor));
                             crate::context::set_test_var("target", rhai::Dynamic::from(target));
                             crate::context::set_test_var("room", rhai::Dynamic::from(room));
+                            crate::context::set_test_var("item", rhai::Dynamic::from(item));
                             crate::context::set_test_var(
                                 "message",
                                 rhai::Dynamic::from("open sesame".to_string()),
@@ -173,6 +181,7 @@ impl ScriptEngine {
                             scope.push("actor", actor);
                             scope.push("target", target);
                             scope.push("room", room);
+                            scope.push("item", item);
                             scope.push("message", "open sesame".to_string());
                             scope.push("hit_ctx", init_hit_ctx);
 

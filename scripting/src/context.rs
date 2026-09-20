@@ -3,6 +3,7 @@ use oxide_core::{Entity, World};
 thread_local! {
     pub(crate) static CURRENT_SCRIPT_CONTEXT: std::cell::RefCell<Option<ScriptExecContext>> = const { std::cell::RefCell::new(None) };
     pub(crate) static CURRENT_TEST_VARS: std::cell::RefCell<std::collections::HashMap<String, rhai::Dynamic>> = std::cell::RefCell::new(std::collections::HashMap::new());
+    pub(crate) static CAPTURED_MESSAGES: std::cell::RefCell<Vec<(Option<Entity>, String)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 pub fn set_test_var(name: impl Into<String>, val: rhai::Dynamic) {
@@ -11,9 +12,51 @@ pub fn set_test_var(name: impl Into<String>, val: rhai::Dynamic) {
     });
 }
 
+pub fn get_test_var(name: &str) -> Option<rhai::Dynamic> {
+    CURRENT_TEST_VARS.with(|vars| vars.borrow().get(name).cloned())
+}
+
 pub fn clear_test_vars() {
     CURRENT_TEST_VARS.with(|vars| {
         vars.borrow_mut().clear();
+    });
+}
+
+pub fn record_captured_message(recipient: Option<Entity>, message: impl Into<String>) {
+    CAPTURED_MESSAGES.with(|m| {
+        m.borrow_mut().push((recipient, message.into()));
+    });
+}
+
+pub fn get_captured_messages(recipient: Option<Entity>) -> Vec<String> {
+    CAPTURED_MESSAGES.with(|m| {
+        m.borrow()
+            .iter()
+            .filter(|(r, _)| match recipient {
+                Some(target) => *r == Some(target),
+                None => true,
+            })
+            .map(|(_, msg)| msg.clone())
+            .collect()
+    })
+}
+
+pub fn get_last_captured_message(recipient: Option<Entity>) -> Option<String> {
+    CAPTURED_MESSAGES.with(|m| {
+        m.borrow()
+            .iter()
+            .rev()
+            .find(|(r, _)| match recipient {
+                Some(target) => *r == Some(target),
+                None => true,
+            })
+            .map(|(_, msg)| msg.clone())
+    })
+}
+
+pub fn clear_captured_messages() {
+    CAPTURED_MESSAGES.with(|m| {
+        m.borrow_mut().clear();
     });
 }
 
@@ -32,6 +75,7 @@ impl Drop for ScriptContextGuard {
     fn drop(&mut self) {
         CURRENT_SCRIPT_CONTEXT.with(|c| *c.borrow_mut() = None);
         clear_test_vars();
+        clear_captured_messages();
     }
 }
 

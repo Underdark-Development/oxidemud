@@ -30,10 +30,9 @@ fn test_poison_proc_trigger_applies_damage_and_effect() {
     assert(hp_before > 0);
     assert(!has_script_effect(target, "serpent_poison"));
 
-    on_trigger();
+    simulate_trigger();
 
     assert(get_hp(target) < hp_before);
     assert(has_script_effect(target, "serpent_poison"));
+    assert(get_last_message(target).contains("burning poison enter your bloodstream"));
 }
-
-

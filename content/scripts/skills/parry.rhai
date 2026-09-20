@@ -73,33 +73,27 @@ fn on_combat_hit() {
 
 fn test_parry_stance_toggle() {
     assert(!has_script_effect(actor, "parrying"));
-    on_use();
+    simulate_skill_use();
     assert(has_script_effect(actor, "parrying"));
-    on_use();
+    assert(get_last_message(actor).contains("focus on parrying"));
+    simulate_skill_use();
     assert(!has_script_effect(actor, "parrying"));
+    assert(get_last_message(actor).contains("lower your guard"));
 }
 
 fn test_parry_combat_hit_without_stance() {
-    // Defender (hit_ctx.target) does not have parrying stance
-    remove_script_effect(hit_ctx.target, "parrying");
-    let result_ctx = on_combat_hit();
+    remove_script_effect(target, "parrying");
+    let result_ctx = simulate_combat_hit(actor, target);
     assert(!result_ctx.is_aborted);
 }
 
 fn test_parry_combat_hit_with_stance() {
-    // Make actor (who has rank 100 parry) the defender
-    let ctx = hit_ctx;
-    ctx.target = actor;
-    ctx.attacker = target;
-    set_hit_ctx(ctx);
     apply_script_effect(actor, "parrying", "Parrying Stance", 3600);
     assert(has_script_effect(actor, "parrying"));
 
     let parried = false;
     for i in 0..20 {
-        ctx.is_aborted = false;
-        set_hit_ctx(ctx);
-        let res = on_combat_hit();
+        let res = simulate_combat_hit(target, actor);
         if res.is_aborted {
             parried = true;
             break;
@@ -107,4 +101,3 @@ fn test_parry_combat_hit_with_stance() {
     }
     assert(parried);
 }
-

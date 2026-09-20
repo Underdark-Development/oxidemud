@@ -67,21 +67,26 @@ fn test_shield_bash_strike_and_cooldown() {
     assert(hp_before > 0);
     assert(!is_on_cooldown(actor, "shield_bash"));
 
-    on_use();
+    simulate_skill_use(target);
 
     assert(get_hp(target) < hp_before);
     assert(is_on_cooldown(actor, "shield_bash"));
+    assert(get_messages(actor)[0].contains("violently slam your shield"));
+}
+
+fn test_shield_bash_no_target_warning() {
+    simulate_skill_use(());
+    assert(get_last_message(actor).contains("Who do you want to bash"));
 }
 
 fn test_shield_bash_dazed_penalty() {
-    // When attacker is dazed, combat hit modifier suffers -4 penalty
-    apply_script_effect(hit_ctx.attacker, "dazed", "Dazed", 3);
-    assert(has_script_effect(hit_ctx.attacker, "dazed"));
+    apply_script_effect(actor, "dazed", "Dazed", 3);
+    assert(has_script_effect(actor, "dazed"));
 
-    let ctx = on_combat_hit();
+    let ctx = simulate_combat_hit(actor, target);
     assert(ctx.hit_modifier == -4);
 
-    remove_script_effect(hit_ctx.attacker, "dazed");
-    let normal_ctx = on_combat_hit();
+    remove_script_effect(actor, "dazed");
+    let normal_ctx = simulate_combat_hit(actor, target);
     assert(normal_ctx.hit_modifier == 0);
 }

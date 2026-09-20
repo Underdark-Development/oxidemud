@@ -29,13 +29,20 @@ fn on_command() {
 }
 
 fn test_envenom_command_applies_effect() {
-    assert(!has_script_effect(self, "envenomed_blade"));
+    set_self(item);
+    assert(!has_script_effect(item, "envenomed_blade"));
     assert(!is_on_cooldown(actor, "envenom"));
 
-    on_command();
+    simulate_command();
 
-    assert(has_script_effect(self, "envenomed_blade"));
+    assert(has_script_effect(item, "envenomed_blade"));
     assert(is_on_cooldown(actor, "envenom"));
+    assert(get_last_message(actor).contains("apply fresh venom"));
 }
 
-
+fn test_envenom_command_on_cooldown() {
+    set_self(item);
+    set_cooldown(actor, "envenom", 30);
+    simulate_command();
+    assert(get_last_message(actor).contains("already glistening with fresh venom"));
+}

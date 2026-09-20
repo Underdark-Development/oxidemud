@@ -41,10 +41,12 @@ fn test_meditation_toggle_effect() {
     assert(!has_script_effect(actor, "meditating"));
 
     // First use enters meditation
-    on_use();
+    simulate_skill_use();
     assert(has_script_effect(actor, "meditating"));
+    assert(get_last_message(actor).contains("enter a deep meditative trance"));
 
     // Second use breaks meditation
-    on_use();
+    simulate_skill_use();
     assert(!has_script_effect(actor, "meditating"));
+    assert(get_last_message(actor).contains("break your meditative focus"));
 }

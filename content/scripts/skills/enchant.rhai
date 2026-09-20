@@ -50,15 +50,16 @@ fn test_enchant_buff_and_combat_damage() {
     assert(!is_on_cooldown(actor, "enchant"));
 
     // Base damage unmodified before enchantment
-    let base = on_combat_damage(10, "slashing");
+    let base = simulate_combat_damage(actor, target, 10, "slashing");
     assert(base == 10);
 
     // Apply enchantment
-    on_use();
+    simulate_skill_use();
     assert(has_script_effect(actor, "enchanted_weapon"));
     assert(is_on_cooldown(actor, "enchant"));
+    assert(get_last_message(actor).contains("arcane runes"));
 
     // Damage boosted by 2 + (100 / 20) = 7 bonus at rank 100
-    let boosted = on_combat_damage(10, "slashing");
+    let boosted = simulate_combat_damage(actor, target, 10, "slashing");
     assert(boosted == 17);
 }

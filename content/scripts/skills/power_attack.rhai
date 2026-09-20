@@ -85,33 +85,36 @@ fn test_power_attack_direct_strike() {
     assert(!is_on_cooldown(actor, "power_attack"));
 
     // Direct strike against target
-    on_use();
+    simulate_skill_use(target);
 
     assert(get_hp(target) < hp_before);
     assert(is_on_cooldown(actor, "power_attack"));
+    assert(get_messages(actor)[0].contains("crushing blow"));
 }
 
 fn test_power_attack_stance_and_combat_mods() {
-    // When target is actor or null, on_use toggles power stance
-    set_target(actor);
+    // When target is actor or null, toggles power stance
     assert(!has_script_effect(actor, "power_stance"));
 
-    on_use();
+    simulate_skill_use(actor);
     assert(has_script_effect(actor, "power_stance"));
+    assert(get_last_message(actor).contains("put all your weight behind your swings"));
 
     // Verify combat hit penalty (-2)
-    let ctx = on_combat_hit();
+    let ctx = simulate_combat_hit(actor, target);
     assert(ctx.hit_modifier == -2);
 
     // Verify combat damage bonus (+8 at rank 100)
-    let dmg = on_combat_damage(10, "slashing");
+    let dmg = simulate_combat_damage(actor, target, 10, "slashing");
     assert(dmg == 18);
 
     // Toggle stance off
-    on_use();
+    simulate_skill_use(actor);
     assert(!has_script_effect(actor, "power_stance"));
-    let ctx_off = on_combat_hit();
+    assert(get_last_message(actor).contains("relax your grip"));
+
+    let ctx_off = simulate_combat_hit(actor, target);
     assert(ctx_off.hit_modifier == 0);
-    let dmg_off = on_combat_damage(10, "slashing");
+    let dmg_off = simulate_combat_damage(actor, target, 10, "slashing");
     assert(dmg_off == 10);
 }

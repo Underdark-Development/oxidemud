@@ -58,16 +58,16 @@ fn test_chain_lightning_cast_and_cooldown() {
     assert(hp_before > 0);
     assert(!is_on_cooldown(actor, "chain_lightning"));
 
-    on_use();
+    simulate_skill_use(target);
 
     // Damage must have been applied to target via combat loop
     assert(get_hp(target) < hp_before);
     assert(is_on_cooldown(actor, "chain_lightning"));
+    assert(get_last_message(actor).contains("electric energy surges"));
 
     // Second cast should be rejected while on cooldown
     let hp_after_first = get_hp(target);
-    on_use();
+    simulate_skill_use(target);
     assert(get_hp(target) == hp_after_first);
+    assert(get_last_message(actor).contains("hands are still tingling"));
 }
-
-

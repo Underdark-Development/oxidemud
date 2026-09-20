@@ -4,6 +4,7 @@ pub mod entity_commands;
 pub mod equipment;
 pub mod messaging;
 pub mod quests;
+pub mod simulation;
 pub mod world;
 
 use oxide_core::{DamageType, Entity, HitContext};
@@ -36,6 +37,7 @@ pub fn register_all(engine: &mut Engine) {
     effects::register(engine);
     equipment::register(engine);
     entity_commands::register(engine);
+    simulation::register(engine);
 
     // Variable resolver for implicit script context variables
     #[allow(deprecated)]
@@ -65,6 +67,9 @@ pub fn register_all(engine: &mut Engine) {
     });
     engine.register_fn("set_target", |target: rhai::Dynamic| {
         crate::context::set_test_var("target", target);
+    });
+    engine.register_fn("set_item", |item: rhai::Dynamic| {
+        crate::context::set_test_var("item", item);
     });
     engine.register_fn("set_hit_ctx", |ctx: rhai::Dynamic| {
         crate::context::set_test_var("hit_ctx", ctx);

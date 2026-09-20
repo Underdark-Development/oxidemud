@@ -21,7 +21,7 @@ fn on_ai_pulse() {
 
 fn test_goblin_ai_pulse_flee() {
     // When healthy (100/100 HP), goblin does not flee
-    let healthy_res = on_ai_pulse();
+    let healthy_res = simulate_ai_pulse();
     assert(healthy_res == ());
 
     // Reduce health below flee threshold (hp * 5 < max_hp)
@@ -29,8 +29,8 @@ fn test_goblin_ai_pulse_flee() {
     assert(get_hp(self) > 0);
     assert(get_hp(self) * 5 < get_max_hp(self));
 
-    // When critically wounded, on_ai_pulse triggers flee behavior and returns "wander"
-    let wounded_res = on_ai_pulse();
+    // When critically wounded, simulate_ai_pulse triggers flee behavior and returns "wander"
+    let wounded_res = simulate_ai_pulse();
     assert(wounded_res == "wander");
+    assert(get_last_message().contains("screams: 'Arrgh! Me bleed! Run away!'") || get_last_message().contains("fled"));
 }
-

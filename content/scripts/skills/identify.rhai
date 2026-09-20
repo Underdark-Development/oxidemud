@@ -35,16 +35,16 @@ fn test_identify_target() {
     assert(!is_on_cooldown(actor, "identify"));
 
     // Identify external target
-    on_use();
+    simulate_skill_use(target);
     assert(is_on_cooldown(actor, "identify"));
+    assert(get_last_message(actor).contains("Health:"));
 }
 
 fn test_identify_self_fallback() {
-    // Reset cooldown and clear target to test identifying self
     set_cooldown(actor, "identify", 0);
-    set_target(());
     assert(!is_on_cooldown(actor, "identify"));
 
-    on_use();
+    simulate_skill_use(());
     assert(is_on_cooldown(actor, "identify"));
+    assert(get_last_message(actor).contains("Health:"));
 }
