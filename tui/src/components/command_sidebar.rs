@@ -27,6 +27,8 @@ pub enum CommandAction {
     CollapseAll,
     ToggleSearch,
     ReloadContent,
+    RefreshServerContent,
+    RevertEntity,
     ValidateContent,
     ToggleHelp,
     ToggleViewMode,

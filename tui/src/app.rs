@@ -255,9 +255,40 @@ impl App {
         }
     }
 
+    pub fn refresh_remote_content(&mut self) {
+        if self.mode != Mode::Online {
+            self.reload_content();
+            return;
+        }
+        if let Some(rpc) = self.rpc() {
+            let desc = "fetch remote content catalog".to_string();
+            let tx = self.rpc_resp_tx.clone();
+            let params = serde_json::json!({ "include_content": true });
+            self.add_spade_log("[RPC] Refreshing remote content (content.list)".to_string());
+            self.set_status("Refreshing entities from server...");
+            tokio::spawn(async move {
+                let res = rpc
+                    .call("content.list", params)
+                    .await
+                    .map_err(|e| e.to_string());
+                let _ = tx.send((desc, res));
+            });
+        } else {
+            self.set_status("⚠️ Cannot refresh: not connected to server. Auto-reconnecting...");
+            self.add_spade_log(
+                "[RPC ERROR] Cannot refresh: not connected to server RPC".to_string(),
+            );
+        }
+    }
+
     pub fn reload_content(&mut self) {
-        self.screens[ScreenId::Entities.as_index()].reload();
-        self.propagate_registry();
+        if self.mode == Mode::Online {
+            self.refresh_remote_content();
+        } else {
+            self.screens[ScreenId::Entities.as_index()].reload();
+            self.propagate_registry();
+            self.set_status("Content reloaded from disk");
+        }
     }
 
     /// Clones the Entities screen's registry into `self.registry` and returns
@@ -460,7 +491,17 @@ impl App {
                             CommandAction::ExpandAll => "Expanded all nodes".into(),
                             CommandAction::CollapseAll => "Collapsed all nodes".into(),
                             CommandAction::ToggleSearch => "Search mode activated".into(),
-                            CommandAction::ReloadContent => "Content reloaded".into(),
+                            CommandAction::ReloadContent => {
+                                if self.mode == Mode::Online {
+                                    "Refreshing from server...".into()
+                                } else {
+                                    "Content reloaded from disk".into()
+                                }
+                            }
+                            CommandAction::RefreshServerContent => {
+                                "Refreshing from server...".into()
+                            }
+                            CommandAction::RevertEntity => "Entity reverted to baseline".into(),
                             CommandAction::ToggleHelp => "Help toggled".into(),
                             _ => String::new(),
                         };
@@ -480,34 +521,22 @@ impl App {
         }
     }
 
-    fn handle_action(&mut self) {
-        // Clear stale status messages after 5 seconds
-        if let Some((_, ts)) = self.status_message {
-            if ts.elapsed() > std::time::Duration::from_secs(5) {
-                self.status_message = None;
-            }
-        }
-
-        let mut actions = Vec::new();
-        for screen in &mut self.screens {
-            let act = screen.take_action();
-            if !matches!(act, crate::screens::ScreenAction::None) {
-                actions.push(act);
-            }
-        }
-
-        for action in actions {
+    pub fn handle_action(&mut self) {
+        for idx in 0..self.screens.len() {
+            let action = self.screens[idx].take_action();
             match action {
                 crate::screens::ScreenAction::Inspect(category, id) => {
-                    self.active_screen = ScreenId::Entities;
-                    self.screens[ScreenId::Entities.as_index()].inspect_entity(&category, &id);
-                    self.set_status(format!(
-                        "Inspecting {}",
-                        crate::content::display_ref(&category, &id)
-                    ));
+                    self.switch_screen(ScreenId::Entities);
+                    let entities_screen = &mut self.screens[ScreenId::Entities.as_index()];
+                    if let Some(entities) = entities_screen
+                        .as_any_mut()
+                        .downcast_mut::<crate::screens::entities::EntitiesScreen>(
+                    ) {
+                        entities.inspect_entity(&category, &id);
+                    }
                 }
                 crate::screens::ScreenAction::LoadScript(path) => {
-                    self.active_screen = ScreenId::ScriptConsole;
+                    self.switch_screen(ScreenId::ScriptConsole);
                     self.screens[ScreenId::ScriptConsole.as_index()].load_script_file(&path);
                     self.set_status(format!("Loaded script {}", path.display()));
                 }
@@ -527,10 +556,10 @@ impl App {
                         self.set_status(format!("Sending {description}..."));
                     } else {
                         self.add_spade_log(format!(
-                            "[RPC ERROR] Cannot {description}: not connected to server RPC"
+                            "[RPC ERROR] Cannot {description}: not connected to server RPC (edits kept in memory)"
                         ));
                         self.set_status(format!(
-                            "Cannot {description}: not connected to server RPC"
+                            "⚠️ Cannot {description}: not connected. Auto-reconnecting... (edits kept in memory)"
                         ));
                     }
                 }
@@ -560,9 +589,9 @@ impl App {
                         self.set_status(format!("Saving {total} entities remotely..."));
                     } else {
                         self.add_spade_log(
-                            "[RPC ERROR] Cannot save entities: not connected to server RPC".into(),
+                            "[RPC ERROR] Cannot save entities: not connected to server RPC (edits kept in memory)".into(),
                         );
-                        self.set_status("Cannot save entities: not connected to server RPC");
+                        self.set_status("⚠️ Cannot save entities: not connected. Auto-reconnecting... (edits kept in memory)");
                     }
                 }
                 crate::screens::ScreenAction::Reconnect {
@@ -668,6 +697,7 @@ impl App {
                                 let count = parsed_files.len();
                                 let entities_screen =
                                     &mut self.screens[ScreenId::Entities.as_index()];
+                                let mut preserved_count = 0;
                                 if let Some(entities) = entities_screen
                                     .as_any_mut()
                                     .downcast_mut::<crate::screens::entities::EntitiesScreen>(
@@ -676,9 +706,23 @@ impl App {
                                     if !content_files.is_empty() {
                                         entities.apply_remote_content(content_files);
                                     }
+                                    preserved_count = entities.unsaved_count();
                                 }
                                 self.propagate_registry();
-                                self.set_status(format!("Remote content synced: {count} files"));
+                                if preserved_count > 0 {
+                                    let plural = if preserved_count == 1 {
+                                        "edit"
+                                    } else {
+                                        "edits"
+                                    };
+                                    self.set_status(format!(
+                                        "Remote content synced: {count} files ({preserved_count} local {plural} preserved)"
+                                    ));
+                                } else {
+                                    self.set_status(format!(
+                                        "Remote content synced: {count} files"
+                                    ));
+                                }
                             }
                         } else if let Some(target) = desc.strip_prefix("save remote entity ") {
                             // Singleton config assets (motd, banner) collapse to
@@ -763,6 +807,8 @@ impl App {
             if current_status != last_conn_status {
                 match current_status {
                     ConnectionStatus::Connected => {
+                        self.set_status("✓ Connected to server (RPC & Telemetry ready)");
+                        self.add_spade_log("[NETWORK] Connection established".into());
                         if self.mode == Mode::Online {
                             let entities_screen = &mut self.screens[ScreenId::Entities.as_index()];
                             if let Some(entities) = entities_screen
@@ -789,7 +835,24 @@ impl App {
                             }
                         }
                     }
-                    ConnectionStatus::Disconnected | ConnectionStatus::Connecting => {
+                    ConnectionStatus::Connecting => {
+                        self.set_status(format!(
+                            "Connecting to {}:{}...",
+                            self.connection_host, self.connection_port
+                        ));
+                        let entities_screen = &mut self.screens[ScreenId::Entities.as_index()];
+                        if let Some(entities) = entities_screen
+                            .as_any_mut()
+                            .downcast_mut::<crate::screens::entities::EntitiesScreen>(
+                        ) {
+                            entities.set_online_status(false);
+                        }
+                    }
+                    ConnectionStatus::Disconnected => {
+                        self.set_status("⚠️ Server connection lost. Auto-reconnecting...");
+                        self.add_spade_log(
+                            "[NETWORK] Server connection lost. Auto-reconnecting...".into(),
+                        );
                         let entities_screen = &mut self.screens[ScreenId::Entities.as_index()];
                         if let Some(entities) = entities_screen
                             .as_any_mut()

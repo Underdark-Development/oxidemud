@@ -153,24 +153,114 @@ impl EntitiesScreen {
     }
 
     pub fn apply_remote_content(&mut self, files: Vec<(String, String)>) {
+        self.sync_detail_changes();
         let count = files.len();
         let load = crate::content::load_registry_from_memory(&files);
+
+        // Snapshot existing working registry, drafts, and unsaved edits
+        let old_working = self.working_registry.clone();
+        let preserved_unsaved = self.unsaved.clone();
+        let preserved_drafts = self.draft_data.clone();
+
+        // Update server baseline and file map
         self.registry = load.registry.clone();
-        self.working_registry = load.registry;
         self.file_map = load.file_map;
-        self.unsaved.clear();
-        self.draft_data.clear();
+
+        // Initialize new working registry from remote baseline
+        let mut new_working = load.registry;
+
+        // 1. Re-insert preserved drafts into working copy
+        for ((cat, id), toml_str) in &preserved_drafts {
+            insert_draft_into_registry(&mut new_working, cat, id, toml_str);
+        }
+
+        // 2. Re-apply preserved unsaved modifications from old working copy
+        for (cat, id) in &preserved_unsaved {
+            copy_entity_between_registries(&old_working, &mut new_working, cat, id);
+        }
+
+        self.working_registry = new_working;
+        self.draft_data = preserved_drafts;
+        self.unsaved = preserved_unsaved;
         self.sync_state = RemoteSyncState::Synced { count };
         self.rebuild_tree();
+
+        // 3. Maintain open detail inspector if present
         if let Some(detail) = self.detail.take() {
             let cat = detail.category;
             let id = detail.template_id;
-            if entity_exists_in_registry(&self.registry, &cat, &id) {
-                self.open_detail(cat, id);
+            let was_dirty = detail.dirty;
+            let is_draft = self.draft_data.contains_key(&(cat.clone(), id.clone()));
+            if entity_exists_in_registry(&self.working_registry, &cat, &id) {
+                let mut new_detail = EntityInspectorScreen::new(
+                    self.working_registry.clone(),
+                    cat,
+                    id,
+                    self.file_map.clone(),
+                    Some(self.content_path.clone()),
+                    is_draft,
+                );
+                if was_dirty {
+                    new_detail.dirty = true;
+                }
+                self.detail = Some(new_detail);
             } else {
                 self.focus = Focus::Tree;
             }
         }
+    }
+
+    /// Reverts unsaved changes on the currently selected or inspected entity,
+    /// restoring it to the server/disk baseline (or removing it if it's an unsaved draft).
+    pub fn revert_current_entity(&mut self) -> Result<bool, String> {
+        let (cat, id) = if let Some(ref detail) = self.detail {
+            (detail.category.clone(), detail.template_id.clone())
+        } else if let Some(data) = self.tree.selected_data() {
+            (data.category.clone(), data.id.clone())
+        } else {
+            return Err("No entity selected to revert".to_string());
+        };
+
+        if cat.is_empty() || id.is_empty() {
+            return Err("No entity selected to revert".to_string());
+        }
+
+        let is_draft = self.draft_data.contains_key(&(cat.clone(), id.clone()));
+        if is_draft {
+            self.draft_data.remove(&(cat.clone(), id.clone()));
+            self.unsaved.remove(&(cat.clone(), id.clone()));
+            remove_from_registry(&mut self.working_registry, &cat, &id);
+            self.detail = None;
+            self.focus = Focus::Tree;
+            self.rebuild_tree();
+            return Ok(true);
+        }
+
+        let was_unsaved = self.unsaved.remove(&(cat.clone(), id.clone()));
+        let was_dirty = self.detail.as_ref().map(|d| d.dirty).unwrap_or(false);
+
+        if !was_unsaved && !was_dirty {
+            return Ok(false);
+        }
+
+        // Restore pristine version from self.registry into self.working_registry
+        copy_entity_between_registries(&self.registry, &mut self.working_registry, &cat, &id);
+
+        if let Some(ref detail) = self.detail {
+            if detail.category == cat && detail.template_id == id {
+                let new_detail = EntityInspectorScreen::new(
+                    self.working_registry.clone(),
+                    cat.clone(),
+                    id.clone(),
+                    self.file_map.clone(),
+                    Some(self.content_path.clone()),
+                    false,
+                );
+                self.detail = Some(new_detail);
+            }
+        }
+        self.rebuild_tree();
+        Ok(true)
     }
 
     pub fn commit_saved_entity(&mut self, cat: &str, id: &str) {
@@ -2312,10 +2402,20 @@ impl Screen for EntitiesScreen {
                     ))
                 }
             }
-            CommandAction::ReloadContent => {
-                self.reload_from_disk();
-                Ok(true)
+            CommandAction::ReloadContent | CommandAction::RefreshServerContent => {
+                if self.is_online() {
+                    self.pending_action = crate::screens::ScreenAction::RpcCall {
+                        method: "content.list".to_string(),
+                        params: serde_json::json!({ "include_content": true }),
+                        description: "fetch remote content catalog".to_string(),
+                    };
+                    Ok(true)
+                } else {
+                    self.reload_from_disk();
+                    Ok(true)
+                }
             }
+            CommandAction::RevertEntity => self.revert_current_entity(),
             CommandAction::ToggleHelp => {
                 self.show_help = !self.show_help;
                 Ok(true)
@@ -3250,5 +3350,144 @@ item_type = "weapon"
             }
             other => panic!("Expected RpcCall, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn test_apply_remote_content_preserves_unsaved_edits_and_drafts() {
+        let mut screen = EntitiesScreen::new_shared(
+            PathBuf::from("/mock/content"),
+            TemplateRegistry::new(),
+            FileMap::new(),
+        );
+
+        let item_sword = r#"
+id = "sword"
+name = "Bronze Sword"
+description = "A basic sword."
+item_type = "weapon"
+"#;
+        let item_dagger = r#"
+id = "dagger"
+name = "Iron Dagger"
+description = "A swift dagger."
+item_type = "weapon"
+"#;
+        screen.apply_remote_content(vec![
+            ("items/sword.toml".to_string(), item_sword.to_string()),
+            ("items/dagger.toml".to_string(), item_dagger.to_string()),
+        ]);
+
+        // 1. Edit sword in detail
+        screen.open_detail("items".to_string(), "sword".to_string());
+        if let Some(ref mut detail) = screen.detail {
+            detail.dirty = true;
+            if let Some(item) = detail.registry.items.get_mut("sword") {
+                item.name = "Flaming Sword".to_string();
+            }
+        }
+        screen.sync_detail_changes();
+        assert!(screen
+            .unsaved
+            .contains(&("items".to_string(), "sword".to_string())));
+
+        // 2. Add a draft
+        let draft_toml = r#"
+id = "healing_potion"
+name = "Healing Potion"
+description = "Restores HP."
+item_type = "consumable"
+"#;
+        screen.draft_data.insert(
+            ("items".to_string(), "healing_potion".to_string()),
+            draft_toml.to_string(),
+        );
+        insert_draft_into_registry(
+            &mut screen.working_registry,
+            "items",
+            "healing_potion",
+            draft_toml,
+        );
+
+        // 3. Simulate remote sync / reconnect where server sends updated dagger
+        let server_dagger = r#"
+id = "dagger"
+name = "Silver Dagger"
+description = "An updated dagger from server."
+item_type = "weapon"
+"#;
+        screen.apply_remote_content(vec![
+            ("items/sword.toml".to_string(), item_sword.to_string()),
+            ("items/dagger.toml".to_string(), server_dagger.to_string()),
+        ]);
+
+        // Verify: server dagger was updated
+        assert_eq!(screen.registry.items["dagger"].name, "Silver Dagger");
+        assert_eq!(
+            screen.working_registry.items["dagger"].name,
+            "Silver Dagger"
+        );
+
+        // Verify: local unsaved edit on sword was PRESERVED
+        assert_eq!(screen.working_registry.items["sword"].name, "Flaming Sword");
+        assert!(screen
+            .unsaved
+            .contains(&("items".to_string(), "sword".to_string())));
+        assert!(screen.detail.as_ref().unwrap().dirty);
+        assert_eq!(
+            screen.detail.as_ref().unwrap().registry.items["sword"].name,
+            "Flaming Sword"
+        );
+
+        // Verify: draft was PRESERVED
+        assert!(screen
+            .draft_data
+            .contains_key(&("items".to_string(), "healing_potion".to_string())));
+        assert!(screen.working_registry.items.contains_key("healing_potion"));
+    }
+
+    #[test]
+    fn test_revert_current_entity() {
+        let mut screen = EntitiesScreen::new_shared(
+            PathBuf::from("/mock/content"),
+            TemplateRegistry::new(),
+            FileMap::new(),
+        );
+
+        let item_sword = r#"
+id = "sword"
+name = "Bronze Sword"
+description = "A basic sword."
+item_type = "weapon"
+"#;
+        screen.apply_remote_content(vec![(
+            "items/sword.toml".to_string(),
+            item_sword.to_string(),
+        )]);
+
+        // Edit sword
+        screen.open_detail("items".to_string(), "sword".to_string());
+        if let Some(ref mut detail) = screen.detail {
+            detail.dirty = true;
+            if let Some(item) = detail.registry.items.get_mut("sword") {
+                item.name = "Flaming Sword".to_string();
+            }
+        }
+        screen.sync_detail_changes();
+        assert_eq!(screen.working_registry.items["sword"].name, "Flaming Sword");
+
+        // Revert entity
+        let reverted = screen
+            .revert_current_entity()
+            .expect("revert should succeed");
+        assert!(reverted);
+        assert_eq!(screen.working_registry.items["sword"].name, "Bronze Sword");
+        assert!(!screen
+            .unsaved
+            .contains(&("items".to_string(), "sword".to_string())));
+        assert!(!screen.detail.as_ref().unwrap().dirty);
+
+        // Revert again when clean returns Ok(false)
+        let reverted_again = screen.revert_current_entity().unwrap();
+        assert!(!reverted_again);
     }
 }

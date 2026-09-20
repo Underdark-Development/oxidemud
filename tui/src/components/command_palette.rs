@@ -85,9 +85,19 @@ impl CommandPalette {
                 CommandAction::SaveAllEntities,
             ),
             PaletteItem::new(
-                "Reload Content Templates",
+                "Reload Content Templates / Refresh from Server",
                 Some("Ctrl+R"),
                 CommandAction::ReloadContent,
+            ),
+            PaletteItem::new(
+                "Refresh Entities from Server",
+                None,
+                CommandAction::RefreshServerContent,
+            ),
+            PaletteItem::new(
+                "Revert Selected Entity Changes",
+                None,
+                CommandAction::RevertEntity,
             ),
             PaletteItem::new("Validate Content", None, CommandAction::ValidateContent),
             PaletteItem::new(

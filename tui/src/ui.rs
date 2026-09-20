@@ -190,7 +190,7 @@ pub fn render(app: &mut App, frame: &mut Frame) {
                     theme::WARNING,
                 ),
                 crate::network::ConnectionStatus::Disconnected => (
-                    format!(" disconnected ○ {target} "),
+                    format!(" reconnecting ○ {target} "),
                     theme::FG,
                     theme::DANGER,
                 ),
@@ -243,11 +243,22 @@ pub fn render(app: &mut App, frame: &mut Frame) {
 
     // Status line 1: reserved for messages (status updates, error alerts)
     if let Some(msg) = status_msg {
+        let fg = if msg.starts_with('✓') {
+            theme::POSITIVE
+        } else if msg.starts_with("⚠️")
+            || msg.contains("ERROR")
+            || msg.contains("failed")
+            || msg.contains("Error")
+        {
+            theme::DANGER
+        } else {
+            theme::WARNING
+        };
         buf.set_string(
             status_area.x,
             status_area.y + 1,
             format!(" {msg}"),
-            Style::default().fg(theme::WARNING).bg(theme::PANEL),
+            Style::default().fg(fg).bg(theme::PANEL),
         );
     }
 }

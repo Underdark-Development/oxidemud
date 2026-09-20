@@ -31,6 +31,7 @@ pub struct RpcClient {
     writer: mpsc::UnboundedSender<Message>,
     pending: PendingMap,
     next_id: AtomicU64,
+    connected: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl RpcClient {
@@ -57,6 +58,7 @@ impl RpcClient {
         let (mut write, read) = ws_stream.split();
 
         let pending: PendingMap = Arc::new(Mutex::new(HashMap::new()));
+        let connected = Arc::new(std::sync::atomic::AtomicBool::new(true));
 
         // The writer channel carries raw `Message` frames so the reader can
         // route a keepalive `Pong` back through the writer task (which owns the
@@ -68,27 +70,45 @@ impl RpcClient {
         {
             let pending = pending.clone();
             let writer = writer_tx.clone();
+            let connected = connected.clone();
             tokio::spawn(async move {
-                reader(read, pending, writer).await;
+                reader(read, pending, writer, connected).await;
             });
         }
 
         // Writer task: owns the write half, draining an unbounded mpsc and
         // forwarding whatever frame arrives (a request Text or a keepalive Pong).
-        tokio::spawn(async move {
-            while let Some(data) = writer_rx.recv().await {
-                if write.send(data).await.is_err() {
-                    break;
+        {
+            let connected = connected.clone();
+            tokio::spawn(async move {
+                while let Some(data) = writer_rx.recv().await {
+                    if write.send(data).await.is_err() {
+                        connected.store(false, Ordering::Relaxed);
+                        break;
+                    }
                 }
-            }
-            let _ = write.close().await;
-        });
+                connected.store(false, Ordering::Relaxed);
+                let _ = write.close().await;
+            });
+        }
 
         Ok(RpcClient {
             writer: writer_tx,
             pending,
             next_id: AtomicU64::new(0),
+            connected,
         })
+    }
+
+    /// Returns true if the WebSocket connection is actively open.
+    pub fn is_connected(&self) -> bool {
+        self.connected.load(Ordering::Relaxed) && !self.writer.is_closed()
+    }
+
+    /// Gracefully closes the client WebSocket connection.
+    pub fn close(&self) {
+        self.connected.store(false, Ordering::Relaxed);
+        let _ = self.writer.send(Message::Close(None));
     }
 
     /// Send a JSON-RPC request and await the deserialized `result`, or the server error.
@@ -178,6 +198,7 @@ async fn reader(
     mut read: futures_util::stream::SplitStream<WsStream>,
     pending: PendingMap,
     writer: mpsc::UnboundedSender<Message>,
+    connected: Arc<std::sync::atomic::AtomicBool>,
 ) {
     loop {
         match read.next().await {
@@ -202,15 +223,18 @@ async fn reader(
                 let _ = writer.send(Message::Pong(data));
             }
             Some(Ok(Message::Close(_))) => {
+                connected.store(false, Ordering::Relaxed);
                 fail_all(&pending).await;
                 break;
             }
             Some(Err(_)) => {
+                connected.store(false, Ordering::Relaxed);
                 fail_all(&pending).await;
                 break;
             }
             None => {
                 // Stream ended: remote closed the socket.
+                connected.store(false, Ordering::Relaxed);
                 fail_all(&pending).await;
                 break;
             }
@@ -219,6 +243,7 @@ async fn reader(
             }
         }
     }
+    connected.store(false, Ordering::Relaxed);
 }
 
 #[cfg(test)]

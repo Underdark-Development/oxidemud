@@ -193,6 +193,7 @@ impl SpadeNetworkClient {
         let client_log_tx_clone = client_log_tx.clone();
 
         tokio::spawn(async move {
+            let mut attempt: u64 = 0;
             loop {
                 if shutdown_clone.load(Ordering::Relaxed) {
                     break;
@@ -223,24 +224,32 @@ impl SpadeNetworkClient {
                 }
 
                 // Connect to JSON-RPC alongside telemetry stream
-                match oxide_ws_rpc::RpcClient::connect(&rpc_url_str, api_key.as_deref()).await {
+                let rpc_res =
+                    oxide_ws_rpc::RpcClient::connect(&rpc_url_str, api_key.as_deref()).await;
+                let rpc_connected = match rpc_res {
                     Ok(rpc_client) => {
                         *rpc_clone.write().unwrap() = Some(Arc::new(rpc_client));
                         let _ = client_log_tx_clone
                             .send(format!("[NETWORK] JSON-RPC connected: {rpc_url_str}"));
+                        true
                     }
                     Err(e) => {
+                        *rpc_clone.write().unwrap() = None;
                         let _ = client_log_tx_clone.send(format!(
                             "[NETWORK ERROR] JSON-RPC connection failed ({rpc_url_str}): {e}"
                         ));
+                        false
                     }
-                }
+                };
 
-                match connect_async(request).await {
-                    Ok((ws_stream, _)) => {
+                let ws_res = connect_async(request).await;
+                match (rpc_connected, ws_res) {
+                    (true, Ok((ws_stream, _))) => {
+                        attempt = 0;
                         *status_clone.lock().unwrap() = ConnectionStatus::Connected;
-                        let _ = client_log_tx_clone
-                            .send(format!("[NETWORK] Telemetry stream connected: {url_str}"));
+                        let _ = client_log_tx_clone.send(format!(
+                            "[NETWORK] Telemetry stream connected: {url_str} (RPC and telemetry active)"
+                        ));
                         let (mut write, mut read) = ws_stream.split();
                         let mut last_ping_sent: Option<Instant> = None;
                         let mut ping_interval = tokio::time::interval(Duration::from_secs(3));
@@ -248,6 +257,30 @@ impl SpadeNetworkClient {
                         loop {
                             tokio::select! {
                                 _ = ping_interval.tick() => {
+                                    // Verify JSON-RPC liveness
+                                    let rpc_alive = rpc_clone
+                                        .read()
+                                        .unwrap()
+                                        .as_ref()
+                                        .map(|c| c.is_connected())
+                                        .unwrap_or(false);
+                                    if !rpc_alive {
+                                        let _ = client_log_tx_clone.send(
+                                            "[NETWORK ERROR] JSON-RPC connection lost. Auto-reconnecting...".into(),
+                                        );
+                                        break;
+                                    }
+
+                                    // Detect hung/unresponsive telemetry connection
+                                    if let Some(sent) = last_ping_sent {
+                                        if sent.elapsed() > Duration::from_secs(6) {
+                                            let _ = client_log_tx_clone.send(
+                                                "[NETWORK ERROR] Telemetry ping timed out (>6s). Auto-reconnecting...".into(),
+                                            );
+                                            break;
+                                        }
+                                    }
+
                                     let ping_cmd = serde_json::to_string(&SpadeControlCommand::Ping).unwrap_or_default();
                                     last_ping_sent = Some(Instant::now());
                                     if write.send(Message::Text(ping_cmd.into())).await.is_err() {
@@ -296,21 +329,30 @@ impl SpadeNetworkClient {
                         }
 
                         *status_clone.lock().unwrap() = ConnectionStatus::Disconnected;
-                        *rpc_clone.write().unwrap() = None;
+                        if let Some(rpc) = rpc_clone.write().unwrap().take() {
+                            rpc.close();
+                        }
                         let _ = client_log_tx_clone.send(format!(
-                            "[NETWORK] Telemetry stream disconnected from {url_str}"
+                            "[NETWORK] Connection lost to {url_str}. Auto-reconnecting..."
                         ));
                     }
-                    Err(e) => {
+                    _ => {
                         *status_clone.lock().unwrap() = ConnectionStatus::Disconnected;
-                        *rpc_clone.write().unwrap() = None;
+                        if let Some(rpc) = rpc_clone.write().unwrap().take() {
+                            rpc.close();
+                        }
                         let _ = client_log_tx_clone.send(format!(
-                            "[NETWORK ERROR] Failed to connect to {url_str}: {e}"
+                            "[NETWORK ERROR] Failed to establish full connection to {url_str}."
                         ));
                     }
                 }
 
-                tokio::time::sleep(Duration::from_secs(3)).await;
+                attempt = attempt.saturating_add(1);
+                let backoff_secs = std::cmp::min(1 + attempt, 5);
+                let _ = client_log_tx_clone.send(format!(
+                    "[NETWORK] Reconnecting in {backoff_secs}s (attempt {attempt})..."
+                ));
+                tokio::time::sleep(Duration::from_secs(backoff_secs)).await;
             }
         });
 
