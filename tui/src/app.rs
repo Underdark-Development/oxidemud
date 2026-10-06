@@ -28,6 +28,18 @@ use std::time::Instant;
 
 type Tui = Terminal<CrosstermBackend<io::Stdout>>;
 
+/// Returns the current UTC wall clock as `HH:MM:SS`.
+fn now_hms() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let h = (secs / 3600) % 24;
+    let m = (secs / 60) % 60;
+    let s = secs % 60;
+    format!("{h:02}:{m:02}:{s:02}")
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum Mode {
     Offline,
@@ -102,8 +114,9 @@ impl App {
         let content_path = PathBuf::from(file_config.content_path.clone());
 
         let (registry, file_map) = content::load_templates(&content_path);
-        let entities =
+        let mut entities =
             EntitiesScreen::new_shared(content_path.clone(), registry.clone(), file_map.clone());
+        entities.restore_drafts(crate::config_file::drafts::load());
         let room_grid =
             RoomGridScreen::new(content_path.clone(), registry.clone(), file_map.clone());
         let script_console = ScriptConsoleScreen::new();
@@ -315,6 +328,16 @@ impl App {
         self.status_message = Some((msg.into(), Instant::now()));
     }
 
+    /// Records a timestamped entry in the Notification History dialog
+    /// (bounded to the most recent entries so the dialog stays readable).
+    pub fn push_notification(&mut self, msg: impl Into<String>) {
+        let ts = now_hms();
+        self.notification_history.push((ts, msg.into()));
+        if self.notification_history.len() > 100 {
+            self.notification_history.remove(0);
+        }
+    }
+
     pub fn add_spade_log(&mut self, line: String) {
         if let Some(screen) = self.screens.get_mut(ScreenId::SpadeLogs.as_index()) {
             if let Some(logs) = screen.as_any_mut().downcast_mut::<SpadeLogsScreen>() {
@@ -462,10 +485,11 @@ impl App {
                 self.set_status(format!("Connecting to {}:{}...", host, port));
             }
             CommandAction::DisconnectServer => {
-                self.add_spade_log("[NETWORK] Disconnected from server.".to_string());
+                self.add_spade_log("[NETWORK] Disconnected from server (manual).".to_string());
                 self.network_client = None;
                 self.mode = Mode::Offline;
                 self.set_status("Disconnected from server.");
+                self.push_notification("Disconnected from server — edits kept in memory");
                 self.reload_content();
             }
             ref action => {
@@ -653,6 +677,27 @@ impl App {
         let mut last_conn_status = self.connection_status();
 
         while !self.should_quit {
+            // Persist unsaved builder drafts when they change. Runs every frame,
+            // so keyboard, mouse, and RPC-driven edits are all captured before
+            // the next event, and any `continue`/quit path re-enters this top.
+            let entities_idx = ScreenId::Entities.as_index();
+            let (mut drafts_dirty, mut pending_drafts) = (false, std::collections::BTreeMap::new());
+            if let Some(entities) = self.screens[entities_idx]
+                .as_any_mut()
+                .downcast_mut::<crate::screens::entities::EntitiesScreen>()
+            {
+                drafts_dirty = entities.take_drafts_dirty();
+                if drafts_dirty {
+                    pending_drafts = entities.drafts_map();
+                }
+            }
+            if drafts_dirty {
+                if let Err(e) = crate::config_file::drafts::save(&pending_drafts) {
+                    self.add_spade_log(format!("[DRAFTS] Failed to persist drafts: {e}"));
+                    self.set_status(format!("⚠️ Draft persistence error: {e}"));
+                }
+            }
+
             while let Ok((desc, res)) = self.rpc_resp_rx.try_recv() {
                 match res {
                     Ok(val) => {
@@ -809,6 +854,7 @@ impl App {
                     ConnectionStatus::Connected => {
                         self.set_status("✓ Connected to server (RPC & Telemetry ready)");
                         self.add_spade_log("[NETWORK] Connection established".into());
+                        self.push_notification("Connected to server (RPC & Telemetry ready)");
                         if self.mode == Mode::Online {
                             let entities_screen = &mut self.screens[ScreenId::Entities.as_index()];
                             if let Some(entities) = entities_screen
@@ -849,10 +895,21 @@ impl App {
                         }
                     }
                     ConnectionStatus::Disconnected => {
-                        self.set_status("⚠️ Server connection lost. Auto-reconnecting...");
-                        self.add_spade_log(
-                            "[NETWORK] Server connection lost. Auto-reconnecting...".into(),
-                        );
+                        let reason = self
+                            .network_client
+                            .as_ref()
+                            .and_then(|c| c.drop_reason())
+                            .map(|r| format!(" ({r})"))
+                            .unwrap_or_default();
+                        self.set_status(format!(
+                            "⚠️ Server connection lost{reason}. Auto-reconnecting..."
+                        ));
+                        self.add_spade_log(format!(
+                            "[NETWORK] Server connection lost{reason}. Auto-reconnecting..."
+                        ));
+                        self.push_notification(format!(
+                            "Server connection lost{reason} — auto-reconnecting"
+                        ));
                         let entities_screen = &mut self.screens[ScreenId::Entities.as_index()];
                         if let Some(entities) = entities_screen
                             .as_any_mut()

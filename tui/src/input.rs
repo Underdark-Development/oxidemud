@@ -168,10 +168,6 @@ pub fn handle_key(app: &mut App, key: KeyEvent) {
                 app.sidebar_focused = false;
                 return;
             }
-            KeyCode::Char('r') if !has_action_modifier(&key) => {
-                app.handle_command_action(CommandAction::ReloadContent);
-                return;
-            }
             KeyCode::Char('?') if !has_action_modifier(&key) => {
                 app.handle_command_action(CommandAction::ToggleHelp);
                 app.sidebar_focused = false;

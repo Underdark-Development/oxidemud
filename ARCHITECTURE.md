@@ -134,6 +134,7 @@ Core Rust engine systems (`combat.rs`, `regen.rs`, etc.) do **not** contain hard
   - **Online Mode:** Full-screen online builder tool connected to a live server via WebSockets for live area editing and synchronization.
   - **Client Mode:** Full-screen standalone player client terminal interface (ANSI streaming, scrollback buffer, macros, command history).
   - Features strict overlay input event isolation, floating error tooltips, and persistent notification history.
+  - **Connection resilience:** WebSocket drops are auto-recovered with exponential backoff; server sync merges over the working copy so in-memory edits and drafts are never discarded. Unsaved drafts persist to `~/.config/spade/drafts.json` across restarts. Drop reasons and connection transitions feed the footer badge, Notification History, and Spade Logs.
 
 - **MCP Server:** Stdio Model Context Protocol server in `mcp/` exposing content CRUD tools, validation, search, and local gameplay simulators to AI agents.
 

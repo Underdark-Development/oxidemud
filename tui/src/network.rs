@@ -57,6 +57,7 @@ pub enum SpadeControlCommand {
 pub struct SpadeNetworkClient {
     status: Arc<std::sync::Mutex<ConnectionStatus>>,
     ping_ms: Arc<std::sync::Mutex<u64>>,
+    last_reason: Arc<std::sync::Mutex<Option<String>>>,
     telemetry_rx: mpsc::UnboundedReceiver<SpadeTelemetry>,
     log_rx: mpsc::UnboundedReceiver<String>,
     client_log_rx: mpsc::UnboundedReceiver<String>,
@@ -179,6 +180,7 @@ impl SpadeNetworkClient {
     pub fn connect_urls(url_str: String, rpc_url_str: String, api_key: Option<String>) -> Self {
         let status = Arc::new(std::sync::Mutex::new(ConnectionStatus::Connecting));
         let ping_ms = Arc::new(std::sync::Mutex::new(0));
+        let last_reason = Arc::new(std::sync::Mutex::new(None));
         let (telemetry_tx, telemetry_rx) = mpsc::unbounded_channel();
         let (log_tx, log_rx) = mpsc::unbounded_channel();
         let (client_log_tx, client_log_rx) = mpsc::unbounded_channel();
@@ -188,6 +190,7 @@ impl SpadeNetworkClient {
 
         let status_clone = status.clone();
         let ping_clone = ping_ms.clone();
+        let reason_clone = last_reason.clone();
         let shutdown_clone = shutdown_flag.clone();
         let rpc_clone = rpc.clone();
         let client_log_tx_clone = client_log_tx.clone();
@@ -201,10 +204,13 @@ impl SpadeNetworkClient {
 
                 *status_clone.lock().unwrap() = ConnectionStatus::Connecting;
                 let _ = client_log_tx_clone.send(format!("[NETWORK] Connecting to {url_str}..."));
+                *reason_clone.lock().unwrap() = None;
 
                 let mut request = match url_str.clone().into_client_request() {
                     Ok(req) => req,
                     Err(e) => {
+                        let reason = format!("invalid WebSocket URL: {e}");
+                        *reason_clone.lock().unwrap() = Some(reason.clone());
                         let _ = client_log_tx_clone.send(format!(
                             "[NETWORK ERROR] Invalid WebSocket URL '{url_str}': {e}"
                         ));
@@ -247,12 +253,14 @@ impl SpadeNetworkClient {
                     (true, Ok((ws_stream, _))) => {
                         attempt = 0;
                         *status_clone.lock().unwrap() = ConnectionStatus::Connected;
+                        *reason_clone.lock().unwrap() = None;
                         let _ = client_log_tx_clone.send(format!(
                             "[NETWORK] Telemetry stream connected: {url_str} (RPC and telemetry active)"
                         ));
                         let (mut write, mut read) = ws_stream.split();
                         let mut last_ping_sent: Option<Instant> = None;
                         let mut ping_interval = tokio::time::interval(Duration::from_secs(3));
+                        let drop_reason: &str;
 
                         loop {
                             tokio::select! {
@@ -265,6 +273,7 @@ impl SpadeNetworkClient {
                                         .map(|c| c.is_connected())
                                         .unwrap_or(false);
                                     if !rpc_alive {
+                                        drop_reason = "RPC connection lost";
                                         let _ = client_log_tx_clone.send(
                                             "[NETWORK ERROR] JSON-RPC connection lost. Auto-reconnecting...".into(),
                                         );
@@ -274,6 +283,7 @@ impl SpadeNetworkClient {
                                     // Detect hung/unresponsive telemetry connection
                                     if let Some(sent) = last_ping_sent {
                                         if sent.elapsed() > Duration::from_secs(6) {
+                                            drop_reason = "telemetry ping timeout";
                                             let _ = client_log_tx_clone.send(
                                                 "[NETWORK ERROR] Telemetry ping timed out (>6s). Auto-reconnecting...".into(),
                                             );
@@ -284,12 +294,14 @@ impl SpadeNetworkClient {
                                     let ping_cmd = serde_json::to_string(&SpadeControlCommand::Ping).unwrap_or_default();
                                     last_ping_sent = Some(Instant::now());
                                     if write.send(Message::Text(ping_cmd.into())).await.is_err() {
+                                        drop_reason = "telemetry send failed";
                                         break;
                                     }
                                 }
                                 Some(cmd) = cmd_rx.recv() => {
                                     if let Ok(json_str) = serde_json::to_string(&cmd) {
                                         if write.send(Message::Text(json_str.into())).await.is_err() {
+                                            drop_reason = "telemetry send failed";
                                             break;
                                         }
                                     }
@@ -318,10 +330,25 @@ impl SpadeNetworkClient {
                                         }
                                         Some(Ok(Message::Ping(data))) => {
                                             if write.send(Message::Pong(data)).await.is_err() {
+                                                drop_reason = "telemetry send failed";
                                                 break;
                                             }
                                         }
-                                        Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
+                                        Some(Ok(Message::Close(_))) => {
+                                            drop_reason = "closed by server";
+                                            break;
+                                        }
+                                        None => {
+                                            drop_reason = "telemetry stream ended";
+                                            break;
+                                        }
+                                        Some(Err(e)) => {
+                                            drop_reason = "telemetry read error";
+                                            let _ = client_log_tx_clone.send(format!(
+                                                "[NETWORK ERROR] Telemetry read error: {e}"
+                                            ));
+                                            break;
+                                        }
                                         _ => {}
                                     }
                                 }
@@ -329,36 +356,59 @@ impl SpadeNetworkClient {
                         }
 
                         *status_clone.lock().unwrap() = ConnectionStatus::Disconnected;
+                        *reason_clone.lock().unwrap() = Some(drop_reason.to_string());
                         if let Some(rpc) = rpc_clone.write().unwrap().take() {
                             rpc.close();
                         }
                         let _ = client_log_tx_clone.send(format!(
-                            "[NETWORK] Connection lost to {url_str}. Auto-reconnecting..."
+                            "[NETWORK] Connection lost to {url_str}: {drop_reason}. Auto-reconnecting..."
                         ));
                     }
-                    _ => {
+                    (_, Err(e)) => {
+                        let reason = format!("telemetry connection failed: {e}");
                         *status_clone.lock().unwrap() = ConnectionStatus::Disconnected;
+                        *reason_clone.lock().unwrap() = Some(reason.clone());
                         if let Some(rpc) = rpc_clone.write().unwrap().take() {
                             rpc.close();
                         }
                         let _ = client_log_tx_clone.send(format!(
-                            "[NETWORK ERROR] Failed to establish full connection to {url_str}."
+                            "[NETWORK ERROR] Failed to establish connection to {url_str}: {reason}"
+                        ));
+                    }
+                    (false, Ok(_)) => {
+                        let reason = "RPC connection failed".to_string();
+                        *status_clone.lock().unwrap() = ConnectionStatus::Disconnected;
+                        *reason_clone.lock().unwrap() = Some(reason.clone());
+                        if let Some(rpc) = rpc_clone.write().unwrap().take() {
+                            rpc.close();
+                        }
+                        let _ = client_log_tx_clone.send(format!(
+                            "[NETWORK ERROR] Failed to establish full connection to {url_str}: {reason}"
                         ));
                     }
                 }
 
                 attempt = attempt.saturating_add(1);
-                let backoff_secs = std::cmp::min(1 + attempt, 5);
+                let base_secs = std::cmp::min(1u64 << attempt.min(5), 30);
+                let nanos = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.subsec_nanos())
+                    .unwrap_or(0);
+                let jitter_ms = base_secs * 1000 * (nanos as u64 % 21) / 100;
+                let backoff_ms = base_secs * 1000 + jitter_ms;
                 let _ = client_log_tx_clone.send(format!(
-                    "[NETWORK] Reconnecting in {backoff_secs}s (attempt {attempt})..."
+                    "[NETWORK] Reconnecting in {:.1}s (attempt {})...",
+                    backoff_ms as f64 / 1000.0,
+                    attempt.max(1)
                 ));
-                tokio::time::sleep(Duration::from_secs(backoff_secs)).await;
+                tokio::time::sleep(Duration::from_millis(backoff_ms)).await;
             }
         });
 
         Self {
             status,
             ping_ms,
+            last_reason,
             telemetry_rx,
             log_rx,
             client_log_rx,
@@ -374,6 +424,11 @@ impl SpadeNetworkClient {
 
     pub fn ping_ms(&self) -> u64 {
         *self.ping_ms.lock().unwrap()
+    }
+
+    /// Most recent disconnect/failure reason, if any.
+    pub fn drop_reason(&self) -> Option<String> {
+        self.last_reason.lock().unwrap().clone()
     }
 
     pub fn poll_telemetry(&mut self) -> Option<SpadeTelemetry> {

@@ -20,7 +20,7 @@ You can switch execution modes dynamically while Spade is running without restar
 2. Type `Switch Mode` to select:
    - `Switch Mode to Offline`
    - `Switch Mode to Online (WSS)`
-3. The bottom status bar immediately updates to reflect the active mode (e.g. `[OFFLINE]`, `[ONLINE]`).
+3. The bottom status bar and the Entities editor header immediately reflect the active mode. The bottom bar shows messages such as `[OFFLINE]` or `[ONLINE]`; the Entities header shows a connection badge (`local`, `online ●`, `disconnected ○`, `syncing`, or the last `error`) next to the world tree.
 
 ---
 
@@ -52,7 +52,14 @@ A split-pane editor:
 - **Right**: Inline field editor with text, number, multiline, and dropdown edit modes. Supports dirty tracking, undo for field edits, and delete with confirmation. Array fields render as sections with inline action chips ("+ Add Entry", "Clear", and per-item "▲"/"▼" reorder and "✕" remove); reorder via the chips or `Alt+Up`/`Alt+Down` on a selected array item.
 - **Raw TOML**: `Ctrl+E` toggles between the structured form and a validated raw TOML editor. Shops and Deities validate against their template structs. Socials and Weather open directly in the raw TOML editor (they are shared single files validated against `WeatherConfig` and the socials map). Motd and Banner open as plain-text documents with no TOML validation. Saving persists the whole shared file back to disk.
 - Context-sensitive **Command Sidebar** (right edge) showing available actions for the selected entity.
-- **Online Content Synchronization**: When connected to a live server in Online Mode, press `s` or click the `Sync (s)` button chip in the header bar to query the remote content catalog over `/ws/rpc` (`content.list` and `content.read`). The header bar shows the synchronized remote file count.
+- **Online Content Synchronization**: When connected to a live server in Online Mode, press `Ctrl+R` or click the `Sync` chip in the header bar to query the remote content catalog over `/ws/rpc` (`content.list` and `content.read`). The header badge shows the remote sync state and synchronized file count. **Sync is non-destructive**: in-memory edits you have not saved yet, plus any unsaved drafts, survive the merge — the server baseline is updated and your local changes are re-applied on top. Reconnecting after a drop triggers the same merge automatically.
+- **In-memory drafts persist to disk**: new entities created but not yet saved are written to `~/.config/spade/drafts.json` as you work, so unfinished builds survive a restart and are rehydrated automatically.
+
+### Connection Handling
+
+- Drops are detected automatically (`JSON-RPC` liveness checks and telemetry pings) and reconnection uses exponential backoff with jitter, capped so retries never flood the server.
+- Every connect, drop, and sync error is pushed to the **Notification History** and the Spade Logs screen (F6), and the footer badge shows the reason for the last drop (`RPC connection lost`, `telemetry ping timeout`, `closed by server`, and so on).
+- While disconnected, edits stay in memory and are visible in the editor. Attempts to save them remotely report the connection failure; nothing is discarded. In Offline Mode, `Ctrl+R` reloads templates from disk **without discarding** your unsaved edits or drafts — the disk files become the new baseline and your local changes are re-applied on top.
 
 ### F2: Room Grid
 
@@ -104,6 +111,8 @@ A real-time administrative and diagnostics dashboard for running servers:
 ### Editing Files
 
 - `Ctrl+S` — Save modified templates (persists TOML to disk).
+- `Ctrl+R` — Reload from disk in Offline Mode, or refresh from the server in Online Mode (same as the `Sync` chip). Discards nothing — unsaved edits and drafts are preserved.
+- `Ctrl+N` — Create a new entity based on the currently selected tree node.
 - `Ctrl+Z` — Undo the last field edit.
 - `/` — Open a search box to filter the active panel list.
 - `Alt+Up` / `Alt+Down` — Move the selected array item up or down (reorder).
@@ -147,6 +156,8 @@ mouse = true
 scrollback_size = 5000
 sidebar_open = true
 ```
+
+Builder drafts (unsaved new entities) are stored separately in `~/.config/spade/drafts.json` and reloaded on the next launch.
 
 ---
 

@@ -118,6 +118,73 @@ pub fn save_config(config: &SpadeConfig) -> Result<(), std::io::Error> {
     Ok(())
 }
 
+/// Persistent sidecar for in-memory builder drafts (unsaved new entities).
+///
+/// Drafts are keyed `"{category}/{id}"` and stored as JSON next to
+/// `config.toml` so they survive an app restart. All I/O is best-effort:
+/// failures are logged and never crash the builder.
+pub mod drafts {
+    use std::collections::BTreeMap;
+    use std::path::{Path, PathBuf};
+
+    fn drafts_path() -> Option<PathBuf> {
+        dirs::config_dir().map(|p| p.join("spade").join("drafts.json"))
+    }
+
+    pub fn load() -> BTreeMap<String, String> {
+        match drafts_path() {
+            Some(path) => load_path(&path),
+            None => BTreeMap::new(),
+        }
+    }
+
+    pub fn save(drafts: &BTreeMap<String, String>) -> Result<(), String> {
+        let Some(path) = drafts_path() else {
+            return Err("cannot resolve config directory".to_string());
+        };
+        save_path(&path, drafts)
+    }
+
+    pub fn load_path(path: &Path) -> BTreeMap<String, String> {
+        match std::fs::read_to_string(path) {
+            Ok(json) => serde_json::from_str(&json).unwrap_or_default(),
+            Err(_) => BTreeMap::new(),
+        }
+    }
+
+    pub fn save_path(path: &Path, drafts: &BTreeMap<String, String>) -> Result<(), String> {
+        let json = serde_json::to_string_pretty(drafts).map_err(|e| e.to_string())?;
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+        std::fs::write(path, json).map_err(|e| e.to_string())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn save_and_load_roundtrip_on_temp_file() {
+            let path =
+                std::env::temp_dir().join(format!("spade_drafts_test_{}.json", std::process::id()));
+            let map = BTreeMap::from([(
+                "items/test_draft".to_string(),
+                "name = \"Test\"\n".to_string(),
+            )]);
+            save_path(&path, &map).unwrap();
+            assert_eq!(load_path(&path), map);
+            let _ = std::fs::remove_file(&path);
+        }
+
+        #[test]
+        fn load_missing_file_returns_empty() {
+            let path = std::env::temp_dir().join("spade_drafts_does_not_exist.json");
+            assert!(load_path(&path).is_empty());
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

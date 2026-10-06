@@ -8,10 +8,10 @@ use ratatui::{
     buffer::Buffer,
     crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind},
     layout::Rect,
-    style::{Modifier as RatModifier, Style},
+    style::{Color, Modifier as RatModifier, Style},
     widgets::{Block, Borders, Widget},
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -83,6 +83,8 @@ pub struct EntitiesScreen {
     pub sync_state: RemoteSyncState,
     /// Pending action to be taken by App event loop.
     pub pending_action: crate::screens::ScreenAction,
+    /// Set whenever `draft_data` changes so the App can persist the sidecar.
+    drafts_dirty: bool,
 }
 
 impl EntitiesScreen {
@@ -116,6 +118,7 @@ impl EntitiesScreen {
             remote_catalog: None,
             sync_state: RemoteSyncState::Local,
             pending_action: crate::screens::ScreenAction::None,
+            drafts_dirty: false,
         };
         screen.rebuild_tree();
         screen
@@ -150,6 +153,62 @@ impl EntitiesScreen {
 
     pub fn set_sync_error(&mut self, err: String) {
         self.sync_state = RemoteSyncState::Error(err);
+    }
+
+    /// Inserts a draft and marks the sidecar dirty for persistence.
+    fn insert_draft(&mut self, cat: String, id: String, toml: String) {
+        self.draft_data.insert((cat, id), toml);
+        self.drafts_dirty = true;
+    }
+
+    /// Removes a draft and marks the sidecar dirty for persistence.
+    fn remove_draft(&mut self, cat: &str, id: &str) {
+        self.draft_data.remove(&(cat.to_string(), id.to_string()));
+        self.drafts_dirty = true;
+    }
+
+    /// Merges persisted drafts from a previous session into the working copy.
+    pub fn restore_drafts(&mut self, drafts: BTreeMap<String, String>) {
+        for (key, toml) in drafts {
+            let Some((cat, id)) = key.split_once('/') else {
+                continue;
+            };
+            let cat = cat.to_string();
+            let id = id.to_string();
+            insert_draft_into_registry(&mut self.registry, &cat, &id, &toml);
+            insert_draft_into_registry(&mut self.working_registry, &cat, &id, &toml);
+            self.draft_data.insert((cat, id), toml);
+        }
+        if !self.draft_data.is_empty() {
+            self.rebuild_tree();
+        }
+    }
+
+    /// Returns `true` if drafts changed since the last persistence.
+    pub fn take_drafts_dirty(&mut self) -> bool {
+        std::mem::take(&mut self.drafts_dirty)
+    }
+
+    /// Serializes the current draft set as `"{category}/{id}" -> TOML`.
+    pub fn drafts_map(&self) -> BTreeMap<String, String> {
+        self.draft_data
+            .iter()
+            .map(|((cat, id), toml)| (format!("{cat}/{id}"), toml.clone()))
+            .collect()
+    }
+
+    /// Returns the connection/sync badge label and color for the header row.
+    /// Empty label means no badge is shown (offline local mode).
+    fn sync_badge_text(&self) -> (String, Color) {
+        match &self.sync_state {
+            RemoteSyncState::Local => (String::new(), theme::FG_MUTED),
+            RemoteSyncState::Syncing => (" SYNCING… ".to_string(), theme::WARNING),
+            RemoteSyncState::Synced { count } => (format!(" SYNCED ({count}) "), theme::POSITIVE),
+            RemoteSyncState::Disconnected { count } => {
+                (format!(" DISCONNECTED ({count}) "), theme::DANGER)
+            }
+            RemoteSyncState::Error(_) => (" SYNC ERROR ".to_string(), theme::DANGER),
+        }
     }
 
     pub fn apply_remote_content(&mut self, files: Vec<(String, String)>) {
@@ -227,7 +286,7 @@ impl EntitiesScreen {
 
         let is_draft = self.draft_data.contains_key(&(cat.clone(), id.clone()));
         if is_draft {
-            self.draft_data.remove(&(cat.clone(), id.clone()));
+            self.remove_draft(&cat, &id);
             self.unsaved.remove(&(cat.clone(), id.clone()));
             remove_from_registry(&mut self.working_registry, &cat, &id);
             self.detail = None;
@@ -272,7 +331,7 @@ impl EntitiesScreen {
         }
         copy_entity_between_registries(&self.working_registry, &mut self.registry, cat, id);
         self.unsaved.remove(&(cat.to_string(), id.to_string()));
-        self.draft_data.remove(&(cat.to_string(), id.to_string()));
+        self.remove_draft(cat, id);
         self.rebuild_tree();
     }
 
@@ -302,20 +361,48 @@ impl EntitiesScreen {
     }
 
     pub fn reload_from_disk(&mut self) {
+        self.sync_detail_changes();
         let saved_drafts = std::mem::take(&mut self.draft_data);
+        let preserved_unsaved = std::mem::take(&mut self.unsaved);
+        let old_working = self.working_registry.clone();
         let (mut registry, file_map) = content::load_templates(&self.content_path);
         // Re-insert draft entities into the new registry
         for ((cat, id), toml_str) in &saved_drafts {
             insert_draft_into_registry(&mut registry, cat, id, toml_str);
         }
+        // Re-apply preserved unsaved modifications on top of the disk baseline
+        for (cat, id) in &preserved_unsaved {
+            copy_entity_between_registries(&old_working, &mut registry, cat, id);
+        }
         self.registry = registry.clone();
         self.working_registry = registry;
         self.file_map = file_map;
         self.draft_data = saved_drafts;
-        self.unsaved.clear();
+        self.unsaved = preserved_unsaved;
         self.sync_state = RemoteSyncState::Local;
-        self.detail = None;
-        self.focus = Focus::Tree;
+        // Maintain open detail inspector if present
+        if let Some(detail) = self.detail.take() {
+            let cat = detail.category;
+            let id = detail.template_id;
+            let was_dirty = detail.dirty;
+            let is_draft = self.draft_data.contains_key(&(cat.clone(), id.clone()));
+            if entity_exists_in_registry(&self.working_registry, &cat, &id) {
+                let mut new_detail = EntityInspectorScreen::new(
+                    self.working_registry.clone(),
+                    cat,
+                    id,
+                    self.file_map.clone(),
+                    Some(self.content_path.clone()),
+                    is_draft,
+                );
+                if was_dirty {
+                    new_detail.dirty = true;
+                }
+                self.detail = Some(new_detail);
+            } else {
+                self.focus = Focus::Tree;
+            }
+        }
         self.show_help = false;
         self.search = None;
         self.search_focus = false;
@@ -340,6 +427,7 @@ impl EntitiesScreen {
                     self.unsaved
                         .remove(&(detail.category.clone(), old_id.clone()));
                     self.draft_data.remove(&(detail.category.clone(), old_id));
+                    self.drafts_dirty = true;
                 }
                 let inserted = self
                     .unsaved
@@ -413,8 +501,7 @@ impl EntitiesScreen {
                     if let Ok(new_toml) = toml::to_string_pretty(&room) {
                         if let Some(area) = self.registry.areas.get_mut(area_id) {
                             area.rooms.insert(id.clone(), room.clone());
-                            self.draft_data
-                                .insert((category.to_string(), id.clone()), new_toml);
+                            self.insert_draft(category.to_string(), id.clone(), new_toml);
                         }
                         if let Some(area) = self.working_registry.areas.get_mut(area_id) {
                             area.rooms.insert(id.clone(), room);
@@ -425,8 +512,7 @@ impl EntitiesScreen {
         } else {
             insert_draft_into_registry(&mut self.registry, category, &id, &toml_str);
             insert_draft_into_registry(&mut self.working_registry, category, &id, &toml_str);
-            self.draft_data
-                .insert((category.to_string(), id.clone()), toml_str);
+            self.insert_draft(category.to_string(), id.clone(), toml_str);
         }
 
         self.rebuild_tree();
@@ -499,27 +585,7 @@ impl EntitiesScreen {
                     }
                 }
             }
-            KeyCode::Char('r') if !has_action_modifier(&key) => {
-                if self.is_online() {
-                    self.sync_state = RemoteSyncState::Syncing;
-                    self.pending_action = crate::screens::ScreenAction::RpcCall {
-                        method: "content.list".to_string(),
-                        params: serde_json::json!({ "include_content": true }),
-                        description: "fetch remote content catalog".to_string(),
-                    };
-                } else {
-                    self.reload_from_disk();
-                }
-            }
-            KeyCode::Char('s') if !has_action_modifier(&key) => {
-                self.sync_state = RemoteSyncState::Syncing;
-                self.pending_action = crate::screens::ScreenAction::RpcCall {
-                    method: "content.list".to_string(),
-                    params: serde_json::json!({ "include_content": true }),
-                    description: "fetch remote content catalog".to_string(),
-                };
-            }
-            KeyCode::Char('n') if !has_action_modifier(&key) => {
+            KeyCode::Char('n') if key.modifiers == KeyModifiers::CONTROL => {
                 let node_info = self.tree.selected_data().cloned();
                 if let Some(info) = node_info {
                     if info.id.is_empty() {
@@ -581,7 +647,7 @@ impl EntitiesScreen {
         self.unsaved.remove(&(cat.to_string(), id.to_string()));
         if is_draft {
             // Remove from registry and drafts without reloading disk
-            self.draft_data.remove(&(cat.to_string(), id.to_string()));
+            self.remove_draft(cat, id);
             remove_from_registry(&mut self.working_registry, cat, id);
             remove_from_registry(&mut self.registry, cat, id);
             self.rebuild_tree();
@@ -667,7 +733,8 @@ impl EntitiesScreen {
             "  /          Search/filter tree",
             "",
             "  Ctrl+S     Save entity",
-            "  Ctrl+R     Reload content",
+            "  Ctrl+N     Create new entity",
+            "  Ctrl+R     Reload / sync (online)",
             "  Ctrl+B     Toggle sidebar",
             "  Ctrl+1-9   Switch screens",
             "  Ctrl+D     Quit",
@@ -1721,6 +1788,25 @@ impl Screen for EntitiesScreen {
 
         let tree_width = self.tree_width_pct(area.width);
 
+        // "Sync (Ctrl+R)" chip in the header row (right-aligned)
+        if matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left))
+            && mouse.row == area.y
+            && area.width >= 32
+        {
+            const CHIP_TXT: &str = " Sync (Ctrl+R) ";
+            let chip_w = CHIP_TXT.chars().count() as u16;
+            let chip_x_start = area.x + area.width.saturating_sub(chip_w);
+            if mouse.column >= chip_x_start {
+                self.sync_state = RemoteSyncState::Syncing;
+                self.pending_action = crate::screens::ScreenAction::RpcCall {
+                    method: "content.list".to_string(),
+                    params: serde_json::json!({ "include_content": true }),
+                    description: "sync from server".to_string(),
+                };
+                return;
+            }
+        }
+
         // A modal dialog in the detail pane captures all mouse input.
         if self
             .detail
@@ -1989,7 +2075,7 @@ impl Screen for EntitiesScreen {
                     inspector.save_to_disk()?;
                     inspector.apply_changes(&mut self.working_registry);
                     inspector.apply_changes(&mut self.registry);
-                    self.draft_data.remove(&(cat.clone(), id.clone()));
+                    self.remove_draft(&cat, &id);
                     let area_id = if cat == "rooms" {
                         find_room_area(&self.registry, &id)
                             .or_else(|| find_room_area(&self.working_registry, &id))
@@ -2076,6 +2162,7 @@ impl Screen for EntitiesScreen {
                     remove_from_registry(&mut self.registry, &cat, &old_id);
                     self.unsaved.remove(&(cat.clone(), old_id.clone()));
                     self.draft_data.remove(&(cat.clone(), old_id.clone()));
+                    self.drafts_dirty = true;
                     if let Ok(new_path) = detail.resolve_save_path() {
                         if let Some(cat_map) = self.file_map.get_mut(&cat) {
                             let (old_lookup, new_lookup) = if cat == "rooms" {
@@ -2097,6 +2184,7 @@ impl Screen for EntitiesScreen {
                     d.is_draft = false;
                     d.content_path = None;
                     self.draft_data.remove(&(cat.clone(), new_id.clone()));
+                    self.drafts_dirty = true;
                     let area_id = if cat == "rooms" {
                         find_room_area(&self.registry, &new_id)
                             .or_else(|| find_room_area(&self.working_registry, &new_id))
@@ -2347,7 +2435,7 @@ impl Screen for EntitiesScreen {
                         Ok(()) => {
                             inspector.apply_changes(&mut self.working_registry);
                             inspector.apply_changes(&mut self.registry);
-                            self.draft_data.remove(&(cat.clone(), id.clone()));
+                            self.remove_draft(cat, id);
                             self.unsaved.remove(&(cat.clone(), id.clone()));
                             let area_id = if cat == "rooms" {
                                 find_room_area(&self.registry, id)
@@ -2506,6 +2594,29 @@ impl Screen for EntitiesScreen {
                 " Entities ",
                 Style::default().fg(title_fg).bg(theme::PANEL),
             );
+            // Sync badge + Sync (Ctrl+R) chip, right-aligned in the header row
+            if area.width >= 32 {
+                const CHIP_TXT: &str = " Sync (Ctrl+R) ";
+                let chip_w = CHIP_TXT.chars().count() as u16;
+                let right = area.x + area.width;
+                buf.set_string(
+                    right.saturating_sub(chip_w),
+                    area.y,
+                    CHIP_TXT,
+                    theme::chip_style(theme::ButtonVariant::Default, false),
+                );
+                let (badge_txt, badge_color) = self.sync_badge_text();
+                if !badge_txt.is_empty() {
+                    let badge_w = badge_txt.chars().count() as u16;
+                    let badge_x = right.saturating_sub(chip_w).saturating_sub(badge_w);
+                    buf.set_string(
+                        badge_x,
+                        area.y,
+                        &badge_txt,
+                        Style::default().fg(badge_color).bg(theme::PANEL),
+                    );
+                }
+            }
         }
 
         let tree_width = self.tree_width_pct(area.width);
@@ -3506,5 +3617,265 @@ item_type = "weapon"
         // Revert again when clean returns Ok(false)
         let reverted_again = screen.revert_current_entity().unwrap();
         assert!(!reverted_again);
+    }
+
+    #[test]
+    fn test_insert_and_remove_draft_mark_dirty() {
+        let mut screen = EntitiesScreen::new_shared(
+            PathBuf::from("/mock/content"),
+            TemplateRegistry::new(),
+            FileMap::new(),
+        );
+        assert!(!screen.take_drafts_dirty());
+
+        screen.insert_draft(
+            "items".to_string(),
+            "longsword".to_string(),
+            "id = \"longsword\"\nname = \"Longsword\"\n".to_string(),
+        );
+        assert!(screen.take_drafts_dirty());
+        assert!(screen
+            .draft_data
+            .contains_key(&("items".to_string(), "longsword".to_string())));
+
+        // Restoring drafts must NOT flag dirty (already persisted)
+        screen.restore_drafts(screen.drafts_map());
+        screen.restore_drafts(std::collections::BTreeMap::new());
+        assert!(!screen.take_drafts_dirty());
+
+        screen.remove_draft("items", "longsword");
+        assert!(screen.take_drafts_dirty());
+        assert!(!screen
+            .draft_data
+            .contains_key(&("items".to_string(), "longsword".to_string())));
+    }
+
+    #[test]
+    fn test_restore_drafts_rehydrates_registries() {
+        let mut screen = EntitiesScreen::new_shared(
+            PathBuf::from("/mock/content"),
+            TemplateRegistry::new(),
+            FileMap::new(),
+        );
+        let whole_draft = r#"
+id = "healing_potion"
+name = "Healing Potion"
+description = "Restores HP."
+item_type = "consumable"
+"#;
+        let drafts = std::collections::BTreeMap::from([(
+            "items/healing_potion".to_string(),
+            whole_draft.to_string(),
+        )]);
+        screen.restore_drafts(drafts);
+
+        assert!(screen
+            .draft_data
+            .contains_key(&("items".to_string(), "healing_potion".to_string())));
+        assert!(screen.registry.items.contains_key("healing_potion"));
+        assert!(screen.working_registry.items.contains_key("healing_potion"));
+        assert_eq!(
+            screen
+                .drafts_map()
+                .get("items/healing_potion")
+                .map(String::as_str),
+            Some(whole_draft)
+        );
+    }
+
+    #[test]
+    fn test_drafts_map_and_sidecar_roundtrip() {
+        let mut screen = EntitiesScreen::new_shared(
+            PathBuf::from("/mock/content"),
+            TemplateRegistry::new(),
+            FileMap::new(),
+        );
+        let whole_draft = r#"
+id = "health_potion"
+name = "Health Potion"
+description = "Restores HP."
+item_type = "consumable"
+"#;
+        screen.insert_draft(
+            "items".to_string(),
+            "health_potion".to_string(),
+            whole_draft.to_string(),
+        );
+        let serialized = screen.drafts_map();
+        assert!(serialized.contains_key("items/health_potion"));
+
+        // Simulate sidecar persistence + restore into a fresh screen
+        let path = std::env::temp_dir().join(format!(
+            "spade_entities_drafts_test_{}.json",
+            std::process::id()
+        ));
+        crate::config_file::drafts::save_path(&path, &serialized).unwrap();
+        let reloaded = crate::config_file::drafts::load_path(&path);
+
+        let mut fresh = EntitiesScreen::new_shared(
+            PathBuf::from("/mock/content"),
+            TemplateRegistry::new(),
+            FileMap::new(),
+        );
+        fresh.restore_drafts(reloaded);
+        assert!(fresh.working_registry.items.contains_key("health_potion"));
+        assert!(fresh
+            .draft_data
+            .contains_key(&("items".to_string(), "health_potion".to_string())));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn test_reload_from_disk_preserves_unsaved_edits_and_drafts() {
+        let temp_dir =
+            std::env::temp_dir().join(format!("spade_reload_test_{}", std::process::id()));
+        let items_dir = temp_dir.join("items");
+        std::fs::create_dir_all(&items_dir).unwrap();
+        std::fs::write(
+            items_dir.join("sword.toml"),
+            r#"
+id = "sword"
+name = "Bronze Sword"
+description = "A basic sword."
+item_type = "weapon"
+"#,
+        )
+        .unwrap();
+
+        let mut screen = EntitiesScreen::new(temp_dir.clone());
+        assert_eq!(screen.registry.items["sword"].name, "Bronze Sword");
+        assert!(screen.unsaved.is_empty());
+
+        // Edit sword (unsaved)
+        screen.open_detail("items".to_string(), "sword".to_string());
+        if let Some(ref mut detail) = screen.detail {
+            detail.dirty = true;
+            if let Some(item) = detail.registry.items.get_mut("sword") {
+                item.name = "Flaming Sword".to_string();
+            }
+            detail.apply_changes(&mut screen.working_registry);
+        }
+        screen.sync_detail_changes();
+        assert!(screen
+            .unsaved
+            .contains(&("items".to_string(), "sword".to_string())));
+
+        // Add a draft
+        screen.insert_draft(
+            "items".to_string(),
+            "healing_potion".to_string(),
+            r#"
+id = "healing_potion"
+name = "Healing Potion"
+description = "Restores HP."
+item_type = "consumable"
+"#
+            .to_string(),
+        );
+
+        // Simulate the offline reload (e.g. Ctrl+R in offline mode)
+        screen.reload_from_disk();
+
+        assert_eq!(screen.working_registry.items["sword"].name, "Flaming Sword");
+        assert!(screen
+            .unsaved
+            .contains(&("items".to_string(), "sword".to_string())));
+        assert!(screen
+            .draft_data
+            .contains_key(&("items".to_string(), "healing_potion".to_string())));
+        assert!(screen.working_registry.items.contains_key("healing_potion"));
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_bare_letter_keys_no_longer_trigger_actions() {
+        let mut screen = EntitiesScreen::new_shared(
+            PathBuf::from("/mock/content"),
+            TemplateRegistry::new(),
+            FileMap::new(),
+        );
+        let item_sword = r#"
+id = "sword"
+name = "Bronze Sword"
+description = "A basic sword."
+item_type = "weapon"
+"#;
+        screen.apply_remote_content(vec![(
+            "items/sword.toml".to_string(),
+            item_sword.to_string(),
+        )]);
+        assert_eq!(screen.sync_state, RemoteSyncState::Synced { count: 1 });
+        assert!(matches!(
+            screen.pending_action,
+            crate::screens::ScreenAction::None
+        ));
+        let drafts_before = screen.draft_data.len();
+        let working_items_before = screen.working_registry.items.len();
+
+        // Bare s / r / n in tree focus must not dispatch sync/create actions
+        for key in ['s', 'r', 'n'] {
+            screen.handle_key(KeyEvent::new(KeyCode::Char(key), KeyModifiers::NONE));
+        }
+
+        assert_eq!(screen.sync_state, RemoteSyncState::Synced { count: 1 });
+        assert!(matches!(
+            screen.pending_action,
+            crate::screens::ScreenAction::None
+        ));
+        assert_eq!(screen.draft_data.len(), drafts_before);
+        assert_eq!(screen.working_registry.items.len(), working_items_before);
+    }
+
+    #[test]
+    fn test_ctrl_n_creates_entity_from_tree_selection() {
+        let mut screen = EntitiesScreen::new_shared(
+            PathBuf::from("/mock/content"),
+            TemplateRegistry::new(),
+            FileMap::new(),
+        );
+        let item_sword = r#"
+id = "sword"
+name = "Bronze Sword"
+description = "A basic sword."
+item_type = "weapon"
+"#;
+        screen.apply_remote_content(vec![(
+            "items/sword.toml".to_string(),
+            item_sword.to_string(),
+        )]);
+
+        // Select the swords node in the tree
+        let idx = screen
+            .tree
+            .flatten()
+            .iter()
+            .position(|(_, node)| node.data.category == "items" && node.data.id == "sword");
+        let idx = idx.expect("sword node should exist in tree");
+        screen.tree.selected = Some(idx);
+
+        let items_before = screen.working_registry.items.len();
+        screen.handle_key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL));
+
+        assert_eq!(screen.working_registry.items.len(), items_before + 1);
+        assert_eq!(screen.draft_data.len(), 1);
+        assert_eq!(screen.focus, Focus::Detail);
+        let new_item = screen
+            .working_registry
+            .items
+            .iter()
+            .find(|(id, _)| *id != "sword")
+            .map(|(id, _)| id.clone())
+            .expect("a new item draft should exist");
+        assert!(screen
+            .draft_data
+            .contains_key(&("items".to_string(), new_item)));
+
+        // bare n must do nothing even with a selection
+        screen.show_help = false;
+        screen.focus = Focus::Tree;
+        let before = screen.draft_data.len();
+        screen.handle_key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE));
+        assert_eq!(screen.draft_data.len(), before);
     }
 }

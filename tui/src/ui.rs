@@ -115,11 +115,19 @@ pub fn render(app: &mut App, frame: &mut Frame) {
                     theme::BG,
                     theme::WARNING,
                 ),
-                crate::network::ConnectionStatus::Disconnected => (
-                    format!(" reconnecting ○ {target} "),
-                    theme::FG,
-                    theme::DANGER,
-                ),
+                crate::network::ConnectionStatus::Disconnected => {
+                    let reason = app
+                        .network_client
+                        .as_ref()
+                        .and_then(|c| c.drop_reason())
+                        .map(|r| format!(" ({r})"))
+                        .unwrap_or_default();
+                    (
+                        format!(" reconnecting ○ {target}{reason} "),
+                        theme::FG,
+                        theme::DANGER,
+                    )
+                }
             }
         }
     };
