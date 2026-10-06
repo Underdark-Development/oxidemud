@@ -386,7 +386,7 @@ impl Table {
                 "  "
             };
 
-            if has_error && (is_hovered || (self.hovered.is_none() && is_selected)) {
+            if has_error && is_hovered {
                 if let Some(ref err) = err_info {
                     active_tooltip = Some((
                         area.x + 2,

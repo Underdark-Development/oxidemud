@@ -1486,13 +1486,56 @@ pub fn apply_spawn_update(
     toml::to_string_pretty(&root).map_err(|e| format!("Failed to serialize TOML: {e}"))
 }
 
+pub fn humanize_key(key: &str) -> String {
+    let parts: Vec<String> = key
+        .split(['_', '.'])
+        .map(|p| {
+            let mut chars = p.chars();
+            match chars.next() {
+                Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                None => String::new(),
+            }
+        })
+        .collect();
+    parts.join(" ")
+}
+
+pub fn apply_record_update(
+    toml_str: &str,
+    array_path: &str,
+    record_index: usize,
+    updated_fields: &toml::map::Map<String, Value>,
+) -> Result<String, String> {
+    let mut root: Value =
+        toml::from_str(toml_str).map_err(|e| format!("Failed to parse TOML: {e}"))?;
+    let parts = parse_path_segments(array_path);
+    let arr = get_or_create_array_mut(&mut root, &parts)?;
+
+    if record_index >= arr.len() {
+        return Err(format!(
+            "Record index {record_index} out of bounds (len: {})",
+            arr.len()
+        ));
+    }
+
+    let record_table = arr[record_index]
+        .as_table_mut()
+        .ok_or_else(|| format!("Entry at index {record_index} is not a table"))?;
+
+    for (k, v) in updated_fields {
+        record_table.insert(k.clone(), v.clone());
+    }
+
+    toml::to_string_pretty(&root).map_err(|e| format!("Failed to serialize TOML: {e}"))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Segment {
+pub enum Segment {
     Key(String),
     Index(usize),
 }
 
-fn parse_path_segments(path: &str) -> Vec<Segment> {
+pub fn parse_path_segments(path: &str) -> Vec<Segment> {
     let mut segments = Vec::new();
     let parts = path.split('.');
     for p in parts {
@@ -2065,5 +2108,24 @@ allowed_alignments = []
         assert_eq!(column_width_clamp("event", 6), 8);
         assert_eq!(column_width_clamp("event", 12), 12);
         assert_eq!(column_width_clamp("event", 30), 18);
+    }
+
+    #[test]
+    fn test_apply_record_update() {
+        let toml_str = r#"
+id = "dagger"
+name = "Bronze Dagger"
+
+[[loot.entries]]
+item = "copper_coin"
+chance = 50
+"#;
+        let mut updated_fields = TomlTable::new();
+        updated_fields.insert("item".to_string(), Value::String("silver_coin".to_string()));
+        updated_fields.insert("chance".to_string(), Value::Integer(90));
+
+        let updated = apply_record_update(toml_str, "loot.entries", 0, &updated_fields).unwrap();
+        assert!(updated.contains("silver_coin"));
+        assert!(updated.contains("90"));
     }
 }

@@ -1,5 +1,4 @@
 use crate::app::App;
-use crate::screens::ScreenId;
 use crate::theme;
 use ratatui::{
     layout::{Constraint, Layout},
@@ -41,89 +40,16 @@ pub fn render(app: &mut App, frame: &mut Frame) {
         }
     }
 
-    let (content_area, sidebar_area) = if app.sidebar_visible {
-        let h = Layout::horizontal([Constraint::Fill(1), Constraint::Length(36)]);
-        let [c, s] = h.areas(main_area);
-        (c, Some(s))
-    } else {
-        (main_area, None)
-    };
+    let content_area = main_area;
 
     // When an app-level overlay (palette, dialog, menu dropdown) is open, do
     // not propagate hover state so highlights never bleed through to the
-    // underlying screen or sidebar.
+    // underlying screen.
     let overlay_active =
         app.command_palette_open || app.quit_dialog.is_some() || app.menu_bar.open_menu.is_some();
     let mouse_pos = if overlay_active { None } else { app.mouse_pos };
-    let sidebar_focused = app.sidebar_focused;
-    app.active_screen_mut().set_sidebar_focused(sidebar_focused);
+    app.active_screen_mut().set_sidebar_focused(false);
     app.active_screen_mut().render(content_area, buf, mouse_pos);
-
-    if let Some(sidebar_area) = sidebar_area {
-        for y in sidebar_area.y..sidebar_area.y + sidebar_area.height {
-            for x in sidebar_area.x..sidebar_area.x + sidebar_area.width {
-                if let Some(cell) = buf.cell_mut((x, y)) {
-                    cell.set_bg(theme::PANEL);
-                }
-            }
-        }
-
-        let sidebar_title_fg = if app.sidebar_focused {
-            theme::FG
-        } else {
-            theme::FG_MUTED
-        };
-        let sidebar_title = if app.active_screen == ScreenId::RoomGrid {
-            " Attributes "
-        } else {
-            " Commands "
-        };
-        buf.set_string(
-            sidebar_area.x,
-            sidebar_area.y,
-            sidebar_title,
-            Style::default().fg(sidebar_title_fg).bg(theme::PANEL),
-        );
-
-        let inner_area = ratatui::layout::Rect::new(
-            sidebar_area.x,
-            sidebar_area.y + 1,
-            sidebar_area.width,
-            sidebar_area.height.saturating_sub(1),
-        );
-
-        let ctx = app.active_screen().selection_context();
-        let contextual = app.active_screen().contextual_commands();
-
-        // Pass room details if on Room Grid screen
-        let selected_room = if app.active_screen == ScreenId::RoomGrid {
-            ctx.as_ref().and_then(|c| {
-                if let Some(entities) = app.screens[ScreenId::Entities.as_index()]
-                    .as_any()
-                    .downcast_ref::<crate::screens::entities::EntitiesScreen>()
-                {
-                    if let Some(mod_room) = entities.get_displayed_modified_room(&c.id) {
-                        return Some(mod_room.clone());
-                    }
-                }
-                app.registry
-                    .areas
-                    .values()
-                    .find_map(|a| a.rooms.get(&c.id))
-                    .cloned()
-            })
-        } else {
-            None
-        };
-        app.command_sidebar.room_details = selected_room;
-
-        app.command_sidebar.update_context(
-            ctx.as_ref().map(|c| (c.name.clone(), c.category.clone())),
-            &contextual,
-        );
-        app.command_sidebar
-            .render(inner_area, buf, app.sidebar_focused, mouse_pos);
-    }
 
     // --- Command Palette Overlay ---
     if app.command_palette_open {

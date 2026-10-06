@@ -19,7 +19,7 @@ use ratatui::{
         execute,
         terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
     },
-    layout::{Constraint, Layout, Rect},
+    layout::Rect,
     Terminal,
 };
 use std::io;
@@ -947,39 +947,7 @@ impl App {
                     // Mouse left the menu bar area with no menu open — clear hover
                     self.menu_bar.hovered_label = None;
 
-                    let content_area = if self.sidebar_visible {
-                        let h = Layout::horizontal([Constraint::Fill(1), Constraint::Length(36)]);
-                        let [c, _] = h.areas(main_area);
-                        c
-                    } else {
-                        main_area
-                    };
-
-                    if self.sidebar_visible {
-                        let sidebar_area = Rect::new(
-                            size.width.saturating_sub(36),
-                            main_area.y,
-                            36,
-                            main_area.height,
-                        );
-                        let inner_area = Rect::new(
-                            sidebar_area.x,
-                            sidebar_area.y + 1,
-                            sidebar_area.width,
-                            sidebar_area.height.saturating_sub(1),
-                        );
-                        if mouse.column >= sidebar_area.x {
-                            self.sidebar_focused = true;
-                            if let Some(action) =
-                                self.command_sidebar.handle_mouse(mouse, inner_area)
-                            {
-                                self.sidebar_focused = false;
-                                self.handle_command_action(action);
-                            }
-                            continue;
-                        }
-                    }
-
+                    let content_area = main_area;
                     self.sidebar_focused = false;
                     self.active_screen_mut().handle_mouse(mouse, content_area);
                 }

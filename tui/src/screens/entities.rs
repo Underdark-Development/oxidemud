@@ -2559,7 +2559,24 @@ impl Screen for EntitiesScreen {
 
         if let Some(ref mut detail) = self.detail {
             detail.muted = detail_muted;
-            if detail_area.width >= 4 && detail_area.height >= 2 {
+            if detail_area.width >= 4 && detail_area.height >= 4 {
+                let inner_h = detail_area.height.saturating_sub(1);
+                let render_area =
+                    Rect::new(detail_area.x, detail_area.y, detail_area.width, inner_h);
+                detail.render(render_area, buf, mouse_pos);
+
+                let hint_line =
+                    " ↑↓ Navigate  •  Space Toggle  •  Enter Edit  •  Tab Tree  •  Ctrl+E Raw ";
+                let hint_w = hint_line.chars().count() as u16;
+                if hint_w < detail_area.width {
+                    buf.set_string(
+                        detail_area.x + 2,
+                        detail_area.y + detail_area.height - 1,
+                        hint_line,
+                        Style::default().fg(theme::FG_FAINT).bg(theme::BG),
+                    );
+                }
+            } else if detail_area.width >= 4 && detail_area.height >= 2 {
                 detail.render(detail_area, buf, mouse_pos);
             }
         }

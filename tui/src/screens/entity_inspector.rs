@@ -16,7 +16,9 @@ use super::{has_action_modifier, Screen};
 use crate::components::dropdown::{
     dropdown_item_style, highlight_dropdown_row, render_dropdown_box,
 };
-use crate::components::{BadgeKind, Button, Dialog, ScrollState, Table};
+use crate::components::{
+    BadgeKind, Button, CatalogContext, CommandAction, Dialog, RecordModal, ScrollState, Table,
+};
 use crate::content::FileMap;
 use crate::theme::{self, ButtonState, ButtonVariant};
 
@@ -24,6 +26,13 @@ mod config_assets;
 pub mod dynamic_form;
 pub mod raw_editor;
 use raw_editor::{RawTomlEditor, ViewMode};
+
+#[derive(Debug, Clone)]
+pub struct RecordModalState {
+    pub array_path: String,
+    pub record_index: usize,
+    pub modal: RecordModal,
+}
 
 enum EditMode {
     Idle,
@@ -57,6 +66,7 @@ enum EditMode {
         original: String,
     },
     SpawnDetail(Box<SpawnDetailModalState>),
+    RecordModal(Box<RecordModalState>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -124,6 +134,8 @@ pub struct EntityInspectorScreen {
     pub view_mode: ViewMode,
     pub raw_editor: RawTomlEditor,
     pub pending_action: super::ScreenAction,
+    pub form_btn_rect: Option<Rect>,
+    pub raw_btn_rect: Option<Rect>,
 }
 
 impl EntityInspectorScreen {
@@ -159,6 +171,8 @@ impl EntityInspectorScreen {
             view_mode: ViewMode::Structured,
             raw_editor: RawTomlEditor::new(),
             pending_action: super::ScreenAction::None,
+            form_btn_rect: None,
+            raw_btn_rect: None,
         };
         screen.load_table();
         if is_raw_content_category(&screen.category) {
@@ -543,7 +557,7 @@ impl EntityInspectorScreen {
             | EditMode::Multiline { row, .. }
             | EditMode::Dropdown { row, .. }
             | EditMode::MultiSelect { row, .. } => Some(*row),
-            EditMode::Idle | EditMode::SpawnDetail(_) => None,
+            EditMode::Idle | EditMode::SpawnDetail(_) | EditMode::RecordModal(_) => None,
         };
         self.table.editing_cell = if is_inline_editing {
             editing_row.map(|r| (r, 1))
@@ -853,154 +867,137 @@ impl EntityInspectorScreen {
             return;
         }
 
-        if let Some(meta) = self.row_metadata.get(row) {
-            if meta.is_decoration() || matches!(meta, dynamic_form::RowMeta::ArrayHeader { .. }) {
+        let meta = match self.row_metadata.get(row).cloned() {
+            Some(m) => m,
+            None => return,
+        };
+
+        if meta.is_decoration() || matches!(meta, dynamic_form::RowMeta::ArrayHeader { .. }) {
+            return;
+        }
+        if let dynamic_form::RowMeta::Scalar { field, value } = &meta {
+            let lower = value.trim().to_lowercase();
+            if lower == "true" || lower == "false" {
+                let new_val = if lower == "true" { "false" } else { "true" };
+                let _ = self.update_registry(field, new_val);
+                self.dirty = true;
+                self.load_table();
+                self.table.selected = Some(row);
                 return;
             }
-            match meta {
-                dynamic_form::RowMeta::SubTableRow {
-                    array_field,
-                    index,
-                    columns,
-                    values,
-                    ..
-                } => {
-                    if array_field == "spawns" {
-                        self.open_spawn_detail_modal(*index);
-                        return;
-                    }
-                    if columns.is_empty() {
-                        return;
-                    }
-                    if self.active_sub_col >= columns.len() {
-                        self.active_sub_col = columns.len().saturating_sub(1);
-                    }
-                    let col = &columns[self.active_sub_col];
-                    let val = values.get(self.active_sub_col).cloned().unwrap_or_default();
-                    let is_primitive = columns.len() == 1 && col == "value";
-                    let is_nested_array = !is_primitive && dynamic_form::is_array_field_name(col);
-                    let full_field = if is_primitive {
-                        format!("{array_field}[{index}]")
-                    } else {
-                        format!("{array_field}[{index}].{col}")
-                    };
+        }
+        match &meta {
+            dynamic_form::RowMeta::SubTableRow {
+                array_field,
+                index,
+                columns,
+                values,
+                ..
+            } => {
+                if array_field == "spawns" {
+                    self.open_spawn_detail_modal(*index);
+                    return;
+                }
+                if columns.is_empty() {
+                    return;
+                }
+                if self.active_sub_col >= columns.len() {
+                    self.active_sub_col = columns.len().saturating_sub(1);
+                }
+                let col = &columns[self.active_sub_col];
+                let val = values.get(self.active_sub_col).cloned().unwrap_or_default();
+                let is_primitive = columns.len() == 1 && col == "value";
+                let is_nested_array = !is_primitive && dynamic_form::is_array_field_name(col);
+                let full_field = if is_primitive {
+                    format!("{array_field}[{index}]")
+                } else {
+                    format!("{array_field}[{index}].{col}")
+                };
 
-                    self.table.rows[row][1] = val.clone();
+                self.table.rows[row][1] = val.clone();
 
-                    let dropdown_opts = if is_primitive {
-                        self.get_dropdown_options(array_field)
-                            .or_else(|| self.get_dropdown_options(&full_field))
-                    } else {
-                        self.get_dropdown_options(col)
-                            .or_else(|| self.get_dropdown_options(&full_field))
-                    };
+                let dropdown_opts = if is_primitive {
+                    self.get_dropdown_options(array_field)
+                        .or_else(|| self.get_dropdown_options(&full_field))
+                } else {
+                    self.get_dropdown_options(col)
+                        .or_else(|| self.get_dropdown_options(&full_field))
+                };
 
-                    if is_nested_array {
-                        let mut selected = std::collections::HashSet::new();
-                        for item in val.split(',') {
-                            let trimmed = item.trim();
-                            if !trimmed.is_empty() {
-                                selected.insert(trimmed.to_string());
+                if is_nested_array {
+                    let mut selected = std::collections::HashSet::new();
+                    for item in val.split(',') {
+                        let trimmed = item.trim();
+                        if !trimmed.is_empty() {
+                            selected.insert(trimmed.to_string());
+                        }
+                    }
+
+                    if let Some(mut options) = dropdown_opts {
+                        for s in &selected {
+                            if !options.contains(s) {
+                                options.push(s.clone());
                             }
                         }
-
-                        if let Some(mut options) = dropdown_opts {
-                            for s in &selected {
-                                if !options.contains(s) {
-                                    options.push(s.clone());
-                                }
-                            }
-                            self.edit_mode = EditMode::MultiSelect {
-                                row,
-                                selection: 0,
-                                options,
-                                selected,
-                                original: val,
-                            };
-                        } else {
-                            self.edit_mode = EditMode::Text {
-                                row,
-                                cursor: val.len(),
-                                original: val,
-                            };
-                        }
-                        return;
-                    }
-
-                    if let Some(options) = dropdown_opts {
-                        let sel = options.iter().position(|o| o == &val).unwrap_or(0);
-                        self.edit_mode = EditMode::Dropdown {
+                        self.edit_mode = EditMode::MultiSelect {
                             row,
-                            selection: sel,
+                            selection: 0,
                             options,
+                            selected,
                             original: val,
                         };
                     } else {
-                        let target_name = if is_primitive {
-                            array_field.as_str()
-                        } else {
-                            col.as_str()
+                        self.edit_mode = EditMode::Text {
+                            row,
+                            cursor: val.len(),
+                            original: val,
                         };
-                        let is_number = matches!(
-                            target_name.rsplit('.').next().unwrap_or(target_name),
-                            "level"
-                                | "weight"
-                                | "value"
-                                | "speed"
-                                | "chance"
-                                | "min"
-                                | "max"
-                                | "count"
-                                | "armor"
-                                | "xp_value"
-                                | "aggro_range"
-                                | "current"
-                                | "hp"
-                                | "mp"
-                                | "reset_secs"
-                                | "respawn_secs"
-                                | "price"
-                                | "amount"
-                                | "pieces_required"
-                                | "min_count"
-                                | "max_count"
-                                | "multiplier"
-                                | "secs"
-                        ) || val.parse::<f64>().is_ok();
-
-                        if is_number {
-                            self.edit_mode = EditMode::Number {
-                                row,
-                                cursor: val.len(),
-                                original: val,
-                            };
-                        } else {
-                            self.edit_mode = EditMode::Text {
-                                row,
-                                cursor: val.len(),
-                                original: val,
-                            };
-                        }
                     }
                     return;
                 }
-                dynamic_form::RowMeta::ArrayPrimitiveRow {
-                    array_field, index, ..
-                } => {
-                    let full_field = format!("{array_field}[{index}]");
-                    let val = self.table.rows[row][1].clone();
-                    if let Some(options) = self
-                        .get_dropdown_options(array_field)
-                        .or_else(|| self.get_dropdown_options(&full_field))
-                    {
-                        let sel = options.iter().position(|o| o == &val).unwrap_or(0);
-                        self.edit_mode = EditMode::Dropdown {
-                            row,
-                            selection: sel,
-                            options,
-                            original: val,
-                        };
-                    } else if val.parse::<f64>().is_ok() {
+
+                if let Some(options) = dropdown_opts {
+                    let sel = options.iter().position(|o| o == &val).unwrap_or(0);
+                    self.edit_mode = EditMode::Dropdown {
+                        row,
+                        selection: sel,
+                        options,
+                        original: val,
+                    };
+                } else {
+                    let target_name = if is_primitive {
+                        array_field.as_str()
+                    } else {
+                        col.as_str()
+                    };
+                    let is_number = matches!(
+                        target_name.rsplit('.').next().unwrap_or(target_name),
+                        "level"
+                            | "weight"
+                            | "value"
+                            | "speed"
+                            | "chance"
+                            | "min"
+                            | "max"
+                            | "count"
+                            | "armor"
+                            | "xp_value"
+                            | "aggro_range"
+                            | "current"
+                            | "hp"
+                            | "mp"
+                            | "reset_secs"
+                            | "respawn_secs"
+                            | "price"
+                            | "amount"
+                            | "pieces_required"
+                            | "min_count"
+                            | "max_count"
+                            | "multiplier"
+                            | "secs"
+                    ) || val.parse::<f64>().is_ok();
+
+                    if is_number {
                         self.edit_mode = EditMode::Number {
                             row,
                             cursor: val.len(),
@@ -1013,10 +1010,41 @@ impl EntityInspectorScreen {
                             original: val,
                         };
                     }
-                    return;
                 }
-                _ => {}
+                return;
             }
+            dynamic_form::RowMeta::ArrayPrimitiveRow {
+                array_field, index, ..
+            } => {
+                let full_field = format!("{array_field}[{index}]");
+                let val = self.table.rows[row][1].clone();
+                if let Some(options) = self
+                    .get_dropdown_options(array_field)
+                    .or_else(|| self.get_dropdown_options(&full_field))
+                {
+                    let sel = options.iter().position(|o| o == &val).unwrap_or(0);
+                    self.edit_mode = EditMode::Dropdown {
+                        row,
+                        selection: sel,
+                        options,
+                        original: val,
+                    };
+                } else if val.parse::<f64>().is_ok() {
+                    self.edit_mode = EditMode::Number {
+                        row,
+                        cursor: val.len(),
+                        original: val,
+                    };
+                } else {
+                    self.edit_mode = EditMode::Text {
+                        row,
+                        cursor: val.len(),
+                        original: val,
+                    };
+                }
+                return;
+            }
+            _ => {}
         }
 
         self.edit_mode = self.detect_field_kind(row);
@@ -1028,7 +1056,7 @@ impl EntityInspectorScreen {
             return;
         }
         let (row, value_opt) = match &self.edit_mode {
-            EditMode::Idle | EditMode::SpawnDetail(_) => return,
+            EditMode::Idle | EditMode::SpawnDetail(_) | EditMode::RecordModal(_) => return,
             EditMode::Text { row, .. } | EditMode::Number { row, .. } => {
                 (*row, Some(self.table.rows[*row][1].clone()))
             }
@@ -1301,6 +1329,108 @@ impl EntityInspectorScreen {
                 tracing::error!("Failed to update spawn entry: {e}");
             }
         }
+    }
+
+    pub fn open_record_modal(
+        &mut self,
+        array_path: &str,
+        record_index: usize,
+        initial_field: Option<&str>,
+    ) {
+        let current_toml = match self.serialize_registry_data() {
+            Ok(s) => s,
+            Err(_) => return,
+        };
+        let root: toml::Value = match toml::from_str(&current_toml) {
+            Ok(v) => v,
+            Err(_) => return,
+        };
+        let parts = dynamic_form::parse_path_segments(array_path);
+        let mut curr = &root;
+        for part in parts {
+            curr = match part {
+                dynamic_form::Segment::Key(k) => match curr.get(&k) {
+                    Some(v) => v,
+                    None => return,
+                },
+                dynamic_form::Segment::Index(i) => match curr.get(i) {
+                    Some(v) => v,
+                    None => return,
+                },
+            };
+        }
+        let arr = match curr.as_array() {
+            Some(a) => a,
+            None => return,
+        };
+        let record = match arr.get(record_index).and_then(|v| v.as_table()) {
+            Some(t) => t,
+            None => return,
+        };
+
+        let mut classes: Vec<String> = self.registry.classes.keys().cloned().collect();
+        classes.sort();
+        let mut races: Vec<String> = self.registry.races.keys().cloned().collect();
+        races.sort();
+        let alignments: Vec<String> = oxide_core::components::Alignment::ALL
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let mut rooms = Vec::new();
+        for area in self.registry.areas.values() {
+            for room_id in area.rooms.keys() {
+                rooms.push(format!("{}:{}", area.id, room_id));
+            }
+        }
+        rooms.sort();
+        let mut items: Vec<String> = self.registry.items.keys().cloned().collect();
+        items.sort();
+
+        let catalog = CatalogContext {
+            classes,
+            races,
+            alignments,
+            rooms,
+            items,
+        };
+
+        let title = format!(
+            "Edit {}: #{}",
+            dynamic_form::humanize_key(array_path),
+            record_index
+        );
+        let mut modal = RecordModal::from_toml_table(title, record, &catalog);
+        if let Some(target) = initial_field {
+            if let Some(pos) = modal.fields.iter().position(|f| f.key == target) {
+                modal.focused_index = pos;
+            }
+        }
+
+        self.edit_mode = EditMode::RecordModal(Box::new(RecordModalState {
+            array_path: array_path.to_string(),
+            record_index,
+            modal,
+        }));
+    }
+
+    pub(crate) fn update_record_entry(
+        &mut self,
+        array_path: &str,
+        index: usize,
+        table: &toml::map::Map<String, toml::Value>,
+    ) -> Result<(), String> {
+        let current_toml = self.serialize_registry_data().map_err(|e| e.to_string())?;
+        let updated_toml =
+            dynamic_form::apply_record_update(&current_toml, array_path, index, table)?;
+        try_deserialize_and_update(
+            &self.category,
+            &self.template_id,
+            &updated_toml,
+            &mut self.registry,
+        )?;
+        self.dirty = true;
+        self.load_table();
+        Ok(())
     }
 
     /// Persist the entity to disk with round-trip validation.
@@ -1848,12 +1978,15 @@ impl EntityInspectorScreen {
     }
 
     fn cancel_edit(&mut self) {
-        if matches!(self.edit_mode, EditMode::SpawnDetail(_)) {
+        if matches!(
+            self.edit_mode,
+            EditMode::SpawnDetail(_) | EditMode::RecordModal(_)
+        ) {
             self.edit_mode = EditMode::Idle;
             return;
         }
         let (row, original) = match &self.edit_mode {
-            EditMode::Idle | EditMode::SpawnDetail(_) => return,
+            EditMode::Idle | EditMode::SpawnDetail(_) | EditMode::RecordModal(_) => return,
             EditMode::Text { row, original, .. }
             | EditMode::Number { row, original, .. }
             | EditMode::Multiline { row, original, .. }
@@ -2209,7 +2342,11 @@ impl Screen for EntityInspectorScreen {
     }
 
     fn modal_overlay_active(&self) -> bool {
-        self.delete_dialog.is_some() || matches!(self.edit_mode, EditMode::SpawnDetail(_))
+        self.delete_dialog.is_some()
+            || matches!(
+                self.edit_mode,
+                EditMode::SpawnDetail(_) | EditMode::RecordModal(_)
+            )
     }
 
     fn handle_key(&mut self, key: KeyEvent) -> bool {
@@ -2249,6 +2386,24 @@ impl Screen for EntityInspectorScreen {
             return handled;
         }
 
+        if let EditMode::RecordModal(ref mut state) = self.edit_mode {
+            let res = state.modal.handle_key(key);
+            match res {
+                Some(true) => {
+                    let path = state.array_path.clone();
+                    let idx = state.record_index;
+                    let table = state.modal.to_toml_table();
+                    self.edit_mode = EditMode::Idle;
+                    let _ = self.update_record_entry(&path, idx, &table);
+                }
+                Some(false) => {
+                    self.edit_mode = EditMode::Idle;
+                }
+                None => {}
+            }
+            return true;
+        }
+
         match self.edit_mode {
             EditMode::Idle => self.handle_key_idle(key),
             EditMode::Text { .. } | EditMode::Number { .. } => self.handle_key_inline(key),
@@ -2258,6 +2413,7 @@ impl Screen for EntityInspectorScreen {
             EditMode::SpawnDetail(_) => {
                 self.handle_key_spawn_modal(key);
             }
+            EditMode::RecordModal(_) => {}
         }
         true
     }
@@ -2271,34 +2427,27 @@ impl Screen for EntityInspectorScreen {
     }
 
     fn syntax_error_count(&self) -> usize {
-        if self.view_mode == ViewMode::RawToml {
-            if let Some(ref err) = self.raw_editor.error {
-                if err.is_syntax {
-                    return 1;
-                }
+        if let Some(ref err) = self.raw_editor.error {
+            if !err.message.is_empty() {
+                1
+            } else {
+                0
             }
+        } else {
+            0
         }
-        0
     }
 
     fn validation_error_count(&self) -> usize {
-        if self.view_mode == ViewMode::RawToml {
-            if let Some(ref err) = self.raw_editor.error {
-                if !err.is_syntax {
-                    return 1;
-                }
-            }
-            0
-        } else {
-            self.validate_entity().len()
-        }
+        self.validate_entity().len()
     }
 
-    fn handle_command_action(
-        &mut self,
-        action: &crate::components::CommandAction,
-    ) -> Result<bool, String> {
-        if action == &crate::components::CommandAction::ToggleViewMode {
+    fn handle_command_action(&mut self, action: &CommandAction) -> Result<bool, String> {
+        if matches!(action, CommandAction::SaveEntity) {
+            self.save_to_disk()?;
+            return Ok(true);
+        }
+        if matches!(action, CommandAction::ToggleViewMode) {
             self.toggle_view_mode();
             return Ok(true);
         }
@@ -2323,6 +2472,28 @@ impl Screen for EntityInspectorScreen {
             }
             return;
         }
+
+        if matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left)) {
+            if let Some(rect) = self.form_btn_rect {
+                if mouse.column >= rect.x
+                    && mouse.column < rect.x + rect.width
+                    && mouse.row == rect.y
+                {
+                    self.view_mode = ViewMode::Structured;
+                    return;
+                }
+            }
+            if let Some(rect) = self.raw_btn_rect {
+                if mouse.column >= rect.x
+                    && mouse.column < rect.x + rect.width
+                    && mouse.row == rect.y
+                {
+                    self.view_mode = ViewMode::RawToml;
+                    return;
+                }
+            }
+        }
+
         if self.view_mode == ViewMode::RawToml {
             let inner_area = Rect::new(
                 area.x,
@@ -2333,6 +2504,24 @@ impl Screen for EntityInspectorScreen {
             self.raw_editor.handle_mouse(mouse, inner_area);
             return;
         }
+        if let EditMode::RecordModal(ref mut state) = self.edit_mode {
+            let res = state.modal.handle_mouse(mouse);
+            match res {
+                Some(true) => {
+                    let path = state.array_path.clone();
+                    let idx = state.record_index;
+                    let table = state.modal.to_toml_table();
+                    self.edit_mode = EditMode::Idle;
+                    let _ = self.update_record_entry(&path, idx, &table);
+                }
+                Some(false) => {
+                    self.edit_mode = EditMode::Idle;
+                }
+                None => {}
+            }
+            return;
+        }
+
         match self.edit_mode {
             EditMode::Idle => self.handle_mouse_idle(mouse, area),
             EditMode::Dropdown { .. } => self.handle_mouse_dropdown(mouse, area),
@@ -2349,10 +2538,6 @@ impl Screen for EntityInspectorScreen {
 
         self.dropdown_rect = None;
 
-        let mode_tab = match self.view_mode {
-            ViewMode::Structured => "[Form]  Raw TOML (Ctrl+E)",
-            ViewMode::RawToml => "Form  [Raw TOML (Ctrl+E)]",
-        };
         let val_errors = self.validate_entity();
         let err_suffix = if let Some(err) = val_errors.first() {
             format!("  │  ⚠ {}", err)
@@ -2365,8 +2550,8 @@ impl Screen for EntityInspectorScreen {
             ""
         };
         let info = format!(
-            " {} > {}{}  │  {}{}",
-            self.category, self.template_id, dirty_suffix, mode_tab, err_suffix
+            " {} > {}{}{}",
+            self.category, self.template_id, dirty_suffix, err_suffix
         );
         let header_style = if val_errors.is_empty() {
             theme::text()
@@ -2378,6 +2563,32 @@ impl Screen for EntityInspectorScreen {
                 .add_modifier(ratatui::style::Modifier::BOLD)
         };
         buf.set_string(area.x, area.y, &info, header_style);
+
+        // Render Button components for Form and Raw TOML
+        let raw_btn = Button::new("Raw TOML (Ctrl+E)", ButtonVariant::Default);
+        let form_btn = Button::new("Form", ButtonVariant::Default);
+        let right_x = area.x + area.width;
+        let raw_x = right_x.saturating_sub(raw_btn.width() + 1);
+        let form_x = raw_x.saturating_sub(form_btn.width() + 1);
+
+        let form_state = if self.view_mode == ViewMode::Structured {
+            ButtonState::Active
+        } else {
+            ButtonState::Inactive
+        };
+        let raw_state = if self.view_mode == ViewMode::RawToml {
+            ButtonState::Active
+        } else {
+            ButtonState::Inactive
+        };
+
+        if form_x > area.x + (info.len() as u16) + 2 {
+            self.form_btn_rect = Some(form_btn.render(buf, form_x, area.y, form_state));
+            self.raw_btn_rect = Some(raw_btn.render(buf, raw_x, area.y, raw_state));
+        } else {
+            self.form_btn_rect = None;
+            self.raw_btn_rect = None;
+        }
 
         let inner_area = Rect::new(
             area.x,
@@ -2391,12 +2602,22 @@ impl Screen for EntityInspectorScreen {
             return;
         }
 
+        if let EditMode::RecordModal(ref mut state) = self.edit_mode {
+            state.modal.render(area, buf, mouse_pos);
+            return;
+        }
+
         self.table.row_errors.clear();
 
         // 1. TOML Syntax / Schema Errors
         if let Some(ref toml_err) = self.raw_editor.error {
             let msg = toml_err.message.clone();
             for (row_idx, row) in self.table.rows.iter().enumerate() {
+                if let Some(meta) = self.row_metadata.get(row_idx) {
+                    if meta.is_decoration() {
+                        continue;
+                    }
+                }
                 let f_name = row[0].trim();
                 if f_name.len() > 1 && msg.contains(f_name) {
                     self.table.row_errors.insert(
@@ -2415,7 +2636,15 @@ impl Screen for EntityInspectorScreen {
             if let Some(colon_pos) = err.find(':') {
                 let err_field = &err[..colon_pos];
                 for (row_idx, row) in self.table.rows.iter().enumerate() {
+                    if let Some(meta) = self.row_metadata.get(row_idx) {
+                        if meta.is_decoration() {
+                            continue;
+                        }
+                    }
                     let field_name = row[0].trim();
+                    if field_name.is_empty() {
+                        continue;
+                    }
                     let is_match = field_name == err_field
                         || field_name.ends_with(err_field)
                         || err_field.ends_with(field_name)
@@ -2536,7 +2765,7 @@ impl Screen for EntityInspectorScreen {
                 }
                 self.render_multiselect(area, buf, *row, *selection);
             }
-            EditMode::Idle | EditMode::SpawnDetail(_) => {
+            EditMode::Idle | EditMode::SpawnDetail(_) | EditMode::RecordModal(_) => {
                 self.dropdown_hovered = None;
             }
         }
@@ -2545,6 +2774,8 @@ impl Screen for EntityInspectorScreen {
             dialog.render(area, buf, mouse_pos);
         } else if matches!(self.edit_mode, EditMode::SpawnDetail(_)) {
             self.render_spawn_modal(area, buf);
+        } else if let EditMode::RecordModal(ref mut state) = self.edit_mode {
+            state.modal.render(area, buf, mouse_pos);
         }
     }
 }
@@ -2683,6 +2914,22 @@ impl EntityInspectorScreen {
                                     self.active_sub_col = prev_cols.len().saturating_sub(1);
                                 }
                             }
+                        }
+                    }
+                }
+            }
+            KeyCode::Char(' ') if !has_action_modifier(&key) => {
+                if let Some(row) = self.table.selected {
+                    if let Some(dynamic_form::RowMeta::Scalar { field, value }) =
+                        self.row_metadata.get(row).cloned()
+                    {
+                        let lower = value.trim().to_lowercase();
+                        if lower == "true" || lower == "false" {
+                            let new_val = if lower == "true" { "false" } else { "true" };
+                            let _ = self.update_registry(&field, new_val);
+                            self.dirty = true;
+                            self.load_table();
+                            self.table.selected = Some(row);
                         }
                     }
                 }
@@ -6111,5 +6358,272 @@ mod tests {
             found_mage_cell,
             "mage checkbox chip should be rendered in modal"
         );
+    }
+
+    #[test]
+    fn test_spacebar_toggles_boolean_scalar_row() {
+        let room = RoomTemplate {
+            id: "revive_room".to_string(),
+            area: "starting_vale".to_string(),
+            name: "Revive Room".to_string(),
+            description: "A room for testing".to_string(),
+            exits: HashMap::new(),
+            portals: Vec::new(),
+            flags: Vec::new(),
+            content: Default::default(),
+            allow_revive: false,
+            no_weather: false,
+            exclude_weather: Vec::new(),
+            additional_weather: HashMap::new(),
+            script: None,
+            params: HashMap::new(),
+        };
+
+        let mut inspector = make_test_inspector(vec![room], "revive_room");
+
+        // Find allow_revive row
+        let revive_row = inspector
+            .table
+            .rows
+            .iter()
+            .position(|r| r[0].contains("allow_revive"))
+            .expect("allow_revive row must exist");
+
+        inspector.table.selected = Some(revive_row);
+        assert_eq!(inspector.table.rows[revive_row][1], "false");
+
+        // Press Space to toggle
+        inspector.handle_key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+        assert!(inspector.dirty);
+        assert_eq!(inspector.table.rows[revive_row][1], "true");
+
+        let room_check = inspector
+            .registry
+            .areas
+            .get("starting_vale")
+            .unwrap()
+            .rooms
+            .get("revive_room")
+            .unwrap();
+        assert!(room_check.allow_revive);
+
+        // Press Space again to toggle back
+        inspector.handle_key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+        assert_eq!(inspector.table.rows[revive_row][1], "false");
+        let room_check2 = inspector
+            .registry
+            .areas
+            .get("starting_vale")
+            .unwrap()
+            .rooms
+            .get("revive_room")
+            .unwrap();
+        assert!(!room_check2.allow_revive);
+    }
+
+    #[test]
+    fn test_record_modal_opens_and_renders() {
+        let room = RoomTemplate {
+            id: "portal_room_modal".to_string(),
+            area: "starting_vale".to_string(),
+            name: "Portal Room".to_string(),
+            description: "A room with portals".to_string(),
+            exits: HashMap::new(),
+            portals: vec![RoomPortalTemplate {
+                keyword: "mirror".to_string(),
+                dest: "other_area:gate".to_string(),
+                description: "A shimmering obsidian mirror.".to_string(),
+                flags: Vec::new(),
+            }],
+            flags: Vec::new(),
+            content: Default::default(),
+            allow_revive: false,
+            no_weather: false,
+            exclude_weather: Vec::new(),
+            additional_weather: HashMap::new(),
+            script: None,
+            params: HashMap::new(),
+        };
+
+        let mut inspector = make_test_inspector(vec![room], "portal_room_modal");
+
+        // Open the record modal for portals[0]
+        inspector.open_record_modal("portals", 0, Some("keyword"));
+        assert!(inspector.modal_overlay_active());
+        assert!(matches!(inspector.edit_mode, EditMode::RecordModal(_)));
+
+        // Render to buffer and verify title and button elements exist
+        let mut buf = Buffer::empty(Rect::new(0, 0, 80, 24));
+        inspector.render(Rect::new(0, 0, 80, 24), &mut buf, None);
+
+        let mut found_save_btn = false;
+        for y in 0..24 {
+            for x in 0..76 {
+                let s0 = buf.cell((x, y)).map(|c| c.symbol()).unwrap_or("");
+                let s1 = buf.cell((x + 1, y)).map(|c| c.symbol()).unwrap_or("");
+                let s2 = buf.cell((x + 2, y)).map(|c| c.symbol()).unwrap_or("");
+                let s3 = buf.cell((x + 3, y)).map(|c| c.symbol()).unwrap_or("");
+                if s0 == "S" && s1 == "a" && s2 == "v" && s3 == "e" {
+                    found_save_btn = true;
+                }
+            }
+        }
+        assert!(
+            found_save_btn,
+            "Save button should render in RecordModal shell"
+        );
+
+        // Press Esc to dismiss
+        inspector.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(!inspector.modal_overlay_active());
+        assert!(matches!(inspector.edit_mode, EditMode::Idle));
+    }
+
+    #[test]
+    fn test_mode_button_chips_and_mouse_click() {
+        let room = RoomTemplate {
+            id: "mode_room".to_string(),
+            area: "starting_vale".to_string(),
+            name: "Mode Room".to_string(),
+            description: "Room for testing mode buttons".to_string(),
+            exits: HashMap::new(),
+            portals: Vec::new(),
+            flags: Vec::new(),
+            content: Default::default(),
+            allow_revive: false,
+            no_weather: false,
+            exclude_weather: Vec::new(),
+            additional_weather: HashMap::new(),
+            script: None,
+            params: HashMap::new(),
+        };
+
+        let mut inspector = make_test_inspector(vec![room], "mode_room");
+        assert_eq!(inspector.view_mode, ViewMode::Structured);
+
+        let area = Rect::new(0, 0, 100, 30);
+        let mut buf = Buffer::empty(area);
+        inspector.render(area, &mut buf, None);
+
+        let raw_rect = inspector
+            .raw_btn_rect
+            .expect("raw_btn_rect should be computed");
+        let form_rect = inspector
+            .form_btn_rect
+            .expect("form_btn_rect should be computed");
+
+        // Click on raw button
+        inspector.handle_mouse(
+            MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: raw_rect.x,
+                row: raw_rect.y,
+                modifiers: KeyModifiers::NONE,
+            },
+            area,
+        );
+        assert_eq!(inspector.view_mode, ViewMode::RawToml);
+
+        // Click on form button
+        inspector.handle_mouse(
+            MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: form_rect.x,
+                row: form_rect.y,
+                modifiers: KeyModifiers::NONE,
+            },
+            area,
+        );
+        assert_eq!(inspector.view_mode, ViewMode::Structured);
+    }
+
+    #[test]
+    fn test_validation_tooltip_does_not_appear_on_table_border() {
+        let room = RoomTemplate {
+            id: "err_room".to_string(),
+            area: "starting_vale".to_string(),
+            name: "Error Room".to_string(),
+            description: "Room with bad portal".to_string(),
+            exits: HashMap::new(),
+            portals: vec![RoomPortalTemplate {
+                keyword: "mirror".to_string(),
+                dest: "nonexistent_area:void".to_string(),
+                description: "A bad portal".to_string(),
+                flags: Vec::new(),
+            }],
+            flags: Vec::new(),
+            content: Default::default(),
+            allow_revive: false,
+            no_weather: false,
+            exclude_weather: Vec::new(),
+            additional_weather: HashMap::new(),
+            script: None,
+            params: HashMap::new(),
+        };
+
+        let mut inspector = make_test_inspector(vec![room], "err_room");
+        let val_errors = inspector.validate_entity();
+        assert!(
+            !val_errors.is_empty(),
+            "Room should have validation error for invalid portal"
+        );
+
+        let area = Rect::new(0, 0, 100, 30);
+        let mut buf = Buffer::empty(area);
+
+        // Render once to populate row_errors
+        inspector.render(area, &mut buf, None);
+        assert!(!inspector.table.row_errors.is_empty());
+
+        // Make sure no decoration border rows received an error entry
+        for (idx, meta) in inspector.row_metadata.iter().enumerate() {
+            if meta.is_decoration() {
+                assert!(
+                    !inspector.table.row_errors.contains_key(&idx),
+                    "Decoration border row {} should not have row_errors",
+                    idx
+                );
+            }
+        }
+
+        // Select the row that has the error
+        let err_row_idx = *inspector.table.row_errors.keys().next().unwrap();
+        inspector.table.selected = Some(err_row_idx);
+
+        let buffer_has_tooltip = |b: &Buffer| -> bool {
+            for y in 0..area.height {
+                for x in 0..area.width.saturating_sub(16) {
+                    let mut s = String::new();
+                    for dx in 0..16 {
+                        if let Some(cell) = b.cell((x + dx, y)) {
+                            s.push_str(cell.symbol());
+                        }
+                    }
+                    if s.contains("Validation Error") {
+                        return true;
+                    }
+                }
+            }
+            false
+        };
+
+        // 1. Hover on top border of table (area.y + 1 or area.y)
+        let mut buf_border = Buffer::empty(area);
+        inspector.render(area, &mut buf_border, Some((area.x + 5, area.y + 1)));
+        assert!(
+            !buffer_has_tooltip(&buf_border),
+            "TooltipPopup should NOT render when mouse is over a table border"
+        );
+
+        // 2. Hover directly on the error row
+        let mut buf_hover = Buffer::empty(area);
+        let row_screen_y = area.y + 2 + err_row_idx as u16;
+        if row_screen_y < area.height {
+            inspector.render(area, &mut buf_hover, Some((area.x + 10, row_screen_y)));
+            assert!(
+                buffer_has_tooltip(&buf_hover),
+                "TooltipPopup SHOULD render when hovering directly on error row"
+            );
+        }
     }
 }

@@ -56,7 +56,7 @@ pub struct PrefsConfig {
     pub mouse: bool,
     #[serde(default = "default_scrollback")]
     pub scrollback_size: usize,
-    #[serde(default = "default_true")]
+    #[serde(default = "default_false")]
     pub sidebar_open: bool,
 }
 
@@ -65,7 +65,7 @@ impl Default for PrefsConfig {
         PrefsConfig {
             mouse: true,
             scrollback_size: 5000,
-            sidebar_open: true,
+            sidebar_open: false,
         }
     }
 }
@@ -80,6 +80,10 @@ const fn default_port() -> u16 {
 
 const fn default_true() -> bool {
     true
+}
+
+const fn default_false() -> bool {
+    false
 }
 
 const fn default_scrollback() -> usize {

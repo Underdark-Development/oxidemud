@@ -272,8 +272,8 @@ mod tests {
         let app2 = App::new(cli, config);
         assert_eq!(app2.active_screen, ScreenId::RoomGrid);
         assert!(
-            app2.sidebar_visible,
-            "RoomGrid should honor default sidebar_open"
+            !app2.sidebar_visible,
+            "RoomGrid should honor default sidebar_open (false)"
         );
     }
 
@@ -316,7 +316,7 @@ mod tests {
         assert!(!app.command_palette_open);
         assert_eq!(app.active_screen, ScreenId::Entities);
         assert!(app.quit_dialog.is_none());
-        assert!(app.sidebar_visible);
+        assert!(!app.sidebar_visible);
         assert!(app.active_screen().modal_overlay_active());
     }
 
@@ -348,7 +348,7 @@ mod tests {
         assert_eq!(app.active_screen, ScreenId::RoomGrid);
 
         handle_key(&mut app, ctrl(KeyCode::Char('b')));
-        assert!(!app.sidebar_visible);
+        assert!(app.sidebar_visible);
     }
 
     #[test]
