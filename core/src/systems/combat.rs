@@ -160,13 +160,43 @@ pub fn calculate_ac(world: &World, entity: Entity) -> i32 {
         .and_then(|mut q| q.get().cloned())
         .unwrap_or(Armor { base: 0, bonus: 0 });
 
-    // Shield AC bonus
+    // Shield AC bonus (broken shields provide no protection)
     let shield_bonus = get_shield(world, entity).is_some_and(|s| {
-        world
-            .query_one::<&Armor>(s)
-            .is_ok_and(|mut q| q.get().is_some())
+        let broken = world
+            .query_one::<&crate::components::Durability>(s)
+            .ok()
+            .and_then(|mut q| q.get().map(|d| d.is_broken()))
+            .unwrap_or(false);
+        !broken
+            && world
+                .query_one::<&Armor>(s)
+                .is_ok_and(|mut q| q.get().is_some())
     }) as i32
         * 2;
+
+    // Sum armor from non-broken equipped armor pieces (excluding Weapon/Shield)
+    let mut equipped_armor = 0;
+    if let Ok(mut eq_q) = world.query_one::<&Equipment>(entity) {
+        if let Some(eq) = eq_q.get() {
+            for (slot, item_ent) in &eq.slots {
+                if matches!(slot, EquipmentSlot::Weapon | EquipmentSlot::Shield) {
+                    continue;
+                }
+                let broken = world
+                    .query_one::<&crate::components::Durability>(*item_ent)
+                    .ok()
+                    .and_then(|mut q| q.get().map(|d| d.is_broken()))
+                    .unwrap_or(false);
+                if !broken {
+                    if let Ok(mut aq) = world.query_one::<&Armor>(*item_ent) {
+                        if let Some(item_armor) = aq.get() {
+                            equipped_armor += item_armor.total();
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     let mut ac_modifier = 0;
     if let Ok(mut q) = world.query_one::<&Vec<crate::ActiveEffect>>(entity) {
@@ -181,7 +211,49 @@ pub fn calculate_ac(world: &World, entity: Entity) -> i32 {
         }
     }
 
-    10 + level.0 as i32 + ability_mod(dex) + armor.total() + shield_bonus + ac_modifier
+    10 + level.0 as i32
+        + ability_mod(dex)
+        + armor.total()
+        + equipped_armor
+        + shield_bonus
+        + ac_modifier
+}
+
+/// Fire `on_hit` script triggers attached to the weapon in `slot`.
+fn fire_weapon_on_hit_triggers(
+    world: &mut World,
+    attacker: Entity,
+    target: Entity,
+    slot: EquipmentSlot,
+) {
+    let Some((weapon_ent, _)) = get_weapon_data(world, attacker, slot) else {
+        return;
+    };
+    let Some(triggers) = world
+        .query_one::<&crate::ItemTriggers>(weapon_ent)
+        .ok()
+        .and_then(|mut q| q.get().map(|t| t.0.clone()))
+    else {
+        return;
+    };
+    let Some(bridge) = crate::scripting::get_scripting_bridge() else {
+        return;
+    };
+    for trigger in triggers {
+        if trigger.event == "on_hit" && fastrand::u8(0..100) < trigger.chance {
+            if let Some(ref script) = trigger.script {
+                if !script.is_empty() {
+                    let _ = bridge.execute_trigger(
+                        script,
+                        weapon_ent,
+                        Some(attacker),
+                        Some(target),
+                        world,
+                    );
+                }
+            }
+        }
+    }
 }
 
 /// Calculate to-hit penalty for dual-wielding.
@@ -686,6 +758,15 @@ pub fn run_combat_pulse(world: &mut World) -> Vec<CombatOutcome> {
                         let (final_damage, killed, unconscious, xp_gained, corpse) =
                             apply_damage(world, attacker, target, damage, damage_type);
                         if final_damage > 0 {
+                            degrade_combat_durability(world, attacker, target);
+                            if !killed {
+                                fire_weapon_on_hit_triggers(
+                                    world,
+                                    attacker,
+                                    target,
+                                    EquipmentSlot::Weapon,
+                                );
+                            }
                             let kind = if killed {
                                 CombatOutcomeKind::Killed {
                                     damage: final_damage,
@@ -762,6 +843,15 @@ pub fn run_combat_pulse(world: &mut World) -> Vec<CombatOutcome> {
                             let (final_damage, killed, unconscious, xp_gained, corpse) =
                                 apply_damage(world, attacker, target, oh_dmg, oh_type);
                             if final_damage > 0 {
+                                degrade_combat_durability(world, attacker, target);
+                                if !killed {
+                                    fire_weapon_on_hit_triggers(
+                                        world,
+                                        attacker,
+                                        target,
+                                        EquipmentSlot::Shield,
+                                    );
+                                }
                                 let kind = if killed {
                                     CombatOutcomeKind::Killed {
                                         damage: final_damage,
@@ -1995,5 +2085,99 @@ mod tests {
             target_state,
             PlayerState::Resting(crate::RestState::Standing)
         );
+    }
+
+    #[test]
+    fn test_broken_armor_and_shield_grant_no_ac_bonus() {
+        let mut world = World::new();
+        let defender = world.spawn((Level(1), Attributes::default(), Equipment::new()));
+
+        let base_ac = calculate_ac(&world, defender);
+
+        let chest = world.spawn((
+            Armor { base: 4, bonus: 1 },
+            crate::components::Durability::new(10),
+        ));
+        let shield = world.spawn((
+            Armor { base: 2, bonus: 0 },
+            crate::components::Durability::new(10),
+        ));
+
+        {
+            let mut q = world.query_one::<&mut Equipment>(defender).unwrap();
+            let eq = q.get().unwrap();
+            eq.equip(EquipmentSlot::Torso, chest);
+            eq.equip(EquipmentSlot::Shield, shield);
+        }
+
+        // Pristine chest (+5) and shield (+2)
+        assert_eq!(calculate_ac(&world, defender), base_ac + 7);
+
+        // Break chest & shield
+        world
+            .query_one::<&mut crate::components::Durability>(chest)
+            .unwrap()
+            .get()
+            .unwrap()
+            .damage(10);
+        world
+            .query_one::<&mut crate::components::Durability>(shield)
+            .unwrap()
+            .get()
+            .unwrap()
+            .damage(10);
+
+        assert_eq!(calculate_ac(&world, defender), base_ac);
+    }
+
+    #[test]
+    fn test_combat_hit_degrades_durability() {
+        let (mut world, attacker, target) = setup_world();
+
+        let weapon = world.spawn((
+            Weapon {
+                damage_dice: "1d6".parse().unwrap(),
+                damage_type: DamageType::Slash,
+                speed: 2.0,
+                range: crate::WeaponRange::Melee,
+                hands: WeaponHands::OneHand,
+            },
+            crate::components::Durability::new(10),
+        ));
+        let armor = world.spawn((
+            Armor { base: 1, bonus: 0 },
+            crate::components::Durability::new(10),
+        ));
+        world.insert(attacker, (Equipment::new(),)).unwrap();
+        world
+            .query_one::<&mut Equipment>(attacker)
+            .unwrap()
+            .get()
+            .unwrap()
+            .equip(EquipmentSlot::Weapon, weapon);
+        world.insert(target, (Equipment::new(),)).unwrap();
+        world
+            .query_one::<&mut Equipment>(target)
+            .unwrap()
+            .get()
+            .unwrap()
+            .equip(EquipmentSlot::Torso, armor);
+
+        degrade_combat_durability(&mut world, attacker, target);
+
+        let w_dur = world
+            .query_one::<&crate::components::Durability>(weapon)
+            .unwrap()
+            .get()
+            .unwrap()
+            .current;
+        let a_dur = world
+            .query_one::<&crate::components::Durability>(armor)
+            .unwrap()
+            .get()
+            .unwrap()
+            .current;
+        assert_eq!(w_dur, 9);
+        assert_eq!(a_dur, 9);
     }
 }

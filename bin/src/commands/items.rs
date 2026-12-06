@@ -1288,13 +1288,39 @@ pub fn cmd_repair(
         }
     };
 
-    let has_blacksmith = {
-        let mut npcs = world.query::<(&core::Npc, &core::Position)>();
-        npcs.iter().any(|(_, (npc, pos))| {
-            pos.room == room
-                && (npc.template_id.contains("blacksmith") || npc.template_id.contains("smith"))
-        })
-    };
+    let has_blacksmith =
+        {
+            let in_smithy_room = world
+                .query_one::<&core::RoomTags>(room)
+                .ok()
+                .and_then(|mut q| {
+                    q.get()
+                        .map(|tags| tags.tags.iter().any(|t| t == "forge" || t == "smithy"))
+                })
+                .unwrap_or(false);
+            let has_repair_npc = world.query::<(&core::Npc, &core::Position)>().iter().any(
+                |(npc_ent, (npc, pos))| {
+                    if pos.room != room {
+                        return false;
+                    }
+                    let name_match =
+                        npc.template_id.contains("blacksmith") || npc.template_id.contains("smith");
+                    let trainer_match = world
+                        .query_one::<&core::Trainer>(npc_ent)
+                        .ok()
+                        .and_then(|mut q| {
+                            q.get().map(|tr| {
+                                tr.trainer_types
+                                    .iter()
+                                    .any(|t| t == "blacksmith" || t == "repair")
+                            })
+                        })
+                        .unwrap_or(false);
+                    name_match || trainer_match
+                },
+            );
+            in_smithy_room || has_repair_npc
+        };
 
     if !has_blacksmith {
         conn.send_line("There is no blacksmith or forge here to repair your equipment.");
@@ -1332,6 +1358,8 @@ pub fn cmd_repair(
     };
 
     let repair_cost_gold = (missing_durability as u64) * 2;
+    let repair_cost_copper =
+        repair_cost_gold * core::Wallet::COPPER_PER_SILVER * core::Wallet::SILVER_PER_GOLD;
 
     let mut wallet = match world.query_one::<&mut core::Wallet>(entity) {
         Ok(mut q) => match q.get() {
@@ -1341,16 +1369,14 @@ pub fn cmd_repair(
         Err(_) => return,
     };
 
-    if wallet.gold < repair_cost_gold {
+    if !wallet.deduct_copper(repair_cost_copper) {
         conn.send_line(&format!(
-            "Repairing your {item_display_name} costs {repair_cost_gold} gold, but you only have {} gold.",
-            wallet.gold
+            "Repairing your {item_display_name} costs {repair_cost_gold} gold, which you cannot afford."
         ));
         return;
     }
 
-    wallet.gold -= repair_cost_gold;
-    let _ = world.insert(entity, (wallet,));
+    let _ = world.insert(entity, (wallet, core::Dirty));
 
     if let Ok(mut q) = world.query_one::<&mut core::components::Durability>(item_ent) {
         if let Some(dur) = q.get() {

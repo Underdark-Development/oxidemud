@@ -509,6 +509,7 @@ pub fn cmd_quaff(
                 inv.0.retain(|&e| e != item);
             }
         }
+        let _ = world.despawn(item);
         if let Some(dep_tmpl_id) = &consumable.depleted_template {
             if let Some(templates) = oxide_server::get_templates() {
                 if let Some(tmpl) = templates.items.get(dep_tmpl_id) {
@@ -525,6 +526,7 @@ pub fn cmd_quaff(
     } else {
         let _ = world.insert(item, (consumable,));
     }
+    let _ = world.insert(entity, (core::Dirty,));
 }
 
 pub fn cmd_recite(
@@ -578,6 +580,11 @@ pub fn cmd_recite(
         return;
     }
 
+    if core::is_void_isolated(world, entity) {
+        conn.send_line("You cannot do that right now");
+        return;
+    }
+
     if consumable.is_empty() {
         conn.send_line(&format!("The {item_display_name} has no magic left."));
         return;
@@ -586,15 +593,27 @@ pub fn cmd_recite(
     consumable.charges = consumable.charges.saturating_sub(1);
     conn.send_line(&format!("You recite the mystic words upon the {item_display_name}. As you finish, the parchment bursts into glowing ash!"));
 
+    if let Some(ref script) = consumable.effect_script {
+        if !script.is_empty() {
+            if let Some(bridge) = core::get_scripting_bridge() {
+                if let Err(e) = bridge.execute_use_skill(script, entity, None, world) {
+                    tracing::warn!(script = %script, error = %e, "Scroll script execution failed");
+                }
+            }
+        }
+    }
+
     if consumable.is_empty() {
         if let Ok(mut q) = world.query_one::<&mut core::Inventory>(entity) {
             if let Some(inv) = q.get() {
                 inv.0.retain(|&e| e != item);
             }
         }
+        let _ = world.despawn(item);
     } else {
         let _ = world.insert(item, (consumable,));
     }
+    let _ = world.insert(entity, (core::Dirty,));
 }
 
 pub fn cmd_zap(
@@ -618,11 +637,21 @@ pub fn cmd_zap(
         return;
     }
 
-    let item = match super::common::find_item_in_inventory(world, entity, input) {
-        Some(i) => i,
+    let (item, target_arg) = match super::common::find_item_in_inventory(world, entity, input) {
+        Some(i) => (i, None),
         None => {
-            conn.send_line("You don't have that wand.");
-            return;
+            if let Some((item_part, target_part)) = input.rsplit_once(char::is_whitespace) {
+                match super::common::find_item_in_inventory(world, entity, item_part.trim()) {
+                    Some(i) => (i, Some(target_part.trim())),
+                    None => {
+                        conn.send_line("You don't have that wand.");
+                        return;
+                    }
+                }
+            } else {
+                conn.send_line("You don't have that wand.");
+                return;
+            }
         }
     };
 
@@ -648,15 +677,74 @@ pub fn cmd_zap(
         return;
     }
 
+    if core::is_void_isolated(world, entity) {
+        conn.send_line("You cannot do that right now");
+        return;
+    }
+
     if consumable.is_empty() {
         conn.send_line("The wand sputters with a faint whisper of smoke and does nothing.");
         return;
     }
 
+    let target_entity = if let Some(target_name) = target_arg {
+        let Some(room) = get_pos_room(world, entity) else {
+            conn.send_line("You are nowhere.");
+            return;
+        };
+        let target_lower = target_name.to_lowercase();
+        let matched = core::util::entities_in_room(world, room)
+            .into_iter()
+            .filter(|&occ| occ != entity)
+            .find(|&occ| {
+                world
+                    .query_one::<&core::Name>(occ)
+                    .ok()
+                    .and_then(|mut q| {
+                        q.get()
+                            .map(|n| n.0.to_lowercase().starts_with(&target_lower))
+                    })
+                    .unwrap_or(false)
+            });
+        if matched.is_none() {
+            conn.send_line(&format!("You don't see '{}' here.", target_name));
+            return;
+        }
+        matched
+    } else {
+        world
+            .query_one::<&core::CombatState>(entity)
+            .ok()
+            .and_then(|mut q| match q.get() {
+                Some(core::CombatState::Engaged { target, .. }) => Some(*target),
+                _ => None,
+            })
+    };
+
     consumable.charges = consumable.charges.saturating_sub(1);
     conn.send_line(&format!("You point the {item_display_name} and zap it! A streak of arcane energy shoots forth! ({}/{} charges remaining)", consumable.charges, consumable.max_charges));
 
-    let _ = world.insert(item, (consumable,));
+    if let Some(ref script) = consumable.effect_script {
+        if !script.is_empty() {
+            if let Some(bridge) = core::get_scripting_bridge() {
+                if let Err(e) = bridge.execute_use_skill(script, entity, target_entity, world) {
+                    tracing::warn!(script = %script, error = %e, "Wand script execution failed");
+                }
+            }
+        }
+    }
+
+    if consumable.is_empty() {
+        if let Ok(mut q) = world.query_one::<&mut core::Inventory>(entity) {
+            if let Some(inv) = q.get() {
+                inv.0.retain(|&e| e != item);
+            }
+        }
+        let _ = world.despawn(item);
+    } else {
+        let _ = world.insert(item, (consumable,));
+    }
+    let _ = world.insert(entity, (core::Dirty,));
 }
 
 pub fn cmd_eat(
@@ -740,9 +828,11 @@ pub fn cmd_eat(
                 inv.0.retain(|&e| e != item);
             }
         }
+        let _ = world.despawn(item);
     } else {
         let _ = world.insert(item, (consumable,));
     }
+    let _ = world.insert(entity, (core::Dirty,));
 }
 
 pub fn cmd_drink(

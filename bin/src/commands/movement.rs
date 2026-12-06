@@ -1215,6 +1215,57 @@ fn has_key(world: &World, player: core::Entity, key_id: &str) -> bool {
     false
 }
 
+fn find_container_item(
+    world: &World,
+    player: core::Entity,
+    room: core::Entity,
+    query: &str,
+) -> Option<(core::Entity, String)> {
+    let q_lower = query.trim().to_lowercase();
+    if q_lower.is_empty() {
+        return None;
+    }
+
+    let mut candidates = Vec::new();
+    if let Ok(mut q) = world.query_one::<&Inventory>(player) {
+        if let Some(inv) = q.get() {
+            candidates.extend(inv.0.iter().copied());
+        }
+    }
+    if let Ok(mut q) = world.query_one::<&FloorItems>(room) {
+        if let Some(floor) = q.get() {
+            candidates.extend(floor.0.iter().copied());
+        }
+    }
+
+    let mut named = Vec::new();
+    for ent in candidates {
+        let is_container = world
+            .query_one::<&core::ItemContainer>(ent)
+            .is_ok_and(|mut q| q.get().is_some());
+        if is_container {
+            if let Some(name) = get_entity_name(world, ent) {
+                named.push((ent, name));
+            }
+        }
+    }
+
+    named
+        .iter()
+        .find(|(_, n)| n.eq_ignore_ascii_case(&q_lower))
+        .or_else(|| {
+            named
+                .iter()
+                .find(|(_, n)| n.to_lowercase().starts_with(&q_lower))
+        })
+        .or_else(|| {
+            named
+                .iter()
+                .find(|(_, n)| n.to_lowercase().contains(&q_lower))
+        })
+        .cloned()
+}
+
 pub fn cmd_open(
     world: &mut World,
     conn: &mut dyn Connection,
@@ -1238,7 +1289,40 @@ pub fn cmd_open(
     let direction = match direction_from_name(args) {
         Some(d) => d,
         None => {
-            conn.send_line("Open which direction?");
+            if let Some((item_ent, item_name)) = find_container_item(world, entity, room, args) {
+                let state = world
+                    .query_one::<&core::ItemContainer>(item_ent)
+                    .ok()
+                    .and_then(|mut q| q.get().map(|c| (c.is_closed, c.is_locked)));
+                if let Some((is_closed, is_locked)) = state {
+                    if !is_closed {
+                        conn.send_line("It is already open.");
+                        return;
+                    }
+                    if is_locked {
+                        conn.send_line("It is locked.");
+                        return;
+                    }
+                    if let Ok(mut q) = world.query_one::<&mut core::ItemContainer>(item_ent) {
+                        if let Some(c) = q.get() {
+                            c.is_closed = false;
+                        }
+                    }
+                    let _ = world.insert(entity, (core::Dirty,));
+                    conn.send_line(&format!("You open {item_name}."));
+                    if let Some(actor_name) = get_name(world, entity) {
+                        broadcast_to_room_except(
+                            world,
+                            registry,
+                            room,
+                            entity,
+                            &format!("{} opens {}.", actor_name.0, item_name),
+                        );
+                    }
+                }
+                return;
+            }
+            conn.send_line("Open which direction or container?");
             return;
         }
     };
@@ -1315,7 +1399,35 @@ pub fn cmd_close(
     let direction = match direction_from_name(args) {
         Some(d) => d,
         None => {
-            conn.send_line("Close which direction?");
+            if let Some((item_ent, item_name)) = find_container_item(world, entity, room, args) {
+                let is_closed = world
+                    .query_one::<&core::ItemContainer>(item_ent)
+                    .ok()
+                    .and_then(|mut q| q.get().map(|c| c.is_closed))
+                    .unwrap_or(false);
+                if is_closed {
+                    conn.send_line("It is already closed.");
+                    return;
+                }
+                if let Ok(mut q) = world.query_one::<&mut core::ItemContainer>(item_ent) {
+                    if let Some(c) = q.get() {
+                        c.is_closed = true;
+                    }
+                }
+                let _ = world.insert(entity, (core::Dirty,));
+                conn.send_line(&format!("You close {item_name}."));
+                if let Some(actor_name) = get_name(world, entity) {
+                    broadcast_to_room_except(
+                        world,
+                        registry,
+                        room,
+                        entity,
+                        &format!("{} closes {}.", actor_name.0, item_name),
+                    );
+                }
+                return;
+            }
+            conn.send_line("Close which direction or container?");
             return;
         }
     };
@@ -1387,7 +1499,51 @@ pub fn cmd_lock(
     let direction = match direction_from_name(args) {
         Some(d) => d,
         None => {
-            conn.send_line("Lock which direction?");
+            if let Some((item_ent, item_name)) = find_container_item(world, entity, room, args) {
+                let state = world
+                    .query_one::<&core::ItemContainer>(item_ent)
+                    .ok()
+                    .and_then(|mut q| {
+                        q.get()
+                            .map(|c| (c.is_closed, c.is_locked, c.key_template_id.clone()))
+                    });
+                if let Some((is_closed, is_locked, key_opt)) = state {
+                    if !is_closed {
+                        conn.send_line("You must close it first.");
+                        return;
+                    }
+                    if is_locked {
+                        conn.send_line("It is already locked.");
+                        return;
+                    }
+                    let Some(key_id) = key_opt else {
+                        conn.send_line("That container cannot be locked.");
+                        return;
+                    };
+                    if !has_key(world, entity, &key_id) {
+                        conn.send_line("You do not have the key.");
+                        return;
+                    }
+                    if let Ok(mut q) = world.query_one::<&mut core::ItemContainer>(item_ent) {
+                        if let Some(c) = q.get() {
+                            c.is_locked = true;
+                        }
+                    }
+                    let _ = world.insert(entity, (core::Dirty,));
+                    conn.send_line(&format!("You lock {item_name}."));
+                    if let Some(actor_name) = get_name(world, entity) {
+                        broadcast_to_room_except(
+                            world,
+                            registry,
+                            room,
+                            entity,
+                            &format!("{} locks {}.", actor_name.0, item_name),
+                        );
+                    }
+                }
+                return;
+            }
+            conn.send_line("Lock which direction or container?");
             return;
         }
     };
@@ -1483,7 +1639,44 @@ pub fn cmd_unlock(
     let direction = match direction_from_name(args) {
         Some(d) => d,
         None => {
-            conn.send_line("Unlock which direction?");
+            if let Some((item_ent, item_name)) = find_container_item(world, entity, room, args) {
+                let state = world
+                    .query_one::<&core::ItemContainer>(item_ent)
+                    .ok()
+                    .and_then(|mut q| q.get().map(|c| (c.is_locked, c.key_template_id.clone())));
+                if let Some((is_locked, key_opt)) = state {
+                    if !is_locked {
+                        conn.send_line("It is already unlocked.");
+                        return;
+                    }
+                    let Some(key_id) = key_opt else {
+                        conn.send_line("That container cannot be unlocked.");
+                        return;
+                    };
+                    if !has_key(world, entity, &key_id) {
+                        conn.send_line("You do not have the key.");
+                        return;
+                    }
+                    if let Ok(mut q) = world.query_one::<&mut core::ItemContainer>(item_ent) {
+                        if let Some(c) = q.get() {
+                            c.is_locked = false;
+                        }
+                    }
+                    let _ = world.insert(entity, (core::Dirty,));
+                    conn.send_line(&format!("You unlock {item_name}."));
+                    if let Some(actor_name) = get_name(world, entity) {
+                        broadcast_to_room_except(
+                            world,
+                            registry,
+                            room,
+                            entity,
+                            &format!("{} unlocks {}.", actor_name.0, item_name),
+                        );
+                    }
+                }
+                return;
+            }
+            conn.send_line("Unlock which direction or container?");
             return;
         }
     };
