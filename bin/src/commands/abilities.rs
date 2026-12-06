@@ -318,6 +318,22 @@ pub fn cmd_use(
             conn.send_line(&msg);
         }
     }
+
+    if let Some(ref script) = skill_def.script {
+        if !script.is_empty() {
+            if let Some(bridge) = core::get_scripting_bridge() {
+                if let Err(e) = bridge.execute_use_skill(script, entity, target_entity, world) {
+                    tracing::warn!(
+                        skill = %skill_def.id,
+                        script = %script,
+                        error = %e,
+                        "Skill script execution failed"
+                    );
+                    conn.send_line(&format!("{} failed to take effect.", skill_def.name));
+                }
+            }
+        }
+    }
 }
 
 pub fn cmd_cast(
@@ -348,6 +364,10 @@ pub fn cmd_cast(
     let dynamic_spell = core::with_dynamic_skills(|reg| reg.find_spell(skill_input).cloned());
     if let Some(spell) = dynamic_spell {
         if let Some(entity) = conn.entity() {
+            if core::is_void_isolated(world, entity) {
+                conn.send_line("You cannot do that right now");
+                return;
+            }
             if let Some(bridge) = core::get_scripting_bridge() {
                 let _ = bridge.execute_script_skill(&spell.script, entity, remaining_args, world);
                 return;

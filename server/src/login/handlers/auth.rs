@@ -47,41 +47,50 @@ pub async fn handle_username_state(
     let input = input.trim();
 
     // API key login: @apikey <key>
-    if input == "@apikey" || input.starts_with("@apikey ") {
-        let key = input.strip_prefix("@apikey").unwrap().trim();
-        if key.is_empty() {
-            lines.push("Usage: @apikey <your-api-key>".to_string());
+    if let Some(rest) = input.strip_prefix("@apikey") {
+        if !rest.is_empty() && !rest.starts_with(' ') {
+            // Fall through to username validation if e.g. "@apikeyfoo"
+        } else {
+            let key = rest.trim();
+            if key.is_empty() {
+                lines.push("Usage: @apikey <your-api-key>".to_string());
+                return lines;
+            }
+            let db = match db {
+                Some(d) => d,
+                None => return lines,
+            };
+            let db_guard = db.lock().await;
+            let (account_id, username, _access_level) =
+                match oxide_data::validate_api_key(db_guard.conn(), key, Some("spade")) {
+                    Ok(Some(t)) => t,
+                    Ok(None) => {
+                        lines.push("Invalid or expired API key.".to_string());
+                        flow.strikes += 1;
+                        if flow.strikes >= 3 {
+                            lines.push("Too many failed attempts. Disconnecting.".to_string());
+                            flow.disconnect_requested = true;
+                        }
+                        return lines;
+                    }
+                    Err(e) => {
+                        lines.push(format!("DB error: {e}"));
+                        return lines;
+                    }
+                };
+            drop(db_guard);
+
+            {
+                let db_guard = db.lock().await;
+                let _ = oxide_data::update_last_login(db_guard.conn(), account_id);
+            }
+
+            flow.account_id = Some(account_id);
+            lines.push(String::new());
+            lines.push(format!("Welcome, {username}! (authenticated via API key)"));
+            flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::List);
             return lines;
         }
-        let db = match db {
-            Some(d) => d,
-            None => return lines,
-        };
-        let db_guard = db.lock().await;
-        let (account_id, username, _access_level) =
-            match oxide_data::validate_api_key(db_guard.conn(), key, Some("spade")) {
-                Ok(Some(t)) => t,
-                Ok(None) => {
-                    lines.push("Invalid or expired API key.".to_string());
-                    return lines;
-                }
-                Err(e) => {
-                    lines.push(format!("DB error: {e}"));
-                    return lines;
-                }
-            };
-        drop(db_guard);
-
-        {
-            let db_guard = db.lock().await;
-            let _ = oxide_data::update_last_login(db_guard.conn(), account_id);
-        }
-
-        flow.account_id = Some(account_id);
-        lines.push(String::new());
-        lines.push(format!("Welcome, {username}! (authenticated via API key)"));
-        flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::List);
-        return lines;
     }
 
     let username = input;
@@ -90,6 +99,11 @@ pub async fn handle_username_state(
         lines.push(
             "Invalid username. Use 3-20 letters, numbers, hyphens, or underscores.".to_string(),
         );
+        flow.strikes += 1;
+        if flow.strikes >= 3 {
+            lines.push("Too many failed attempts. Disconnecting.".to_string());
+            flow.disconnect_requested = true;
+        }
         return lines;
     }
 
@@ -165,10 +179,20 @@ pub async fn handle_password_state(
         (account.id, account.password_hash.clone())
     };
 
-    let valid = match oxide_data::verify_password(input.trim(), &password_hash) {
-        Ok(v) => v,
-        Err(e) => {
+    let input_pw = input.trim().to_string();
+    let hash_for_verify = password_hash;
+    let valid = match tokio::task::spawn_blocking(move || {
+        oxide_data::verify_password(&input_pw, &hash_for_verify)
+    })
+    .await
+    {
+        Ok(Ok(v)) => v,
+        Ok(Err(e)) => {
             lines.push(format!("Password verify error: {e}"));
+            return lines;
+        }
+        Err(e) => {
+            lines.push(format!("Password verify task error: {e}"));
             return lines;
         }
     };
@@ -268,15 +292,15 @@ pub async fn handle_account_create_confirm_password_state(
         .map(|s| s.to_string());
     let username = flow.create_buffer.name.as_deref().map(|s| s.to_string());
 
-    if stored_password.is_none() || username.is_none() {
+    let (Some(stored_pw), Some(username_arc)) = (stored_password, username) else {
         flow.echo_on = false;
         lines.push(String::new());
         lines.push("Session error. Starting over.".to_string());
         flow.state = LoginState::Login(LoginSubstate::Username);
         return lines;
-    }
+    };
 
-    if confirm != stored_password.as_deref().unwrap() {
+    if confirm != &*stored_pw {
         lines.push(String::new());
         lines.push("Passwords do not match. Try again.".to_string());
         flow.state = LoginState::Login(LoginSubstate::AccountCreatePassword);
@@ -288,14 +312,20 @@ pub async fn handle_account_create_confirm_password_state(
         None => return lines,
     };
 
-    let hash = match oxide_data::hash_password(stored_password.as_deref().unwrap()) {
-        Ok(h) => h,
-        Err(e) => {
-            lines.push(format!("Hashing error: {e}"));
-            return lines;
-        }
-    };
-    let username = username.as_deref().unwrap();
+    let pw_to_hash = stored_pw.to_string();
+    let hash =
+        match tokio::task::spawn_blocking(move || oxide_data::hash_password(&pw_to_hash)).await {
+            Ok(Ok(h)) => h,
+            Ok(Err(e)) => {
+                lines.push(format!("Hashing error: {e}"));
+                return lines;
+            }
+            Err(e) => {
+                lines.push(format!("Hashing task error: {e}"));
+                return lines;
+            }
+        };
+    let username: &str = &username_arc;
 
     let db_guard = db.lock().await;
     let existing = match oxide_data::get_account_by_username(db_guard.conn(), username) {
@@ -612,19 +642,25 @@ pub async fn handle_change_password_old_state(
         }
     };
 
-    let db_guard = db.lock().await;
-    let account = match oxide_data::get_account_by_id(db_guard.conn(), account_id) {
-        Ok(Some(acc)) => acc,
-        _ => {
-            flow.echo_on = false;
-            lines.push("Account not found. Password change cancelled.".to_string());
-            flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::List);
-            return lines;
+    let password_hash = {
+        let db_guard = db.lock().await;
+        match oxide_data::get_account_by_id(db_guard.conn(), account_id) {
+            Ok(Some(acc)) => acc.password_hash,
+            _ => {
+                flow.echo_on = false;
+                lines.push("Account not found. Password change cancelled.".to_string());
+                flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::List);
+                return lines;
+            }
         }
     };
 
-    let valid =
-        oxide_data::verify_password(input.trim(), &account.password_hash).unwrap_or_default();
+    let input_pw = input.trim().to_string();
+    let valid = tokio::task::spawn_blocking(move || {
+        oxide_data::verify_password(&input_pw, &password_hash).unwrap_or_default()
+    })
+    .await
+    .unwrap_or(false);
 
     if valid {
         flow.echo_on = true;
@@ -695,17 +731,27 @@ pub async fn handle_change_password_confirm_state(
         }
     };
 
-    let hash = match oxide_data::hash_password(&new_password) {
-        Ok(h) => h,
-        Err(e) => {
-            flow.echo_on = false;
-            lines.push(format!(
-                "Error hashing password: {e}. Password change cancelled."
-            ));
-            flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::List);
-            return lines;
-        }
-    };
+    let pw_to_hash = new_password.to_string();
+    let hash =
+        match tokio::task::spawn_blocking(move || oxide_data::hash_password(&pw_to_hash)).await {
+            Ok(Ok(h)) => h,
+            Ok(Err(e)) => {
+                flow.echo_on = false;
+                lines.push(format!(
+                    "Error hashing password: {e}. Password change cancelled."
+                ));
+                flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::List);
+                return lines;
+            }
+            Err(e) => {
+                flow.echo_on = false;
+                lines.push(format!(
+                    "Hashing task error: {e}. Password change cancelled."
+                ));
+                flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::List);
+                return lines;
+            }
+        };
 
     let db_guard = db.lock().await;
     match oxide_data::update_account_password(db_guard.conn(), account_id, &hash) {
@@ -790,21 +836,28 @@ pub async fn handle_account_delete_confirm_state(
         }
     };
 
-    let db_guard = db.lock().await;
-    let account = match oxide_data::get_account_by_id(db_guard.conn(), account_id) {
-        Ok(Some(acc)) => acc,
-        _ => {
-            flow.echo_on = false;
-            lines.push("Account not found. Deletion cancelled.".to_string());
-            flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::List);
-            return lines;
+    let password_hash = {
+        let db_guard = db.lock().await;
+        match oxide_data::get_account_by_id(db_guard.conn(), account_id) {
+            Ok(Some(acc)) => acc.password_hash,
+            _ => {
+                flow.echo_on = false;
+                lines.push("Account not found. Deletion cancelled.".to_string());
+                flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::List);
+                return lines;
+            }
         }
     };
 
-    let valid =
-        oxide_data::verify_password(input.trim(), &account.password_hash).unwrap_or_default();
+    let input_pw = input.trim().to_string();
+    let valid = tokio::task::spawn_blocking(move || {
+        oxide_data::verify_password(&input_pw, &password_hash).unwrap_or_default()
+    })
+    .await
+    .unwrap_or(false);
 
     if valid {
+        let db_guard = db.lock().await;
         match oxide_data::delete_account(db_guard.conn(), account_id) {
             Ok(_) => {
                 flow.echo_on = false;

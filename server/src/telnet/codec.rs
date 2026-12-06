@@ -19,6 +19,9 @@ enum State {
     SubnegGotIac,
 }
 
+const MAX_SUBNEG_LEN: usize = 1024;
+const MAX_NEGOTIATIONS: usize = 64;
+
 #[derive(Debug)]
 pub struct TelnetReader<R> {
     inner: R,
@@ -28,6 +31,7 @@ pub struct TelnetReader<R> {
     pending_pos: usize,
     negotiations: VecDeque<Negotiation>,
     subneg_buf: Vec<u8>,
+    subneg_overflow: bool,
 }
 
 impl<R: AsyncRead + Unpin> TelnetReader<R> {
@@ -40,6 +44,21 @@ impl<R: AsyncRead + Unpin> TelnetReader<R> {
             pending_pos: 0,
             negotiations: VecDeque::new(),
             subneg_buf: Vec::new(),
+            subneg_overflow: false,
+        }
+    }
+
+    fn push_negotiation(&mut self, action: NegotiationAction) {
+        if self.negotiations.len() < MAX_NEGOTIATIONS {
+            self.negotiations.push_back(Negotiation { action });
+        }
+    }
+
+    fn push_subneg_byte(&mut self, b: u8) {
+        if self.subneg_buf.len() < MAX_SUBNEG_LEN {
+            self.subneg_buf.push(b);
+        } else {
+            self.subneg_overflow = true;
         }
     }
 
@@ -66,6 +85,7 @@ impl<R: AsyncRead + Unpin> TelnetReader<R> {
                     constants::DONT => self.state = State::GotDont,
                     constants::SB => {
                         self.subneg_buf.clear();
+                        self.subneg_overflow = false;
                         self.state = State::Subneg;
                     }
                     constants::IAC => {
@@ -79,50 +99,46 @@ impl<R: AsyncRead + Unpin> TelnetReader<R> {
                 }
             }
             State::GotWill => {
-                let action = NegotiationAction::Will(b);
-                self.negotiations.push_back(Negotiation { action });
+                self.push_negotiation(NegotiationAction::Will(b));
                 self.state = State::Normal;
             }
             State::GotWont => {
-                let action = NegotiationAction::Wont(b);
-                self.negotiations.push_back(Negotiation { action });
+                self.push_negotiation(NegotiationAction::Wont(b));
                 self.state = State::Normal;
             }
             State::GotDo => {
-                let action = NegotiationAction::Do(b);
-                self.negotiations.push_back(Negotiation { action });
+                self.push_negotiation(NegotiationAction::Do(b));
                 self.state = State::Normal;
             }
             State::GotDont => {
-                let action = NegotiationAction::Dont(b);
-                self.negotiations.push_back(Negotiation { action });
+                self.push_negotiation(NegotiationAction::Dont(b));
                 self.state = State::Normal;
             }
             State::Subneg => {
                 if b == constants::IAC {
                     self.state = State::SubnegGotIac;
                 } else {
-                    self.subneg_buf.push(b);
+                    self.push_subneg_byte(b);
                 }
             }
             State::SubnegGotIac => {
                 if b == constants::SE {
                     self.state = State::Normal;
-                    if !self.subneg_buf.is_empty() {
+                    if !self.subneg_overflow && !self.subneg_buf.is_empty() {
                         let opt = self.subneg_buf[0];
                         let params = self.subneg_buf[1..].to_vec();
-                        self.negotiations.push_back(Negotiation {
-                            action: NegotiationAction::Subneg(opt, params),
-                        });
+                        self.push_negotiation(NegotiationAction::Subneg(opt, params));
                     }
+                    self.subneg_buf.clear();
+                    self.subneg_overflow = false;
                 } else if b == constants::IAC {
                     // Escaped IAC inside subnegotiation, stay in subneg
-                    self.subneg_buf.push(constants::IAC);
+                    self.push_subneg_byte(constants::IAC);
                     self.state = State::Subneg;
                 } else {
                     // Wasn't SE or escaped IAC, go back to subneg and treat the IAC as data
-                    self.subneg_buf.push(constants::IAC);
-                    self.subneg_buf.push(b);
+                    self.push_subneg_byte(constants::IAC);
+                    self.push_subneg_byte(b);
                     self.state = State::Subneg;
                 }
             }

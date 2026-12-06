@@ -82,7 +82,12 @@ impl RpcClient {
             let connected = connected.clone();
             tokio::spawn(async move {
                 while let Some(data) = writer_rx.recv().await {
+                    let is_close = matches!(data, Message::Close(_));
                     if write.send(data).await.is_err() {
+                        connected.store(false, Ordering::Relaxed);
+                        break;
+                    }
+                    if is_close {
                         connected.store(false, Ordering::Relaxed);
                         break;
                     }
@@ -110,7 +115,15 @@ impl RpcClient {
         self.connected.store(false, Ordering::Relaxed);
         let _ = self.writer.send(Message::Close(None));
     }
+}
 
+impl Drop for RpcClient {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+impl RpcClient {
     /// Send a JSON-RPC request and await the deserialized `result`, or the server error.
     #[allow(clippy::result_large_err)] // RpcError carries a full tungstenite error by design.
     pub async fn call(

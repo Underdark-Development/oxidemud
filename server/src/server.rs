@@ -40,6 +40,51 @@ static CONTENT_PATH: OnceLock<std::path::PathBuf> = OnceLock::new();
 pub type EntitySpawnedCb =
     dyn Fn(&mut World, &mut dyn Connection, &ConnectionRegistry) + Send + Sync;
 
+enum BoundedRead {
+    Eof,
+    Ok,
+    TooLong { saw_newline: bool },
+}
+
+/// Read a single `\n`-terminated line up to `max_bytes` without unbounded allocation.
+async fn read_line_bounded<R: tokio::io::AsyncBufRead + Unpin>(
+    reader: &mut R,
+    raw_buf: &mut Vec<u8>,
+    line: &mut String,
+    max_bytes: usize,
+) -> std::io::Result<BoundedRead> {
+    raw_buf.clear();
+    line.clear();
+    loop {
+        let available = reader.fill_buf().await?;
+        if available.is_empty() {
+            if raw_buf.is_empty() {
+                return Ok(BoundedRead::Eof);
+            }
+            *line = String::from_utf8_lossy(raw_buf).into_owned();
+            return Ok(BoundedRead::Ok);
+        }
+        if let Some(newline_pos) = available.iter().position(|&b| b == b'\n') {
+            let take = newline_pos + 1;
+            if raw_buf.len() + take > max_bytes {
+                reader.consume(take);
+                return Ok(BoundedRead::TooLong { saw_newline: true });
+            }
+            raw_buf.extend_from_slice(&available[..take]);
+            reader.consume(take);
+            *line = String::from_utf8_lossy(raw_buf).into_owned();
+            return Ok(BoundedRead::Ok);
+        }
+        let avail_len = available.len();
+        if raw_buf.len() + avail_len > max_bytes {
+            reader.consume(avail_len);
+            return Ok(BoundedRead::TooLong { saw_newline: false });
+        }
+        raw_buf.extend_from_slice(available);
+        reader.consume(avail_len);
+    }
+}
+
 struct ConnectionContext {
     world: Arc<Mutex<World>>,
     registry: Arc<Mutex<ConnectionRegistry>>,
@@ -535,21 +580,44 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
 
     let telnet_reader = TelnetReader::new(reader_half);
     let mut buf_reader = BufReader::new(telnet_reader);
+    let mut raw_line = Vec::with_capacity(MAX_LOGIN_LINE_LENGTH + 2);
     let mut line = String::new();
 
     loop {
         line.clear();
         let is_login_state = !login_flow.state().is_playing();
         let is_pre_auth = login_flow.state().is_pre_auth();
-        let read_result = if is_pre_auth {
-            match tokio::time::timeout(LOGIN_READ_TIMEOUT, buf_reader.read_line(&mut line)).await {
-                Ok(result) => result,
-                Err(_elapsed) => {
-                    conn.send_line("\r\nTimed out waiting for input.");
-                    tracing::info!("Connection ({conn_id}) dropped: timed out waiting for input");
-                    conn.disconnect();
-                    break;
+        let mut line_too_long: Option<bool> = None;
+        let read_result = if is_login_state {
+            let bounded_future = read_line_bounded(
+                &mut buf_reader,
+                &mut raw_line,
+                &mut line,
+                MAX_LOGIN_LINE_LENGTH + 2,
+            );
+            let res = if is_pre_auth {
+                match tokio::time::timeout(LOGIN_READ_TIMEOUT, bounded_future).await {
+                    Ok(result) => result,
+                    Err(_elapsed) => {
+                        conn.send_line("\r\nTimed out waiting for input.");
+                        tracing::info!(
+                            "Connection ({conn_id}) dropped: timed out waiting for input"
+                        );
+                        conn.disconnect();
+                        break;
+                    }
                 }
+            } else {
+                bounded_future.await
+            };
+            match res {
+                Ok(BoundedRead::Eof) => Ok(0),
+                Ok(BoundedRead::Ok) => Ok(line.len()),
+                Ok(BoundedRead::TooLong { saw_newline }) => {
+                    line_too_long = Some(saw_newline);
+                    Ok(MAX_LOGIN_LINE_LENGTH + 1)
+                }
+                Err(e) => Err(e),
             }
         } else {
             buf_reader.read_line(&mut line).await
@@ -594,10 +662,13 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
                 }
 
                 let trimmed = line.trim_end_matches(&['\r', '\n'][..]);
-                if is_login_state && trimmed.len() > MAX_LOGIN_LINE_LENGTH {
+                if is_login_state
+                    && (line_too_long.is_some() || trimmed.len() > MAX_LOGIN_LINE_LENGTH)
+                {
                     conn.send_line("\r\nInput too long.");
                     login_flow.strikes += 1;
-                    if login_flow.strikes >= 3 {
+                    let saw_newline = line_too_long.unwrap_or(true);
+                    if !saw_newline || login_flow.strikes >= 3 {
                         conn.send_line("Too many failed attempts. Disconnecting.");
                         tracing::info!("Connection ({conn_id}) dropped: too many failed attempts (input too long)");
                         conn.disconnect();
@@ -630,16 +701,14 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
                     drop(world_lock);
                 } else {
                     let db_clone = db.clone();
-                    let mut w = world.lock().await;
-                    let mut reg = registry.lock().await;
 
                     let msgs = login_flow
                         .handle_input(
                             trimmed,
                             db_clone.as_deref(),
                             templates.as_deref(),
-                            &mut w,
-                            &mut reg,
+                            &world,
+                            &registry,
                         )
                         .await;
 
@@ -655,6 +724,8 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
                     }
 
                     if login_flow.take_entity_just_spawned() {
+                        let mut w = world.lock().await;
+                        let mut reg = registry.lock().await;
                         if let Some(entity) = login_flow.entity() {
                             conn.set_entity(entity);
 
@@ -737,8 +808,6 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
                             "Connection ({conn_id}) dropped: login flow requested disconnect"
                         );
                         conn.disconnect();
-                        drop(reg);
-                        drop(w);
                         break;
                     }
 
@@ -752,9 +821,6 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
                     for msg in &prompt_msgs {
                         conn.send_line(msg);
                     }
-
-                    drop(reg);
-                    drop(w);
                 }
             }
             Err(e) => {

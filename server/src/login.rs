@@ -143,8 +143,8 @@ impl LoginFlow {
         input: &str,
         db: Option<&Mutex<oxide_data::Database>>,
         templates: Option<&TemplateRegistry>,
-        world: &mut World,
-        registry: &mut ConnectionRegistry,
+        world: &Mutex<World>,
+        registry: &Mutex<ConnectionRegistry>,
     ) -> Vec<String> {
         let mut lines = match &self.state {
             LoginState::Login(sub) => match sub {
@@ -173,7 +173,9 @@ impl LoginFlow {
             },
             LoginState::CharacterSelect(sub) => match sub {
                 CharacterSelectSubstate::List => {
-                    handlers::handle_character_select_state(self, input, db, world, registry).await
+                    let mut w = world.lock().await;
+                    let reg = registry.lock().await;
+                    handlers::handle_character_select_state(self, input, db, &mut w, &reg).await
                 }
                 CharacterSelectSubstate::ChangePassword(cp_sub) => match cp_sub {
                     ChangePasswordSubstate::Old => {
@@ -262,8 +264,9 @@ impl LoginFlow {
                         handlers::handle_spawn_select_state(self, input, templates)
                     }
                     CharacterCreateSubstate::Confirm => {
+                        let mut w = world.lock().await;
                         handlers::handle_character_create_confirm_state(
-                            self, input, db, world, templates,
+                            self, input, db, &mut w, templates,
                         )
                         .await
                     }

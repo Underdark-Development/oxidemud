@@ -978,7 +978,8 @@ fn inject_missing_fields(rows: &mut Vec<FlattenedRow>, category: &str) {
             "level_requirement",
             "cooldown_secs",
             "targeting.type",
-            "cost.mana",
+            "cost.type",
+            "cost.value",
             "script",
             "requires_skill",
             "must_train",
@@ -1036,7 +1037,7 @@ fn inject_missing_fields(rows: &mut Vec<FlattenedRow>, category: &str) {
             "consumable.restore_health",
             "consumable.restore_mana",
             "consumable.restore_stamina",
-            "durability.max_durability",
+            "durability.max",
             "triggers",
         ],
         "quests" => &[
@@ -1076,7 +1077,6 @@ fn inject_missing_fields(rows: &mut Vec<FlattenedRow>, category: &str) {
             "no_weather",
             "reset_interval.secs",
             "credits",
-            "script",
             "spawns",
         ],
         "recipes" => &[
@@ -1097,7 +1097,7 @@ fn inject_missing_fields(rows: &mut Vec<FlattenedRow>, category: &str) {
         ],
         "affixes" => &["element", "amount", "stat"],
         "deities" => &["favored_weapon"],
-        "shops" => &["buy_multiplier", "sell_multiplier", "currency"],
+        "shops" => &["buy_rate", "sell_rate", "restock_secs", "buy_types"],
         _ => &[],
     };
 

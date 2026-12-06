@@ -205,12 +205,14 @@ pub fn save_player_progress(world: &mut World, player: Entity, db: &oxide_data::
     }
 
     // 12. Inventory
+    let mut has_inventory = false;
     let mut inventory_items = Vec::new();
     if let Some(inventory) = world
         .query_one::<&Inventory>(player)
         .ok()
         .and_then(|mut q| q.get().cloned())
     {
+        has_inventory = true;
         for &item_entity in &inventory.0 {
             if let Ok(mut item_q) =
                 world.query_one::<(&oxide_core::Item, Option<&DbId>)>(item_entity)
@@ -226,7 +228,7 @@ pub fn save_player_progress(world: &mut World, player: Entity, db: &oxide_data::
         }
     }
 
-    if !inventory_items.is_empty() {
+    if has_inventory {
         let _ = oxide_data::delete_all_inventory(conn, db_id);
         for (slot_idx, (item_entity, template_id, opt_db_id)) in
             inventory_items.into_iter().enumerate()
@@ -248,12 +250,14 @@ pub fn save_player_progress(world: &mut World, player: Entity, db: &oxide_data::
     }
 
     // 13. Equipment
+    let mut has_equipment = false;
     let mut equipment_items = Vec::new();
     if let Some(equipment) = world
         .query_one::<&Equipment>(player)
         .ok()
         .and_then(|mut q| q.get().cloned())
     {
+        has_equipment = true;
         for &(slot, item_entity) in &equipment.slots {
             if let Ok(mut item_q) =
                 world.query_one::<(&oxide_core::Item, Option<&DbId>)>(item_entity)
@@ -270,7 +274,7 @@ pub fn save_player_progress(world: &mut World, player: Entity, db: &oxide_data::
         }
     }
 
-    if !equipment_items.is_empty() {
+    if has_equipment {
         let _ = oxide_data::delete_all_equipment(conn, db_id);
         for (slot, item_entity, template_id, opt_db_id) in equipment_items {
             let item_db_id = match opt_db_id {

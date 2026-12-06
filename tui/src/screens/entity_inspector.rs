@@ -1533,6 +1533,31 @@ impl EntityInspectorScreen {
                         }
                     }
                 }
+                "shops" => {
+                    if let Some(t) = self.registry.shops.remove(&old_id) {
+                        self.registry.shops.insert(new_id.clone(), t);
+                    }
+                }
+                "deities" => {
+                    if let Some(t) = self.registry.deities.remove(&old_id) {
+                        self.registry.deities.insert(new_id.clone(), t);
+                    }
+                }
+                "quests" => {
+                    if let Some(t) = self.registry.quests.remove(&old_id) {
+                        self.registry.quests.insert(new_id.clone(), t);
+                    }
+                }
+                "factions" => {
+                    if let Some(t) = self.registry.factions.remove(&old_id) {
+                        self.registry.factions.insert(new_id.clone(), t);
+                    }
+                }
+                "recipes" => {
+                    if let Some(t) = self.registry.recipes.remove(&old_id) {
+                        self.registry.recipes.insert(new_id.clone(), t);
+                    }
+                }
                 _ => {}
             }
             self.template_id = new_id.clone();
@@ -1639,6 +1664,24 @@ impl EntityInspectorScreen {
                     .deities
                     .get(&self.template_id)
                     .ok_or("deity not found")?,
+            )?,
+            "quests" => toml::to_string_pretty(
+                self.registry
+                    .quests
+                    .get(&self.template_id)
+                    .ok_or("quest not found")?,
+            )?,
+            "factions" => toml::to_string_pretty(
+                self.registry
+                    .factions
+                    .get(&self.template_id)
+                    .ok_or("faction not found")?,
+            )?,
+            "recipes" => toml::to_string_pretty(
+                self.registry
+                    .recipes
+                    .get(&self.template_id)
+                    .ok_or("recipe not found")?,
             )?,
             cat if is_raw_content_category(cat) => return Ok(self.raw_editor.to_string_content()),
             cat => return Err(format!("unknown category: {cat}").into()),
@@ -1806,6 +1849,21 @@ impl EntityInspectorScreen {
                 .deities
                 .get(&self.template_id)
                 .map(|d| d.id.clone()),
+            "quests" => self
+                .registry
+                .quests
+                .get(&self.template_id)
+                .map(|q| q.id.clone()),
+            "factions" => self
+                .registry
+                .factions
+                .get(&self.template_id)
+                .map(|f| f.id.clone()),
+            "recipes" => self
+                .registry
+                .recipes
+                .get(&self.template_id)
+                .map(|r| r.id.clone()),
             cat if is_raw_content_category(cat) => Some(self.template_id.clone()),
             _ => None,
         }

@@ -1386,13 +1386,13 @@ async fn auth_middleware(
     }
 
     let db_lock = crate::get_db().ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;
-    let db = db_lock.lock().await;
-
-    let (_account_id, username, access_level) =
+    let (_account_id, username, access_level) = {
+        let db = db_lock.lock().await;
         match oxide_data::validate_api_key(db.conn(), token, None) {
             Ok(Some(info)) => info,
             _ => return Err(StatusCode::UNAUTHORIZED),
-        };
+        }
+    };
 
     // Log the request with username (masking key)
     let method = request.method().clone();
@@ -1432,10 +1432,10 @@ async fn auth_middleware(
 }
 
 async fn list_players() -> Result<Json<serde_json::Value>, StatusCode> {
-    let registry_lock = crate::get_registry().ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;
-    let reg = registry_lock.lock().await;
     let world_lock = crate::get_world().ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;
     let world = world_lock.lock().await;
+    let registry_lock = crate::get_registry().ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;
+    let reg = registry_lock.lock().await;
 
     let mut players_list = Vec::new();
     let entities = reg.connected_entities();

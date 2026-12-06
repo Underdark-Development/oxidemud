@@ -45,8 +45,10 @@ pub fn render(app: &mut App, frame: &mut Frame) {
     // When an app-level overlay (palette, dialog, menu dropdown) is open, do
     // not propagate hover state so highlights never bleed through to the
     // underlying screen.
-    let overlay_active =
-        app.command_palette_open || app.quit_dialog.is_some() || app.menu_bar.open_menu.is_some();
+    let overlay_active = app.command_palette_open
+        || app.quit_dialog.is_some()
+        || app.notification_dialog.is_some()
+        || app.menu_bar.open_menu.is_some();
     let mouse_pos = if overlay_active { None } else { app.mouse_pos };
     app.active_screen_mut().set_sidebar_focused(false);
     app.active_screen_mut().render(content_area, buf, mouse_pos);
