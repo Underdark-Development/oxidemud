@@ -21,6 +21,9 @@ pub const HELP_RECALL: &str =
 pub const HELP_BIND: &str =
     "Usage: bind\n  Bind your recall point to the current room. Can only be used in a safe room.";
 
+pub const HELP_ENTER: &str =
+    "Usage: enter <portal>\n  Enter a portal or passage in the current room.";
+
 pub fn register(server: &mut Server) {
     server.register_command(Command {
         name: "look",
@@ -231,6 +234,17 @@ pub fn register(server: &mut Server) {
         },
         handler: cmd_bind,
     });
+    server.register_command(Command {
+        name: "enter",
+        aliases: &[],
+        access: AccessLevel::Player,
+        topic: "Movement",
+        help: CommandHelp {
+            short: "Enter a portal or passage",
+            body: Some(HELP_ENTER),
+        },
+        handler: cmd_enter,
+    });
 }
 
 pub fn cmd_look(
@@ -330,6 +344,21 @@ pub fn cmd_look(
     // Exits
     let exits = get_exits(world, room);
     send_formatted(conn, &core::format::conventions::exit_line(&exits));
+
+    // Visible portals
+    if let Ok(mut q) = world.query_one::<&core::RoomPortals>(room) {
+        if let Some(portals) = q.get() {
+            let visible: Vec<&str> = portals
+                .0
+                .iter()
+                .filter(|p| !p.is_hidden())
+                .map(|p| p.keyword.as_str())
+                .collect();
+            if !visible.is_empty() {
+                conn.send_line(&format!("Portals: {}", visible.join(", ")));
+            }
+        }
+    }
 
     // Floor items
     if let Ok(mut q) = world.query_one::<&FloorItems>(room) {
@@ -792,13 +821,7 @@ pub fn direction_from_name(name: &str) -> Option<Direction> {
     Direction::from_short(name).or_else(|| Direction::from_long(name))
 }
 
-pub fn move_player(
-    world: &mut World,
-    conn: &mut dyn Connection,
-    registry: &ConnectionRegistry,
-    entity: core::Entity,
-    direction: Direction,
-) {
+fn can_player_move(world: &World, conn: &mut dyn Connection, entity: core::Entity) -> bool {
     let in_combat = world
         .query_one::<&core::CombatState>(entity)
         .ok()
@@ -807,7 +830,7 @@ pub fn move_player(
 
     if in_combat {
         conn.send_line("No way! You are fighting for your life!");
-        return;
+        return false;
     }
 
     if let Ok(mut q) = world.query_one::<&core::PlayerState>(entity) {
@@ -818,32 +841,46 @@ pub fn move_player(
                     core::RestState::Standing => {}
                     core::RestState::Sitting => {
                         conn.send_line("You cannot move while sitting down.");
-                        return;
+                        return false;
                     }
                     core::RestState::Resting => {
                         conn.send_line("You cannot move while resting.");
-                        return;
+                        return false;
                     }
                     core::RestState::Sleeping => {
                         conn.send_line("You cannot move while sleeping.");
-                        return;
+                        return false;
                     }
                     core::RestState::Unconscious => {
                         conn.send_line("You cannot move while unconscious.");
-                        return;
+                        return false;
                     }
                     core::RestState::Dead => {}
                 },
                 core::PlayerState::Stunned { .. } => {
                     conn.send_line("You are stunned and cannot move.");
-                    return;
+                    return false;
                 }
                 core::PlayerState::Casting { .. } => {
                     conn.send_line("You are casting and cannot move.");
-                    return;
+                    return false;
                 }
             }
         }
+    }
+
+    true
+}
+
+pub fn move_player(
+    world: &mut World,
+    conn: &mut dyn Connection,
+    registry: &ConnectionRegistry,
+    entity: core::Entity,
+    direction: Direction,
+) {
+    if !can_player_move(world, conn, entity) {
+        return;
     }
     let room = match get_pos_room(world, entity) {
         Some(r) => r,
@@ -923,6 +960,104 @@ pub fn move_player(
     cmd_look(world, conn, "", "", registry);
 
     trigger_follow(world, registry, entity, room, dest, direction);
+}
+
+pub fn cmd_enter(
+    world: &mut World,
+    conn: &mut dyn Connection,
+    _name: &str,
+    args: &str,
+    registry: &ConnectionRegistry,
+) {
+    let Some(entity) = conn.entity() else {
+        conn.send_line("You have no form.");
+        return;
+    };
+
+    let target = args.trim();
+    if target.is_empty() {
+        conn.send_line("Enter what?");
+        return;
+    }
+
+    if !can_player_move(world, conn, entity) {
+        return;
+    }
+
+    let Some(room) = get_pos_room(world, entity) else {
+        conn.send_line("You are nowhere.");
+        return;
+    };
+
+    if is_void_room(world, room) {
+        conn.send_line("You cannot do that right now");
+        return;
+    }
+
+    let query_lower = target.to_lowercase();
+    let matched = world
+        .query_one::<&core::RoomPortals>(room)
+        .ok()
+        .and_then(|mut q| {
+            q.get().and_then(|portals| {
+                portals
+                    .0
+                    .iter()
+                    .find(|p| p.keyword.eq_ignore_ascii_case(&query_lower))
+                    .or_else(|| {
+                        portals
+                            .0
+                            .iter()
+                            .find(|p| p.keyword.to_lowercase().starts_with(&query_lower))
+                    })
+                    .map(|p| (p.keyword.clone(), p.dest))
+            })
+        });
+
+    let Some((portal_kw, dest)) = matched else {
+        conn.send_line(&format!("You don't see any '{}' to enter here.", target));
+        return;
+    };
+
+    if core::is_void_room(world, dest) {
+        conn.send_line("You cannot do that right now");
+        return;
+    }
+
+    let _ = world.insert(entity, (Position::new(dest), core::Dirty));
+
+    if let Some(room_key) = world
+        .query_one::<&core::RoomKey>(dest)
+        .ok()
+        .and_then(|mut q| q.get().map(|k| k.0.clone()))
+    {
+        if let Some(templates) = oxide_server::get_templates() {
+            let msgs = core::handle_explore_event(world, entity, &room_key, &templates);
+            for msg in msgs {
+                conn.send_line(&msg);
+            }
+        }
+    }
+
+    let actor_name = get_name(world, entity)
+        .map(|n| n.0)
+        .unwrap_or_else(|| "Someone".to_string());
+    broadcast_to_room_except(
+        world,
+        registry,
+        room,
+        entity,
+        &format!("{actor_name} enters {portal_kw}."),
+    );
+    broadcast_to_room_except(
+        world,
+        registry,
+        dest,
+        entity,
+        &format!("{actor_name} arrives through {portal_kw}."),
+    );
+
+    cmd_look(world, conn, "", "", registry);
 }
 
 fn trigger_follow(

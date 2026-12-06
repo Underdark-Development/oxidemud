@@ -1,5 +1,6 @@
 pub mod activity;
 pub mod ai;
+pub mod area_reset;
 pub mod combat;
 pub mod corpse;
 pub mod crafting;

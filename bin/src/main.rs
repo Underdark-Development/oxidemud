@@ -7,7 +7,7 @@ mod templates;
 mod validate;
 
 use config::Config;
-use init::{init_world, spawn_area};
+use init::init_world;
 use oxide_server::Server;
 use std::fs;
 
@@ -202,9 +202,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         panic!("Template validation failed — refusing to start");
     }
 
-    // Spawn all areas into the ECS world
+    // Spawn all areas into the ECS world in global passes (so cross-area exits/portals resolve)
+    init::spawn_all_areas(&mut world, &templates);
     for area in templates.areas.values() {
-        spawn_area(&mut world, area, &templates);
         let sub_count = templates
             .areas
             .keys()

@@ -43,6 +43,10 @@ pub use scripting::{
 };
 pub use systems::activity::player_idle_secs;
 pub use systems::ai::AiState;
+pub use systems::area_reset::{
+    effective_reset_interval, run_area_reset_pulse, spawn_room_mob, AreaResetTracker,
+    DEFAULT_RESET_INTERVAL_SECS,
+};
 pub use systems::combat::{transition_combat_state, HitResult};
 pub use systems::crafting::{can_craft_recipe, craft_recipe};
 pub use systems::faction::{adjust_faction_standing, handle_faction_kill};

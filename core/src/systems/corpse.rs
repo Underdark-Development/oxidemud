@@ -46,10 +46,20 @@ pub fn run_corpse_pulse(world: &mut World) {
 
         // Add items to room's FloorItems
         if !all_items.is_empty() {
-            if let Ok(mut q) = world.query_one::<&mut FloorItems>(room) {
-                if let Some(floor) = q.get() {
-                    floor.0.extend(all_items);
+            let appended = {
+                if let Ok(mut q) = world.query_one::<&mut FloorItems>(room) {
+                    if let Some(floor) = q.get() {
+                        floor.0.extend(all_items.iter().copied());
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
                 }
+            };
+            if !appended {
+                let _ = world.insert(room, (FloorItems(all_items),));
             }
         }
 
@@ -81,5 +91,35 @@ mod tests {
         run_corpse_pulse(&mut world);
         // Corpse should still exist
         assert!(world.query_one::<&Corpse>(corpse).is_ok());
+    }
+
+    #[test]
+    fn test_expired_corpse_inserts_floor_items_when_missing() {
+        let mut world = World::new();
+        let room = world.spawn((crate::Room::new("Bare Room", "No floor items yet"),));
+        let sword = world.spawn((crate::Name::new("iron sword"),));
+        let corpse = world.spawn((
+            Corpse {
+                owner: None,
+                owner_db_id: None,
+                created_at: Instant::now() - std::time::Duration::from_secs(400),
+                decay_secs: 300,
+                lootable_by: LootRule::Public,
+            },
+            Position::new(room),
+            Inventory(vec![sword]),
+        ));
+
+        run_corpse_pulse(&mut world);
+
+        assert!(world.query_one::<&Corpse>(corpse).is_err());
+        let floor = world
+            .query_one::<&FloorItems>(room)
+            .unwrap()
+            .get()
+            .unwrap()
+            .0
+            .clone();
+        assert_eq!(floor, vec![sword]);
     }
 }

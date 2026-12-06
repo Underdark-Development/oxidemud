@@ -37,6 +37,7 @@ pub fn spawn_game_loop(
         let real_mins = crate::config::get().time.real_minutes_per_game_hour.max(1);
         let mut time_tick = interval(Duration::from_secs(real_mins));
         let mut weather_tick = interval(Duration::from_secs(300));
+        let mut area_reset_tracker = oxide_core::AreaResetTracker::new();
 
         loop {
             tokio::select! {
@@ -219,6 +220,12 @@ pub fn spawn_game_loop(
                         oxide_core::run_group_cleanup(&mut w, Instant::now());
                         if let Some(templates) = crate::get_templates() {
                             oxide_core::restock_shops(&mut w, &templates);
+                            oxide_core::run_area_reset_pulse(
+                                &mut w,
+                                &templates,
+                                &mut area_reset_tracker,
+                                Instant::now(),
+                            );
                         }
                         if let Some(ref db) = db {
                             if let Ok(db_guard) = db.try_lock() {
