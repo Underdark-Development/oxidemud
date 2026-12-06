@@ -93,11 +93,12 @@ sudo systemctl status oxide
 
 > See the [Server Administration Guide](server_admin.md) for detailed configuration documentation.
 
-The server configuration resides in `server.toml` (in your unpacked directory for Docker, or in `/opt/oxide/server.toml` / `~/.oxidemud/server.toml` for native host installs). You can configure server name, client limits, logging, API/WebSocket settings, and game time:
+The server configuration resides in `server.toml` (in your unpacked directory for Docker, or in `/opt/oxide/server.toml` / `~/.oxidemud/server.toml` for native host installs). You can configure your realm name/version, client limits, logging, API/WebSocket settings, and game time:
 
 ```toml
 # server.toml configuration example
-server_name = "OxideMUD"
+realm_name = "OxideMUD"
+# realm_version = "0.1.0"
 max_clients = 256
 
 [logging]

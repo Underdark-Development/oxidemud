@@ -1287,22 +1287,22 @@ fn send_server_greeting(conn: &mut dyn Connection, registry: &ConnectionRegistry
 
     let config = crate::config::get();
     let version = format!("v{}", env!("CARGO_PKG_VERSION"));
-    let mut server_id = config.server_name.clone();
+    let mut realm_id = config.realm_name.clone();
 
-    if let Some(ref ver) = config.server_version {
+    if let Some(ref ver) = config.realm_version {
         let clean_ver = if ver.starts_with('v') || ver.starts_with('V') {
             ver.clone()
         } else {
             format!("v{}", ver)
         };
-        server_id.push_str(&format!(" {}", clean_ver));
+        realm_id.push_str(&format!(" {}", clean_ver));
     }
 
-    if let Some(ref url) = config.server_url {
-        server_id.push_str(&format!(" ({})", url));
+    if let Some(ref url) = config.realm_url {
+        realm_id.push_str(&format!(" ({})", url));
     }
 
-    conn.send_line(&format!("{} - powered by OxideMUD {}", server_id, version));
+    conn.send_line(&format!("{} - powered by OxideMUD {}", realm_id, version));
 
     let uptime = format_uptime();
     let current_conns = registry.player_count();
@@ -1938,7 +1938,8 @@ mod tests {
         assert_eq!(health.current, health.max);
     }
 
-    fn init_test_templates() {
+    fn init_test_templates() -> std::sync::MutexGuard<'static, ()> {
+        let guard = TEMPLATE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let mut registry = TemplateRegistry::new();
         let warrior = ClassTemplate {
             id: "warrior".to_string(),
@@ -1970,6 +1971,7 @@ mod tests {
         } else {
             let _ = TEMPLATES.set(std::sync::RwLock::new(registry));
         }
+        guard
     }
 
     #[test]
@@ -2050,7 +2052,7 @@ mod tests {
 
     #[test]
     fn test_level_up_recalculates_combat_stats() {
-        init_test_templates();
+        let _lock_guard = init_test_templates();
 
         let mut world = World::new();
         let e = world.spawn(());
@@ -2082,7 +2084,7 @@ mod tests {
 
     #[test]
     fn test_get_hit_die_custom_class() {
-        init_test_templates();
+        let _lock_guard = init_test_templates();
 
         let mut world = World::new();
         let e = world.spawn((oxide_core::Class("warrior".to_string()),));
@@ -2096,7 +2098,7 @@ mod tests {
 
     #[test]
     fn test_level_up_recalculates_mana_and_stamina() {
-        init_test_templates();
+        let _lock_guard = init_test_templates();
 
         let mut world = World::new();
         let e = world.spawn(());

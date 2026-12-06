@@ -195,11 +195,12 @@ fn default_max_delay_mins() -> u32 {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct ServerConfig {
-    pub server_name: String,
-    #[serde(default)]
-    pub server_url: Option<String>,
-    #[serde(default)]
-    pub server_version: Option<String>,
+    #[serde(alias = "server_name")]
+    pub realm_name: String,
+    #[serde(default, alias = "server_url")]
+    pub realm_url: Option<String>,
+    #[serde(default, alias = "server_version")]
+    pub realm_version: Option<String>,
     pub max_clients: u16,
     #[serde(default = "default_prompt")]
     pub default_prompt: String,
@@ -233,9 +234,9 @@ pub fn init(path: &Path) {
 
     let config: ServerConfig = if content.is_empty() {
         ServerConfig {
-            server_name: "Oxide MUD".to_string(),
-            server_url: None,
-            server_version: None,
+            realm_name: "Oxide MUD".to_string(),
+            realm_url: None,
+            realm_version: None,
             max_clients: 256,
             default_prompt: default_prompt(),
             logging: LoggingConfig::default(),
@@ -251,9 +252,9 @@ pub fn init(path: &Path) {
                 path.display()
             );
             ServerConfig {
-                server_name: "Oxide MUD".to_string(),
-                server_url: None,
-                server_version: None,
+                realm_name: "Oxide MUD".to_string(),
+                realm_url: None,
+                realm_version: None,
                 max_clients: 256,
                 default_prompt: default_prompt(),
                 logging: LoggingConfig::default(),
@@ -356,5 +357,38 @@ mod tests {
 
         // Clean up the test dir
         let _ = std::fs::remove_dir_all(&log_dir);
+    }
+
+    #[test]
+    fn test_realm_config_keys_and_legacy_aliases() {
+        let modern = r#"
+realm_name = "Aethelgard"
+realm_url = "https://aethelgard.example.com"
+realm_version = "1.2.3"
+max_clients = 128
+"#;
+        let parsed: ServerConfig =
+            toml::from_str(modern).expect("modern realm_* keys should parse");
+        assert_eq!(parsed.realm_name, "Aethelgard");
+        assert_eq!(
+            parsed.realm_url.as_deref(),
+            Some("https://aethelgard.example.com")
+        );
+        assert_eq!(parsed.realm_version.as_deref(), Some("1.2.3"));
+
+        let legacy = r#"
+server_name = "Legacy Realm"
+server_url = "https://legacy.example.com"
+server_version = "0.9.0"
+max_clients = 64
+"#;
+        let parsed_legacy: ServerConfig =
+            toml::from_str(legacy).expect("legacy server_* aliases should parse");
+        assert_eq!(parsed_legacy.realm_name, "Legacy Realm");
+        assert_eq!(
+            parsed_legacy.realm_url.as_deref(),
+            Some("https://legacy.example.com")
+        );
+        assert_eq!(parsed_legacy.realm_version.as_deref(), Some("0.9.0"));
     }
 }

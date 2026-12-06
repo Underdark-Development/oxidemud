@@ -1,6 +1,6 @@
-server_name = "OxideMUD"
-# server_url = "https://my-awesome-mud.org"
-server_version = "0.12.0"
+realm_name = "OxideMUD"
+# realm_url = "https://my-awesome-mud.org"
+# realm_version = "0.1.0"
 max_clients = 256
 default_prompt = "<%h/%Hhp %m/%Mmp> "
 

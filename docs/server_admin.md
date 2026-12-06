@@ -216,8 +216,10 @@ The server configuration file controls global settings. A sample configuration f
 ```toml
 # server.toml
 
-# The display name of the MUD server
-server_name = "OxideMUD"
+# The display name (and optional URL / version) of your game realm
+realm_name = "OxideMUD"
+# realm_url = "https://my-awesome-mud.org"
+# realm_version = "0.1.0"
 
 # Maximum number of concurrent connections
 max_clients = 256
