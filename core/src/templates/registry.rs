@@ -214,6 +214,48 @@ impl TemplateRegistry {
                     });
                 }
             }
+
+            // Consumable depleted_template
+            if let Some(ref c) = item.consumable {
+                if let Some(ref dep_id) = c.depleted_template {
+                    if !self.items.contains_key(dep_id) {
+                        errors.push(ValidationError {
+                            template_type: "item",
+                            template_id: id.clone(),
+                            field: "consumable.depleted_template".into(),
+                            message: format!("references unknown item: {dep_id}"),
+                        });
+                    }
+                }
+            }
+
+            // Container key_template_id
+            if let Some(ref cont) = item.container {
+                if let Some(ref key_id) = cont.key_template_id {
+                    if !self.items.contains_key(key_id) {
+                        errors.push(ValidationError {
+                            template_type: "item",
+                            template_id: id.clone(),
+                            field: "container.key_template_id".into(),
+                            message: format!("references unknown item: {key_id}"),
+                        });
+                    }
+                }
+            }
+        }
+
+        // Validate skills
+        for (id, skill) in &self.skills {
+            for class_id in &skill.allowed_classes {
+                if !self.classes.contains_key(class_id) {
+                    errors.push(ValidationError {
+                        template_type: "skill",
+                        template_id: id.clone(),
+                        field: "allowed_classes".into(),
+                        message: format!("references unknown class: {class_id}"),
+                    });
+                }
+            }
         }
 
         // Validate mobs

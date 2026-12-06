@@ -1,0 +1,31 @@
+id = "goblin_menace"
+name = "The Goblin Menace"
+description = "Captain Gareth needs help clearing out the goblin raiders lurking around the ruined watchtower and recovering proof of their defeat."
+level_requirement = 1
+repeatable = false
+auto_complete = false
+giver_npc = "town_guard_captain"
+turn_in_npc = "town_guard_captain"
+prerequisites = []
+
+[[objectives]]
+type = "Kill"
+mob = "goblin_raider"
+count = 3
+
+[[objectives]]
+type = "Gather"
+item = "goblin_skull"
+count = 1
+
+[rewards]
+xp = 150
+gold = 10
+
+[[rewards.items]]
+item_template_id = "healing_potion"
+count = 1
+
+[[rewards.faction]]
+faction_id = "town_guard"
+amount = 50

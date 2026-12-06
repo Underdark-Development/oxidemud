@@ -11,4 +11,4 @@ flags = ["consumable"]
 kind = "wand"
 charges = 10
 max_charges = 10
-effect_script = "spells/magic_missile.rhai"
+effect_script = "skills/magic_missile.rhai"

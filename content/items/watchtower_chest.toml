@@ -12,3 +12,10 @@ allowed_classes = []
 allowed_races = []
 allowed_alignments = []
 triggers = []
+
+[container]
+capacity_weight = 50.0
+max_items = 10
+weight_reduction_pct = 0
+is_closed = true
+is_locked = false

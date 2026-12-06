@@ -61,3 +61,7 @@ chance = 15
 [[loot.entries]]
 item = "rusted_dagger"
 chance = 8
+
+[[loot.entries]]
+item = "goblin_skull"
+chance = 50

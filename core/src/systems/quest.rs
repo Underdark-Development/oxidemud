@@ -1,7 +1,6 @@
 use crate::{
     components::{
-        Experience, Inventory, Item, Level, Name, ObjectiveProgress, QuestLog, QuestProgress,
-        Wallet,
+        Experience, Inventory, Item, Level, ObjectiveProgress, QuestLog, QuestProgress, Wallet,
     },
     templates::{QuestObjective, TemplateRegistry},
     Dirty, Entity, World,
@@ -477,14 +476,17 @@ pub fn accept_quest(
     messages.extend(reconcile_msgs);
 
     // If auto_complete is true, check completion immediately
-    let auto_done = {
-        let mut q_log = world.query_one::<&QuestLog>(player).unwrap();
-        let log = q_log.get().unwrap();
-        log.active
-            .get(quest_id)
-            .map(|p| p.objectives.iter().all(|o| o.completed))
-            .unwrap_or(false)
-    };
+    let auto_done = world
+        .query_one::<&QuestLog>(player)
+        .ok()
+        .and_then(|mut q| {
+            q.get().and_then(|log| {
+                log.active
+                    .get(quest_id)
+                    .map(|p| p.objectives.iter().all(|o| o.completed))
+            })
+        })
+        .unwrap_or(false);
 
     if auto_done && quest_def.auto_complete {
         if let Ok(complete_msgs) = complete_quest(world, player, quest_id, templates) {
@@ -531,9 +533,16 @@ pub fn complete_quest(
 
     // Verify all objectives are complete
     {
-        let mut q_log = world.query_one::<&QuestLog>(player).unwrap();
-        let quest_log = q_log.get().unwrap();
-        let progress = quest_log.active.get(quest_id).unwrap();
+        let mut q_log = world
+            .query_one::<&QuestLog>(player)
+            .map_err(|_| "You have no quest log.".to_string())?;
+        let quest_log = q_log
+            .get()
+            .ok_or_else(|| "You have no quest log.".to_string())?;
+        let progress = quest_log
+            .active
+            .get(quest_id)
+            .ok_or_else(|| "You are not on that quest.".to_string())?;
         if !progress.objectives.iter().all(|o| o.completed) {
             return Err("You have not completed all objectives for this quest.".to_string());
         }
@@ -554,8 +563,12 @@ pub fn complete_quest(
 
     // Move from active to completed
     {
-        let mut q_log = world.query_one::<&mut QuestLog>(player).unwrap();
-        let quest_log = q_log.get().unwrap();
+        let mut q_log = world
+            .query_one::<&mut QuestLog>(player)
+            .map_err(|_| "You have no quest log.".to_string())?;
+        let quest_log = q_log
+            .get()
+            .ok_or_else(|| "You have no quest log.".to_string())?;
         quest_log.active.remove(quest_id);
         quest_log.completed.insert(quest_id.to_string());
     }
@@ -580,12 +593,12 @@ pub fn complete_quest(
         }
     }
 
-    // 2. Pay out Gold (copper)
+    // 2. Pay out Gold
     if quest_def.rewards.gold > 0 {
         if let Ok(mut q_wallet) = world.query_one::<&mut Wallet>(player) {
             if let Some(wallet) = q_wallet.get() {
-                wallet.copper = wallet.copper.saturating_add(quest_def.rewards.gold);
-                messages.push(format!("You gain {} copper.", quest_def.rewards.gold));
+                wallet.gold = wallet.gold.saturating_add(quest_def.rewards.gold);
+                messages.push(format!("You gain {} gold.", quest_def.rewards.gold));
             }
         }
     }
@@ -593,18 +606,12 @@ pub fn complete_quest(
     // 3. Pay out Item rewards
     for item_reward in &quest_def.rewards.items {
         for _ in 0..item_reward.count {
-            if let Some(item_entity) =
-                spawn_item_by_id(world, &item_reward.item_template_id, templates)
-            {
+            if let Some(item_tpl) = templates.items.get(&item_reward.item_template_id) {
+                let item_entity = item_tpl.spawn(world);
                 if let Ok(mut q_inv) = world.query_one::<&mut Inventory>(player) {
                     if let Some(inv) = q_inv.get() {
                         inv.0.push(item_entity);
-                        let item_name = templates
-                            .items
-                            .get(&item_reward.item_template_id)
-                            .map(|i| i.name.as_str())
-                            .unwrap_or(&item_reward.item_template_id);
-                        messages.push(format!("You receive reward item: {}.", item_name));
+                        messages.push(format!("You receive reward item: {}.", item_tpl.name));
                     }
                 }
             }
@@ -684,79 +691,6 @@ fn consume_items(world: &mut World, player: Entity, item_template_id: &str, coun
     }
 }
 
-/// Spawns a basic item based on its template, setting up basic components.
-fn spawn_item_by_id(
-    world: &mut World,
-    template_id: &str,
-    templates: &TemplateRegistry,
-) -> Option<Entity> {
-    let item_tmpl = templates.items.get(template_id)?;
-    let item_entity = world.spawn((
-        Item::new(template_id),
-        Name::new(&item_tmpl.name),
-        crate::ScriptParams(item_tmpl.params.clone()),
-    ));
-
-    if let Some(wpn) = &item_tmpl.weapon {
-        use crate::components::{Weapon, WeaponHands};
-        use crate::dice::DiceRoll;
-        use crate::WeaponRange;
-        use std::str::FromStr;
-        if let Ok(dice) = DiceRoll::from_str(wpn.damage.as_str()) {
-            let dmg_type = wpn
-                .damage_type
-                .parse()
-                .unwrap_or(crate::DamageType::Bludgeon);
-            let range = match wpn.range.to_lowercase().as_str() {
-                "ranged" => WeaponRange::Ranged,
-                "reach" => WeaponRange::Reach,
-                "thrown" => WeaponRange::Thrown,
-                _ => WeaponRange::Melee,
-            };
-            let hands = match wpn.hands.to_lowercase().as_str() {
-                "twohand" | "twohanded" | "two_hand" | "two_handed" => WeaponHands::TwoHand,
-                _ => WeaponHands::OneHand,
-            };
-            let _ = world.insert(
-                item_entity,
-                (Weapon {
-                    damage_dice: dice,
-                    damage_type: dmg_type,
-                    speed: wpn.speed,
-                    range,
-                    hands,
-                },),
-            );
-        }
-    }
-
-    if let Some(set) = &item_tmpl.set {
-        let _ = world.insert(
-            item_entity,
-            (crate::components::SetMembership::from(set.clone()),),
-        );
-    }
-
-    if !item_tmpl.triggers.is_empty() {
-        let _ = world.insert(
-            item_entity,
-            (crate::ItemTriggers(item_tmpl.triggers.clone()),),
-        );
-    }
-
-    if let Some(req) = &item_tmpl.requires_skill {
-        let _ = world.insert(
-            item_entity,
-            (crate::components::ItemSkillRequirement {
-                id: req.id.clone(),
-                level: req.level,
-            },),
-        );
-    }
-
-    Some(item_entity)
-}
-
 fn process_quest_updates(
     world: &mut World,
     player: Entity,
@@ -821,6 +755,7 @@ mod tests {
         ItemTemplate, MobTemplate, QuestDef, QuestObjective, QuestRewardFaction, QuestRewardItem,
         QuestRewards,
     };
+    use crate::Name;
 
     fn make_templates() -> TemplateRegistry {
         let mut t = TemplateRegistry::new();
@@ -1161,7 +1096,7 @@ mod tests {
             .iter()
             .any(|m| m.contains("completed the quest: Wolf Hunt")));
         assert!(msgs.iter().any(|m| m.contains("gain 100 experience")));
-        assert!(msgs.iter().any(|m| m.contains("gain 50 copper")));
+        assert!(msgs.iter().any(|m| m.contains("gain 50 gold")));
         assert!(msgs
             .iter()
             .any(|m| m.contains("receive reward item: Iron Ring")));
@@ -1187,7 +1122,7 @@ mod tests {
             .unwrap()
             .get()
             .unwrap()
-            .copper;
+            .gold;
         assert_eq!(gold, 50);
 
         // Verify quest completed in quest log

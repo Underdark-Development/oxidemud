@@ -1214,7 +1214,82 @@ pub fn cmd_give(
     let target_ent = match super::common::find_online_player(world, registry, target_query) {
         Some(p) => p,
         None => {
-            conn.send_line("You don't see that person online.");
+            // Check NPCs in the current room for quest Deliver hand-in
+            if let Some(room) = get_pos_room(world, entity) {
+                let mut npc_candidates = Vec::new();
+                for (npc_ent, (npc, pos)) in world.query::<(&core::Npc, &core::Position)>().iter() {
+                    if pos.room == room {
+                        let npc_name = core::get_name(world, npc_ent)
+                            .map(|n| n.0)
+                            .unwrap_or_else(|| npc.template_id.clone());
+                        npc_candidates.push((
+                            npc_name.clone(),
+                            (npc_ent, npc.template_id.clone(), npc_name),
+                        ));
+                    }
+                }
+                let matched_npc = match core::trie::trie_match(target_query, npc_candidates) {
+                    core::trie::TrieMatch::One(m) => Some(m),
+                    core::trie::TrieMatch::Many(mut list) => list.drain(..).next(),
+                    core::trie::TrieMatch::None => None,
+                };
+                if let Some((_npc_ent, npc_template_id, npc_name)) = matched_npc {
+                    let Some(item_ent) =
+                        super::common::find_item_in_inventory(world, entity, item_query)
+                    else {
+                        conn.send_line("You don't have that item.");
+                        return;
+                    };
+                    let item_tpl_id = world
+                        .query_one::<&core::Item>(item_ent)
+                        .ok()
+                        .and_then(|mut q| q.get().map(|i| i.template_id.clone()))
+                        .unwrap_or_default();
+                    let Some(templates) = oxide_server::get_templates() else {
+                        conn.send_line("Server error: templates unavailable.");
+                        return;
+                    };
+                    let has_deliver_obj = world
+                        .query_one::<&core::QuestLog>(entity)
+                        .ok()
+                        .and_then(|mut q| {
+                            q.get().map(|log| {
+                                log.active.iter().any(|(qid, prog)| {
+                                    templates.quests.get(qid).is_some_and(|qd| {
+                                        qd.objectives.iter().zip(&prog.objectives).any(
+                                            |(obj, obj_p)| {
+                                                !obj_p.completed
+                                                    && matches!(
+                                                        obj,
+                                                        core::templates::QuestObjective::Deliver { item, npc }
+                                                            if item == &item_tpl_id && npc == &npc_template_id
+                                                    )
+                                            },
+                                        )
+                                    })
+                                })
+                            })
+                        })
+                        .unwrap_or(false);
+
+                    if has_deliver_obj {
+                        let msgs =
+                            core::handle_talk_event(world, entity, &npc_template_id, &templates);
+                        for msg in msgs {
+                            conn.send_line(&msg);
+                        }
+                        let level_up_msgs = oxide_server::award_xp(world, entity);
+                        for msg in level_up_msgs {
+                            conn.send_line(&msg);
+                        }
+                        let _ = world.insert(entity, (core::Dirty,));
+                    } else {
+                        conn.send_line(&format!("{npc_name} has no use for that right now."));
+                    }
+                    return;
+                }
+            }
+            conn.send_line("You don't see that person here.");
             return;
         }
     };
@@ -1257,6 +1332,17 @@ pub fn cmd_give(
         target_ent,
         &format!("{giver_name} gives you {item_name}."),
     );
+
+    if let Some(templates) = oxide_server::get_templates() {
+        for msg in core::reconcile_gather_objectives(world, entity, &templates) {
+            conn.send_line(&msg);
+        }
+        for msg in core::reconcile_gather_objectives(world, target_ent, &templates) {
+            super::common::send_to_online_player(registry, target_ent, &msg);
+        }
+    }
+    let _ = world.insert(entity, (core::Dirty,));
+    let _ = world.insert(target_ent, (core::Dirty,));
 }
 
 pub fn cmd_repair(

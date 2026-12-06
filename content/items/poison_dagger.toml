@@ -24,7 +24,7 @@ slot = "weapon"
 # Contextual command granted when equipped
 [[commands]]
 name = "envenom"
-script = "scripts/items/envenom_blade.rhai"
+script = "items/envenom_blade.rhai"
 help = "Coat the serpent blade in extra potent venom."
 requires_equipped = true
 equip_message = "Equipping the serpent dagger bestows the ability to 'envenom'."
@@ -44,4 +44,4 @@ affects_display = "The balanced venomous blade grants +1 to attack rolls."
 [[triggers]]
 event = "on_hit"
 chance = 25
-script = "scripts/items/poison_proc.rhai"
+script = "items/poison_proc.rhai"

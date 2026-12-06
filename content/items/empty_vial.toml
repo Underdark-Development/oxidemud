@@ -1,0 +1,8 @@
+id = "empty_vial"
+name = "Empty Glass Vial"
+description = "A small, clear glass vial smelling faintly of herbs."
+item_type = "misc"
+rarity = "common"
+weight = 0.1
+value = 1
+flags = []

@@ -48,6 +48,17 @@ pub fn register(server: &mut Server) {
         handler: cmd_quest,
     });
     server.register_command(Command {
+        name: "talk",
+        aliases: &["hail"],
+        access: AccessLevel::Player,
+        topic: "Character",
+        help: CommandHelp {
+            short: "Speak with an NPC to advance quests",
+            body: Some("Usage: talk <npc>\n  Speak with an NPC in the room."),
+        },
+        handler: cmd_talk,
+    });
+    server.register_command(Command {
         name: "faction",
         aliases: &["factions"],
         access: AccessLevel::Player,
@@ -1909,6 +1920,10 @@ fn accept_quest_command(
             for msg in msgs {
                 conn.send_line(&msg);
             }
+            let level_up_msgs = oxide_server::award_xp(world, player);
+            for msg in level_up_msgs {
+                conn.send_line(&msg);
+            }
         }
         Err(err) => {
             conn.send_line(&err);
@@ -1997,6 +2012,75 @@ fn abandon_quest_command(
         Err(err) => {
             conn.send_line(&err);
         }
+    }
+}
+
+pub fn cmd_talk(
+    world: &mut World,
+    conn: &mut dyn Connection,
+    _name: &str,
+    args: &str,
+    _registry: &ConnectionRegistry,
+) {
+    let Some(entity) = conn.entity() else {
+        conn.send_line("You have no form.");
+        return;
+    };
+
+    let target_query = args.trim();
+    if target_query.is_empty() {
+        conn.send_line("Talk to whom?");
+        return;
+    }
+
+    let Some(room) = get_pos_room(world, entity) else {
+        conn.send_line("You are nowhere.");
+        return;
+    };
+
+    let mut npc_candidates = Vec::new();
+    for (npc_ent, (npc, pos)) in world.query::<(&core::Npc, &core::Position)>().iter() {
+        if pos.room == room {
+            let npc_name = core::get_name(world, npc_ent)
+                .map(|n| n.0)
+                .unwrap_or_else(|| npc.template_id.clone());
+            npc_candidates.push((
+                npc_name.clone(),
+                (npc_ent, npc.template_id.clone(), npc_name),
+            ));
+        }
+    }
+
+    let matched = match core::trie::trie_match(target_query, npc_candidates) {
+        core::trie::TrieMatch::One(m) => Some(m),
+        core::trie::TrieMatch::Many(mut list) => list.drain(..).next(),
+        core::trie::TrieMatch::None => None,
+    };
+
+    let Some((_npc_ent, npc_template_id, npc_name)) = matched else {
+        conn.send_line(&format!("You don't see '{}' here.", target_query));
+        return;
+    };
+
+    let Some(templates) = oxide_server::get_templates() else {
+        conn.send_line("Error: Template registry not loaded.");
+        return;
+    };
+
+    conn.send_line(&format!("You speak with {}.", npc_name));
+
+    let msgs = core::handle_talk_event(world, entity, &npc_template_id, &templates);
+    if msgs.is_empty() {
+        conn.send_line(&format!("{} nods politely.", npc_name));
+    } else {
+        for msg in msgs {
+            conn.send_line(&msg);
+        }
+        let level_up_msgs = oxide_server::award_xp(world, entity);
+        for msg in level_up_msgs {
+            conn.send_line(&msg);
+        }
+        let _ = world.insert(entity, (core::Dirty,));
     }
 }
 
