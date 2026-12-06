@@ -581,7 +581,6 @@ impl Database {
         let backup_path = backup_dir.as_ref().join(filename);
 
         let mut dest_conn = Connection::open(&backup_path)?;
-        dest_conn.execute_batch("PRAGMA journal_mode = WAL;")?;
 
         let backup = rusqlite::backup::Backup::new(&self.conn, &mut dest_conn)?;
         backup.run_to_completion(5, std::time::Duration::from_millis(50), None)?;
@@ -642,7 +641,7 @@ impl Database {
             .iter()
             .rev()
             .take(7)
-            .map(|d| daily_groups.get(d).unwrap().clone())
+            .filter_map(|d| daily_groups.get(d).cloned())
             .collect();
 
         let mut weekly_groups = std::collections::HashMap::new();
@@ -658,7 +657,7 @@ impl Database {
             .iter()
             .rev()
             .take(4)
-            .map(|k| weekly_groups.get(k).unwrap().clone())
+            .filter_map(|k| weekly_groups.get(k).cloned())
             .collect();
 
         for b in &backups {
@@ -844,13 +843,24 @@ mod tests {
         // 1. Verify hot backup can run to completion
         db.run_backup(&temp_dir).unwrap();
 
-        // Count files created by run_backup
-        let backup_files_count = std::fs::read_dir(&temp_dir)
+        // Count files created by run_backup and verify no WAL/SHM sidecars are left behind
+        let created_names: Vec<String> = std::fs::read_dir(&temp_dir)
             .unwrap()
             .filter_map(|e| e.ok())
-            .filter(|e| e.file_name().to_str().unwrap().starts_with("backup_"))
+            .filter_map(|e| e.file_name().into_string().ok())
+            .collect();
+        let backup_files_count = created_names
+            .iter()
+            .filter(|name| name.starts_with("backup_") && name.ends_with(".db"))
             .count();
         assert!(backup_files_count >= 1);
+        assert!(
+            !created_names
+                .iter()
+                .any(|name| name.ends_with("-wal") || name.ends_with("-shm")),
+            "backup should produce standalone .db without WAL/SHM sidecars: {:?}",
+            created_names
+        );
 
         // Clear the directory to start with a clean slate for pruning test
         for entry in std::fs::read_dir(&temp_dir).unwrap() {

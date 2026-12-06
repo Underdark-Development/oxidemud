@@ -54,6 +54,9 @@ impl Config {
     pub fn db_path(&self) -> PathBuf {
         self.base_dir.join("data").join("mud.db")
     }
+    pub fn backup_dir(&self) -> PathBuf {
+        self.base_dir.join("data").join("backups")
+    }
     pub fn log_dir(&self) -> PathBuf {
         self.base_dir.join("logs")
     }

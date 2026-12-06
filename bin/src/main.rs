@@ -68,6 +68,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     fs::create_dir_all(&log_dir)
         .unwrap_or_else(|e| panic!("Failed to create log dir {}: {e}", log_dir.display()));
     oxide_server::config::set_log_dir(log_dir.clone());
+    oxide_server::config::set_backup_dir(config.backup_dir());
     let rolling_writer =
         std::sync::Arc::new(std::sync::Mutex::new(RollingFileWriter::new(&log_dir)?));
     let file_writer = TracingWriter {
@@ -204,6 +205,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Spawn all areas into the ECS world in global passes (so cross-area exits/portals resolve)
     init::spawn_all_areas(&mut world, &templates);
+    oxide_server::persistence::load_weather_states(&mut world, &db, templates.weather.as_ref());
     for area in templates.areas.values() {
         let sub_count = templates
             .areas

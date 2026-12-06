@@ -2226,11 +2226,7 @@ pub async fn load_character(
         for (item_db_id, _) in inv_rows {
             if let Ok(Some(template_id)) = oxide_data::load_item_component(conn_db, item_db_id) {
                 if let Some(item_tmpl) = templates.get_item(&template_id) {
-                    let item_entity = world.spawn((
-                        oxide_core::Name::new(item_tmpl.name.clone()),
-                        oxide_core::Item::new(template_id),
-                        oxide_core::DbId::new(item_db_id),
-                    ));
+                    let item_entity = spawn_loaded_item(world, &db_guard, item_db_id, item_tmpl);
                     inventory.0.push(item_entity);
                 }
             }
@@ -2245,17 +2241,19 @@ pub async fn load_character(
                 if let Ok(Some(template_id)) = oxide_data::load_item_component(conn_db, item_db_id)
                 {
                     if let Some(item_tmpl) = templates.get_item(&template_id) {
-                        let item_entity = world.spawn((
-                            oxide_core::Name::new(item_tmpl.name.clone()),
-                            oxide_core::Item::new(template_id),
-                            oxide_core::DbId::new(item_db_id),
-                        ));
+                        let item_entity =
+                            spawn_loaded_item(world, &db_guard, item_db_id, item_tmpl);
                         equipment.equip(slot, item_entity);
                     }
                 }
             }
         }
     }
+
+    let active_stance = oxide_data::load_stance_component(conn_db, entity_id)
+        .ok()
+        .flatten()
+        .map(oxide_core::ActiveStance);
 
     let appearance = oxide_data::load_appearance_component(conn_db, entity_id)
         .ok()
@@ -2436,6 +2434,10 @@ pub async fn load_character(
         ),
     );
 
+    if let Some(stance) = active_stance {
+        let _ = world.insert(player, (stance,));
+    }
+
     if let Some(templates) = crate::get_templates() {
         oxide_core::systems::passive::apply_all_passives(world, player, &templates);
     }
@@ -2447,6 +2449,30 @@ pub async fn load_character(
     lines.push(format!("Welcome back, {}!", char_row.name));
     flow.state = LoginState::Playing;
     lines
+}
+
+/// Spawn a persisted inventory/equipment item from its template and restore DB durability.
+fn spawn_loaded_item(
+    world: &mut World,
+    db: &oxide_data::Database,
+    item_db_id: i64,
+    item_tmpl: &oxide_core::templates::ItemTemplate,
+) -> oxide_core::Entity {
+    let item_entity = item_tmpl.spawn(world);
+    let _ = world.insert(item_entity, (oxide_core::DbId::new(item_db_id),));
+    if let Ok(Some((current, max, decay_rate))) =
+        oxide_data::load_durability_component(db.conn(), item_db_id)
+    {
+        let _ = world.insert(
+            item_entity,
+            (oxide_core::Durability {
+                current,
+                max,
+                decay_rate: decay_rate as f32,
+            },),
+        );
+    }
+    item_entity
 }
 
 pub fn clear_create_buffer(flow: &mut LoginFlow) {
@@ -3080,5 +3106,101 @@ mod tests {
 
         let _ = handle_alignment_state(&mut flow, "1", Some(&registry));
         assert_eq!(flow.create_buffer.alignment.as_deref(), Some("lawful_good"));
+    }
+
+    #[tokio::test]
+    async fn test_load_character_restores_durability_and_stance() {
+        let _lock_guard = crate::server::TEMPLATE_TEST_LOCK.lock().unwrap();
+        let mut registry = TemplateRegistry::new();
+        registry.items.insert(
+            "iron_sword".to_string(),
+            oxide_core::templates::ItemTemplate {
+                id: "iron_sword".to_string(),
+                name: "Iron Sword".to_string(),
+                description: "A sturdy iron blade.".to_string(),
+                item_type: "weapon".to_string(),
+                durability: Some(oxide_core::templates::defs::DurabilityDef {
+                    max: 100,
+                    decay_rate: 0.5,
+                }),
+                ..Default::default()
+            },
+        );
+        crate::server::init_templates_for_test(registry);
+
+        let db = Mutex::new(oxide_data::Database::open_in_memory().unwrap());
+        let (account_id, entity_id, item_db_id) = {
+            let db_guard = db.lock().await;
+            let conn = db_guard.conn();
+            let account_id = oxide_data::create_account(conn, "stanceuser", "hash").unwrap();
+            let entity_id = oxide_data::insert_entity(conn, "player").unwrap();
+            oxide_data::create_character(
+                conn,
+                &oxide_data::CreateCharacterParams {
+                    account_id,
+                    name: "StanceChar".into(),
+                    race: "human".into(),
+                    class: "warrior".into(),
+                    entity_id,
+                    spawn_key: None,
+                    current_room_key: None,
+                },
+            )
+            .unwrap();
+            let item_db_id = oxide_data::insert_entity(conn, "item").unwrap();
+            oxide_data::save_item_component(conn, item_db_id, "iron_sword").unwrap();
+            oxide_data::save_durability_component(conn, item_db_id, 37, 100, 0.5).unwrap();
+            oxide_data::add_inventory_item(conn, entity_id, item_db_id, 0).unwrap();
+            oxide_data::save_stance_component(conn, entity_id, Some("aggressive")).unwrap();
+            (account_id, entity_id, item_db_id)
+        };
+
+        let char_row = {
+            let db_guard = db.lock().await;
+            oxide_data::get_characters_by_account(db_guard.conn(), account_id)
+                .unwrap()
+                .remove(0)
+        };
+
+        let mut world = World::new();
+        oxide_core::ensure_void_room(&mut world);
+        let mut flow = LoginFlow::new();
+        let _lines = load_character(&mut flow, &mut world, &char_row, &db).await;
+
+        let player = flow.entity.expect("player should be spawned");
+        let stance = world
+            .query_one::<&oxide_core::ActiveStance>(player)
+            .unwrap()
+            .get()
+            .expect("ActiveStance should be restored")
+            .clone();
+        assert_eq!(stance.0.as_deref(), Some("aggressive"));
+
+        let inv = world
+            .query_one::<&Inventory>(player)
+            .unwrap()
+            .get()
+            .expect("Inventory should exist")
+            .clone();
+        assert_eq!(inv.0.len(), 1);
+        let sword_ent = inv.0[0];
+        let sword_db_id = world
+            .query_one::<&DbId>(sword_ent)
+            .unwrap()
+            .get()
+            .expect("DbId should be attached")
+            .0;
+        assert_eq!(sword_db_id, item_db_id);
+
+        let dur = world
+            .query_one::<&oxide_core::Durability>(sword_ent)
+            .unwrap()
+            .get()
+            .expect("Durability should be restored")
+            .clone();
+        assert_eq!(dur.current, 37);
+        assert_eq!(dur.max, 100);
+        assert!((dur.decay_rate - 0.5).abs() < 1e-5);
+        let _ = entity_id;
     }
 }

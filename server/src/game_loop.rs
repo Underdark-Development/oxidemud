@@ -244,10 +244,10 @@ pub fn spawn_game_loop(
                         if let Some(ref db_mutex) = db {
                             let db_clone = db_mutex.clone();
                             tokio::spawn(async move {
-                                let backup_dir = "data/backups";
+                                let backup_dir = crate::config::backup_dir();
                                 match tokio::task::spawn_blocking(move || {
                                     let db_guard = db_clone.blocking_lock();
-                                    db_guard.run_backup(backup_dir)
+                                    db_guard.run_backup(&backup_dir)
                                 })
                                 .await
                                 {

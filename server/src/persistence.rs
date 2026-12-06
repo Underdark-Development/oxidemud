@@ -233,19 +233,11 @@ pub fn save_player_progress(world: &mut World, player: Entity, db: &oxide_data::
         for (slot_idx, (item_entity, template_id, opt_db_id)) in
             inventory_items.into_iter().enumerate()
         {
-            let item_db_id = match opt_db_id {
-                Some(id) => id,
-                None => {
-                    if let Ok(new_id) = oxide_data::insert_entity(conn, "item") {
-                        let _ = world.insert(item_entity, (DbId::new(new_id),));
-                        new_id
-                    } else {
-                        continue;
-                    }
-                }
-            };
-            let _ = oxide_data::save_item_component(conn, item_db_id, &template_id);
-            let _ = oxide_data::add_inventory_item(conn, db_id, item_db_id, slot_idx as i32);
+            if let Some(item_db_id) =
+                save_player_item(world, db, item_entity, &template_id, opt_db_id)
+            {
+                let _ = oxide_data::add_inventory_item(conn, db_id, item_db_id, slot_idx as i32);
+            }
         }
     }
 
@@ -277,20 +269,12 @@ pub fn save_player_progress(world: &mut World, player: Entity, db: &oxide_data::
     if has_equipment {
         let _ = oxide_data::delete_all_equipment(conn, db_id);
         for (slot, item_entity, template_id, opt_db_id) in equipment_items {
-            let item_db_id = match opt_db_id {
-                Some(id) => id,
-                None => {
-                    if let Ok(new_id) = oxide_data::insert_entity(conn, "item") {
-                        let _ = world.insert(item_entity, (DbId::new(new_id),));
-                        new_id
-                    } else {
-                        continue;
-                    }
-                }
-            };
-            let _ = oxide_data::save_item_component(conn, item_db_id, &template_id);
-            let slot_str = format!("{:?}", slot).to_lowercase();
-            let _ = oxide_data::save_equipment_slot(conn, db_id, &slot_str, item_db_id);
+            if let Some(item_db_id) =
+                save_player_item(world, db, item_entity, &template_id, opt_db_id)
+            {
+                let slot_str = format!("{:?}", slot).to_lowercase();
+                let _ = oxide_data::save_equipment_slot(conn, db_id, &slot_str, item_db_id);
+            }
         }
     }
 
@@ -392,6 +376,43 @@ pub fn save_player_progress(world: &mut World, player: Entity, db: &oxide_data::
             let _ = oxide_data::update_character_recall_room_key(conn, db_id, &room_key);
         }
     }
+
+    // 23. ActiveStance
+    if let Some(stance) = world
+        .query_one::<&oxide_core::ActiveStance>(player)
+        .ok()
+        .and_then(|mut q| q.get().cloned())
+    {
+        let _ = oxide_data::save_stance_component(conn, db_id, stance.0.as_deref());
+    }
+}
+
+/// Ensure an item entity has a database row, save its template ID and durability, and return its DB ID.
+fn save_player_item(
+    world: &mut World,
+    db: &oxide_data::Database,
+    item_entity: Entity,
+    template_id: &str,
+    opt_db_id: Option<i64>,
+) -> Option<i64> {
+    let conn = db.conn();
+    let item_db_id = match opt_db_id {
+        Some(id) => id,
+        None => {
+            let new_id = oxide_data::insert_entity(conn, "item").ok()?;
+            let _ = world.insert(item_entity, (DbId::new(new_id),));
+            new_id
+        }
+    };
+    let _ = oxide_data::save_item_component(conn, item_db_id, template_id);
+    if let Some((current, max, decay_rate)) = world
+        .query_one::<&oxide_core::Durability>(item_entity)
+        .ok()
+        .and_then(|mut q| q.get().map(|d| (d.current, d.max, d.decay_rate as f64)))
+    {
+        let _ = oxide_data::save_durability_component(conn, item_db_id, current, max, decay_rate);
+    }
+    Some(item_db_id)
 }
 
 fn current_xp(world: &World, player: Entity) -> u64 {
@@ -483,5 +504,153 @@ pub fn save_weather_states(world: &World, db: &oxide_data::Database) {
 
     for (zone_id, (base, modifier)) in zone_states {
         let _ = db.save_weather_state(&zone_id, base.as_deref(), modifier.as_deref());
+    }
+}
+
+/// Restore saved per-area weather states from the database onto spawned rooms.
+pub fn load_weather_states(
+    world: &mut World,
+    db: &oxide_data::Database,
+    weather_config: Option<&oxide_core::templates::weather::WeatherConfig>,
+) {
+    let Ok(records) = db.load_weather_states() else {
+        return;
+    };
+    if records.is_empty() {
+        return;
+    }
+
+    let zone_map: std::collections::HashMap<String, (Option<String>, Option<String>)> = records
+        .into_iter()
+        .map(|(zone_id, base, modifier)| (zone_id, (base, modifier)))
+        .collect();
+
+    for (_, (rk, ws)) in world
+        .query::<(&oxide_core::RoomKey, &mut oxide_core::WeatherState)>()
+        .iter()
+    {
+        let Some(area_id) = rk.0.split(':').next() else {
+            continue;
+        };
+        if let Some((base, modifier)) = zone_map.get(area_id) {
+            let mut restored = oxide_core::WeatherState::new(base.clone(), modifier.clone());
+            if let Some(cfg) = weather_config {
+                restored.effects = oxide_core::get_effective_weather_effects(&restored, cfg);
+            }
+            *ws = restored;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_weather_states_round_trip() {
+        let db = oxide_data::Database::open_in_memory().unwrap();
+        let mut world = World::new();
+        let r1 = world.spawn((
+            RoomKey("town:square".to_string()),
+            oxide_core::WeatherState::new(Some("rain"), Some("thunderstorm")),
+        ));
+        let r2 = world.spawn((
+            RoomKey("forest:glade".to_string()),
+            oxide_core::WeatherState::new(Some("clear"), None::<String>),
+        ));
+
+        save_weather_states(&world, &db);
+
+        // Reset both rooms to default weather and restore from DB
+        *world
+            .query_one::<&mut oxide_core::WeatherState>(r1)
+            .unwrap()
+            .get()
+            .unwrap() = oxide_core::WeatherState::default();
+        *world
+            .query_one::<&mut oxide_core::WeatherState>(r2)
+            .unwrap()
+            .get()
+            .unwrap() = oxide_core::WeatherState::default();
+
+        let cfg = oxide_core::templates::weather::WeatherConfig::default();
+        load_weather_states(&mut world, &db, Some(&cfg));
+
+        let w1 = world
+            .query_one::<&oxide_core::WeatherState>(r1)
+            .unwrap()
+            .get()
+            .unwrap()
+            .clone();
+        assert_eq!(w1.base.as_deref(), Some("rain"));
+        assert_eq!(w1.modifier.as_deref(), Some("thunderstorm"));
+
+        let w2 = world
+            .query_one::<&oxide_core::WeatherState>(r2)
+            .unwrap()
+            .get()
+            .unwrap()
+            .clone();
+        assert_eq!(w2.base.as_deref(), Some("clear"));
+        assert_eq!(w2.modifier, None);
+    }
+
+    #[test]
+    fn test_save_durability_and_stance_components() {
+        let db = oxide_data::Database::open_in_memory().unwrap();
+        let conn = db.conn();
+        let acct = oxide_data::create_account(conn, "tester", "hash").unwrap();
+        let player_db_id = oxide_data::insert_entity(conn, "player").unwrap();
+        oxide_data::create_character(
+            conn,
+            &oxide_data::CreateCharacterParams {
+                account_id: acct,
+                name: "Tester".into(),
+                race: "human".into(),
+                class: "warrior".into(),
+                entity_id: player_db_id,
+                spawn_key: None,
+                current_room_key: None,
+            },
+        )
+        .unwrap();
+
+        let mut world = World::new();
+        let room = world.spawn((RoomKey("void:void".to_string()),));
+        let sword = world.spawn((
+            oxide_core::Name::new("Iron Sword"),
+            oxide_core::Item::new("iron_sword"),
+            oxide_core::Durability {
+                current: 42,
+                max: 100,
+                decay_rate: 0.5,
+            },
+        ));
+        let mut inv = Inventory::new();
+        inv.0.push(sword);
+
+        let player = world.spawn((
+            Player::new(acct),
+            DbId::new(player_db_id),
+            Position::new(room),
+            inv,
+            Equipment::new(),
+            oxide_core::ActiveStance(Some("defensive".to_string())),
+        ));
+
+        save_player_progress(&mut world, player, &db);
+
+        let item_db_id = world.query_one::<&DbId>(sword).unwrap().get().unwrap().0;
+        let dur = oxide_data::load_durability_component(conn, item_db_id)
+            .unwrap()
+            .expect("durability should be saved");
+        assert_eq!(dur.0, 42);
+        assert_eq!(dur.1, 100);
+        assert!((dur.2 - 0.5).abs() < 1e-5);
+
+        let stance = oxide_data::load_stance_component(conn, player_db_id)
+            .unwrap()
+            .expect("stance row should exist");
+        assert_eq!(stance.as_deref(), Some("defensive"));
     }
 }

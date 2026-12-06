@@ -60,6 +60,7 @@ impl LogLevel {
 
 static CONFIG: OnceLock<ServerConfig> = OnceLock::new();
 static LOG_DIR: OnceLock<PathBuf> = OnceLock::new();
+static BACKUP_DIR: OnceLock<PathBuf> = OnceLock::new();
 
 /// Set the resolved log directory (called once from the server binary entrypoint).
 pub fn set_log_dir(dir: PathBuf) {
@@ -69,6 +70,19 @@ pub fn set_log_dir(dir: PathBuf) {
 /// Resolved log directory, if set.
 pub fn log_dir() -> Option<&'static Path> {
     LOG_DIR.get().map(|p| p.as_path())
+}
+
+/// Set the resolved database backup directory (called once from the server binary entrypoint).
+pub fn set_backup_dir(dir: PathBuf) {
+    let _ = BACKUP_DIR.set(dir);
+}
+
+/// Resolved database backup directory, defaulting to `data/backups` relative to CWD.
+pub fn backup_dir() -> PathBuf {
+    BACKUP_DIR
+        .get()
+        .cloned()
+        .unwrap_or_else(|| PathBuf::from("data/backups"))
 }
 
 #[derive(Debug, Clone, Deserialize)]
