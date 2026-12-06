@@ -18,8 +18,9 @@ core/       — ECS components, systems, events, resources
 server/     — Network layer (telnet, WebSockets, REST API, TLS, command dispatch, connection state)
 data/       — Persistence (SQLite schema, type-safe queries)
 scripting/  — Rhai engine setup + Rust↔Rhai bindings
-tui/        — spade: builder TUI & MUD client (ratatui + crossterm)
+tui/        — spade: builder TUI (ratatui + crossterm)
 mcp/        — MCP server for AI agent world-building
+ws-rpc/     — Shared JSON-RPC 2.0 framing & WebSocket RPC client
 bin/        — Server binary entrypoint (main.rs)
 ```
 
@@ -36,7 +37,7 @@ These rules are absolute. No PR, no matter how small, may violate them.
 - **Zero `unsafe` Code:** No `unsafe` blocks anywhere in the codebase. No exceptions. If you believe `unsafe` is necessary, open a discussion first.
 - **Treat Every Networked Byte as Hostile:** This project is a public-internet game server. Every input byte must be validated, bounded, and never trusted. Pre-auth connections are especially dangerous — enforce line length limits, read timeouts, and strike tracking before any game logic processes input.
 - **Documentation Synchronization:** Whenever implementing a new feature or modifying an existing system, you MUST update the corresponding human-facing documentation in `docs/` in the same session. Keeping documentation accurate and up-to-date as implementation evolves is mandatory.
-- **Scoped & Deferred Verification:** NEVER run `cargo test --workspace`. Full workspace test suite verification is handled exclusively by `lefthook` pre-commit hooks. Verification of changes should be deferred to `lefthook` whenever possible. Avoid long-running test/build commands in favor of quick verification methods (e.g., `cargo check -p <crate>` or targeted per-test execution) or deferred verification. Only run explicit tests per-crate or per-test function when strictly necessary.
+- **Scoped & Deferred Verification:** NEVER run `cargo test --workspace`. Full workspace test suite verification is handled by `lefthook` pre-commit hooks (`just test-staged` on crates with staged changes) and CI. Verification of changes should be deferred to `lefthook` whenever possible. Avoid long-running test/build commands in favor of quick verification methods (e.g., `cargo check -p <crate>` or targeted per-test execution) or deferred verification. Only run explicit tests per-crate or per-test function when strictly necessary.
 
 ## Conventions
 
@@ -45,7 +46,7 @@ These rules are absolute. No PR, no matter how small, may violate them.
 - Each workspace crate gets `Cargo.toml`, `src/lib.rs`, and a `src/` subdirectory tree matching the design doc.
 - Defer verification to `lefthook` pre-commit hooks whenever possible. When verification during development is strictly necessary, use fast scoped checks (`cargo check -p <crate>`) or run specific test functions. NEVER run `cargo test --workspace`.
 - Format with `cargo fmt`; lint with `cargo clippy`.
-- Pre-commit hooks via `lefthook` enforce `cargo fmt`, `cargo clippy`, and full workspace tests on every commit.
+- Pre-commit hooks via `lefthook` enforce `cargo fmt`, `cargo clippy`, and `just test-staged` (tests for crates with staged changes) on every commit.
 - **No code examples** — avoid inline code blocks in docs unless the pattern is genuinely non-obvious or easily misused. Prefer concise prose over example code.
 - **Compact sections** — keep sections tight. Omit exhaustive enumerations when the pattern is clear (e.g. "all LoginState variants" → just name the pattern). Summarize feature completeness tables rather than listing every row.
 - **Update spade and MCP when core changes** — the core crate defines template types, fields, file format conventions, and validation rules. Both the TUI builder (`tui/`) and MCP server (`mcp/`) consume these directly. When adding, removing, or modifying anything in `core` that affects content representation (new template categories, new fields, changed serialization, new validation rules, etc.), update `tui/` and `mcp/` in the same session so they stay consistent. Rely on `lefthook` for full workspace verification upon commit, or fast per-crate checks (`cargo check -p <crate>`) during development.
@@ -83,7 +84,7 @@ These rules are absolute. No PR, no matter how small, may violate them.
 - **Single responsibility** — each module, type, and function does one thing. If a function needs "and" in its description, split it.
 - **Minimal `pub`** — start everything `pub(crate)`; make `pub` only when another crate needs it. Re-export the public API at `lib.rs`.
 - **Dependency injection** — pass dependencies as function parameters, not globals. Systems receive `&mut World` and `&Resources`.
-- **No circular dependencies** — the crate DAG (`core → {data, scripting, mcp} → server → bin`, with `tui` branching from `core` + `scripting`) is enforced at build time.
+- **No circular dependencies** — the crate DAG (`core` and `ws-rpc` have no workspace deps; `data` and `scripting` → `core`; `server` → `core`, `data`, `ws-rpc`; `bin` → `core`, `server`, `data`, `scripting`; `tui` → `core`, `scripting`, `ws-rpc`; `mcp` → `core`, `ws-rpc`) is enforced at build time.
 - **Strongly prefer code reuse over reimplementation** — when an existing command, system, or function already provides the behavior you need, call it rather than duplicating its logic in a different layer. If the architecture lacks a clean connection point (callback, event, hook), introduce the needed abstraction instead of taking a shortcut.
 - **Strongly prefer clean modular boundaries** — every module, crate, and system has a defined responsibility. A change that spans layers should add a proper bridge, not blur the lines. Best practices over laziness: if doing it right requires a refactor, do the refactor.
 
@@ -162,6 +163,17 @@ Append `!` after type/scope when the commit introduces a SemVer-breaking change:
 
 Optional. Wrap at 72 chars. Imperative mood.
 
+### Examples
+
+```
+feat(telnet): implement NAWS window negotiation
+fix(combat): clamp health to [0, max] on damage
+refactor(persistence)!: switch from rusqlite to sqlx
+chore(meta): pin Rust to 1.85.0 in rust-toolchain.toml
+chore(hooks): add lefthook, cocogitto, and justfile tasks
+docs: add commit type rules and decision flowchart
+```
+
 ## Security mindset
 
 This project exposes a networked, multi-user game server to the public internet. Treat every input byte as hostile.
@@ -197,14 +209,3 @@ This project exposes a networked, multi-user game server to the public internet.
 - **Prefix-matched command dispatch** — no eval of user input as code. Commands are pre-registered `fn` pointers.
 - **Telnet negotiation first** — NAWS, terminal type, and echo negotiation happens before any login prompt. Telnet IAC bytes are parsed by a dedicated reader, not raw `read_line`.
 - **Transport-agnostic commands** — the `Connection` trait abstracts telnet, WebSocket, and future transports. No transport-specific assumptions in game logic.
-
-### Examples
-
-```
-feat(telnet): implement NAWS window negotiation
-fix(combat): clamp health to [0, max] on damage
-refactor(persistence)!: switch from rusqlite to sqlx
-chore(meta): pin Rust to 1.85.0 in rust-toolchain.toml
-chore(hooks): add lefthook, cocogitto, and justfile tasks
-docs: add commit type rules and decision flowchart
-```

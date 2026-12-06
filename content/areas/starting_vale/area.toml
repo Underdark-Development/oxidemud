@@ -4,7 +4,7 @@ description = "A peaceful valley cradled between forested hills, home to the ham
 
 [[spawns]]
 room = "town_square"
-label = "Village Square"
+label = "Town Square"
 description = "Begin your journey in the heart of Riverside, surrounded by linden trees and the laughter of villagers."
 
 [[spawns]]

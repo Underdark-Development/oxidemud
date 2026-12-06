@@ -35,7 +35,7 @@ deploy-ansible *args="":
 
 # Run the MUD server (default port 4000)
 server port="4000":
-    cargo run -p oxide-bin -- {{ port }}
+    cargo run -p oxide-bin -- --port {{ port }}
 
 # Run spade (offline builder mode)
 spade *args="":
@@ -117,7 +117,7 @@ test-staged *files:
 
 # Remove local database file(s)
 db-clean:
-    rm -f *.db *.db-shm *.db-wal
+    rm -f data/mud.db data/mud.db-shm data/mud.db-wal *.db *.db-shm *.db-wal
 
 # ─── Clean ──────────────────────────────────────────────────────────
 

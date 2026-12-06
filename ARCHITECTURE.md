@@ -43,7 +43,7 @@ oxidemud/
 ├── bin/                    # Executable server entrypoint, CLI, system initialization
 ├── tui/                    # spade visual terminal world builder & client
 ├── mcp/                    # Model Context Protocol server bridge for AI agents
-└── ws-rpc/                 # Shared JSON-RPC 2.0 framing & WebSocket RPC client (server + mcp)
+└── ws-rpc/                 # Shared JSON-RPC 2.0 framing & WebSocket RPC client (server, mcp, tui)
 ```
 
 ### Dependency DAG
@@ -52,9 +52,9 @@ oxidemud/
 - `data` and `scripting` depend on `core`.
 - `server` depends on `core`, `data`, and `ws-rpc`.
 - `bin` depends on `core`, `server`, `data`, and `scripting`.
-- `tui` (spade) depends on `core` and `scripting`.
+- `tui` (spade) depends on `core`, `scripting`, and `ws-rpc`.
 - `mcp` depends on `core` and `ws-rpc`.
-- `ws-rpc` (`oxide-ws-rpc`) has no workspace dependencies; it provides the shared JSON-RPC 2.0 types and `RpcClient` used by both `server` and `mcp`.
+- `ws-rpc` (`oxide-ws-rpc`) has no workspace dependencies; it provides the shared JSON-RPC 2.0 types and `RpcClient` used by `server`, `mcp`, and `tui`.
 
 Game content TOML templates and Rhai scripts live outside the crates under the configurable `content/` directory.
 
@@ -89,12 +89,24 @@ Concurrent execution is split into two main Tokio loop layers:
 
 ### Command Dispatch Order
 
-When a player submits input, [`server/src/cmd/`](server/src/cmd) evaluates:
+When a player submits input, [`server/src/cmd.rs`](server/src/cmd.rs) evaluates (with built-in handlers implemented in [`bin/src/commands/`](bin/src/commands)):
 
 1. **Contextual Entity Commands (`EntityCommands`):** Commands attached to rooms, items, or NPCs.
 2. **Player Aliases (`Aliases`):** Per-character command shortcuts stored as `HashMap<String, String>`, resolved before static dispatch. Case-insensitive; values may carry fixed arguments (e.g. `alias gob get orb`); args typed by the player are appended. Single-level resolution, no recursion. `alias`/`unalias` names are reserved and cannot be shadowed, and entity commands take precedence so room interactions always win. Persisted per character in `components_player_aliases`.
 3. **Dynamic Script Skills (`DynamicSkillRegistry`):** Custom Rhai script commands and abilities.
 4. **Static Engine Commands (`CommandDispatch`):** Built-in Rust handlers (movement, combat, info, builder, admin). Command lookup is case-insensitive.
+
+### Server Configuration
+
+The server uses a **single configurable base directory** for all paths.
+
+- **`--base-dir` / `-B`** (default: current working directory) anchors every server path. All other paths are fixed conventions under it: `server.toml`, `content/`, `content/motd.txt`, `content/banner.txt`, `data/mud.db`, `logs/`. Relative paths never resolve against the process working directory when a base is given.
+- Only `--host`, `--port`, `--version`, `--help`, `--base-dir`, and `--validate-content` remain as CLI flags. `server.toml` holds non-path runtime settings (`server_name`, `max_clients`, `default_prompt`, `logging`, `api`, `websocket`, `time`, `shutdown`); path configuration deliberately lives outside it to avoid a circular config-with-path dependency.
+- **Log level** comes from the `RUST_LOG` environment variable when set, otherwise from `[logging] log_level` (`error`, `warn`, `info`, `debug`, `trace`; default `info`). The filter is applied uniformly to the stdout, rolling-file, and spade broadcast fmt layers so all log sinks see the same verbosity. `RUST_LOG` is the escape hatch for short-lived deep debugging; normal production operation should rely on the configured default so dependency connection noise stays suppressed.
+- **Path-handling invariants to preserve:**
+  - A single `--base-dir` anchor is the only path knob; do not reintroduce per-item path flags (`--config-path`, `--content-path`, `--motd-path`, `--banner-path`, `--db-path`) or a `[content].path` section. Scripts, like all content subdirectories, live under `content/` and are not separately configurable.
+  - Config-loading order: `Config::parse()` (CLI) and `server::config::init()` (server.toml) must both run before any code reads configurable values.
+  - No runtime config modification/saving exists (`CONFIG.set` only once at startup via `config::init`). Do not add config-saving unless explicitly requested; if added, keep it in the config module.
 
 ### Server Lifecycle & Shutdown
 
@@ -107,6 +119,25 @@ Core Rust engine systems (`combat.rs`, `regen.rs`, etc.) do **not** contain hard
 - **Condition-Driven Expiration (`EffectExpireCondition`):** Generic triggers clean up active script effects on state transitions (e.g. exiting combat, changing stances).
 - **Implicit Context (`CURRENT_SCRIPT_CONTEXT`):** Thread-local guards pass execution context (`world`, `actor`, `target`, `room`) to Rhai scripts safely.
 - **Bridges:** Trait abstractions (`ScriptingBridge`, `MessageOutputBridge`) decouple `core` from physical connection packet I/O and runtime compilation.
+- **Co-Located Script Test Simulation Framework:** [`scripting/src/bindings/simulation.rs`](scripting/src/bindings/simulation.rs) provides an isolated ECS simulation harness for `test_*` functions inside `content/scripts/**/*.rhai` (and `//#test ... //#end` blocks, stripped in production).
+
+### REST API & WebSockets
+
+Implemented via `axum` in [`server/src/api.rs`](server/src/api.rs):
+
+- **REST API:** HTTP endpoints for character querying (`/api/players`, `/api/character/:name`) and immortal administration (`/api/imm/*`), authenticated via bearer tokens.
+- **WebSocket Endpoints:**
+  - `/ws/spade` — Spade TUI builder telemetry & live log stream.
+  - `/ws/rpc` — JSON-RPC 2.0 bridge over WebSocket (`oxide_ws_rpc`) for live-server operations (immortal tools, player queries, `content.list`/`read`/`write`/`delete`); authenticated via Bearer API key with per-method RBAC and explicit `confirm: true` on destructive calls.
+  - `/ws/play` — Currently a stub echo handler; full `LoginFlow` and game-session wiring is planned (Phase 6).
+- **TLS Policy & Current State:** `server.toml` / `ServerConfig` defines `[api.tls]` (`cert_path`, `key_path`, `acme_domain`, `acme_email`, `auto_dev_cert`, `allow_insecure_http`) and `api.rs` rejects non-loopback binds without TLS config or `allow_insecure_http = true`. Native TLS, ACME, and self-signed dev-cert serving are **planned** and not yet wired into `api.rs` (the server currently binds plain HTTP; terminate TLS via a reverse proxy until native TLS is implemented).
+
+### MCP Server — Imm Tools & Simulators
+
+The MCP crate (`mcp/`) exposes 105 tools over stdio (`rmcp`) to bridge AI agent operations with OxideMUD:
+
+- **Immortal Online Tools (`mcp/src/server.rs`):** Connects to a running game server over `/ws/rpc` via `oxide_ws_rpc::RpcClient` for live immortal operations, player queries, and validated `content.write`/`content.delete` calls with per-method RBAC and `confirm: true` on destructive mutations.
+- **Gameplay Simulators (`mcp/src/simulator.rs`):** 13 local/offline simulation functions plus `validate_content_dag` hooking into core game modules (loot, combat, progression, gear loadouts, AI wander, shops, crafting, skill use, prayer, prestige eligibility, group formation, death penalty, character creation) for balance analysis.
 
 ---
 
@@ -125,18 +156,18 @@ Core Rust engine systems (`combat.rs`, `regen.rs`, etc.) do **not** contain hard
 - **Crafting & Recipes:** Material consumption, station verification (room flags/entities), difficulty checks, and quality margin scaling.
 - **Quests & Factions:** Objective tracking (kill, gather, deliver, explore, escort), reward delivery, and faction standing propagation matrices.
 - **Time & Weather Systems:** Independent in-game clock (configurable minutes per game hour, 8 named time periods, seasons). Data-driven composition weather model (base + modifier, area/room overrides, season weights) in `content/weather.toml`.
-- **Telnet & Communication:** Telnet IAC state machine parser (ANSI, 256-color, NAWS, Keepalive). Channels (say, tell, shout, emote, ooc, gtell, etc.) and TOML socials (`content/socials.toml`).
+- **Telnet & Communication:** Telnet IAC state machine parser (ANSI 16-color, NAWS, UTF-8, Keepalive). Channels (say, tell, shout, emote, ooc, gtell, etc.) and TOML socials (`content/socials.toml`).
+- **Player Activity & Safe Recall:** Tracks player idle duration since last command or combat exit (`LastActivity` in [`core/src/systems/activity.rs`](core/src/systems/activity.rs)). Supports `bind` and `recall` safe-room mechanics.
 - **The Void:** Hardcoded, unmodifiable, always-resident holding room (`system:void`). Seeded by `bin::init::init_world` with `VoidRoom` + `RoomKey("system:void")` + `ROOM_NO_TELEPORT_IN | ROOM_NO_TELEPORT_OUT | ROOM_SILENT`; recreation is guaranteed via `ensure_void_room` so it is never permanently absent. Serves as (a) the character-creation spawn fallback when no content spawn point is valid (`server::login::creation` keeps the Void key un-healed; `finalize_character` places the player there), (b) the recall/home fallback for orphaned positions (`.expect` removed in favor of `ensure_void_room`), and (c) an imm secure-holding area. Core exposes guards in `core::util`: `is_void_room`, `is_staff` (access ≥ Immortal), and `is_void_isolated` (non-staff occupant). Isolation rules are enforced at the command layer: movement (out/in/follow), builder topology (`@dig`/`@link`/`@unlink`/`@portal`/delete/`@set`), recall/teleport (`EffectTemplate::Teleport`), and the `cmd_use` skill gate all reject with _"You cannot do that right now"_; death in the Void does not recall (`core::combat::handle_death` keeps the victim in place). Communication is room-local only: `say`/`emote` are allowed, while tells/reply/whisper/channels/shout/group chat are gated bidirectionally for isolated non-staff via `bin::commands::common` helpers (`void_gags_sending` for outbound, `void_blocks_delivery` for inbound), with staff senders bypassing. System/self feedback (prompts, regen/tick notices, staff `gecho`) is never filtered.
 - **Persistence & Content Loading:** Two-tier SQLite persistence in WAL mode with dirty flushing every 5s and automated hot backups. Content is loaded from TOML files into `TemplateRegistry` with hot-reloading via `notify`; files that fail to parse are reported (never silently skipped) via startup warnings and `oxide-server --validate-content` preflight checks. A content library with zero usable spawn points is a startup **warning**, not an error — the Void fallback keeps new characters loadable.
 - **Zone & Area System:** Areas group rooms into directories (`content/areas/<area_id>/`). Handles doors/locks, area flags, room flags, and automated area resets.
-- **spade (Builder TUI & Client):** Terminal tool providing world building and game client capabilities across three distinct operational modes:
-  - **Offline Mode:** Full-screen offline content creation (tree sidebar with substring search highlighting, structured form editor, raw TOML editor, 5-column sortable validation panel, room grid, cross-category search, and script console).
-  - **Online Mode:** Full-screen online builder tool connected to a live server via WebSockets for live area editing and synchronization.
-  - **Client Mode:** Full-screen standalone player client terminal interface (ANSI streaming, scrollback buffer, macros, command history).
+- **spade (Builder TUI):** Terminal tool providing world-building and live-server operations across two implemented modes, with a third planned:
+  - **Offline Mode (Implemented):** Full-screen offline content creation (tree sidebar with substring search highlighting, schema-driven structured form editor with framed sub-tables and modals, raw TOML editor, 5-column sortable validation panel, room grid, cross-category search, script console, and spade logs).
+  - **Online Mode (Implemented):** Full-screen online builder and live dashboard connected to a live server via `/ws/spade` and `/ws/rpc` for real-time area editing, player inspection/moderation, and server log streaming.
+  - **Client Mode (Planned — Phase 6):** Standalone player MUD client terminal interface (ANSI streaming, scrollback buffer, macros, command history).
   - Features strict overlay input event isolation, floating error tooltips, and persistent notification history.
   - **Connection resilience:** WebSocket drops are auto-recovered with exponential backoff; server sync merges over the working copy so in-memory edits and drafts are never discarded. Unsaved drafts persist to `~/.config/spade/drafts.json` across restarts. Drop reasons and connection transitions feed the footer badge, Notification History, and Spade Logs.
-
-- **MCP Server:** Stdio Model Context Protocol server in `mcp/` exposing content CRUD tools, validation, search, and local gameplay simulators to AI agents.
+- **MCP Server:** Stdio Model Context Protocol server in `mcp/` exposing content CRUD tools, validation, search, local gameplay simulators, and online `/ws/rpc` immortal tools to AI agents.
 
 ---
 
@@ -176,14 +207,14 @@ Tokens are 256-indexed to match the existing appearance exactly. Components must
 
 ### App shell layout
 
-Four stacked regions: **menu/top bar** (1 row), **separator**, **main content** (optionally split into content + right command sidebar), and **two-row status bar**. Overlays (command palette, dialogs, dropdowns, notifications) render above the shell and dim the content behind them.
+Four stacked regions: **menu/top bar** (1 row), **separator**, **main content**, and **two-row status bar**. Overlays (command palette, dialogs, dropdowns, notifications) render above the shell and dim the content behind them.
 
 ### Component standards
 
 - **Buttons:** chip style `Label` with one space padding each side, joined horizontally with two-space gaps. **Active** = `PRIMARY` background, dark text, bold; **inactive** = `PRIMARY` text on `BG`; **disabled** = faint text. Destructive-confirm buttons fill with `DANGER` and white bold text when selected; warning actions (e.g. clear) fill with `WARNING`. Optional inline accelerators (`Allow (a)`). Keyboard: `←/→`/`Tab` cycle, `Enter`/`Space` confirm, `Esc` cancels, and dialogs default focus to the **safe** option (Cancel/No).
 - **Dialogs:** rounded border, muted (`BORDER`) color, content on `BG`, sized relative to the terminal and centered. The title is an **inline bold `PRIMARY` line** (no title-bar strip) above the message, which word-wraps to the dialog width. Buttons form a **right-aligned row** below the message. Dialog tone (info/confirm/destructive) is carried by the border color (`DANGER` for destructive confirmations such as delete or quit-with-unsaved-changes).
 - **Selection:** focused/hovered list, tree, table, and palette rows fill with `PRIMARY` (dark text, bold) — one treatment everywhere. The old gray-240 highlighted-row style is retired.
-- **Input & prompt:** command entries and the live-dashboard input use a bold `PRIMARY` `>` prompt with muted placeholder text.
+- **Input & prompt:** command entries and modal inputs use a bold `PRIMARY` `>` prompt with muted placeholder text.
 - **Borders:** idle panels use `BORDER`; the pane or field holding focus uses `BORDER_FOCUS`.
 - **Menus, dropdowns, palette, tooltips:** share the rounded-border and filled-selection conventions; tooltips keep their severity coloring (`DANGER` for TOML errors, `WARNING` for validation warnings) on the border and title.
 - **Forms:** focus marker `▸` and focus labels in `PRIMARY`; validation errors in `DANGER` with `⚠` prefix; read-only values in `FG_MUTED`.
@@ -202,76 +233,41 @@ Four stacked regions: **menu/top bar** (1 row), **separator**, **main content** 
 
 ## Unimplemented & Future Features
 
-The following sections detail features that are currently planned, partially implemented, or scheduled for future phases. Because no source code exists yet for these features, these specifications remain the primary reference.
+The following sections detail features that are currently planned, partially implemented, or scheduled for future phases.
 
-### 0. Server Configuration
+### 1. Item Durability, Containers & Consumables (Partial / Planned)
 
-The server uses a **single configurable base directory** for all paths.
-
-- **`--base-dir` / `-B`** (default: current working directory) anchors every server path. All other paths are fixed conventions under it: `server.toml`, `content/`, `content/motd.txt`, `content/banner.txt`, `data/mud.db`, `logs/`. Relative paths never resolve against the process working directory when a base is given.
-- Only `--host`, `--port`, `--version`, `--help`, `--base-dir`, and `--validate-content` remain as CLI flags. `server.toml` holds non-path runtime settings (`server_name`, `max_clients`, `default_prompt`, `logging`, `api`, `websocket`, `time`); path configuration deliberately lives outside it to avoid a circular config-with-path dependency.
-- **Log level** comes from the `RUST_LOG` environment variable when set, otherwise from `[logging] log_level` (`error`, `warn`, `info`, `debug`, `trace`; default `info`). The filter is applied uniformly to the stdout, rolling-file, and spade broadcast fmt layers so all log sinks see the same verbosity. `RUST_LOG` is the escape hatch for short-lived deep debugging; normal production operation should rely on the configured default so dependency connection noise stays suppressed.
-- **Path-handling invariants to preserve:**
-  - A single `--base-dir` anchor is the only path knob; do not reintroduce per-item path flags (`--config-path`, `--content-path`, `--motd-path`, `--banner-path`, `--db-path`) or a `[content].path` section. Scripts, like all content subdirectories, live under `content/` and are not separately configurable.
-  - Config-loading order: `Config::parse()` (CLI) and `server::config::init()` (server.toml) must both run before any code reads configurable values.
-  - No runtime config modification/saving exists (`CONFIG.set` only once at startup via `config::init`). Do not add config-saving unless explicitly requested; if added, keep it in the config module.
-
----
-
-### 1. Item Durability & Repair (Planned)
-
-- Weapons lose durability on hitting; armor loses durability on being hit.
-- Items reaching `current == 0` durability are marked broken and yield no stat bonuses or armor protection.
-- Items can be repaired at blacksmith NPCs or via repair skills/recipes.
-- Future item features include container entity hierarchies and consumable commands (`quaff`, `recite`, `eat`, `drink`).
+- **Baseline implemented:** `Durability` component/template, `repair` command, `ItemContainer`/`DrinkContainer`, and `quaff`/`recite`/`zap`/`eat`/`drink`/`fill` command registrations exist.
+- **Remaining work:**
+  - Weapons lose durability on hitting and armor loses durability on being hit (`degrade_combat_durability` combat wiring and persistence).
+  - Armor reaching `current == 0` durability yields no armor protection in AC calculations.
+  - Full container open/close/lock/unlock interaction, container content persistence, and full script/spell execution for `recite`, `zap`, and `drink`.
 
 ---
 
 ### 2. Protocol Expansion Path (Phase 6 Specs)
 
-#### GMCP (Phase 6)
+#### GMCP (Planned)
 
 Structured JSON over telnet subnegotiation (IAC SB GMCP ... IAC SE).
 
 - **Modules:** Core (hello/supports), Room (Info), Char (Info/Skills/Inventory/QuestList), Comm (Channel), MGK (Target/Spell).
 - Opt-in per client during negotiation.
 
-#### MXP (Phase 6)
+#### MXP (Planned)
 
 Clickable links, entities, and status gauges formatted as XML tags (`<send>`, `<a>`, `<img>`, `<!ENTITY>`).
 
 - Locked protocol requiring initial `<VERSION>` exchange before activation.
 
-#### WebSocket & TLS Support (Implemented)
-
-- **WebSocket Bridge:** Implemented in `server/src/api.rs` via `axum` `WebSocketUpgrade` and `WsConnection` in `server/src/connection.rs`.
-- **Endpoints:**
-  - `/ws/play` — Direct web player connection (translates input/output frames).
-  - `/ws/spade` — Spade TUI builder stream & live session synchronization.
-  - `/ws/rpc` — JSON-RPC 2.0 bridge over WebSocket for live-server operations (immortal tools, player queries, content write/delete); authenticated via Bearer API key with per-method RBAC. This is a plain JSON-RPC channel, not an MCP protocol endpoint.
-- **TLS & Security Policy:** Supports Automatic ACME (Let's Encrypt), custom TLS certificates, and in-memory self-signed dev certs (`rcgen`). Rejects unencrypted HTTP/WS on non-loopback bindings by default unless `allow_insecure_http = true` is explicitly configured for reverse proxy deployments.
-
-#### REST API & Status (Phase 5/6)
-
-Implemented via `axum` in `server/src/api.rs`. Provides HTTP endpoints for character querying, simulation, and immortal administration (authenticated via bearer tokens). Refer to `server/src/api.rs` for endpoint definitions.
-
 #### Protocol Feature Status
 
-- **Implemented:** Telnet (line mode), ANSI 16-color, NAWS, UTF-8, 256-color (MTTS), REST API, WebSockets (WS/WSS), TLS (ACME / dev certs / reverse proxy).
-- **Planned (Phase 6 Specs Below):** GMCP, MXP, MCCP, MSSP.
+- **Implemented:** Telnet (line mode), ANSI 16-color, NAWS, UTF-8, REST API, WebSockets (`/ws/spade`, `/ws/rpc`).
+- **Planned / Incomplete:** Native TLS/ACME/dev-cert serving in `api.rs`, `/ws/play` game session wiring, 256-color (MTTS negotiation), GMCP, MXP, MCCP, MSSP.
 
 ---
 
-### 3. MCP Server Guidance — Imm Tools & Simulators
-
-The MCP crate (`mcp/`) bridges AI agent operations with OxideMUD:
-
-- **Immortal Online Tools (`mcp/src/server.rs`):** Connects to a running game server over the `/ws/rpc` WebSocket JSON-RPC bridge via `oxide_ws_rpc::RpcClient` to run live immortal operations, player queries, and generic `content.write`/`content.delete` calls. A validation gate validates content changes before they are written/hot-reloaded by the server. Enforces immortal+ role authentication via API keys with per-method RBAC. Destructive operations (`content.delete` and the `imm.*` mutators) require an explicit `confirm: true` parameter, and `content.write` bounds per-message payload size and path depth/length. The REST API (`server/src/api.rs`) remains for the offline simulation path. Refer directly to `mcp/src/server.rs` for tool registrations.
-- **Gameplay Simulators (`mcp/src/simulator.rs`):** Local/offline simulation functions that hook into core game modules (loot, combat, progression, gear loadouts, AI wander, shops, crafting, skill use, prayer, group formation, death penalty) to perform balance analysis. Refer directly to `mcp/src/simulator.rs` for function signatures and simulation models.
-
----
-
-### 4. LPC Mudlib Importer Specification (Post-1.0, Low Priority)
+### 3. LPC Mudlib Importer Specification (Post-1.0, Low Priority)
 
 Outline for an offline transpiler and runner architecture (`lpc-to-oxide`) to convert legacy LPC mudlibs (rooms, items, NPCs, base objects) into TOML data templates and Rhai scripts.
 
@@ -285,7 +281,7 @@ Outline for an offline transpiler and runner architecture (`lpc-to-oxide`) to co
 2. **Dynamic Commands (`add_action`):**
    - Add an `ActiveCommands` component to characters.
    - When entering rooms or equipping items, register dynamic command verbs.
-   - Match verbs in `server/src/cmd/` using prefix matching, with engine built-in commands taking precedence.
+   - Match verbs in `server/src/cmd.rs` using prefix matching, with engine built-in commands taking precedence.
 
 3. **Pre-Movement Interception (`on_before_exit`):**
    - Implement `on_before_exit` hook run by `systems::movement` on room entities and NPCs.
@@ -304,7 +300,7 @@ Outline for an offline transpiler and runner architecture (`lpc-to-oxide`) to co
 
 ---
 
-### 5. Content Format Versioning & Migration (Planned)
+### 4. Content Format Versioning & Migration (Planned)
 
 **Problem:** The TOML template format is implicitly versioned by the engine binary that parses it. Early versions will introduce breaking changes to template fields and `server.toml` keys; today such changes surface only as parse failures at load time, with no in-file signal of which engine version a content tree targets.
 
@@ -326,7 +322,7 @@ Outline for an offline transpiler and runner architecture (`lpc-to-oxide`) to co
 
 ---
 
-### 6. Spade Live Dashboard Future Enhancements (Planned)
+### 5. Spade Live Dashboard Future Enhancements (Planned)
 
 Future usability and cross-tooling capabilities planned for the Spade Live Dashboard (`F5`):
 
@@ -341,9 +337,9 @@ Future usability and cross-tooling capabilities planned for the Spade Live Dashb
 
 ---
 
-### 7. Development Roadmap Summary
+### 6. Development Roadmap Summary
 
 - **Phase 0–3 (Core Engine & Content Baseline) ✓:** Cargo workspace, ECS, TCP/Telnet, Login/Char creation, combat, items, mobs, skills, races, classes, durability baseline.
 - **Phase 4 (Advanced Gameplay) ✓:** Crafting, quests, factions, prestige, multi-classing, spells, economy, regeneration, time & weather.
-- **Phase 5 (OLC, Tooling & REST API) ✓:** Online `@` commands, zone management, schema migrations, hot backup, Rhai hot-reload, spade offline builder, REST API server baseline, MCP server baseline with 13 simulators & online IMM tools.
-- **Phase 6 (Protocol Expansion & spade MUD Client):** WebSocket, GMCP, MXP, spade MUD client mode. _(Planned)_
+- **Phase 5 (OLC, Tooling & REST API) ✓:** Online `@` commands, zone management, schema migrations, hot backup, Rhai hot-reload + script test framework, spade offline & online builder, REST API & `/ws/spade` + `/ws/rpc` WebSocket endpoints, MCP server with 13 simulators & online IMM tools.
+- **Phase 6 (Protocol Expansion & spade MUD Client):** Native TLS/ACME serving, `/ws/play` game session wiring, MTTS 256-color, GMCP, MXP, MCCP, MSSP, and spade Client Mode. _(In Progress / Planned)_

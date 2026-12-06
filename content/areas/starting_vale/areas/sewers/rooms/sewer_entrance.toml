@@ -1,0 +1,6 @@
+id = "sewer_entrance"
+area = "starting_vale.sewers"
+name = "Sewer Entrance"
+description = "The entrance to the sewers, a dark and damp passage leading into the depths below the Starting Vale."
+
+[exits]
