@@ -97,6 +97,7 @@ The server configuration resides in `server.toml` (in your unpacked directory fo
 
 ```toml
 # server.toml configuration example
+config_version = 1
 realm_name = "OxideMUD"
 # realm_version = "0.1.0"
 max_clients = 256
@@ -117,16 +118,9 @@ docker compose restart oxide-server
 
 ## 4. Connecting a Client
 
-OxideMUD supports both modern WebSockets (WSS/WS) and standard Telnet connections:
+OxideMUD supports Telnet for player sessions and authenticated WebSockets (`/ws/spade`, `/ws/rpc`) for tooling:
 
-- **WebSocket Web Client / Browser (Recommended):**
-  Connect to `ws://localhost:8080/ws/play` (or `wss://mud.example.com/ws/play`) using any browser client or WebSocket tool.
-- **Spade TUI Client & World Builder:**
-  ```bash
-  ./bin/spade connect ws://localhost:8080/ws/spade
-  ```
-  _(If installed to your PATH, run `spade connect ws://localhost:8080/ws/spade`)_
-- **TinTin++ (Telnet):**
+- **TinTin++ (Telnet — Recommended for Gameplay):**
   ```bash
   tt++ -r /dev/null localhost 4000
   ```
@@ -134,6 +128,13 @@ OxideMUD supports both modern WebSockets (WSS/WS) and standard Telnet connection
   ```bash
   telnet localhost 4000
   ```
+- **Spade TUI World Builder & Live Dashboard:**
+  ```bash
+  ./bin/spade connect ws://localhost:8080/ws/spade
+  ```
+  _(If installed to your PATH, run `spade connect ws://localhost:8080/ws/spade`)_
+- **WebSocket Game Client (`/ws/play` — Planned):**
+  Browser-based `/ws/play` game session wiring is planned for Phase 6 (the endpoint currently echoes frames only; use Telnet to play).
 
 ---
 

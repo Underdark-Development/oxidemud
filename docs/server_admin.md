@@ -179,6 +179,7 @@ The server uses a single configurable base directory (`--base-dir`). All other p
 | Message of the Day | `<base>/content/motd.txt`   |
 | Login banner       | `<base>/content/banner.txt` |
 | Database           | `<base>/data/mud.db`        |
+| Database backups   | `<base>/data/backups`       |
 | Logs               | `<base>/logs`               |
 
 Relative paths in the launch command therefore resolve deterministically against `--base-dir`, never against the process working directory. When `--base-dir` is not given, it defaults to the current working directory (useful for local development).
@@ -216,7 +217,8 @@ The server configuration file controls global settings. A sample configuration f
 ```toml
 # server.toml
 
-# The display name (and optional URL / version) of your game realm
+# The config format version and display name (and optional URL / version) of your game realm
+config_version = 1
 realm_name = "OxideMUD"
 # realm_url = "https://my-awesome-mud.org"
 # realm_version = "0.1.0"
@@ -362,6 +364,8 @@ mud.example.com {
 Set `acme_domain = "mud.example.com"` and `acme_email = "admin@example.com"` in `server.toml`, and map port `443:8080` and `80:80` in `docker-compose.yml`.
 
 > [!NOTE]
+> Note: Run `oxide-server --validate-content` before restarting after edits or upgrades to catch parse errors, unsupported `format_version`/`config_version` values, unknown top-level config keys, or deprecated `server_*` aliases. Use `oxide-mcp migrate-content --config server.toml --write` (or `just migrate-content --write --config server.toml`) to upgrade configs and content templates while preserving comments.
+>
 > Changes made directly to the `server.toml` file require a server restart to take effect. If you modify settings via the in-game `config` command, changes are written to the database and take effect immediately.
 
 ---
@@ -501,7 +505,7 @@ Type {cyan}help{/} to get started.
 
 ### Server Logs
 
-Server logs are written to both standard output (`stdout`) and rotating files in the system's temporary directory (e.g., `/tmp` or OS-specific equivalent).
+Server logs are written to both standard output (`stdout`) and rotating files in `<base>/logs` (or `logs/` under the current directory when `--base-dir` is omitted).
 
 - Log file names follow the format: `oxide_server_log_YYYYMMDD_HHMMSS.log`.
 - Log rotation is triggered based on the `logging.rotation` setting (e.g., daily).

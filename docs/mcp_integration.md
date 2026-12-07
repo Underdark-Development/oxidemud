@@ -34,7 +34,7 @@ The MCP server supports two runtime modes:
 
 #### Low-Friction Online Mode Execution
 
-In **Online Mode** the MCP tool opens a WebSocket connection to the running server's `/ws/rpc` bridge. Over that channel it runs live immortal operations (teleport, force command, spawning, echoes), looks up players, and writes or deletes game content — all authenticated with your API key. Because this is a streaming WebSocket link rather than one-off HTTP calls, live operations reach the game in real time.
+In **Online Mode** the MCP server maintains a pooled WebSocket connection to the running server's `/ws/rpc` bridge (lazily connected and automatically reconnected if the transport closes). Over that channel it runs live immortal operations (teleport, force command, spawning, echoes), looks up players, and writes or deletes game content (including areas, rooms, mobs, items, and other templates via `content.list`, `content.read`, `content.write`, and `content.delete`) — all authenticated with your API key. Because this is a streaming WebSocket link rather than one-off HTTP calls, live operations reach the game in real time.
 
 AI Agents and developer tools can connect to a running server effortlessly:
 
@@ -183,6 +183,22 @@ The `--url` and `--key` flags connect the MCP server to a running OxideMUD
 instance for online-only tools (player list, teleport, force, give item). When
 omitted, the server runs in offline mode using only the local TOML content
 files.
+
+---
+
+## Content Versioning & Migration CLI
+
+`oxide-mcp` also provides a comment-preserving migration subcommand for operators upgrading content trees or `server.toml`:
+
+```bash
+# Preview pending migrations (dry-run by default)
+oxide-mcp migrate-content --config server.toml content
+
+# Apply upgrades in place (refuses to downgrade newer versions)
+oxide-mcp migrate-content --write --config server.toml content
+```
+
+When working from the source repository, `just migrate-content [--write --config server.toml]` wraps the same command.
 
 ---
 

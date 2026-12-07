@@ -66,15 +66,21 @@ content/
 Stored at `content/areas/<area_id>/area.toml`. Defines a geographic zone of rooms. Areas support parent/sub-area nesting via the optional `<area_id>/areas/<sub_area_id>/` subfolder hierarchy. Sub-areas automatically resolve using dot-notated IDs (e.g., `parent_id.sub_id`).
 
 ```toml
+# Optional schema version (absent = legacy v0, compatible with v1)
+format_version = 1
 id = "midgaard"
 name = "City of Midgaard"
 description = "A bustling trade hub in the center of the world."
 level_range = [1, 10]
 weather_zone = "temperate"
-reset_interval_secs = 900
 credits = "Designed by Builder Staff"
 flags = ["city", "peaceful"]
+
+[reset_interval]
+secs = 900    # Set secs = 0 to disable periodic resets for this area
 ```
+
+> **Template Versioning:** All TOML template files accept an optional top-level `format_version` integer (currently `1`; omitted defaults to legacy `0`). Files targeting a newer version than the running engine fail preflight and startup validation. Run `oxide-mcp migrate-content [--write] content` (or `just migrate-content`) to stamp or upgrade templates cleanly while preserving comments.
 
 **Weather fields:**
 

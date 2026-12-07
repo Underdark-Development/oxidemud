@@ -100,8 +100,8 @@ When a player submits input, [`server/src/cmd.rs`](server/src/cmd.rs) evaluates 
 
 The server uses a **single configurable base directory** for all paths.
 
-- **`--base-dir` / `-B`** (default: current working directory) anchors every server path. All other paths are fixed conventions under it: `server.toml`, `content/`, `content/motd.txt`, `content/banner.txt`, `data/mud.db`, `logs/`. Relative paths never resolve against the process working directory when a base is given.
-- Only `--host`, `--port`, `--version`, `--help`, `--base-dir`, and `--validate-content` remain as CLI flags. `server.toml` holds non-path runtime settings (`realm_name`, `realm_url`, `realm_version`, `max_clients`, `default_prompt`, `logging`, `api`, `websocket`, `time`, `shutdown`); path configuration deliberately lives outside it to avoid a circular config-with-path dependency.
+- **`--base-dir` / `-B`** (default: current working directory) anchors every server path. All other paths are fixed conventions under it: `server.toml`, `content/`, `content/motd.txt`, `content/banner.txt`, `data/mud.db`, `data/backups/`, `logs/`. Relative paths never resolve against the process working directory when a base is given.
+- Only `--host`, `--port`, `--version`, `--help`, `--base-dir`, and `--validate-content` remain as CLI flags. `server.toml` holds non-path runtime settings (`config_version`, `realm_name`, `realm_url`, `realm_version`, `max_clients`, `default_prompt`, `logging`, `api`, `websocket`, `time`, `shutdown`); path configuration deliberately lives outside it to avoid a circular config-with-path dependency.
 - **Log level** comes from the `RUST_LOG` environment variable when set, otherwise from `[logging] log_level` (`error`, `warn`, `info`, `debug`, `trace`; default `info`). The filter is applied uniformly to the stdout, rolling-file, and spade broadcast fmt layers so all log sinks see the same verbosity. `RUST_LOG` is the escape hatch for short-lived deep debugging; normal production operation should rely on the configured default so dependency connection noise stays suppressed.
 - **Path-handling invariants to preserve:**
   - A single `--base-dir` anchor is the only path knob; do not reintroduce per-item path flags (`--config-path`, `--content-path`, `--motd-path`, `--banner-path`, `--db-path`) or a `[content].path` section. Scripts, like all content subdirectories, live under `content/` and are not separately configurable.
@@ -123,14 +123,14 @@ Core Rust engine systems (`combat.rs`, `regen.rs`, etc.) do **not** contain hard
 
 ### REST API & WebSockets
 
-Implemented via `axum` in [`server/src/api.rs`](server/src/api.rs):
+Implemented via `axum` in [`server/src/api/`](server/src/api):
 
 - **REST API:** HTTP endpoints for character querying (`/api/players`, `/api/character/:name`) and immortal administration (`/api/imm/*`), authenticated via bearer tokens.
 - **WebSocket Endpoints:**
   - `/ws/spade` — Spade TUI builder telemetry & live log stream.
   - `/ws/rpc` — JSON-RPC 2.0 bridge over WebSocket (`oxide_ws_rpc`) for live-server operations (immortal tools, player queries, `content.list`/`read`/`write`/`delete`); authenticated via Bearer API key with per-method RBAC and explicit `confirm: true` on destructive calls.
   - `/ws/play` — Currently a stub echo handler; full `LoginFlow` and game-session wiring is planned (Phase 6).
-- **TLS Policy & Current State:** `server.toml` / `ServerConfig` defines `[api.tls]` (`cert_path`, `key_path`, `acme_domain`, `acme_email`, `auto_dev_cert`, `allow_insecure_http`) and `api.rs` rejects non-loopback binds without TLS config or `allow_insecure_http = true`. Native TLS, ACME, and self-signed dev-cert serving are **planned** and not yet wired into `api.rs` (the server currently binds plain HTTP; terminate TLS via a reverse proxy until native TLS is implemented).
+- **TLS Policy & Current State:** `server.toml` / `ServerConfig` defines `[api.tls]` (`cert_path`, `key_path`, `acme_domain`, `acme_email`, `auto_dev_cert`, `allow_insecure_http`) and `server/src/api/` rejects non-loopback binds without TLS config or `allow_insecure_http = true`. Native TLS, ACME, and self-signed dev-cert serving are **planned** and not yet wired into `api/` (the server currently binds plain HTTP; terminate TLS via a reverse proxy until native TLS is implemented).
 
 ### MCP Server — Imm Tools & Simulators
 
@@ -235,13 +235,12 @@ Four stacked regions: **menu/top bar** (1 row), **separator**, **main content**,
 
 The following sections detail features that are currently planned, partially implemented, or scheduled for future phases.
 
-### 1. Item Durability, Containers & Consumables (Partial / Planned)
+### 1. Item Durability, Containers & Consumables (Partial)
 
-- **Baseline implemented:** `Durability` component/template, `repair` command, `ItemContainer`/`DrinkContainer`, and `quaff`/`recite`/`zap`/`eat`/`drink`/`fill` command registrations exist.
+- **Implemented:** `Durability` component/template, combat wear (`degrade_combat_durability` for weapons & armor), broken armor/shield AC skip (`current == 0`), `repair` command, DB durability persistence (`save_durability_component` / `load_durability_component`), `ItemContainer`/`DrinkContainer` open/close/lock/unlock interactions, and `quaff`/`recite`/`zap`/`eat`/`drink`/`fill` commands (with script execution + depletion on `recite` and `zap`).
 - **Remaining work:**
-  - Weapons lose durability on hitting and armor loses durability on being hit (`degrade_combat_durability` combat wiring and persistence).
-  - Armor reaching `current == 0` durability yields no armor protection in AC calculations.
-  - Full container open/close/lock/unlock interaction, container content persistence, and full script/spell execution for `recite`, `zap`, and `drink`.
+  - Container content persistence across logout/restart.
+  - Custom `effect_script` execution for `drink`.
 
 ---
 
@@ -306,17 +305,15 @@ Outline for an offline transpiler and runner architecture (`lpc-to-oxide`) to co
 
 **Current state (implemented):**
 
-- The loader never silently drops content: every TOML file that fails to parse is recorded with its path, category, and the serde error, logged as a `tracing::warn!` at startup, and reported by `oxide-server --validate-content` (see below). Content that parses but fails cross-reference validation is reported by the existing `TemplateRegistry::validate()` rules.
-- `oxide-server --validate-content` is a preflight mode: it parses `server.toml`, loads the entire content tree, runs all validation rules, prints a per-file and per-rule report, and exits `0` (clean) or `1` (any error) without opening the database, binding ports, or starting the game loop. Deployment pipelines run it against the staged content directory before cutover.
-- The SQLite schema is versioned via the `schema_version` table with sequential, guard-checked migrations in `data/`.
+- **Format & config versions:** [`core/src/content_version.rs`](core/src/content_version.rs) defines `CURRENT_FORMAT_VERSION = 1` and `CURRENT_CONFIG_VERSION = 1`. Every template file accepts an optional top-level `format_version` integer (absent = legacy `0`, compatible with `1`). Files with `format_version > 1` or non-integer values fail loudly as `ContentLoadError` entries; `server.toml` validates `config_version` similarly and emits warnings for unknown top-level keys or legacy `server_*` aliases.
+- **Loader & preflight:** The loader never silently drops content: parse and version errors are logged as `tracing::warn!` at startup and reported by `oxide-server --validate-content` alongside `TemplateRegistry::validate()` cross-reference rules, exiting `0` (clean) or `1` (any error) without opening the database or binding ports.
+- **Content migration CLI:** `oxide-mcp migrate-content [--write] [--config <server.toml>] [content_dir]` (or `just migrate-content ...`) upgrades templates and `server.toml` to the current version (including `server_*` → `realm_*` renames) using `toml_edit` to preserve comments and formatting, defaulting to dry-run and refusing to downgrade higher versions.
+- **Database migrations:** The SQLite schema is versioned via the `schema_version` table with sequential, guard-checked migrations in `data/`.
 
-**Long-term design:**
+**Future extensions (for breaking v2+ releases):**
 
-1. **`format_version` field.** Every template file gains an optional top-level `format_version` integer (absent = legacy/current). The engine declares `CURRENT_FORMAT_VERSION` per template category. Loading a file whose `format_version` exceeds the engine's is a hard validation error; loading one below it triggers the migration path rather than a parse failure.
-2. **Versioned template enums.** When a category's shape changes, the previous shape is retained as a versioned deserializable struct (e.g. `ItemTemplateV1` → `ItemTemplateV2`) and upgraded via a pure `From` impl at load time. The in-memory representation is always the latest version; older files parse into their pinned struct and migrate in memory.
-3. **Content migration tool.** A `oxide-mcp migrate-content` subcommand (or standalone `just migrate-content`) rewrites on-disk files from older format versions to the current one, preserving comments/ordering where TOML round-trip allows. It operates on a copy or with a `--write` flag, prints a per-file diff summary, and refuses to downgrade. This is the sanctioned path for upgrading a live content tree after a breaking release; `content.default/` remains the reference for manual comparison.
-4. **Compatibility window.** Each engine release supports loading the current format plus at least one prior format version per category, giving operators a one-release grace window to run the migration tool. Removal of an old format version is itself a breaking change and called out in the changelog.
-5. **Config versioning.** `server.toml` adopts the same scheme with an optional `config_version`; unknown or removed keys produce startup warnings (never silent) and missing required keys produce preflight errors from `--validate-content`.
+1. **Versioned template enums:** Retain prior shapes as versioned deserializable structs (`ItemTemplateV1` → `ItemTemplateV2`) or in-memory `upgrade_table_in_memory` transforms in `content_version.rs` when breaking field changes ship.
+2. **Compatibility window:** Support loading the current format plus at least one prior format version per category, giving operators a one-release grace window to run `migrate-content --write`.
 
 **Interaction with deployments:** The deploy flow stages new binaries + `content.default/` without touching the live `content/` dir. Operators run `oxide-server --validate-content` against the live content with the new binary before rebooting; if a breaking format change ships, the release notes must say so and the migration tool is run during the maintenance window before cutover.
 
