@@ -1,0 +1,481 @@
+use super::*;
+use oxide_ws_rpc::Request as RpcRequest;
+use std::fs;
+use std::path::PathBuf;
+
+#[test]
+fn test_load_player_data_from_db() {
+    let db = oxide_data::Database::open_in_memory().unwrap();
+    let conn = db.conn();
+
+    conn.execute(
+            "INSERT INTO accounts (id, username, password_hash, access_level) VALUES (1, 'legolas_acc', 'hash', 'player')",
+            [],
+        )
+        .unwrap();
+
+    conn.execute("INSERT INTO entities (id, type) VALUES (100, 'player')", [])
+        .unwrap();
+
+    conn.execute(
+            "INSERT INTO characters (id, account_id, name, race, class, gender, pronoun_subject, pronoun_object, pronoun_possessive, level, experience, entity_id, spawn_key, current_room_key, recall_room_key) \
+             VALUES (1, 1, 'Legolas', 'elf', 'ranger', 'male', 'he', 'him', 'his', 10, 25000, 100, 'room_1', 'room_1', 'room_1')",
+            [],
+        )
+        .unwrap();
+
+    let attrs = oxide_data::AttributesRow {
+        strength: 12,
+        dexterity: 18,
+        intelligence: 11,
+        wisdom: 14,
+        constitution: 12,
+        charisma: 10,
+    };
+    oxide_data::save_attributes_component(conn, 100, &attrs).unwrap();
+
+    oxide_data::save_health_component(conn, 100, 85, 85).unwrap();
+    oxide_data::save_level_component(conn, 100, 10).unwrap();
+    oxide_data::save_experience_component(conn, 100, 25000).unwrap();
+
+    let mut skills = std::collections::HashMap::new();
+    skills.insert("archery".to_string(), 45);
+    oxide_data::save_skills(conn, 100, &skills).unwrap();
+
+    let res = load_player_data_from_db(&db, "Legolas").unwrap();
+
+    assert_eq!(res.get("name").and_then(|v| v.as_str()), Some("Legolas"));
+    assert_eq!(res.get("race_id").and_then(|v| v.as_str()), Some("elf"));
+    assert_eq!(res.get("class_id").and_then(|v| v.as_str()), Some("ranger"));
+    assert_eq!(res.get("level").and_then(|v| v.as_u64()), Some(10));
+    assert_eq!(res.get("experience").and_then(|v| v.as_u64()), Some(25000));
+    assert_eq!(
+        res.pointer("/attributes/strength").and_then(|v| v.as_u64()),
+        Some(12)
+    );
+    assert_eq!(
+        res.pointer("/attributes/dexterity")
+            .and_then(|v| v.as_u64()),
+        Some(18)
+    );
+    assert_eq!(
+        res.pointer("/health/current").and_then(|v| v.as_u64()),
+        Some(85)
+    );
+    assert_eq!(
+        res.pointer("/health/max").and_then(|v| v.as_u64()),
+        Some(85)
+    );
+    assert_eq!(
+        res.pointer("/skills/archery").and_then(|v| v.as_u64()),
+        Some(45)
+    );
+
+    let fail_res = load_player_data_from_db(&db, "Nobody");
+    assert!(fail_res.is_err());
+    assert_eq!(fail_res.unwrap_err().0, StatusCode::NOT_FOUND);
+}
+
+fn test_content_dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("oxide_ws_rpc_{}_{}", name, uuid::Uuid::new_v4()));
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn test_req(method: &str, params: serde_json::Value) -> RpcRequest {
+    RpcRequest {
+        jsonrpc: "2.0".to_string(),
+        id: 1,
+        method: method.to_string(),
+        params: Some(params),
+    }
+}
+
+#[test]
+fn resolve_content_path_rejects_traversal_absolute_and_escape() {
+    let content_dir = test_content_dir("traversal");
+    // Empty path is rejected.
+    assert!(resolve_content_path(&content_dir, "").is_err());
+    // Absolute paths are not content-relative.
+    assert!(resolve_content_path(&content_dir, "/etc/shadow").is_err());
+    assert!(resolve_content_path(&content_dir, "//etc/passwd").is_err());
+    // `..` traversal in any position is rejected.
+    assert!(resolve_content_path(&content_dir, "../escape.toml").is_err());
+    assert!(resolve_content_path(&content_dir, "sub/../../escape.toml").is_err());
+    assert!(resolve_content_path(&content_dir, "a/b/../../../etc/motd").is_err());
+    // A benign relative path resolves inside the content directory.
+    let ok = resolve_content_path(&content_dir, "items/foo.toml").unwrap();
+    assert_eq!(ok, content_dir.join("items/foo.toml"));
+    let _ = fs::remove_dir_all(&content_dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn resolve_content_path_rejects_symlink_escape() {
+    let content_dir = test_content_dir("symlink");
+    let outside = test_content_dir("outside");
+    std::os::unix::fs::symlink(&outside, content_dir.join("linkdir")).unwrap();
+    // No `..` is present, but the path lands outside the content root via a
+    // symlinked directory; the containment check must reject it.
+    assert!(resolve_content_path(&content_dir, "linkdir/secret.toml").is_err());
+    let _ = fs::remove_dir_all(&content_dir);
+    let _ = fs::remove_dir_all(&outside);
+}
+
+#[cfg(unix)]
+#[test]
+fn content_write_delete_rejects_final_component_symlink() {
+    // A FILE symlink as the FINAL path component is not canonicalized by
+    // the containment check (only existing dirs are), so it would otherwise
+    // pass through; `content.write`/`content.delete` must still refuse it.
+    // Tests `write_content_sync`/`delete_content_sync` directly (rather
+    // than via the RPC dispatch) so no other test's shared CONTENT_PATH
+    // OnceLock is disturbed.
+    let content_dir = test_content_dir("symlink-final");
+    let outside = test_content_dir("symlink-final-outside");
+    fs::create_dir_all(&outside).unwrap();
+    let outside_target = outside.join("pwned.toml");
+    fs::write(&outside_target, "ORIGINAL").unwrap();
+    std::os::unix::fs::symlink(&outside_target, content_dir.join("pwn.toml")).unwrap();
+
+    // `content.write` through the symlink is rejected with -32002 and the
+    // outside target is NOT overwritten.
+    let err = write_content_sync(&content_dir, "pwn.toml", "EVIL")
+        .expect_err("write through a symlink must be rejected");
+    assert_eq!(err.code, ERR_CONTENT_VALIDATION);
+    assert_eq!(
+        fs::read_to_string(&outside_target).unwrap(),
+        "ORIGINAL",
+        "the symlink target must not be overwritten"
+    );
+
+    // `content.delete` through the symlink is refused: the link itself is
+    // not unlinked and the outside target is untouched.
+    let err = delete_content_sync(&content_dir, "pwn.toml")
+        .expect_err("delete through a symlink must be rejected");
+    assert_eq!(err.code, ERR_CONTENT_VALIDATION);
+    assert!(
+        fs::symlink_metadata(content_dir.join("pwn.toml")).is_ok(),
+        "the symlink itself must not be unlinked"
+    );
+    assert_eq!(fs::read_to_string(&outside_target).unwrap(), "ORIGINAL");
+
+    let _ = fs::remove_dir_all(&content_dir);
+    let _ = fs::remove_dir_all(&outside);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn content_write_validation_gate_never_touches_real_tree_on_error() {
+    // Single shared content dir, set once so the global CONTENT_PATH
+    // OnceLock is not raced across parallel tests.
+    let content_dir = test_content_dir("gate");
+    if crate::get_content_path().is_none() {
+        crate::set_content_path(content_dir.clone());
+    }
+    // Seed a valid area with a spawn point so the world passes the
+    // registry's "at least one [[spawns]]" validation. This also proves a
+    // pre-existing valid tree is copied into staging untouched by a failed
+    // write.
+    let area_dir = content_dir.join("areas/test_area");
+    fs::create_dir_all(area_dir.join("rooms")).unwrap();
+    fs::write(
+        area_dir.join("area.toml"),
+        "id = \"test_area\"\n\
+             name = \"Test Area\"\n\
+             description = \"A test area.\"\n\
+             [[spawns]]\n\
+             room = \"test_room\"\n\
+             label = \"Test Spawn\"\n\
+             description = \"Spawn here.\"\n",
+    )
+    .unwrap();
+    fs::write(
+        area_dir.join("rooms/test_room.toml"),
+        "id = \"test_room\"\n\
+             name = \"Test Room\"\n\
+             description = \"A test room.\"\n",
+    )
+    .unwrap();
+    let admin = AuthedUser {
+        username: "tester".into(),
+        access_level: "admin".into(),
+    };
+
+    // 1. RBAC: a non-immortal key is rejected before any write happens.
+    let lurker = AuthedUser {
+        username: "lurker".into(),
+        access_level: "player".into(),
+    };
+    let resp = handle_request(
+        &test_req(
+            "content.write",
+            serde_json::json!({ "path": "items/x.toml", "content": "id = \"x\"" }),
+        ),
+        &lurker,
+    )
+    .await;
+    let err = resp.error.expect("non-immortal write must be rejected");
+    assert_eq!(err.code, ERR_FORBIDDEN);
+    assert!(!content_dir.join("items/x.toml").exists());
+
+    // 2. Invalid template TOML: validation gate fails with -32002 and the
+    //    real content tree is left untouched (staging-only write).
+    let bad = test_req(
+        "content.write",
+        serde_json::json!({ "path": "items/broken.toml", "content": "id = \"unterminated" }),
+    );
+    let resp = handle_request(&bad, &admin).await;
+    let err = resp.error.expect("invalid content must fail validation");
+    assert_eq!(err.code, ERR_CONTENT_VALIDATION);
+    assert!(
+        !content_dir.join("items/broken.toml").exists(),
+        "invalid write must not reach the real content dir"
+    );
+
+    // 3. Valid template: gate passes and the file lands in the real tree.
+    let valid = "\
+id = \"test_goblet\"\n\
+name = \"Test Goblet\"\n\
+description = \"A test goblet.\"\n\
+item_type = \"misc\"\n\
+subtype = \"trash\"\n\
+rarity = \"common\"\n\
+level_requirement = 1\n\
+weight = 1.0\n\
+value = 0\n\
+flags = []\n\
+allowed_classes = []\n\
+allowed_races = []\n\
+allowed_alignments = []\n\
+triggers = []\n";
+    let ok = test_req(
+        "content.write",
+        serde_json::json!({ "path": "items/test_goblet.toml", "content": valid }),
+    );
+    let resp = handle_request(&ok, &admin).await;
+    assert!(resp.error.is_none(), "valid write failed: {:?}", resp.error);
+    let written = fs::read_to_string(content_dir.join("items/test_goblet.toml"))
+        .expect("valid write must be persisted");
+    assert!(written.contains("test_goblet"));
+
+    let _ = fs::remove_dir_all(&content_dir);
+}
+
+#[test]
+fn content_write_delete_roundtrip() {
+    // `content.delete` roundtrip. Uses `write_content_sync`/`delete_content_sync`
+    // directly (rather than via the RPC dispatch) so no other test's shared
+    // CONTENT_PATH OnceLock is disturbed, matching the symlink test.
+    let content_dir = test_content_dir("roundtrip");
+    // Seed a script file through the real write path, then delete it.
+    // `.rhai` bypasses the template validation gate (no registry), keeping
+    // the write both real and dependency-free.
+    write_content_sync(&content_dir, "scripts/thing.rhai", "fn main() {}\n")
+        .expect("seeding the file must succeed");
+    assert!(content_dir.join("scripts/thing.rhai").exists());
+
+    let msg = delete_content_sync(&content_dir, "scripts/thing.rhai")
+        .expect("deleting an existing file must succeed");
+    assert!(msg.contains("deleted"));
+    assert!(
+        !content_dir.join("scripts/thing.rhai").exists(),
+        "the file must be removed from the content tree"
+    );
+
+    // Deleting a non-existent path is an error (not found), not a no-op.
+    let err = delete_content_sync(&content_dir, "scripts/ghost.rhai")
+        .expect_err("deleting a missing file must fail");
+    assert_eq!(err.code, ERR_INVALID_PARAMS);
+
+    let _ = fs::remove_dir_all(&content_dir);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn content_delete_requires_confirm() {
+    // `content.delete` is destructive: like the imm.* ops it must demand
+    // `confirm: true` in params, else -32004. The confirm gate runs in the
+    // dispatcher BEFORE the content path is touched, so this is testable
+    // via handle_request without disturbing the shared CONTENT_PATH OnceLock.
+    let admin = AuthedUser {
+        username: "tester".into(),
+        access_level: "admin".into(),
+    };
+
+    // Without `confirm` (or with `confirm: false`) -> -32004.
+    for params in [
+        serde_json::json!({ "path": "scripts/gone.rhai" }),
+        serde_json::json!({ "path": "scripts/gone.rhai", "confirm": false }),
+    ] {
+        let resp = handle_request(&test_req("content.delete", params), &admin).await;
+        let err = resp.error.expect("delete without confirm must be rejected");
+        assert_eq!(err.code, ERR_CONFIRM_REQUIRED);
+    }
+
+    // With `confirm: true` the gate passes: the response is no longer a
+    // confirm-required error (it proceeds to the content handler, which
+    // either succeeds or fails for an unrelated reason depending on the
+    // shared content path). The actual unlink is covered by
+    // `content_write_delete_roundtrip`.
+    let resp = handle_request(
+        &test_req(
+            "content.delete",
+            serde_json::json!({ "path": "scripts/gone.rhai", "confirm": true }),
+        ),
+        &admin,
+    )
+    .await;
+    if let Some(err) = resp.error {
+        assert_ne!(
+            err.code, ERR_CONFIRM_REQUIRED,
+            "confirm:true must clear the confirm gate"
+        );
+    }
+}
+
+#[test]
+fn content_write_enforces_size_and_path_bounds() {
+    // Cheap pre-write bounds are a pure function, so this needs no content
+    // path (and cannot race the shared CONTENT_PATH OnceLock).
+    let err = validate_content_write_bounds("items/x.toml", &"x".repeat(MAX_CONTENT_BYTES + 1))
+        .expect_err("oversized content must be rejected");
+    assert_eq!(err.code, ERR_INVALID_PARAMS);
+
+    let deep = vec!["a"; MAX_PATH_DEPTH + 1].join("/") + "/x.toml";
+    let err = validate_content_write_bounds(&deep, "id = \\\"x\\\"")
+        .expect_err("overdeep path must be rejected");
+    assert_eq!(err.code, ERR_INVALID_PARAMS);
+
+    let long_path = "a/".repeat(MAX_PATH_LEN) + "x.toml";
+    let err = validate_content_write_bounds(&long_path, "id = \\\"x\\\"")
+        .expect_err("overlong path must be rejected");
+    assert_eq!(err.code, ERR_INVALID_PARAMS);
+
+    // A normal short template path + modest content passes the bounds.
+    assert!(validate_content_write_bounds("items/x.toml", "id = \\\"x\\\"").is_ok());
+}
+
+#[test]
+fn dispatch_loop_rejects_malformed_frame() {
+    // A malformed frame (invalid JSON, or valid JSON that isn't a Request)
+    // must map to a JSON-RPC parse error (-32700) response and never panic
+    // in dispatch_loop. We exercise the exact parse branch: assert the
+    // frame fails `serde_json::from_str::<RpcRequest>` (the condition
+    // dispatch_loop dispatches on) and that it produces the parse-error
+    // response via `build_parse_error_response`.
+    let frames = ["not json {", r#"{"foo": 1}"#, r#"[1,2,3]"#];
+    for frame in frames {
+        assert!(
+            serde_json::from_str::<RpcRequest>(frame).is_err(),
+            "frame should not parse as a Request: {frame:?}"
+        );
+        let response = build_parse_error_response();
+        assert!(response.result.is_none(), "parse error carries no result");
+        let err = response
+            .error
+            .expect("parse-error branch must carry an error body");
+        assert_eq!(err.code, ERR_PARSE, "code must be -32700 (ERR_PARSE)");
+        assert_eq!(err.message, "parse error");
+    }
+}
+
+#[tokio::test]
+async fn test_content_read_and_list_methods() {
+    let tmp =
+        std::env::temp_dir().join(format!("oxide_test_content_read_{}", uuid::Uuid::new_v4()));
+    let content_dir = tmp.join("content");
+    std::fs::create_dir_all(content_dir.join("items")).unwrap();
+    std::fs::create_dir_all(content_dir.join("areas/midgaard")).unwrap();
+
+    std::fs::write(
+        content_dir.join("items/sword.toml"),
+        "id = \"iron_sword\"\nname = \"Iron Sword\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        content_dir.join("areas/midgaard/temple.toml"),
+        "id = \"temple_1\"\nname = \"Temple of Midgaard\"\n",
+    )
+    .unwrap();
+
+    let admin = AuthedUser {
+        username: "immortal_tester".into(),
+        access_level: "immortal".into(),
+    };
+    let lurker = AuthedUser {
+        username: "player_tester".into(),
+        access_level: "player".into(),
+    };
+
+    // 1. RBAC enforcement
+    let read_req = test_req(
+        "content.read",
+        serde_json::json!({ "path": "items/sword.toml" }),
+    );
+    let resp = handle_request(&read_req, &lurker).await;
+    assert_eq!(resp.error.unwrap().code, ERR_FORBIDDEN);
+
+    let list_req = test_req("content.list", serde_json::json!({}));
+    let resp = handle_request(&list_req, &lurker).await;
+    assert_eq!(resp.error.unwrap().code, ERR_FORBIDDEN);
+
+    // 2. Traversal rejection in read
+    let bad_read = read_content_sync(&content_dir, "../etc/passwd");
+    assert!(bad_read.is_err());
+    assert_eq!(bad_read.unwrap_err().code, ERR_INVALID_PARAMS);
+
+    // 3. Successful read
+    let ok_read = read_content_sync(&content_dir, "items/sword.toml").expect("read must succeed");
+    assert_eq!(ok_read["path"], "items/sword.toml");
+    assert!(ok_read["content"].as_str().unwrap().contains("iron_sword"));
+    assert!(ok_read["size_bytes"].as_u64().unwrap() > 0);
+
+    // 4. File not found
+    let missing = read_content_sync(&content_dir, "items/ghost.toml");
+    assert!(missing.is_err());
+    assert_eq!(missing.unwrap_err().code, ERR_INVALID_PARAMS);
+
+    // 5. Successful list all (include_content: false)
+    let all_files = list_content_sync(&content_dir, None, false).expect("list must succeed");
+    let list = all_files["files"].as_array().unwrap();
+    assert_eq!(list.len(), 2);
+    assert_eq!(list[0]["path"], "areas/midgaard/temple.toml");
+    assert_eq!(list[0]["category"], "areas");
+    assert!(list[0].get("content").is_none());
+    assert_eq!(list[1]["path"], "items/sword.toml");
+    assert_eq!(list[1]["category"], "items");
+    assert!(list[1].get("content").is_none());
+
+    // 6. Successful list with category filter and include_content: true
+    let item_files =
+        list_content_sync(&content_dir, Some("items"), true).expect("list category must succeed");
+    let item_list = item_files["files"].as_array().unwrap();
+    assert_eq!(item_list.len(), 1);
+    assert_eq!(item_list[0]["path"], "items/sword.toml");
+    assert!(item_list[0]["content"]
+        .as_str()
+        .unwrap()
+        .contains("iron_sword"));
+
+    // 7. Traversal in category filter rejected
+    let bad_cat = test_req(
+        "content.list",
+        serde_json::json!({ "category": "../areas" }),
+    );
+    let resp = handle_request(&bad_cat, &admin).await;
+    assert_eq!(resp.error.unwrap().code, ERR_INVALID_PARAMS);
+
+    // 8. content.list via RPC with include_content: true
+    let rpc_list = test_req(
+        "content.list",
+        serde_json::json!({ "include_content": true }),
+    );
+    let resp = handle_request(&rpc_list, &admin).await;
+    assert!(resp.error.is_none());
+    let res = resp.result.unwrap();
+    let files = res["files"].as_array().unwrap();
+    assert_eq!(files.len(), 2);
+    assert!(files[0]["content"].as_str().is_some());
+    assert!(files[1]["content"].as_str().is_some());
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}

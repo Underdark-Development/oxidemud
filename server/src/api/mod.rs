@@ -1,0 +1,312 @@
+use axum::{
+    extract::Request,
+    http::{HeaderMap, StatusCode},
+    middleware::{self, Next},
+    response::Response,
+    routing::{get, post},
+    Router,
+};
+use std::net::SocketAddr;
+use tokio::sync::watch;
+use tracing;
+
+use crate::config::ApiConfig;
+
+mod content_rpc;
+mod rest;
+mod ws_rpc;
+mod ws_spade;
+
+#[cfg(test)]
+mod tests;
+
+use content_rpc::{
+    content_delete_method, content_list_method, content_read_method, content_write_method,
+};
+#[cfg(test)]
+use content_rpc::{
+    delete_content_sync, list_content_sync, read_content_sync, resolve_content_path,
+    validate_content_write_bounds, write_content_sync,
+};
+use rest::{
+    get_character_state, imm_advance, imm_advance_core, imm_damage, imm_damage_core,
+    imm_force_command, imm_force_command_core, imm_gecho, imm_gecho_core, imm_heal, imm_heal_core,
+    imm_kill, imm_kill_core, imm_load_item, imm_load_item_core, imm_load_mob, imm_load_mob_core,
+    imm_purge_room, imm_purge_room_core, imm_put_item, imm_put_item_core, imm_revive,
+    imm_revive_core, imm_set_alignment, imm_set_alignment_core, imm_set_faction,
+    imm_set_faction_core, imm_set_stat, imm_set_stat_core, imm_shutdown, imm_shutdown_core,
+    imm_stat, imm_stat_core, imm_teleport, imm_teleport_core, list_players,
+    load_player_data_from_db,
+};
+#[cfg(test)]
+use ws_rpc::{
+    build_parse_error_response, handle_request, ERR_CONFIRM_REQUIRED, ERR_FORBIDDEN, ERR_PARSE,
+};
+use ws_rpc::{
+    require_admin, rpc_error, ws_rpc_handler, ERR_CONTENT_NOT_CONFIGURED, ERR_CONTENT_VALIDATION,
+    ERR_INTERNAL, ERR_INVALID_PARAMS, MAX_CONTENT_BYTES, MAX_PATH_DEPTH, MAX_PATH_LEN,
+};
+use ws_spade::{ws_play_handler, ws_spade_handler};
+
+#[derive(Debug, serde::Deserialize)]
+struct PutItemParams {
+    player_name: String,
+    item_template_id: String,
+    count: Option<u32>,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct TeleportParams {
+    player_name: String,
+    room_key: String,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct ForceCommandParams {
+    player_name: String,
+    command: String,
+    #[serde(default)]
+    confirm: bool,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct SetStatParams {
+    player_name: String,
+    strength: Option<u8>,
+    dexterity: Option<u8>,
+    intelligence: Option<u8>,
+    wisdom: Option<u8>,
+    constitution: Option<u8>,
+    charisma: Option<u8>,
+    hp: Option<i32>,
+    mana: Option<u16>,
+    stamina: Option<u16>,
+    level: Option<u8>,
+    xp: Option<u64>,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct LoadMobParams {
+    room_key: String,
+    mob_template_id: String,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct LoadItemParams {
+    room_key: String,
+    item_template_id: String,
+    count: Option<u32>,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct GechoParams {
+    message: String,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct AdvanceParams {
+    player_name: String,
+    target_level: u8,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct StatParams {
+    target_name: String,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct HealParams {
+    target_name: String,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct DamageParams {
+    target_name: String,
+    amount: i32,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct KillParams {
+    target_name: String,
+    #[serde(default)]
+    confirm: bool,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct ReviveParams {
+    target_name: String,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct SetAlignmentParams {
+    player_name: String,
+    alignment: String,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct SetFactionParams {
+    player_name: String,
+    faction_id: String,
+    standing: i32,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct PurgeRoomParams {
+    room_key: String,
+    #[serde(default)]
+    confirm: bool,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct ShutdownParams {
+    #[serde(default)]
+    confirm: bool,
+    delay_mins: Option<u32>,
+}
+
+/// Authenticated identity attached to requests by `auth_middleware` so
+/// WebSocket handlers can enforce per-method RBAC.
+#[derive(Clone)]
+struct AuthedUser {
+    username: String,
+    access_level: String,
+}
+
+pub async fn start_api_server(
+    config: ApiConfig,
+    mut shutdown_rx: watch::Receiver<bool>,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    if !config.enabled {
+        return Ok(());
+    }
+
+    let bind_addr = config.bind_addr.clone();
+    let addr: SocketAddr = bind_addr.parse()?;
+
+    // Check TLS & loopback security rules
+    let ip = addr.ip();
+    let allow_insecure = config.tls.allow_insecure_http.unwrap_or(false);
+    let has_tls_config = config.tls.cert_path.is_some()
+        || config.tls.acme_domain.is_some()
+        || config.tls.auto_dev_cert.unwrap_or(false);
+
+    if !ip.is_loopback() && !has_tls_config && !allow_insecure {
+        return Err(
+            "Security Error: Plain HTTP/WS is disabled on non-loopback interfaces without TLS configuration or explicit allow_insecure_http setting.".into(),
+        );
+    }
+
+    if !ip.is_loopback() && !has_tls_config {
+        tracing::warn!(
+            "API server bound to a public interface ({}) with allow_insecure_http=true. \
+             It is highly recommended to enable TLS or run behind a TLS-terminating reverse proxy.",
+            bind_addr
+        );
+    }
+
+    let app = Router::new()
+        .route("/ws/play", get(ws_play_handler))
+        .route("/ws/spade", get(ws_spade_handler))
+        .route("/ws/rpc", get(ws_rpc_handler))
+        .route("/api/players", get(list_players))
+        .route("/api/character/:name", get(get_character_state))
+        .route("/api/imm/put_item", post(imm_put_item))
+        .route("/api/imm/teleport", post(imm_teleport))
+        .route("/api/imm/force_command", post(imm_force_command))
+        .route("/api/imm/set_stat", post(imm_set_stat))
+        .route("/api/imm/load_mob", post(imm_load_mob))
+        .route("/api/imm/load_item", post(imm_load_item))
+        .route("/api/imm/gecho", post(imm_gecho))
+        .route("/api/imm/advance", post(imm_advance))
+        .route("/api/imm/stat", post(imm_stat))
+        .route("/api/imm/heal", post(imm_heal))
+        .route("/api/imm/damage", post(imm_damage))
+        .route("/api/imm/kill", post(imm_kill))
+        .route("/api/imm/revive", post(imm_revive))
+        .route("/api/imm/set_alignment", post(imm_set_alignment))
+        .route("/api/imm/set_faction", post(imm_set_faction))
+        .route("/api/imm/purge_room", post(imm_purge_room))
+        .route("/api/imm/shutdown", post(imm_shutdown))
+        .layer(middleware::from_fn(auth_middleware));
+
+    let listener = tokio::net::TcpListener::bind(&addr).await?;
+    tracing::info!("REST API & WebSocket server listening on {}", bind_addr);
+
+    let graceful = async move {
+        let _ = shutdown_rx.changed().await;
+        tracing::info!("REST API & WebSocket server shutting down gracefully");
+    };
+
+    axum::serve(listener, app)
+        .with_graceful_shutdown(graceful)
+        .await?;
+
+    Ok(())
+}
+
+async fn auth_middleware(
+    headers: HeaderMap,
+    mut request: Request,
+    next: Next,
+) -> Result<Response, StatusCode> {
+    let auth_header = headers
+        .get("Authorization")
+        .and_then(|h| h.to_str().ok())
+        .ok_or(StatusCode::UNAUTHORIZED)?;
+
+    if !auth_header.starts_with("Bearer ") {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+
+    let token = &auth_header["Bearer ".len()..];
+
+    // Ensure it's a valid UUID format before querying the DB to prevent injection / useless lookups
+    if uuid::Uuid::parse_str(token).is_err() {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+
+    let db_lock = crate::get_db().ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;
+    let (_account_id, username, access_level) = {
+        let db = db_lock.lock().await;
+        match oxide_data::validate_api_key(db.conn(), token, None) {
+            Ok(Some(info)) => info,
+            _ => return Err(StatusCode::UNAUTHORIZED),
+        }
+    };
+
+    // Log the request with username (masking key)
+    let method = request.method().clone();
+    let path = request.uri().path().to_string();
+    tracing::info!(
+        "Received REST API call: {} {} (user: {})",
+        method,
+        path,
+        username
+    );
+
+    // RBAC: Check access level for IMM routes
+    if path.starts_with("/api/imm/") {
+        let allowed = matches!(
+            access_level.to_lowercase().as_str(),
+            "immortal" | "god" | "admin"
+        );
+        if !allowed {
+            tracing::warn!(
+                "Unauthorized IMM API access attempt by user '{}' (access level: {}) to path '{}'",
+                username,
+                access_level,
+                path
+            );
+            return Err(StatusCode::FORBIDDEN);
+        }
+    }
+
+    // Attach the authenticated identity so WebSocket handlers can enforce
+    // per-method RBAC (e.g. /ws/rpc).
+    request.extensions_mut().insert(AuthedUser {
+        username: username.clone(),
+        access_level: access_level.clone(),
+    });
+
+    Ok(next.run(request).await)
+}

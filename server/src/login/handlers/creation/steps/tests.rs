@@ -1,0 +1,702 @@
+use super::*;
+use crate::login::state::{CharacterCreateSubstate, CharacterSelectSubstate, LoginState};
+use crate::login::LoginFlow;
+use oxide_core::templates::{
+    ClassAttributeMods, ClassTemplate, DeityPolicy, DeityTemplate, TemplateRegistry, WalletAmount,
+};
+use oxide_core::{DbId, Inventory, Position, RecallRoom, World};
+use std::collections::HashMap;
+use tokio::sync::Mutex;
+
+#[test]
+fn test_deity_filtering() {
+    let mut registry = TemplateRegistry::new();
+
+    let warrior = ClassTemplate {
+        id: "warrior".to_string(),
+        name: "Warrior".to_string(),
+        description: "A warrior".to_string(),
+        hit_die: 10,
+        attribute_mods: ClassAttributeMods::default(),
+        bab: "full".to_string(),
+        fort_save: "good".to_string(),
+        ref_save: "poor".to_string(),
+        will_save: "poor".to_string(),
+        allowed_races: vec![],
+        allowed_alignments: vec![],
+        auto_skills: vec![],
+        skill_pool: vec![],
+        starting_skill_slots: 3,
+        starting_items: vec![],
+        starting_gold: WalletAmount::default(),
+        deity_policy: DeityPolicy::Any,
+        params: HashMap::new(),
+        prestige: false,
+        prestige_gate: None,
+    };
+    registry.classes.insert(warrior.id.clone(), warrior);
+
+    let astra = DeityTemplate {
+        id: "astra".to_string(),
+        name: "Astra".to_string(),
+        description: "Good deity".to_string(),
+        alignment: Some("neutral_good".to_string()),
+        symbol: "Stars".to_string(),
+        favored_weapon: None,
+        tenets: vec![],
+        domains: vec![],
+        allowed_races: vec![],
+        allowed_classes: vec![],
+        allowed_alignments: vec![
+            "lawful_good".to_string(),
+            "neutral_good".to_string(),
+            "chaotic_good".to_string(),
+            "lawful_neutral".to_string(),
+            "true_neutral".to_string(),
+            "chaotic_neutral".to_string(),
+        ],
+        prayer_effect: None,
+        params: HashMap::new(),
+    };
+    registry.deities.insert(astra.id.clone(), astra);
+
+    let kronos = DeityTemplate {
+        id: "kronos".to_string(),
+        name: "Kronos".to_string(),
+        description: "Neutral deity".to_string(),
+        alignment: Some("true_neutral".to_string()),
+        symbol: "Hourglass".to_string(),
+        favored_weapon: None,
+        tenets: vec![],
+        domains: vec![],
+        allowed_races: vec![],
+        allowed_classes: vec![],
+        allowed_alignments: vec![
+            "lawful_good".to_string(),
+            "neutral_good".to_string(),
+            "chaotic_good".to_string(),
+            "lawful_neutral".to_string(),
+            "true_neutral".to_string(),
+            "chaotic_neutral".to_string(),
+            "lawful_evil".to_string(),
+            "neutral_evil".to_string(),
+            "chaotic_evil".to_string(),
+        ],
+        prayer_effect: None,
+        params: HashMap::new(),
+    };
+    registry.deities.insert(kronos.id.clone(), kronos);
+
+    let vulgath = DeityTemplate {
+        id: "vulgath".to_string(),
+        name: "Vulgath".to_string(),
+        description: "Evil deity".to_string(),
+        alignment: Some("neutral_evil".to_string()),
+        symbol: "Skull".to_string(),
+        favored_weapon: None,
+        tenets: vec![],
+        domains: vec![],
+        allowed_races: vec![],
+        allowed_classes: vec![],
+        allowed_alignments: vec![
+            "lawful_neutral".to_string(),
+            "true_neutral".to_string(),
+            "chaotic_neutral".to_string(),
+            "lawful_evil".to_string(),
+            "neutral_evil".to_string(),
+            "chaotic_evil".to_string(),
+        ],
+        prayer_effect: None,
+        params: HashMap::new(),
+    };
+    registry.deities.insert(vulgath.id.clone(), vulgath);
+
+    let karrgath = DeityTemplate {
+        id: "karrgath".to_string(),
+        name: "Karrgath".to_string(),
+        description: "Orc war deity".to_string(),
+        alignment: Some("chaotic_neutral".to_string()),
+        symbol: "Axe".to_string(),
+        favored_weapon: None,
+        tenets: vec![],
+        domains: vec![],
+        allowed_races: vec!["orc".to_string()],
+        allowed_classes: vec![],
+        allowed_alignments: vec![
+            "lawful_good".to_string(),
+            "neutral_good".to_string(),
+            "chaotic_good".to_string(),
+            "lawful_neutral".to_string(),
+            "true_neutral".to_string(),
+            "chaotic_neutral".to_string(),
+            "lawful_evil".to_string(),
+            "neutral_evil".to_string(),
+            "chaotic_evil".to_string(),
+        ],
+        prayer_effect: None,
+        params: HashMap::new(),
+    };
+    registry.deities.insert(karrgath.id.clone(), karrgath);
+
+    let mut flow = LoginFlow::new();
+    flow.create_buffer.race = Some("human".to_string());
+    flow.create_buffer.class = Some("warrior".to_string());
+    flow.create_buffer.alignment = Some("lawful_good".to_string());
+    let allowed = get_allowed_deities(&flow, Some(&registry));
+    assert_eq!(allowed, vec!["astra".to_string(), "kronos".to_string()]);
+
+    let mut flow = LoginFlow::new();
+    flow.create_buffer.race = Some("human".to_string());
+    flow.create_buffer.class = Some("warrior".to_string());
+    flow.create_buffer.alignment = Some("true_neutral".to_string());
+    let allowed = get_allowed_deities(&flow, Some(&registry));
+    assert_eq!(
+        allowed,
+        vec![
+            "astra".to_string(),
+            "kronos".to_string(),
+            "vulgath".to_string()
+        ]
+    );
+
+    let mut flow = LoginFlow::new();
+    flow.create_buffer.race = Some("human".to_string());
+    flow.create_buffer.class = Some("warrior".to_string());
+    flow.create_buffer.alignment = Some("chaotic_evil".to_string());
+    let allowed = get_allowed_deities(&flow, Some(&registry));
+    assert_eq!(allowed, vec!["kronos".to_string(), "vulgath".to_string()]);
+
+    let mut flow = LoginFlow::new();
+    flow.create_buffer.race = Some("orc".to_string());
+    flow.create_buffer.class = Some("warrior".to_string());
+    flow.create_buffer.alignment = Some("chaotic_evil".to_string());
+    let allowed = get_allowed_deities(&flow, Some(&registry));
+    assert_eq!(
+        allowed,
+        vec![
+            "karrgath".to_string(),
+            "kronos".to_string(),
+            "vulgath".to_string()
+        ]
+    );
+}
+
+#[tokio::test]
+async fn test_spawn_key_healing() {
+    let _lock_guard = crate::server::TEMPLATE_TEST_LOCK.lock().unwrap();
+    use oxide_core::templates::{AreaTemplate, SpawnEntry};
+    use std::collections::HashMap;
+
+    let mut registry = TemplateRegistry::new();
+
+    let warrior = ClassTemplate {
+        id: "warrior".to_string(),
+        name: "Warrior".to_string(),
+        description: "A warrior".to_string(),
+        hit_die: 10,
+        attribute_mods: ClassAttributeMods::default(),
+        bab: "full".to_string(),
+        fort_save: "good".to_string(),
+        ref_save: "poor".to_string(),
+        will_save: "poor".to_string(),
+        allowed_races: vec![],
+        allowed_alignments: vec![],
+        auto_skills: vec![],
+        skill_pool: vec![],
+        starting_skill_slots: 3,
+        starting_items: vec![],
+        starting_gold: WalletAmount::default(),
+        deity_policy: DeityPolicy::Any,
+        params: HashMap::new(),
+        prestige: false,
+        prestige_gate: None,
+    };
+    registry.classes.insert("warrior".to_string(), warrior);
+
+    let area = AreaTemplate {
+        id: "starting_vale".to_string(),
+        name: "Starting Vale".to_string(),
+        description: "A start area".to_string(),
+        level_range: None,
+        flags: vec![],
+        weather_zone: None,
+        no_weather: false,
+        weather_matrix: HashMap::new(),
+        reset_interval: None,
+        credits: None,
+        spawns: vec![SpawnEntry {
+            room: "town_square".to_string(),
+            label: "Town Square".to_string(),
+            description: "The main town square".to_string(),
+            allowed_races: vec![],
+            allowed_classes: vec![],
+            allowed_alignments: vec![],
+        }],
+        rooms: HashMap::new(),
+    };
+    registry.areas.insert("starting_vale".to_string(), area);
+
+    crate::server::init_templates_for_test(registry);
+
+    let db = Mutex::new(oxide_data::Database::open_in_memory().unwrap());
+    let account_id = {
+        let db_guard = db.lock().await;
+        oxide_data::create_account(db_guard.conn(), "testuser", "hash").unwrap()
+    };
+
+    let mut world = World::new();
+    world.spawn((
+        oxide_core::Name::new("Town Square"),
+        oxide_core::RoomKey("starting_vale:town_square".to_string()),
+    ));
+
+    let _char_id = {
+        let db_guard = db.lock().await;
+        let entity_id = oxide_data::insert_entity(db_guard.conn(), "player").unwrap();
+        oxide_data::create_character(
+            db_guard.conn(),
+            &oxide_data::CreateCharacterParams {
+                account_id,
+                name: "TestChar".into(),
+                race: "human".into(),
+                class: "warrior".into(),
+                entity_id,
+                spawn_key: Some("starting_vale:town_square".into()),
+                current_room_key: Some("starting_vale:town_square".into()),
+            },
+        )
+        .unwrap()
+    };
+
+    let char_row = {
+        let db_guard = db.lock().await;
+        oxide_data::get_characters_by_account(db_guard.conn(), account_id)
+            .unwrap()
+            .remove(0)
+    };
+
+    let mut flow = LoginFlow::new();
+    let _lines = load_character(&mut flow, &mut world, &char_row, &db).await;
+
+    let player_entity = flow.entity.unwrap();
+    let recall_comp = world
+        .query_one::<&RecallRoom>(player_entity)
+        .unwrap()
+        .get()
+        .map(|r| r.0)
+        .unwrap();
+    assert_eq!(
+        world
+            .query_one::<&oxide_core::RoomKey>(recall_comp)
+            .unwrap()
+            .get()
+            .map(|k| &k.0),
+        Some(&"starting_vale:town_square".to_string())
+    );
+
+    let healed_char_row = {
+        let db_guard = db.lock().await;
+        oxide_data::get_characters_by_account(db_guard.conn(), account_id)
+            .unwrap()
+            .remove(0)
+    };
+    assert_eq!(
+        healed_char_row.spawn_key,
+        Some("starting_vale:town_square".to_string())
+    );
+}
+
+#[tokio::test]
+async fn test_load_character_falls_back_to_void_with_no_spawns() {
+    let _lock_guard = crate::server::TEMPLATE_TEST_LOCK.lock().unwrap();
+    crate::server::init_templates_for_test(TemplateRegistry::new());
+
+    let db = Mutex::new(oxide_data::Database::open_in_memory().unwrap());
+    let account_id = {
+        let db_guard = db.lock().await;
+        oxide_data::create_account(db_guard.conn(), "testuser", "hash").unwrap()
+    };
+
+    // World with only the Void — no content rooms at all.
+    let mut world = World::new();
+    let void = oxide_core::ensure_void_room(&mut world);
+
+    let _char_id = {
+        let db_guard = db.lock().await;
+        let entity_id = oxide_data::insert_entity(db_guard.conn(), "player").unwrap();
+        oxide_data::create_character(
+            db_guard.conn(),
+            &oxide_data::CreateCharacterParams {
+                account_id,
+                name: "VoidSpawn".into(),
+                race: "human".into(),
+                class: "warrior".into(),
+                entity_id,
+                spawn_key: Some("starting_vale:town_square".into()),
+                current_room_key: Some("starting_vale:town_square".into()),
+            },
+        )
+        .unwrap()
+    };
+
+    let char_row = {
+        let db_guard = db.lock().await;
+        oxide_data::get_characters_by_account(db_guard.conn(), account_id)
+            .unwrap()
+            .remove(0)
+    };
+
+    let mut flow = LoginFlow::new();
+    let _lines = load_character(&mut flow, &mut world, &char_row, &db).await;
+
+    let player_entity = flow.entity.unwrap();
+    let pos = world
+        .query_one::<&Position>(player_entity)
+        .unwrap()
+        .get()
+        .map(|p| p.room)
+        .unwrap();
+    assert_eq!(pos, void, "player should be contained in the Void");
+
+    let recall_comp = world
+        .query_one::<&RecallRoom>(player_entity)
+        .unwrap()
+        .get()
+        .map(|r| r.0)
+        .unwrap();
+    assert_eq!(recall_comp, void);
+
+    let healed_char_row = {
+        let db_guard = db.lock().await;
+        oxide_data::get_characters_by_account(db_guard.conn(), account_id)
+            .unwrap()
+            .remove(0)
+    };
+    assert_eq!(
+        healed_char_row.spawn_key,
+        Some(oxide_core::VOID_ROOM_KEY.to_string())
+    );
+}
+
+#[tokio::test]
+async fn test_load_character_keeps_void_spawn_when_content_spawns_exist() {
+    let _lock_guard = crate::server::TEMPLATE_TEST_LOCK.lock().unwrap();
+    use oxide_core::templates::{AreaTemplate, SpawnEntry};
+    use std::collections::HashMap;
+
+    let mut registry = TemplateRegistry::new();
+    let area = AreaTemplate {
+        id: "starting_vale".to_string(),
+        name: "Starting Vale".to_string(),
+        description: "A start area".to_string(),
+        level_range: None,
+        flags: vec![],
+        weather_zone: None,
+        no_weather: false,
+        weather_matrix: HashMap::new(),
+        reset_interval: None,
+        credits: None,
+        spawns: vec![SpawnEntry {
+            room: "town_square".to_string(),
+            label: "Town Square".to_string(),
+            description: "The main town square".to_string(),
+            allowed_races: vec![],
+            allowed_classes: vec![],
+            allowed_alignments: vec![],
+        }],
+        rooms: HashMap::new(),
+    };
+    registry.areas.insert("starting_vale".to_string(), area);
+    crate::server::init_templates_for_test(registry);
+
+    let db = Mutex::new(oxide_data::Database::open_in_memory().unwrap());
+    let account_id = {
+        let db_guard = db.lock().await;
+        oxide_data::create_account(db_guard.conn(), "testuser", "hash").unwrap()
+    };
+
+    let mut world = World::new();
+    let void = oxide_core::ensure_void_room(&mut world);
+    world.spawn((
+        oxide_core::Name::new("Town Square"),
+        oxide_core::RoomKey("starting_vale:town_square".to_string()),
+    ));
+
+    let _char_id = {
+        let db_guard = db.lock().await;
+        let entity_id = oxide_data::insert_entity(db_guard.conn(), "player").unwrap();
+        oxide_data::create_character(
+            db_guard.conn(),
+            &oxide_data::CreateCharacterParams {
+                account_id,
+                name: "HeldInVoid".into(),
+                race: "human".into(),
+                class: "warrior".into(),
+                entity_id,
+                spawn_key: Some(oxide_core::VOID_ROOM_KEY.to_string()),
+                current_room_key: Some(oxide_core::VOID_ROOM_KEY.to_string()),
+            },
+        )
+        .unwrap()
+    };
+
+    let char_row = {
+        let db_guard = db.lock().await;
+        oxide_data::get_characters_by_account(db_guard.conn(), account_id)
+            .unwrap()
+            .remove(0)
+    };
+
+    let mut flow = LoginFlow::new();
+    let _lines = load_character(&mut flow, &mut world, &char_row, &db).await;
+
+    let player_entity = flow.entity.unwrap();
+    let pos = world
+        .query_one::<&Position>(player_entity)
+        .unwrap()
+        .get()
+        .map(|p| p.room)
+        .unwrap();
+    assert_eq!(pos, void, "a Void-housed character should stay in the Void");
+
+    let kept_char_row = {
+        let db_guard = db.lock().await;
+        oxide_data::get_characters_by_account(db_guard.conn(), account_id)
+            .unwrap()
+            .remove(0)
+    };
+    assert_eq!(
+        kept_char_row.spawn_key,
+        Some(oxide_core::VOID_ROOM_KEY.to_string()),
+        "the Void spawn key must not be healed to a content spawn"
+    );
+}
+
+#[test]
+fn test_gender_selection_sorting() {
+    use oxide_core::templates::{AppearanceBounds, GenderPronouns, RaceAttributes, RaceTemplate};
+    let mut registry = TemplateRegistry::new();
+    let mut race = RaceTemplate {
+        id: "human".to_string(),
+        name: "Human".to_string(),
+        description: "A human".to_string(),
+        attributes: RaceAttributes::default(),
+        allowed_classes: vec![],
+        allowed_alignments: vec![],
+        racial_abilities: vec![],
+        allowed_genders: HashMap::new(),
+        appearance_bounds: AppearanceBounds::default(),
+        age_default: 20,
+        age_max: 100,
+        params: HashMap::new(),
+    };
+    race.allowed_genders.insert(
+        "neutral".to_string(),
+        GenderPronouns {
+            subject: "they".into(),
+            object: "them".into(),
+            possessive: "their".into(),
+        },
+    );
+    race.allowed_genders.insert(
+        "male".to_string(),
+        GenderPronouns {
+            subject: "he".into(),
+            object: "him".into(),
+            possessive: "his".into(),
+        },
+    );
+    race.allowed_genders.insert(
+        "female".to_string(),
+        GenderPronouns {
+            subject: "she".into(),
+            object: "her".into(),
+            possessive: "hers".into(),
+        },
+    );
+    registry.races.insert("human".to_string(), race);
+
+    let mut flow = LoginFlow::new();
+    flow.create_buffer.race = Some("human".to_string());
+    flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+        CharacterCreateSubstate::Gender,
+    ));
+
+    let _ = handle_character_create_gender_state(&mut flow, "1", Some(&registry));
+    assert_eq!(flow.create_buffer.gender.as_deref(), Some("female"));
+}
+
+#[test]
+fn test_deity_selection_index_and_names() {
+    let mut registry = TemplateRegistry::new();
+    let astra = DeityTemplate {
+        id: "astra".to_string(),
+        name: "Astra Goddess".to_string(),
+        description: "A deity".to_string(),
+        alignment: None,
+        symbol: "".to_string(),
+        favored_weapon: None,
+        tenets: vec![],
+        domains: vec![],
+        allowed_races: vec![],
+        allowed_classes: vec![],
+        allowed_alignments: vec![],
+        prayer_effect: None,
+        params: HashMap::new(),
+    };
+    registry.deities.insert("astra".to_string(), astra);
+
+    let mut flow = LoginFlow::new();
+    flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+        CharacterCreateSubstate::Deity(vec!["astra".to_string()]),
+    ));
+    flow.create_buffer.class = Some("warrior".to_string());
+    let _ = handle_character_create_deity_state(&mut flow, "1", Some(&registry));
+    assert_eq!(flow.create_buffer.deity.as_deref(), Some("astra"));
+
+    let mut flow = LoginFlow::new();
+    flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+        CharacterCreateSubstate::Deity(vec!["astra".to_string()]),
+    ));
+    flow.create_buffer.class = Some("warrior".to_string());
+    let _ = handle_character_create_deity_state(&mut flow, "AsTrA", Some(&registry));
+    assert_eq!(flow.create_buffer.deity.as_deref(), Some("astra"));
+
+    let mut flow = LoginFlow::new();
+    flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+        CharacterCreateSubstate::Deity(vec!["astra".to_string()]),
+    ));
+    flow.create_buffer.class = Some("warrior".to_string());
+    let _ = handle_character_create_deity_state(&mut flow, "astra goddess", Some(&registry));
+    assert_eq!(flow.create_buffer.deity.as_deref(), Some("astra"));
+}
+
+#[test]
+fn test_appearance_build_selection() {
+    let mut flow = LoginFlow::new();
+    flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+        CharacterCreateSubstate::AppearanceBuild(vec!["slim".to_string(), "heavy".to_string()]),
+    ));
+
+    let _ = handle_appearance_build_state(&mut flow, "2", None);
+    assert_eq!(
+        flow.create_buffer.appearance_build.as_deref(),
+        Some("heavy")
+    );
+
+    flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+        CharacterCreateSubstate::AppearanceBuild(vec!["slim".to_string(), "heavy".to_string()]),
+    ));
+    let _ = handle_appearance_build_state(&mut flow, "sLiM", None);
+    assert_eq!(flow.create_buffer.appearance_build.as_deref(), Some("slim"));
+}
+
+#[test]
+fn test_alignment_setting() {
+    let registry = TemplateRegistry::new();
+    let mut flow = LoginFlow::new();
+    flow.create_buffer.race = Some("human".to_string());
+    flow.create_buffer.class = Some("warrior".to_string());
+    flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+        CharacterCreateSubstate::Alignment,
+    ));
+
+    let _ = handle_alignment_state(&mut flow, "1", Some(&registry));
+    assert_eq!(flow.create_buffer.alignment.as_deref(), Some("lawful_good"));
+}
+
+#[tokio::test]
+async fn test_load_character_restores_durability_and_stance() {
+    let _lock_guard = crate::server::TEMPLATE_TEST_LOCK.lock().unwrap();
+    let mut registry = TemplateRegistry::new();
+    registry.items.insert(
+        "iron_sword".to_string(),
+        oxide_core::templates::ItemTemplate {
+            id: "iron_sword".to_string(),
+            name: "Iron Sword".to_string(),
+            description: "A sturdy iron blade.".to_string(),
+            item_type: "weapon".to_string(),
+            durability: Some(oxide_core::templates::defs::DurabilityDef {
+                max: 100,
+                decay_rate: 0.5,
+            }),
+            ..Default::default()
+        },
+    );
+    crate::server::init_templates_for_test(registry);
+
+    let db = Mutex::new(oxide_data::Database::open_in_memory().unwrap());
+    let (account_id, entity_id, item_db_id) = {
+        let db_guard = db.lock().await;
+        let conn = db_guard.conn();
+        let account_id = oxide_data::create_account(conn, "stanceuser", "hash").unwrap();
+        let entity_id = oxide_data::insert_entity(conn, "player").unwrap();
+        oxide_data::create_character(
+            conn,
+            &oxide_data::CreateCharacterParams {
+                account_id,
+                name: "StanceChar".into(),
+                race: "human".into(),
+                class: "warrior".into(),
+                entity_id,
+                spawn_key: None,
+                current_room_key: None,
+            },
+        )
+        .unwrap();
+        let item_db_id = oxide_data::insert_entity(conn, "item").unwrap();
+        oxide_data::save_item_component(conn, item_db_id, "iron_sword").unwrap();
+        oxide_data::save_durability_component(conn, item_db_id, 37, 100, 0.5).unwrap();
+        oxide_data::add_inventory_item(conn, entity_id, item_db_id, 0).unwrap();
+        oxide_data::save_stance_component(conn, entity_id, Some("aggressive")).unwrap();
+        (account_id, entity_id, item_db_id)
+    };
+
+    let char_row = {
+        let db_guard = db.lock().await;
+        oxide_data::get_characters_by_account(db_guard.conn(), account_id)
+            .unwrap()
+            .remove(0)
+    };
+
+    let mut world = World::new();
+    oxide_core::ensure_void_room(&mut world);
+    let mut flow = LoginFlow::new();
+    let _lines = load_character(&mut flow, &mut world, &char_row, &db).await;
+
+    let player = flow.entity.expect("player should be spawned");
+    let stance = world
+        .query_one::<&oxide_core::ActiveStance>(player)
+        .unwrap()
+        .get()
+        .expect("ActiveStance should be restored")
+        .clone();
+    assert_eq!(stance.0.as_deref(), Some("aggressive"));
+
+    let inv = world
+        .query_one::<&Inventory>(player)
+        .unwrap()
+        .get()
+        .expect("Inventory should exist")
+        .clone();
+    assert_eq!(inv.0.len(), 1);
+    let sword_ent = inv.0[0];
+    let sword_db_id = world
+        .query_one::<&DbId>(sword_ent)
+        .unwrap()
+        .get()
+        .expect("DbId should be attached")
+        .0;
+    assert_eq!(sword_db_id, item_db_id);
+
+    let dur = world
+        .query_one::<&oxide_core::Durability>(sword_ent)
+        .unwrap()
+        .get()
+        .expect("Durability should be restored")
+        .clone();
+    assert_eq!(dur.current, 37);
+    assert_eq!(dur.max, 100);
+    assert!((dur.decay_rate - 0.5).abs() < 1e-5);
+    let _ = entity_id;
+}

@@ -1,0 +1,341 @@
+use axum::{
+    extract::{
+        ws::{Message as AxumWsMessage, WebSocket, WebSocketUpgrade},
+        Extension,
+    },
+    http::StatusCode,
+    response::Response,
+};
+
+use super::*;
+use oxide_ws_rpc::{Request as RpcRequest, Response as RpcResponse, RpcErrorBody};
+
+/// JSON-RPC 2.0 error codes.
+/// Standard codes per spec: parse -32700, invalid params -32602, method not
+/// found -32601, internal -32603.
+/// App-specific (custom range 32xxx, with method prefix codes):
+pub(super) const ERR_PARSE: i64 = -32700;
+pub(super) const ERR_INVALID_PARAMS: i64 = -32602;
+pub(super) const ERR_METHOD_NOT_FOUND: i64 = -32601;
+pub(super) const ERR_INTERNAL: i64 = -32603;
+pub(super) const ERR_FORBIDDEN: i64 = -32001;
+pub(super) const ERR_CONTENT_VALIDATION: i64 = -32002;
+pub(super) const ERR_CONTENT_NOT_CONFIGURED: i64 = -32003;
+pub(super) const ERR_CONFIRM_REQUIRED: i64 = -32004;
+
+/// Upper bound (bytes) on a single `content.write` `content` string. Content
+/// templates/scripts are far smaller; this caps per-message memory/disk use
+/// from a hostile or buggy client without touching valid writes.
+pub(super) const MAX_CONTENT_BYTES: usize = 1024 * 1024;
+/// Upper bound on the number of path components in a content-relative `path`.
+pub(super) const MAX_PATH_DEPTH: usize = 32;
+/// Upper bound on the total length (chars) of a content-relative `path`.
+pub(super) const MAX_PATH_LEN: usize = 512;
+
+/// JSON-RPC 2.0-over-WebSocket dispatcher at `/ws/rpc`.
+///
+/// The identity is attached by `auth_middleware` as an `AuthedUser` extension,
+/// so per-method RBAC is enforced here (immortal-gated writes vs. read-only
+/// queries available to any `mcp`-scoped API key).
+pub(super) async fn ws_rpc_handler(
+    ws: WebSocketUpgrade,
+    Extension(user): Extension<AuthedUser>,
+) -> Response {
+    ws.on_upgrade(move |socket: WebSocket| async move {
+        tracing::info!(
+            "New JSON-RPC WebSocket session established (user: {})",
+            user.username
+        );
+        dispatch_loop(socket, user).await;
+    })
+}
+
+async fn dispatch_loop(mut socket: WebSocket, user: AuthedUser) {
+    loop {
+        match socket.recv().await {
+            Some(Ok(AxumWsMessage::Text(text))) => {
+                let response = match serde_json::from_str::<RpcRequest>(&text) {
+                    Ok(req) => handle_request(&req, &user).await,
+                    // Malformed JSON / non-request frame. JSON-RPC 2.0 wants
+                    // `id: null` for parse errors, but our `Response.id` is a
+                    // `u64`; we use `0` as that sentinel (documented
+                    // simplification).
+                    Err(_) => build_parse_error_response(),
+                };
+                if let Ok(out) = serde_json::to_string(&response) {
+                    let _ = socket.send(AxumWsMessage::Text(out)).await;
+                }
+            }
+            Some(Ok(_)) => continue, // ping/pong/binary frames are ignored
+            Some(Err(_)) | None => break,
+        }
+    }
+}
+
+/// Build the JSON-RPC parse-error response (`-32700`) for a malformed /
+/// non-Request inbound frame. JSON-RPC 2.0 wants `id: null` for parse errors,
+/// but our `Response.id` is a `u64`; we use `0` as that sentinel (documented
+/// simplification). Factored out so the parse-error path is unit-testable
+/// without constructing an axum `WebSocket`.
+pub(super) fn build_parse_error_response() -> RpcResponse {
+    RpcResponse {
+        jsonrpc: "2.0".to_string(),
+        id: 0,
+        result: None,
+        error: Some(RpcErrorBody {
+            code: ERR_PARSE,
+            message: "parse error".to_string(),
+            data: None,
+        }),
+    }
+}
+
+/// Dispatch a single parsed request, applying per-method RBAC, and build the
+/// JSON-RPC response.
+pub(super) async fn handle_request(req: &RpcRequest, user: &AuthedUser) -> RpcResponse {
+    let outcome = match req.method.as_str() {
+        "ping" => Ok(serde_json::json!("pong")),
+        "players.list" => players_list_method().await,
+        "player.state" => player_state_method(req.params.clone()).await,
+        "content.list" => {
+            if let Err(e) = require_immortal(user) {
+                Err(e)
+            } else {
+                content_list_method(user, req).await
+            }
+        }
+        "content.read" => {
+            if let Err(e) = require_immortal(user) {
+                Err(e)
+            } else {
+                content_read_method(user, req).await
+            }
+        }
+        "content.write" => {
+            if let Err(e) = require_immortal(user) {
+                Err(e)
+            } else {
+                content_write_method(user, req).await
+            }
+        }
+        "content.delete" => {
+            if let Err(e) = require_immortal(user) {
+                Err(e)
+            } else if let Err(e) = require_confirm(&req.params) {
+                Err(e)
+            } else {
+                content_delete_method(user, req).await
+            }
+        }
+        _ => {
+            if let Some(op) = req.method.strip_prefix("imm.") {
+                // The shutdown op is admin-only; all other imm.* methods require
+                // immortal+ access. The core fn enforces this as well (defense in
+                // depth).
+                if op == "shutdown" {
+                    if let Err(e) = require_admin(user) {
+                        return rpc_response_error(req.id, e);
+                    }
+                } else if let Err(e) = require_immortal(user) {
+                    return rpc_response_error(req.id, e);
+                }
+                // Destructive ops additionally require `confirm: true`
+                // (the core fns also enforce this — defense in depth).
+                let params = req.params.clone();
+                if matches!(op, "force_command" | "kill" | "purge_room" | "shutdown") {
+                    if let Err(e) = require_confirm(&params) {
+                        return rpc_response_error(req.id, e);
+                    }
+                }
+                imm_dispatch(op, params, user).await
+            } else {
+                Err(RpcErrorBody {
+                    code: ERR_METHOD_NOT_FOUND,
+                    message: format!("method not found: {}", req.method),
+                    data: None,
+                })
+            }
+        }
+    };
+
+    match outcome {
+        Ok(value) => RpcResponse {
+            jsonrpc: "2.0".to_string(),
+            id: req.id,
+            result: Some(value),
+            error: None,
+        },
+        Err(e) => rpc_response_error(req.id, e),
+    }
+}
+
+fn rpc_response_error(id: u64, e: RpcErrorBody) -> RpcResponse {
+    RpcResponse {
+        jsonrpc: "2.0".to_string(),
+        id,
+        result: None,
+        error: Some(e),
+    }
+}
+
+pub(super) fn rpc_error(
+    code: i64,
+    message: impl Into<String>,
+    data: Option<serde_json::Value>,
+) -> RpcErrorBody {
+    RpcErrorBody {
+        code,
+        message: message.into(),
+        data,
+    }
+}
+
+/// Require immortal-level access for writes and imm methods.
+pub(super) fn require_immortal(user: &AuthedUser) -> Result<(), RpcErrorBody> {
+    let allowed = matches!(
+        user.access_level.to_lowercase().as_str(),
+        "immortal" | "god" | "admin"
+    );
+    if allowed {
+        Ok(())
+    } else {
+        Err(rpc_error(
+            ERR_FORBIDDEN,
+            "forbidden: requires immortal access",
+            None,
+        ))
+    }
+}
+
+/// Require admin-level access for the most destructive operations. Admin is an
+/// explicit exact match — immortal and god accounts do not qualify.
+pub(super) fn require_admin(user: &AuthedUser) -> Result<(), RpcErrorBody> {
+    if user.access_level.eq_ignore_ascii_case("admin") {
+        Ok(())
+    } else {
+        Err(rpc_error(
+            ERR_FORBIDDEN,
+            "forbidden: requires admin access",
+            None,
+        ))
+    }
+}
+
+/// Dispatch an `imm.<op>` method to the shared REST core logic. The core fns
+/// were refactored to take typed params and return a raw JSON value, so both
+/// the HTTP handlers and this dispatcher reuse the same implementation.
+async fn imm_dispatch(
+    op: &str,
+    params: Option<serde_json::Value>,
+    user: &AuthedUser,
+) -> Result<serde_json::Value, RpcErrorBody> {
+    macro_rules! dispatch {
+        ($op:literal, $t:ty, $core:ident) => {
+            if op == $op {
+                let p: $t =
+                    serde_json::from_value(params.clone().unwrap_or(serde_json::Value::Null))
+                        .map_err(|e| {
+                            rpc_error(ERR_INVALID_PARAMS, format!("invalid params: {e}"), None)
+                        })?;
+                return $core(p).await.map_err(|(sc, m)| rpc_status_error(sc, m));
+            }
+        };
+    }
+
+    dispatch!("put_item", PutItemParams, imm_put_item_core);
+    dispatch!("teleport", TeleportParams, imm_teleport_core);
+    dispatch!("force_command", ForceCommandParams, imm_force_command_core);
+    dispatch!("set_stat", SetStatParams, imm_set_stat_core);
+    dispatch!("load_mob", LoadMobParams, imm_load_mob_core);
+    dispatch!("load_item", LoadItemParams, imm_load_item_core);
+    dispatch!("gecho", GechoParams, imm_gecho_core);
+    dispatch!("advance", AdvanceParams, imm_advance_core);
+    dispatch!("stat", StatParams, imm_stat_core);
+    dispatch!("heal", HealParams, imm_heal_core);
+    dispatch!("damage", DamageParams, imm_damage_core);
+    dispatch!("kill", KillParams, imm_kill_core);
+    dispatch!("revive", ReviveParams, imm_revive_core);
+    dispatch!("set_alignment", SetAlignmentParams, imm_set_alignment_core);
+    dispatch!("set_faction", SetFactionParams, imm_set_faction_core);
+    dispatch!("purge_room", PurgeRoomParams, imm_purge_room_core);
+
+    // `imm.shutdown` passes the authenticated user through to the core fn so it
+    // can enforce admin-only access on both REST and WS-RPC surfaces.
+    if op == "shutdown" {
+        let p: ShutdownParams =
+            serde_json::from_value(params.clone().unwrap_or(serde_json::Value::Null))
+                .map_err(|e| rpc_error(ERR_INVALID_PARAMS, format!("invalid params: {e}"), None))?;
+        return imm_shutdown_core(p, user)
+            .await
+            .map_err(|(sc, m)| rpc_status_error(sc, m));
+    }
+
+    Err(rpc_error(
+        ERR_METHOD_NOT_FOUND,
+        format!("method not found: imm.{op}"),
+        None,
+    ))
+}
+
+pub(super) fn rpc_status_error(code: StatusCode, msg: String) -> RpcErrorBody {
+    let rpc_code = match code {
+        StatusCode::BAD_REQUEST => ERR_INVALID_PARAMS,
+        StatusCode::NOT_FOUND => ERR_INVALID_PARAMS,
+        StatusCode::CONFLICT => ERR_INVALID_PARAMS,
+        StatusCode::INTERNAL_SERVER_ERROR => ERR_INTERNAL,
+        _ => ERR_INTERNAL,
+    };
+    rpc_error(rpc_code, msg, None)
+}
+
+/// `players.list` — mirrors REST `list_players`, any authenticated key.
+async fn players_list_method() -> Result<serde_json::Value, RpcErrorBody> {
+    list_players().await.map(|j| j.0).map_err(|e| {
+        rpc_error(
+            ERR_INTERNAL,
+            "failed to list players",
+            Some(serde_json::json!({ "status": e.as_u16() })),
+        )
+    })
+}
+
+/// `player.state` — mirrors REST `get_character_state` via the shared
+/// `load_player_data_from_db` helper. Params `{ name }`.
+async fn player_state_method(
+    params: Option<serde_json::Value>,
+) -> Result<serde_json::Value, RpcErrorBody> {
+    let name = params
+        .as_ref()
+        .and_then(|p| p.get("name"))
+        .and_then(|v| v.as_str())
+        .map(str::to_string)
+        .ok_or_else(|| {
+            rpc_error(
+                ERR_INVALID_PARAMS,
+                "invalid params: missing string 'name'",
+                None,
+            )
+        })?;
+    let db_lock =
+        crate::get_db().ok_or_else(|| rpc_error(ERR_INTERNAL, "database unavailable", None))?;
+    let db = db_lock.lock().await;
+    load_player_data_from_db(&db, &name).map_err(|(sc, m)| rpc_status_error(sc, m))
+}
+
+/// Destructive imm ops must carry `confirm: true` in params per JSON-RPC.
+pub(super) fn require_confirm(params: &Option<serde_json::Value>) -> Result<(), RpcErrorBody> {
+    let ok = params
+        .as_ref()
+        .and_then(|p| p.get("confirm"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    if ok {
+        Ok(())
+    } else {
+        Err(rpc_error(
+            ERR_CONFIRM_REQUIRED,
+            "confirmation required: set 'confirm' to true",
+            None,
+        ))
+    }
+}

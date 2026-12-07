@@ -1,0 +1,200 @@
+use axum::{
+    extract::ws::{Message as AxumWsMessage, WebSocket, WebSocketUpgrade},
+    response::Response,
+};
+use tracing;
+
+use crate::connection::{Connection, WsConnection};
+
+pub(super) async fn ws_play_handler(ws: WebSocketUpgrade) -> Response {
+    ws.on_upgrade(handle_ws_play_socket)
+}
+
+async fn handle_ws_play_socket(mut socket: WebSocket) {
+    let conn_id = format!("ws-{}", uuid::Uuid::new_v4());
+    let (mut conn, mut rx) = WsConnection::new(conn_id.clone());
+
+    tracing::info!("New WebSocket player connection established: {}", conn_id);
+
+    let welcome = format!(
+        "Welcome to OxideMUD! Connected via WebSocket ({})\r\n",
+        conn_id
+    );
+    let _ = socket.send(AxumWsMessage::Text(welcome)).await;
+
+    loop {
+        tokio::select! {
+            Some(bytes) = rx.recv() => {
+                if let Ok(text) = String::from_utf8(bytes) {
+                    if socket.send(AxumWsMessage::Text(text)).await.is_err() {
+                        break;
+                    }
+                }
+            }
+            res = socket.recv() => {
+                match res {
+                    Some(Ok(AxumWsMessage::Text(text))) => {
+                        let trimmed = text.trim();
+                        if !trimmed.is_empty() {
+                            tracing::debug!("Received WS command from {}: {}", conn_id, trimmed);
+                            conn.send_line(&format!("Received command: {}", trimmed));
+                        }
+                    }
+                    Some(Ok(AxumWsMessage::Close(_))) | None => break,
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    tracing::info!("WebSocket player connection closed: {}", conn_id);
+}
+
+pub(super) async fn ws_spade_handler(ws: WebSocketUpgrade) -> Response {
+    ws.on_upgrade(|mut socket| async move {
+        tracing::info!("New Spade WebSocket session established");
+
+        let (history, mut log_rx) = crate::subscribe_server_logs();
+
+        // Send existing log backlog so Spade immediately displays current server console logs
+        for line in history {
+            let msg = serde_json::json!({ "log": line }).to_string();
+            if socket.send(AxumWsMessage::Text(msg)).await.is_err() {
+                return;
+            }
+        }
+
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(1));
+
+        loop {
+            tokio::select! {
+                recv_res = log_rx.recv() => {
+                    match recv_res {
+                        Ok(log_line) => {
+                            let msg = serde_json::json!({ "log": log_line }).to_string();
+                            if socket.send(AxumWsMessage::Text(msg)).await.is_err() {
+                                break;
+                            }
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                    }
+                }
+                _ = interval.tick() => {
+                    let total_mem = sysinfo::System::new_all().total_memory();
+                    let used_mem = sysinfo::System::new_all().used_memory();
+
+
+
+                    let uptime_secs = crate::get_uptime_secs();
+
+                    let wal_size_bytes = if let Some(db_lock) = crate::get_db() {
+                        if let Ok(db) = db_lock.try_lock() {
+                            match db.path() {
+                                Some(path) => {
+                                    let wal_path = format!("{}-wal", path.display());
+                                    std::fs::metadata(&wal_path).map(|m| m.len()).unwrap_or(0)
+                                }
+                                None => 0,
+                            }
+                        } else {
+                            0
+                        }
+                    } else {
+                        0
+                    };
+
+                    let (room_count, mob_count, item_count, dirty_count, game_time_str, season_str, weather_str, players_info) = match crate::get_world() {
+                        Some(w_lock) => {
+                            if let Ok(w) = w_lock.try_lock() {
+                                let rooms = w.query::<&oxide_core::RoomKey>().into_iter().count();
+                                let mobs = w.query::<&oxide_core::Npc>().into_iter().count();
+                                let items = w.query::<&oxide_core::Item>().into_iter().count();
+                                let dirty = w.query::<&oxide_core::Dirty>().into_iter().count();
+
+                                let (gt_str, s_str) = w.query::<&oxide_core::GameTime>().into_iter().next()
+                                    .map(|(_, gt)| (format!("{}:00 {:?}", gt.hour, gt.period()), format!("{:?}", gt.season)))
+                                    .unwrap_or_else(|| ("12:00 PM".into(), "Spring".into()));
+
+                                let mut players = Vec::new();
+                                if let Some(reg_lock) = crate::get_registry() {
+                                    if let Ok(reg) = reg_lock.try_lock() {
+                                        for entity in reg.connected_entities() {
+                                            let level = w.query_one::<&oxide_core::Level>(entity).ok().and_then(|mut q| q.get().copied()).map(|l| l.0).unwrap_or(1);
+                                            let class_name = w.query_one::<&oxide_core::Class>(entity).ok().and_then(|mut q| q.get().cloned()).map(|c| c.0).unwrap_or_else(|| "Unknown".into());
+                                            let race_name = w.query_one::<&oxide_core::Race>(entity).ok().and_then(|mut q| q.get().cloned()).map(|r| r.0).unwrap_or_else(|| "Human".into());
+                                            let name = oxide_core::get_name(&w, entity).map(|n| n.0.clone()).unwrap_or_else(|| "Player".into());
+                                            let room_key = if let Ok(mut q_pos) = w.query_one::<&oxide_core::Position>(entity) {
+                                                if let Some(pos) = q_pos.get() {
+                                                    if let Ok(mut q_rk) = w.query_one::<&oxide_core::RoomKey>(pos.room) {
+                                                        q_rk.get().map(|rk| rk.0.clone()).unwrap_or_else(|| "Unknown".to_string())
+                                                    } else {
+                                                        "Unknown".to_string()
+                                                    }
+                                                } else {
+                                                    "Unknown".to_string()
+                                                }
+                                            } else {
+                                                "Unknown".to_string()
+                                            };
+                                            let idle_secs = oxide_core::player_idle_secs(&w, entity);
+
+                                            players.push(serde_json::json!({
+                                                "name": name,
+                                                "level": level,
+                                                "class": class_name,
+                                                "race": race_name,
+                                                "room": room_key,
+                                                "idle_secs": idle_secs,
+                                                "protocol": "Telnet"
+                                            }));
+                                        }
+                                    }
+                                }
+                                (rooms, mobs, items, dirty, gt_str, s_str, "Clear".to_string(), players)
+                            } else {
+                                (0, 0, 0, 0, "12:00 PM".into(), "Spring".into(), "Clear".into(), Vec::new())
+                            }
+                        }
+                        None => (0, 0, 0, 0, "12:00 PM".into(), "Spring".into(), "Clear".into(), Vec::new()),
+                    };
+
+                    let telemetry = serde_json::json!({
+                        "status": "connected",
+                        "uptime_secs": uptime_secs,
+                        "memory_used_bytes": used_mem,
+                        "total_memory_bytes": total_mem,
+                        "wal_size_bytes": wal_size_bytes,
+                        "dirty_entities": dirty_count,
+                        "pulse_drift_ms": 0.0,
+                        "room_count": room_count,
+                        "mob_count": mob_count,
+                        "item_count": item_count,
+                        "game_time": game_time_str,
+                        "season": season_str,
+                        "weather": weather_str,
+                        "rhai_timers": 0,
+                        "players": players_info,
+                        "logs": []
+                    });
+
+                    if socket.send(AxumWsMessage::Text(telemetry.to_string())).await.is_err() {
+                        break;
+                    }
+                }
+                res = socket.recv() => {
+                    match res {
+                        Some(Ok(AxumWsMessage::Text(txt))) => {
+                            let trimmed = txt.trim();
+                            if trimmed == "ping" || trimmed.contains("\"Ping\"") {
+                                let _ = socket.send(AxumWsMessage::Text("pong".into())).await;
+                            }
+                        }
+                        Some(Ok(AxumWsMessage::Close(_))) | None | Some(Err(_)) => break,
+                        _ => {}
+                    }
+                }
+            }
+        }
+    })
+}
