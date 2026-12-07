@@ -46,6 +46,10 @@ mcp content_path="content":
     cargo build -p oxide-mcp -q
     ./target/debug/oxide-mcp "{{ content_path }}"
 
+# Migrate content/*.toml (and optional --config server.toml) to current format_version
+migrate-content *args="content":
+    cargo run -p oxide-mcp -- migrate-content {{ args }}
+
 # ─── Connect ────────────────────────────────────────────────────────
 
 # Connect via tintin++ (auto-loads oxide.tin if present)

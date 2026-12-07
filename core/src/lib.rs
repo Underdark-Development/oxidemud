@@ -1,5 +1,6 @@
 pub mod components;
 pub mod content;
+pub mod content_version;
 pub mod dice;
 pub mod format;
 pub mod prompt;

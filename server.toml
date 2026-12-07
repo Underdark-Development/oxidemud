@@ -1,3 +1,4 @@
+config_version = 1
 realm_name = "OxideMUD"
 # realm_url = "https://my-awesome-mud.org"
 # realm_version = "0.1.0"

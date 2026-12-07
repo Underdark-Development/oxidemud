@@ -1639,6 +1639,7 @@ dependencies = [
  "hecs",
  "serde",
  "toml",
+ "toml_edit",
  "tracing",
 ]
 

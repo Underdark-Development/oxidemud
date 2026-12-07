@@ -207,8 +207,12 @@ fn default_max_delay_mins() -> u32 {
     300
 }
 
+pub const CURRENT_CONFIG_VERSION: u32 = oxide_core::content_version::CURRENT_CONFIG_VERSION;
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct ServerConfig {
+    #[serde(default)]
+    pub config_version: Option<u32>,
     #[serde(alias = "server_name")]
     pub realm_name: String,
     #[serde(default, alias = "server_url")]
@@ -246,8 +250,22 @@ pub fn init(path: &Path) {
         }
     };
 
+    if !content.is_empty() {
+        match check_config_table(&content) {
+            Ok(warnings) => {
+                for w in warnings {
+                    tracing::warn!("{}: {w}", path.display());
+                }
+            }
+            Err(e) => {
+                tracing::warn!("Config validation error in {}: {e}", path.display());
+            }
+        }
+    }
+
     let config: ServerConfig = if content.is_empty() {
         ServerConfig {
+            config_version: Some(CURRENT_CONFIG_VERSION),
             realm_name: "Oxide MUD".to_string(),
             realm_url: None,
             realm_version: None,
@@ -266,6 +284,7 @@ pub fn init(path: &Path) {
                 path.display()
             );
             ServerConfig {
+                config_version: Some(CURRENT_CONFIG_VERSION),
                 realm_name: "Oxide MUD".to_string(),
                 realm_url: None,
                 realm_version: None,
@@ -298,15 +317,85 @@ pub fn shutdown_max_delay_mins() -> u32 {
         .unwrap_or_else(|| ShutdownConfig::default().max_delay_mins)
 }
 
+/// Non-fatal warnings emitted during strict config validation.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct ConfigValidation {
+    pub warnings: Vec<String>,
+}
+
+const KNOWN_CONFIG_KEYS: &[&str] = &[
+    "config_version",
+    "realm_name",
+    "realm_url",
+    "realm_version",
+    "max_clients",
+    "default_prompt",
+    "logging",
+    "api",
+    "websocket",
+    "time",
+    "shutdown",
+];
+
+const LEGACY_CONFIG_ALIASES: &[(&str, &str)] = &[
+    ("server_name", "realm_name"),
+    ("server_url", "realm_url"),
+    ("server_version", "realm_version"),
+];
+
+fn check_config_table(raw: &str) -> Result<Vec<String>, String> {
+    let table: toml::Table = toml::from_str(raw).map_err(|e| e.to_string())?;
+
+    if let Some(ver_val) = table.get("config_version") {
+        match ver_val {
+            toml::Value::Integer(n) if *n >= 0 && *n <= u32::MAX as i64 => {
+                let v = *n as u32;
+                if v > CURRENT_CONFIG_VERSION {
+                    return Err(format!(
+                        "unsupported config_version {v} (engine supports up to {CURRENT_CONFIG_VERSION}); upgrade oxide-server"
+                    ));
+                }
+            }
+            toml::Value::Integer(n) => {
+                return Err(format!(
+                    "invalid config_version {n} (expected non-negative integer)"
+                ));
+            }
+            other => {
+                return Err(format!(
+                    "invalid config_version (expected integer, found {})",
+                    other.type_str()
+                ));
+            }
+        }
+    }
+
+    let mut warnings = Vec::new();
+    for key in table.keys() {
+        if let Some((_, modern)) = LEGACY_CONFIG_ALIASES.iter().find(|(old, _)| *old == key) {
+            warnings.push(format!(
+                "deprecated key `{key}` — use `{modern}` (or run `oxide-mcp migrate-content --write --config server.toml`)"
+            ));
+        } else if !KNOWN_CONFIG_KEYS.contains(&key.as_str()) {
+            warnings.push(format!("unknown top-level key `{key}` will be ignored"));
+        }
+    }
+
+    Ok(warnings)
+}
+
 /// Strictly parse a `server.toml` file for preflight validation.
 ///
 /// Unlike `init`, this does not fall back to defaults on error and does not
-/// touch the global config — it returns the parse/IO error for reporting.
-pub fn validate_file(path: &Path) -> Result<(), String> {
+/// touch the global config — it returns the parse/version error or non-fatal
+/// deprecation/unknown-key warnings for reporting.
+pub fn validate_file(path: &Path) -> Result<ConfigValidation, String> {
     let content = std::fs::read_to_string(path)
         .map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+    let warnings = check_config_table(&content)
+        .map_err(|e| format!("failed to validate {}: {e}", path.display()))?;
     toml::from_str::<ServerConfig>(&content)
-        .map(|_| ())
+        .map(|_| ConfigValidation { warnings })
         .map_err(|e| format!("failed to parse {}: {e}", path.display()))
 }
 
@@ -404,5 +493,40 @@ max_clients = 64
             Some("https://legacy.example.com")
         );
         assert_eq!(parsed_legacy.realm_version.as_deref(), Some("0.9.0"));
+    }
+
+    #[test]
+    fn test_config_version_and_unknown_key_checks() {
+        let dir = std::env::temp_dir().join(format!("oxide_cfg_val_{}", fastrand::u64(..)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("server.toml");
+
+        std::fs::write(
+            &path,
+            "config_version = 1\nrealm_name = \"Test\"\nmax_clients = 32\nextra_bogus = true\n",
+        )
+        .unwrap();
+        let validation = validate_file(&path).expect("unknown key should still validate");
+        assert!(validation
+            .warnings
+            .iter()
+            .any(|w| w.contains("extra_bogus")));
+
+        std::fs::write(&path, "server_name = \"Legacy\"\nmax_clients = 32\n").unwrap();
+        let legacy_val = validate_file(&path).expect("legacy keys should warn, not fail");
+        assert!(legacy_val
+            .warnings
+            .iter()
+            .any(|w| w.contains("deprecated key `server_name`")));
+
+        std::fs::write(
+            &path,
+            "config_version = 99\nrealm_name = \"Future\"\nmax_clients = 32\n",
+        )
+        .unwrap();
+        let err = validate_file(&path).unwrap_err();
+        assert!(err.contains("99"), "unexpected error: {err}");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

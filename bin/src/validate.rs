@@ -29,7 +29,12 @@ pub fn run_preflight(content_path: &Path, config_path: &Path) -> i32 {
     //    init which falls back to defaults)
     if config_path.exists() {
         match oxide_server::config::validate_file(config_path) {
-            Ok(()) => println!("  [ok]   {}", config_path.display()),
+            Ok(validation) => {
+                println!("  [ok]   {}", config_path.display());
+                for w in &validation.warnings {
+                    println!("  [warn] {}: {w}", config_path.display());
+                }
+            }
             Err(e) => {
                 errors += 1;
                 println!("  [fail] {e}");

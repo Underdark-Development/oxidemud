@@ -9,6 +9,10 @@ async fn main() -> anyhow::Result<()> {
         std::process::exit(0);
     }
 
+    if args.get(1).map(String::as_str) == Some("migrate-content") {
+        std::process::exit(run_migrate_content(&args[2..]));
+    }
+
     let (content_path, url, key) = resolve_connect_config(&args);
 
     eprintln!(
@@ -120,4 +124,95 @@ struct McpConfigToml {
 fn read_mcp_config_toml(path: &str) -> Option<McpConfigToml> {
     let content = std::fs::read_to_string(path).ok()?;
     toml::from_str(&content).ok()
+}
+
+fn run_migrate_content(args: &[String]) -> i32 {
+    let mut write = false;
+    let mut config_path: Option<PathBuf> = None;
+    let mut content_path: Option<PathBuf> = None;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "-h" | "--help" => {
+                println!(
+                    "Usage: oxide-mcp migrate-content [--write] [--config <server.toml>] [content_dir]\n\n\
+                     Migrates TOML templates (and optionally server.toml) to the current format_version\n\
+                     while preserving comments and refusing downgrades. Defaults to dry-run."
+                );
+                return 0;
+            }
+            "--write" => {
+                write = true;
+                i += 1;
+            }
+            "--config" => {
+                if i + 1 >= args.len() {
+                    eprintln!("Error: --config requires a path argument");
+                    return 2;
+                }
+                config_path = Some(PathBuf::from(&args[i + 1]));
+                i += 2;
+            }
+            arg if arg.starts_with("--config=") => {
+                config_path = Some(PathBuf::from(&arg["--config=".len()..]));
+                i += 1;
+            }
+            other if !other.starts_with('-') => {
+                content_path = Some(PathBuf::from(other));
+                i += 1;
+            }
+            unknown => {
+                eprintln!("Error: unknown flag `{unknown}`");
+                return 2;
+            }
+        }
+    }
+
+    let content_dir = content_path.unwrap_or_else(|| PathBuf::from("content"));
+    let mode_label = if write { "WRITE" } else { "DRY-RUN" };
+    println!(
+        "OxideMUD migrate-content [{mode_label}] — {}",
+        content_dir.display()
+    );
+
+    let mut report = oxide_core::content_version::migrate_content_dir(&content_dir, write);
+    if let Some(ref cfg) = config_path {
+        match oxide_core::content_version::migrate_server_config(cfg, write) {
+            Ok(Some(change)) => report.changes.push(change),
+            Ok(None) => report.skipped_up_to_date += 1,
+            Err(e) => report.errors.push(e),
+        }
+    }
+
+    for ch in &report.changes {
+        let notes = ch.notes.join(", ");
+        println!(
+            "  [{}] {} ({}) v{} -> v{}: {}",
+            if write { "updated" } else { "plan" },
+            ch.path.display(),
+            ch.category,
+            ch.from_version,
+            ch.to_version,
+            notes
+        );
+    }
+
+    for err in &report.errors {
+        eprintln!("  [error] {err}");
+    }
+
+    println!(
+        "Summary: {} {}, {} already up-to-date, {} error(s).",
+        report.changes.len(),
+        if write { "updated" } else { "pending" },
+        report.skipped_up_to_date,
+        report.errors.len()
+    );
+
+    if report.errors.is_empty() {
+        0
+    } else {
+        1
+    }
 }
