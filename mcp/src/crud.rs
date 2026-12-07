@@ -11,7 +11,7 @@ use std::fs;
 use oxide_core::templates::TemplateRegistry;
 
 use crate::content;
-use crate::context::{rpc_error_message, HandlerContext};
+use crate::context::HandlerContext;
 
 /// Create a template file under `<content_path>/<category>/<id>.toml`.
 /// Preserves the exact output/error strings of the original per-entity handlers.
@@ -70,35 +70,19 @@ async fn online_write(
     content: &str,
     noun: &str,
 ) -> String {
-    let client = match ctx.rpc().await {
-        Ok(c) => c,
-        Err(e) => return format!("Error: {e}"),
-    };
-    let params = serde_json::json!({
-        "path": format!("{category}/{id}.toml"),
-        "content": content,
-    });
-    match client.call("content.write", params).await {
-        Ok(_) => format!("Created {noun} '{id}'"),
-        Err(e) => format!("Error: {}", rpc_error_message(e)),
+    let rel_path = format!("{category}/{id}.toml");
+    match ctx.write_online_file(&rel_path, content).await {
+        Ok(()) => format!("Created {noun} '{id}'"),
+        Err(e) => format!("Error: {e}"),
     }
 }
 
 /// Send a `content.delete` RPC, reusing the exact offline success/error strings.
 async fn online_delete(ctx: &HandlerContext<'_>, category: &str, id: &str, noun: &str) -> String {
-    let client = match ctx.rpc().await {
-        Ok(c) => c,
-        Err(e) => return format!("Error: {e}"),
-    };
-    // content.delete is a destructive op: the server requires an explicit
-    // `confirm: true` (same contract as the imm.* tools).
-    let params = serde_json::json!({
-        "path": format!("{category}/{id}.toml"),
-        "confirm": true,
-    });
-    match client.call("content.delete", params).await {
-        Ok(_) => format!("Deleted {noun} '{id}'"),
-        Err(e) => format!("Error: {}", rpc_error_message(e)),
+    let rel_path = format!("{category}/{id}.toml");
+    match ctx.delete_online_file(&rel_path).await {
+        Ok(()) => format!("Deleted {noun} '{id}'"),
+        Err(e) => format!("Error: {e}"),
     }
 }
 

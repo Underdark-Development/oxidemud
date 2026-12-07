@@ -24,11 +24,20 @@ pub(crate) fn entity_list(items: &HashMap<String, impl AsRef<str>>, label: &str)
     out.trim().to_string()
 }
 
+pub(crate) type RpcPool = Arc<tokio::sync::Mutex<Option<Arc<RpcClient>>>>;
+
+#[derive(Debug)]
+pub(crate) enum RpcCallError {
+    Connect(String),
+    Rpc(Box<RpcError>),
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct HandlerContext<'a> {
     content_path: &'a Path,
     api_url: &'a Option<String>,
     api_key: &'a Option<String>,
+    rpc_pool: &'a RpcPool,
 }
 
 impl<'a> HandlerContext<'a> {
@@ -36,11 +45,13 @@ impl<'a> HandlerContext<'a> {
         content_path: &'a Path,
         api_url: &'a Option<String>,
         api_key: &'a Option<String>,
+        rpc_pool: &'a RpcPool,
     ) -> Self {
         Self {
             content_path,
             api_url,
             api_key,
+            rpc_pool,
         }
     }
     pub(crate) fn content_path(&self) -> &Path {
@@ -70,24 +81,60 @@ impl<'a> HandlerContext<'a> {
         self.api_url.is_some() && self.api_key.is_some()
     }
 
-    /// Open a fresh WS RPC client for the configured endpoint, or return the
-    /// offline-mode / connection error as a String.
+    /// Return the pooled WS RPC client, lazily connecting on first use.
     pub(crate) async fn rpc(&self) -> Result<Arc<RpcClient>, String> {
+        let mut guard = self.rpc_pool.lock().await;
+        if let Some(ref existing) = *guard {
+            return Ok(Arc::clone(existing));
+        }
         let (url, key) = self.creds()?;
-        RpcClient::connect(url, Some(key))
+        let client = RpcClient::connect(url, Some(key))
             .await
             .map(Arc::new)
-            .map_err(|e| format!("Failed to connect to MUD server: {e}"))
+            .map_err(|e| format!("Failed to connect to MUD server: {e}"))?;
+        *guard = Some(Arc::clone(&client));
+        Ok(client)
+    }
+
+    /// Evict `failed` from the cache only if it is still the active instance.
+    pub(crate) async fn invalidate_rpc(&self, failed: &Arc<RpcClient>) {
+        let mut guard = self.rpc_pool.lock().await;
+        if guard.as_ref().is_some_and(|cur| Arc::ptr_eq(cur, failed)) {
+            *guard = None;
+        }
+    }
+
+    /// Invoke a JSON-RPC method over the pooled client, transparently
+    /// reconnecting once if the cached transport was closed or dropped.
+    pub(crate) async fn call_rpc_raw(
+        &self,
+        method: &str,
+        params: serde_json::Value,
+    ) -> Result<serde_json::Value, RpcCallError> {
+        let client = self.rpc().await.map_err(RpcCallError::Connect)?;
+        match client.call(method, params.clone()).await {
+            Ok(v) => Ok(v),
+            Err(RpcError::Closed | RpcError::Io(_)) => {
+                self.invalidate_rpc(&client).await;
+                let fresh = self.rpc().await.map_err(RpcCallError::Connect)?;
+                fresh
+                    .call(method, params)
+                    .await
+                    .map_err(|e| RpcCallError::Rpc(Box::new(e)))
+            }
+            Err(e) => Err(RpcCallError::Rpc(Box::new(e))),
+        }
     }
 
     pub(crate) async fn fetch_player_state(&self, name: &str) -> Result<LoadedPlayer, String> {
-        let client = self.rpc().await?;
-        match client
-            .call_typed::<LoadedPlayer>("player.state", serde_json::json!({ "name": name }))
+        match self
+            .call_rpc_raw("player.state", serde_json::json!({ "name": name }))
             .await
         {
-            Ok(player) => Ok(player),
-            Err(e) => Err(rpc_typed_error(e)),
+            Ok(value) => serde_json::from_value::<LoadedPlayer>(value)
+                .map_err(|e| format!("Failed to parse MUD Server response as JSON: {e}")),
+            Err(RpcCallError::Connect(e)) => Err(e),
+            Err(RpcCallError::Rpc(e)) => Err(rpc_typed_error(*e)),
         }
     }
 
@@ -109,14 +156,11 @@ impl<'a> HandlerContext<'a> {
     }
 
     async fn run_imm(&self, method: &str, params: serde_json::Value, prefix: bool) -> String {
-        let client = match self.rpc().await {
-            Ok(c) => c,
-            Err(e) => return e,
-        };
-        match client.call(method, params).await {
+        match self.call_rpc_raw(method, params).await {
             Ok(value) => imm_message(&value).to_string(),
-            Err(e) => {
-                let msg = rpc_error_message(e);
+            Err(RpcCallError::Connect(e)) => e,
+            Err(RpcCallError::Rpc(e)) => {
+                let msg = rpc_error_message(*e);
                 if prefix {
                     format!("Error from server: {msg}")
                 } else {
@@ -124,6 +168,77 @@ impl<'a> HandlerContext<'a> {
                 }
             }
         }
+    }
+
+    /// List server content files (relative paths) via `content.list`.
+    pub(crate) async fn list_online_files(
+        &self,
+        category: Option<&str>,
+    ) -> Result<Vec<String>, String> {
+        let mut params = serde_json::Map::new();
+        if let Some(cat) = category {
+            params.insert(
+                "category".to_string(),
+                serde_json::Value::String(cat.to_string()),
+            );
+        }
+        let val = self
+            .call_rpc_raw("content.list", serde_json::Value::Object(params))
+            .await
+            .map_err(rpc_call_error_string)?;
+        let files = val
+            .get("files")
+            .and_then(|v| v.as_array())
+            .ok_or_else(|| "content.list response missing 'files' array".to_string())?;
+        Ok(files
+            .iter()
+            .filter_map(|f| f.get("path").and_then(|p| p.as_str()).map(str::to_string))
+            .collect())
+    }
+
+    /// Read a server content file via `content.read`.
+    pub(crate) async fn read_online_file(&self, rel_path: &str) -> Result<String, String> {
+        let val = self
+            .call_rpc_raw("content.read", serde_json::json!({ "path": rel_path }))
+            .await
+            .map_err(rpc_call_error_string)?;
+        val.get("content")
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
+            .ok_or_else(|| format!("content.read response missing 'content' for '{rel_path}'"))
+    }
+
+    /// Write a server content file through `content.write`.
+    pub(crate) async fn write_online_file(
+        &self,
+        rel_path: &str,
+        content: &str,
+    ) -> Result<(), String> {
+        self.call_rpc_raw(
+            "content.write",
+            serde_json::json!({ "path": rel_path, "content": content }),
+        )
+        .await
+        .map(|_| ())
+        .map_err(rpc_call_error_string)
+    }
+
+    /// Delete a server content file through `content.delete`.
+    pub(crate) async fn delete_online_file(&self, rel_path: &str) -> Result<(), String> {
+        self.call_rpc_raw(
+            "content.delete",
+            serde_json::json!({ "path": rel_path, "confirm": true }),
+        )
+        .await
+        .map(|_| ())
+        .map_err(rpc_call_error_string)
+    }
+}
+
+pub(crate) fn rpc_call_error_string(err: RpcCallError) -> String {
+    match err {
+        RpcCallError::Connect(e) => e,
+        RpcCallError::Rpc(e) => rpc_error_message(*e),
     }
 }
 
@@ -233,5 +348,19 @@ mod tests {
         assert_eq!(imm_message(&serde_json::json!(42)), "Success");
         assert_eq!(imm_message(&serde_json::json!("x")), "Success");
         assert_eq!(imm_message(&serde_json::json!({"message": 42})), "Success");
+    }
+
+    #[tokio::test]
+    async fn offline_rpc_returns_offline_err_without_populating_pool() {
+        let pool: RpcPool = Arc::new(tokio::sync::Mutex::new(None));
+        let url = None;
+        let key = None;
+        let ctx = HandlerContext::new(Path::new("content"), &url, &key, &pool);
+        let err = match ctx.rpc().await {
+            Ok(_) => panic!("expected offline error"),
+            Err(e) => e,
+        };
+        assert_eq!(err, OFFLINE_ERR);
+        assert!(pool.lock().await.is_none());
     }
 }

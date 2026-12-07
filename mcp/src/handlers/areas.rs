@@ -49,23 +49,34 @@ pub fn get_area(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -> String
     }
 }
 
-pub fn create_area(ctx: &HandlerContext<'_>, params: Parameters<CreateAreaParams>) -> String {
+/// Derive dotted area ID from a relative `areas/.../area.toml` path.
+fn area_id_from_rel_path(rel_path: &str) -> Option<String> {
+    let inner = rel_path
+        .strip_prefix("areas/")?
+        .strip_suffix("/area.toml")?;
+    Some(inner.split("/areas/").collect::<Vec<_>>().join("."))
+}
+
+/// Resolve the server-relative `area.toml` path and full `areas/` file list.
+async fn list_and_find_area(
+    ctx: &HandlerContext<'_>,
+    area_id: &str,
+) -> Result<(Vec<String>, Option<String>), String> {
+    let files = ctx.list_online_files(Some("areas")).await?;
+    let found = files
+        .iter()
+        .find(|p| area_id_from_rel_path(p).as_deref() == Some(area_id))
+        .cloned();
+    Ok((files, found))
+}
+
+pub async fn create_area(ctx: &HandlerContext<'_>, params: Parameters<CreateAreaParams>) -> String {
     let p = params.0;
     if let Err(e) = ctx.validate_id(&p.id) {
         return format!("Error: {e}");
     }
-    let area_dir = ctx.content_path().join("areas").join(&p.id);
-    if let Err(e) = ctx.validate_and_contain(&p.id, &area_dir) {
-        return format!("Error: {e}");
-    }
 
-    if let Err(e) = fs::create_dir_all(area_dir.join("rooms"))
-        .and_then(|_| fs::create_dir_all(area_dir.join("areas")))
-    {
-        return format!("Error: failed to create area directories: {e}");
-    }
-
-    // Write metadata-only area.toml
+    // Build metadata-only area.toml
     let area = AreaTemplate {
         id: p.id.clone(),
         name: p.name,
@@ -84,11 +95,8 @@ pub fn create_area(ctx: &HandlerContext<'_>, params: Parameters<CreateAreaParams
         Ok(s) => s,
         Err(e) => return format!("Error: failed to serialize area: {e}"),
     };
-    if let Err(e) = fs::write(area_dir.join("area.toml"), &area_str) {
-        return format!("Error: failed to write area: {e}");
-    }
 
-    // Write starter room file
+    // Build starter room file
     let room = RoomTemplate {
         id: "start".to_string(),
         area: p.id.clone(),
@@ -109,6 +117,31 @@ pub fn create_area(ctx: &HandlerContext<'_>, params: Parameters<CreateAreaParams
         Ok(s) => s,
         Err(e) => return format!("Error: failed to serialize starter room: {e}"),
     };
+
+    if ctx.has_creds() {
+        let area_rel = format!("areas/{}/area.toml", p.id);
+        let room_rel = format!("areas/{}/rooms/start.toml", p.id);
+        if let Err(e) = ctx.write_online_file(&area_rel, &area_str).await {
+            return format!("Error: {e}");
+        }
+        if let Err(e) = ctx.write_online_file(&room_rel, &room_str).await {
+            return format!("Error: {e}");
+        }
+        return format!("Created area '{}'", p.id);
+    }
+
+    let area_dir = ctx.content_path().join("areas").join(&p.id);
+    if let Err(e) = ctx.validate_and_contain(&p.id, &area_dir) {
+        return format!("Error: {e}");
+    }
+    if let Err(e) = fs::create_dir_all(area_dir.join("rooms"))
+        .and_then(|_| fs::create_dir_all(area_dir.join("areas")))
+    {
+        return format!("Error: failed to create area directories: {e}");
+    }
+    if let Err(e) = fs::write(area_dir.join("area.toml"), &area_str) {
+        return format!("Error: failed to write area: {e}");
+    }
     if let Err(e) = fs::write(area_dir.join("rooms").join("start.toml"), &room_str) {
         return format!("Error: failed to write starter room: {e}");
     }
@@ -116,8 +149,37 @@ pub fn create_area(ctx: &HandlerContext<'_>, params: Parameters<CreateAreaParams
     format!("Created area '{}'", p.id)
 }
 
-pub fn delete_area(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -> String {
+pub async fn delete_area(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -> String {
     let p = params.0;
+
+    if ctx.has_creds() {
+        let (files, area_rel) = match list_and_find_area(ctx, &p.id).await {
+            Ok(v) => v,
+            Err(e) => return format!("Error: {e}"),
+        };
+        let Some(area_rel) = area_rel else {
+            return format!("Error: area '{}' not found", p.id);
+        };
+        let mut to_delete: Vec<String> =
+            if let Some(prefix_dir) = area_rel.strip_suffix("/area.toml") {
+                let dir_prefix = format!("{prefix_dir}/");
+                files
+                    .into_iter()
+                    .filter(|f| f.starts_with(&dir_prefix))
+                    .collect()
+            } else {
+                vec![area_rel]
+            };
+        // Delete child files (rooms/sub-areas) before area.toml
+        to_delete.sort_by(|a, b| b.cmp(a));
+        for rel in to_delete {
+            if let Err(e) = ctx.delete_online_file(&rel).await {
+                return format!("Error: {e}");
+            }
+        }
+        return format!("Deleted area '{}'", p.id);
+    }
+
     let (_, file_map) = ctx.load();
     let area_path = match file_map.get("areas").and_then(|m| m.get(&p.id)) {
         Some(p) => p.clone(),
@@ -215,7 +277,7 @@ pub fn get_room(ctx: &HandlerContext<'_>, params: Parameters<RoomIdParam>) -> St
     }
 }
 
-pub fn create_room(ctx: &HandlerContext<'_>, params: Parameters<CreateRoomParams>) -> String {
+pub async fn create_room(ctx: &HandlerContext<'_>, params: Parameters<CreateRoomParams>) -> String {
     let p = params.0;
     let area_id = &p.area_id;
     let room_id = &p.room_id;
@@ -225,23 +287,7 @@ pub fn create_room(ctx: &HandlerContext<'_>, params: Parameters<CreateRoomParams
     if let Err(e) = ctx.validate_id(room_id) {
         return format!("Error: {e}");
     }
-    let (_, file_map) = ctx.load();
 
-    let area_dir = match content::area_dir_from_file(&file_map, area_id) {
-        Ok(d) => d,
-        Err(e) => return format!("Error: {e}"),
-    };
-
-    let room_path = area_dir.join("rooms").join(format!("{room_id}.toml"));
-    if let Err(e) = ctx.validate_and_contain(room_id, &room_path) {
-        return format!("Error: {e}");
-    }
-    if room_path.exists() {
-        return format!(
-            "Error: room '{}' already exists in area '{}'",
-            room_id, area_id
-        );
-    }
     let room = RoomTemplate {
         id: room_id.clone(),
         area: area_id.clone(),
@@ -262,6 +308,47 @@ pub fn create_room(ctx: &HandlerContext<'_>, params: Parameters<CreateRoomParams
         Ok(s) => s,
         Err(e) => return format!("Error: failed to serialize room: {e}"),
     };
+
+    if ctx.has_creds() {
+        let (files, area_rel) = match list_and_find_area(ctx, area_id).await {
+            Ok(v) => v,
+            Err(e) => return format!("Error: {e}"),
+        };
+        let Some(area_dir_rel) = area_rel
+            .as_deref()
+            .and_then(|r| r.strip_suffix("/area.toml"))
+        else {
+            return format!("Error: area '{area_id}' not found");
+        };
+        let room_rel = format!("{area_dir_rel}/rooms/{room_id}.toml");
+        if files.iter().any(|f| f == &room_rel) {
+            return format!(
+                "Error: room '{}' already exists in area '{}'",
+                room_id, area_id
+            );
+        }
+        return match ctx.write_online_file(&room_rel, &room_str).await {
+            Ok(()) => format!("Created room '{}' in area '{}'", room_id, area_id),
+            Err(e) => format!("Error: {e}"),
+        };
+    }
+
+    let (_, file_map) = ctx.load();
+    let area_dir = match content::area_dir_from_file(&file_map, area_id) {
+        Ok(d) => d,
+        Err(e) => return format!("Error: {e}"),
+    };
+
+    let room_path = area_dir.join("rooms").join(format!("{room_id}.toml"));
+    if let Err(e) = ctx.validate_and_contain(room_id, &room_path) {
+        return format!("Error: {e}");
+    }
+    if room_path.exists() {
+        return format!(
+            "Error: room '{}' already exists in area '{}'",
+            room_id, area_id
+        );
+    }
     let Some(room_parent) = room_path.parent() else {
         return "Error: invalid room path".to_string();
     };
@@ -271,8 +358,31 @@ pub fn create_room(ctx: &HandlerContext<'_>, params: Parameters<CreateRoomParams
     format!("Created room '{}' in area '{}'", room_id, area_id)
 }
 
-pub fn delete_room(ctx: &HandlerContext<'_>, params: Parameters<RoomIdParam>) -> String {
+pub async fn delete_room(ctx: &HandlerContext<'_>, params: Parameters<RoomIdParam>) -> String {
     let p = params.0;
+
+    if ctx.has_creds() {
+        let (files, area_rel) = match list_and_find_area(ctx, &p.area_id).await {
+            Ok(v) => v,
+            Err(e) => return format!("Error: {e}"),
+        };
+        let room_rel = area_rel
+            .as_deref()
+            .and_then(|r| r.strip_suffix("/area.toml"))
+            .map(|dir| format!("{dir}/rooms/{}.toml", p.room_id))
+            .filter(|candidate| files.iter().any(|f| f == candidate));
+        let Some(rel) = room_rel else {
+            return format!(
+                "Error: room '{}' not found in area '{}'",
+                p.room_id, p.area_id
+            );
+        };
+        return match ctx.delete_online_file(&rel).await {
+            Ok(()) => format!("Deleted room '{}' from area '{}'", p.room_id, p.area_id),
+            Err(e) => format!("Error: {e}"),
+        };
+    }
+
     let (_, file_map) = ctx.load();
     let room_key = format!("{}:{}", p.area_id, p.room_id);
     let room_path = match file_map.get("rooms").and_then(|m| m.get(&room_key)) {
@@ -291,38 +401,69 @@ pub fn delete_room(ctx: &HandlerContext<'_>, params: Parameters<RoomIdParam>) ->
     format!("Deleted room '{}' from area '{}'", p.room_id, p.area_id)
 }
 
-pub fn link_rooms(ctx: &HandlerContext<'_>, params: Parameters<LinkRoomsParams>) -> String {
+pub async fn link_rooms(ctx: &HandlerContext<'_>, params: Parameters<LinkRoomsParams>) -> String {
     let p = params.0;
-    let (_, file_map) = ctx.load();
-    let room_key = format!("{}:{}", p.area_id, p.from_room);
-    let room_path = match file_map.get("rooms").and_then(|m| m.get(&room_key)) {
-        Some(p) => p.clone(),
-        None => {
+    let (room_rel, room_path, room_content) = if ctx.has_creds() {
+        let (files, area_rel) = match list_and_find_area(ctx, &p.area_id).await {
+            Ok(v) => v,
+            Err(e) => return format!("Error: {e}"),
+        };
+        let Some(rel) = area_rel
+            .as_deref()
+            .and_then(|r| r.strip_suffix("/area.toml"))
+            .map(|dir| format!("{dir}/rooms/{}.toml", p.from_room))
+            .filter(|candidate| files.iter().any(|f| f == candidate))
+        else {
             return format!(
                 "Error: room '{}' not found in area '{}'",
                 p.from_room, p.area_id
-            )
-        }
+            );
+        };
+        let content = match ctx.read_online_file(&rel).await {
+            Ok(c) => c,
+            Err(e) => return format!("Error: {e}"),
+        };
+        (Some(rel), None, content)
+    } else {
+        let (_, file_map) = ctx.load();
+        let room_key = format!("{}:{}", p.area_id, p.from_room);
+        let room_path = match file_map.get("rooms").and_then(|m| m.get(&room_key)) {
+            Some(p) => p.clone(),
+            None => {
+                return format!(
+                    "Error: room '{}' not found in area '{}'",
+                    p.from_room, p.area_id
+                )
+            }
+        };
+        let room_content = match fs::read_to_string(&room_path) {
+            Ok(c) => c,
+            Err(e) => return format!("Error: failed to read {}: {e}", room_path.display()),
+        };
+        (None, Some(room_path), room_content)
     };
 
-    let room_content = match fs::read_to_string(&room_path) {
-        Ok(c) => c,
-        Err(e) => return format!("Error: failed to read {}: {e}", room_path.display()),
-    };
-    let mut room: RoomTemplate = match toml::from_str(&room_content) {
-        Ok(r) => r,
-        Err(e) => return format!("Error: failed to parse room: {e}"),
-    };
+    let mut room: RoomTemplate =
+        match oxide_core::content_version::parse_versioned_toml("rooms", &room_content) {
+            Ok(r) => r,
+            Err(e) => return format!("Error: failed to parse room: {e}"),
+        };
     let dest = format!("{}:{}", p.to_area, p.to_room);
     room.exits
         .insert(p.direction.clone(), ExitTemplate::Simple(dest.clone()));
-    match toml::to_string_pretty(&room) {
-        Ok(out) => {
-            if let Err(e) = fs::write(&room_path, &out) {
-                return format!("Error: failed to write {}: {e}", room_path.display());
-            }
-        }
+    let out = match toml::to_string_pretty(&room) {
+        Ok(out) => out,
         Err(e) => return format!("Error: failed to serialize room: {e}"),
+    };
+
+    if let Some(rel) = room_rel {
+        if let Err(e) = ctx.write_online_file(&rel, &out).await {
+            return format!("Error: {e}");
+        }
+    } else if let Some(path) = room_path {
+        if let Err(e) = fs::write(&path, &out) {
+            return format!("Error: failed to write {}: {e}", path.display());
+        }
     }
     format!(
         "Linked {} -> {}:{} via {}.{}",
@@ -330,40 +471,77 @@ pub fn link_rooms(ctx: &HandlerContext<'_>, params: Parameters<LinkRoomsParams>)
     )
 }
 
-pub fn add_portal(ctx: &HandlerContext<'_>, params: Parameters<UpdateRoomFieldsParams>) -> String {
-    let p = params.0;
-    if !p.fields.contains_key("keyword") || !p.fields.contains_key("dest") {
-        return "Error: 'keyword' and 'dest' fields are required for a portal".to_string();
-    }
-    update_room_fields(ctx, &p.area_id, &p.room_id, &p.fields)
-}
-
-pub fn remove_portal(
+pub async fn add_portal(
     ctx: &HandlerContext<'_>,
     params: Parameters<UpdateRoomFieldsParams>,
 ) -> String {
     let p = params.0;
-    update_room_fields(ctx, &p.area_id, &p.room_id, &p.fields)
+    if !p.fields.contains_key("keyword") || !p.fields.contains_key("dest") {
+        return "Error: 'keyword' and 'dest' fields are required for a portal".to_string();
+    }
+    update_room_fields(ctx, &p.area_id, &p.room_id, &p.fields).await
 }
 
-pub fn update_room(ctx: &HandlerContext<'_>, params: Parameters<UpdateRoomFieldsParams>) -> String {
+pub async fn remove_portal(
+    ctx: &HandlerContext<'_>,
+    params: Parameters<UpdateRoomFieldsParams>,
+) -> String {
     let p = params.0;
-    update_room_fields(ctx, &p.area_id, &p.room_id, &p.fields)
+    update_room_fields(ctx, &p.area_id, &p.room_id, &p.fields).await
 }
 
-pub fn update_template(ctx: &HandlerContext<'_>, params: Parameters<UpdateFieldsParams>) -> String {
+pub async fn update_room(
+    ctx: &HandlerContext<'_>,
+    params: Parameters<UpdateRoomFieldsParams>,
+) -> String {
     let p = params.0;
-    let (_, file_map) = ctx.load();
+    update_room_fields(ctx, &p.area_id, &p.room_id, &p.fields).await
+}
+
+pub async fn update_template(
+    ctx: &HandlerContext<'_>,
+    params: Parameters<UpdateFieldsParams>,
+) -> String {
+    let p = params.0;
     if p.category == "rooms" {
         return "Error: use update_room for room fields".to_string();
     }
-    let path = match content::find_file(&file_map, &p.category, &p.id) {
-        Ok(p) => p,
-        Err(e) => return format!("Error: {e}"),
-    };
-    let content = match fs::read_to_string(&path) {
-        Ok(c) => c,
-        Err(e) => return format!("Error: failed to read {}: {e}", path.display()),
+
+    let (online_rel, local_path, content) = if ctx.has_creds() {
+        if let Err(e) = ctx.validate_id(&p.category) {
+            return format!("Error: {e}");
+        }
+        if let Err(e) = ctx.validate_id(&p.id) {
+            return format!("Error: {e}");
+        }
+        let rel = if p.category == "areas" {
+            let (_, area_rel) = match list_and_find_area(ctx, &p.id).await {
+                Ok(v) => v,
+                Err(e) => return format!("Error: {e}"),
+            };
+            match area_rel {
+                Some(r) => r,
+                None => return format!("Error: area '{}' not found on disk", p.id),
+            }
+        } else {
+            format!("{}/{}.toml", p.category, p.id)
+        };
+        let content = match ctx.read_online_file(&rel).await {
+            Ok(c) => c,
+            Err(e) => return format!("Error: {e}"),
+        };
+        (Some(rel), None, content)
+    } else {
+        let (_, file_map) = ctx.load();
+        let path = match content::find_file(&file_map, &p.category, &p.id) {
+            Ok(p) => p,
+            Err(e) => return format!("Error: {e}"),
+        };
+        let content = match fs::read_to_string(&path) {
+            Ok(c) => c,
+            Err(e) => return format!("Error: failed to read {}: {e}", path.display()),
+        };
+        (None, Some(path), content)
     };
 
     // Parse the file, round-trip through JSON to apply patches, then
@@ -531,29 +709,46 @@ pub fn update_template(ctx: &HandlerContext<'_>, params: Parameters<UpdateFields
             let rooms = t.rooms.clone();
             let mut meta = t;
             meta.rooms = HashMap::new();
-            let area_dir = match path.parent() {
-                Some(d) => d.to_path_buf(),
-                None => return "Error: area path has no parent".to_string(),
-            };
-            let rooms_dir = area_dir.join("rooms");
             let meta_str = match toml::to_string_pretty(&meta) {
                 Ok(s) => s,
                 Err(e) => return format!("Error: failed to serialize area: {e}"),
             };
-            if let Err(e) = fs::create_dir_all(&rooms_dir) {
-                return format!("Error: failed to create rooms dir: {e}");
-            }
-            if let Err(e) = fs::write(area_dir.join("area.toml"), &meta_str) {
-                return format!("Error: failed to write area.toml: {e}");
-            }
-            for (room_id, room) in &rooms {
-                let room_str = match toml::to_string_pretty(room) {
-                    Ok(s) => s,
-                    Err(e) => return format!("Error: failed to serialize room {room_id}: {e}"),
+            if let Some(ref rel) = online_rel {
+                let area_dir_rel = rel.trim_end_matches("/area.toml");
+                if let Err(e) = ctx.write_online_file(rel, &meta_str).await {
+                    return format!("Error: {e}");
+                }
+                for (room_id, room) in &rooms {
+                    let room_str = match toml::to_string_pretty(room) {
+                        Ok(s) => s,
+                        Err(e) => return format!("Error: failed to serialize room {room_id}: {e}"),
+                    };
+                    let room_rel = format!("{area_dir_rel}/rooms/{room_id}.toml");
+                    if let Err(e) = ctx.write_online_file(&room_rel, &room_str).await {
+                        return format!("Error: {e}");
+                    }
+                }
+            } else if let Some(ref path) = local_path {
+                let area_dir = match path.parent() {
+                    Some(d) => d.to_path_buf(),
+                    None => return "Error: area path has no parent".to_string(),
                 };
-                let room_path = area_dir.join("rooms").join(format!("{room_id}.toml"));
-                if let Err(e) = fs::write(&room_path, &room_str) {
-                    return format!("Error: failed to write {room_id}: {e}");
+                let rooms_dir = area_dir.join("rooms");
+                if let Err(e) = fs::create_dir_all(&rooms_dir) {
+                    return format!("Error: failed to create rooms dir: {e}");
+                }
+                if let Err(e) = fs::write(area_dir.join("area.toml"), &meta_str) {
+                    return format!("Error: failed to write area.toml: {e}");
+                }
+                for (room_id, room) in &rooms {
+                    let room_str = match toml::to_string_pretty(room) {
+                        Ok(s) => s,
+                        Err(e) => return format!("Error: failed to serialize room {room_id}: {e}"),
+                    };
+                    let room_path = area_dir.join("rooms").join(format!("{room_id}.toml"));
+                    if let Err(e) = fs::write(&room_path, &room_str) {
+                        return format!("Error: failed to write {room_id}: {e}");
+                    }
                 }
             }
             return format!(
@@ -566,8 +761,14 @@ pub fn update_template(ctx: &HandlerContext<'_>, params: Parameters<UpdateFields
         other => return format!("Error: unknown category '{other}'"),
     };
 
-    if let Err(e) = fs::write(&path, &out) {
-        return format!("Error: failed to write {}: {e}", path.display());
+    if let Some(rel) = online_rel {
+        if let Err(e) = ctx.write_online_file(&rel, &out).await {
+            return format!("Error: {e}");
+        }
+    } else if let Some(path) = local_path {
+        if let Err(e) = fs::write(&path, &out) {
+            return format!("Error: failed to write {}: {e}", path.display());
+        }
     }
     format!(
         "Updated {} field(s) on {}/{}",
@@ -577,27 +778,49 @@ pub fn update_template(ctx: &HandlerContext<'_>, params: Parameters<UpdateFields
     )
 }
 
-pub(crate) fn update_room_fields(
+pub(crate) async fn update_room_fields(
     ctx: &HandlerContext<'_>,
     area_id: &str,
     room_id: &str,
     fields: &serde_json::Map<String, serde_json::Value>,
 ) -> String {
-    let (_registry, file_map) = ctx.load();
-    let room_key = format!("{area_id}:{room_id}");
-    let room_path = match file_map.get("rooms").and_then(|m| m.get(&room_key)) {
-        Some(p) => p.clone(),
-        None => return format!("Error: room '{}' not found in area '{}'", room_id, area_id),
+    let (room_rel, room_path, content) = if ctx.has_creds() {
+        let (files, area_rel) = match list_and_find_area(ctx, area_id).await {
+            Ok(v) => v,
+            Err(e) => return format!("Error: {e}"),
+        };
+        let Some(rel) = area_rel
+            .as_deref()
+            .and_then(|r| r.strip_suffix("/area.toml"))
+            .map(|dir| format!("{dir}/rooms/{room_id}.toml"))
+            .filter(|candidate| files.iter().any(|f| f == candidate))
+        else {
+            return format!("Error: room '{}' not found in area '{}'", room_id, area_id);
+        };
+        let content = match ctx.read_online_file(&rel).await {
+            Ok(c) => c,
+            Err(e) => return format!("Error: {e}"),
+        };
+        (Some(rel), None, content)
+    } else {
+        let (_registry, file_map) = ctx.load();
+        let room_key = format!("{area_id}:{room_id}");
+        let room_path = match file_map.get("rooms").and_then(|m| m.get(&room_key)) {
+            Some(p) => p.clone(),
+            None => return format!("Error: room '{}' not found in area '{}'", room_id, area_id),
+        };
+        let content = match fs::read_to_string(&room_path) {
+            Ok(c) => c,
+            Err(e) => return format!("Error: failed to read {}: {e}", room_path.display()),
+        };
+        (None, Some(room_path), content)
     };
 
-    let content = match fs::read_to_string(&room_path) {
-        Ok(c) => c,
-        Err(e) => return format!("Error: failed to read {}: {e}", room_path.display()),
-    };
-    let mut room: RoomTemplate = match toml::from_str(&content) {
-        Ok(r) => r,
-        Err(e) => return format!("Error: failed to parse room: {e}"),
-    };
+    let mut room: RoomTemplate =
+        match oxide_core::content_version::parse_versioned_toml("rooms", &content) {
+            Ok(r) => r,
+            Err(e) => return format!("Error: failed to parse room: {e}"),
+        };
     // Round-trip through JSON to apply field patches
     let mut room_json = match serde_json::to_value(&room) {
         Ok(v) => v,
@@ -612,13 +835,18 @@ pub(crate) fn update_room_fields(
         Ok(r) => r,
         Err(e) => return format!("Error: failed to deserialize room after patch: {e}"),
     };
-    match toml::to_string_pretty(&room) {
-        Ok(out) => {
-            if let Err(e) = fs::write(&room_path, &out) {
-                return format!("Error: failed to write {}: {e}", room_path.display());
-            }
-        }
+    let out = match toml::to_string_pretty(&room) {
+        Ok(out) => out,
         Err(e) => return format!("Error: failed to serialize room: {e}"),
+    };
+    if let Some(rel) = room_rel {
+        if let Err(e) = ctx.write_online_file(&rel, &out).await {
+            return format!("Error: {e}");
+        }
+    } else if let Some(path) = room_path {
+        if let Err(e) = fs::write(&path, &out) {
+            return format!("Error: failed to write {}: {e}", path.display());
+        }
     }
     format!(
         "Updated {} field(s) on room {}/{}",
@@ -626,4 +854,25 @@ pub(crate) fn update_room_fields(
         area_id,
         room_id
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn area_id_from_rel_path_handles_top_level_and_nested_subareas() {
+        assert_eq!(
+            area_id_from_rel_path("areas/starting_vale/area.toml").as_deref(),
+            Some("starting_vale")
+        );
+        assert_eq!(
+            area_id_from_rel_path("areas/starting_vale/areas/sewers/area.toml").as_deref(),
+            Some("starting_vale.sewers")
+        );
+        assert_eq!(
+            area_id_from_rel_path("areas/starting_vale/rooms/town_square.toml"),
+            None
+        );
+    }
 }

@@ -9,10 +9,9 @@ use rmcp::{handler::server::wrapper::Parameters, tool, tool_router, transport::s
 #[derive(Clone)]
 pub struct OxideMcpServer {
     content_path: PathBuf,
-    #[allow(dead_code)]
     api_url: Option<String>,
-    #[allow(dead_code)]
     api_key: Option<String>,
+    rpc_pool: crate::context::RpcPool,
 }
 
 impl OxideMcpServer {
@@ -21,11 +20,17 @@ impl OxideMcpServer {
             content_path,
             api_url,
             api_key,
+            rpc_pool: std::sync::Arc::new(tokio::sync::Mutex::new(None)),
         }
     }
 
     fn handler_context(&self) -> crate::context::HandlerContext<'_> {
-        crate::context::HandlerContext::new(&self.content_path, &self.api_url, &self.api_key)
+        crate::context::HandlerContext::new(
+            &self.content_path,
+            &self.api_url,
+            &self.api_key,
+            &self.rpc_pool,
+        )
     }
 
     pub async fn run(self) -> anyhow::Result<()> {
@@ -48,14 +53,14 @@ impl OxideMcpServer {
         crate::handlers::areas::get_area(&ctx, params)
     }
     #[tool(description = "Create a new area")]
-    fn create_area(&self, params: Parameters<CreateAreaParams>) -> String {
+    async fn create_area(&self, params: Parameters<CreateAreaParams>) -> String {
         let ctx = self.handler_context();
-        crate::handlers::areas::create_area(&ctx, params)
+        crate::handlers::areas::create_area(&ctx, params).await
     }
     #[tool(description = "Delete an area and its file")]
-    fn delete_area(&self, params: Parameters<IdParam>) -> String {
+    async fn delete_area(&self, params: Parameters<IdParam>) -> String {
         let ctx = self.handler_context();
-        crate::handlers::areas::delete_area(&ctx, params)
+        crate::handlers::areas::delete_area(&ctx, params).await
     }
     #[tool(description = "List rooms in an area")]
     fn list_rooms(&self, params: Parameters<AreaIdParam>) -> String {
@@ -68,41 +73,41 @@ impl OxideMcpServer {
         crate::handlers::areas::get_room(&ctx, params)
     }
     #[tool(description = "Create a new room in an area")]
-    fn create_room(&self, params: Parameters<CreateRoomParams>) -> String {
+    async fn create_room(&self, params: Parameters<CreateRoomParams>) -> String {
         let ctx = self.handler_context();
-        crate::handlers::areas::create_room(&ctx, params)
+        crate::handlers::areas::create_room(&ctx, params).await
     }
     #[tool(description = "Delete a room from an area")]
-    fn delete_room(&self, params: Parameters<RoomIdParam>) -> String {
+    async fn delete_room(&self, params: Parameters<RoomIdParam>) -> String {
         let ctx = self.handler_context();
-        crate::handlers::areas::delete_room(&ctx, params)
+        crate::handlers::areas::delete_room(&ctx, params).await
     }
     #[tool(description = "Link two rooms together by adding an exit")]
-    fn link_rooms(&self, params: Parameters<LinkRoomsParams>) -> String {
+    async fn link_rooms(&self, params: Parameters<LinkRoomsParams>) -> String {
         let ctx = self.handler_context();
-        crate::handlers::areas::link_rooms(&ctx, params)
+        crate::handlers::areas::link_rooms(&ctx, params).await
     }
     #[tool(description = "Add a portal (keyword-based exit) to a room")]
-    fn add_portal(&self, params: Parameters<UpdateRoomFieldsParams>) -> String {
+    async fn add_portal(&self, params: Parameters<UpdateRoomFieldsParams>) -> String {
         let ctx = self.handler_context();
-        crate::handlers::areas::add_portal(&ctx, params)
+        crate::handlers::areas::add_portal(&ctx, params).await
     }
     #[tool(description = "Remove a portal from a room (set keyword to empty)")]
-    fn remove_portal(&self, params: Parameters<UpdateRoomFieldsParams>) -> String {
+    async fn remove_portal(&self, params: Parameters<UpdateRoomFieldsParams>) -> String {
         let ctx = self.handler_context();
-        crate::handlers::areas::remove_portal(&ctx, params)
+        crate::handlers::areas::remove_portal(&ctx, params).await
     }
     #[tool(description = "Update a room's fields inline")]
-    fn update_room(&self, params: Parameters<UpdateRoomFieldsParams>) -> String {
+    async fn update_room(&self, params: Parameters<UpdateRoomFieldsParams>) -> String {
         let ctx = self.handler_context();
-        crate::handlers::areas::update_room(&ctx, params)
+        crate::handlers::areas::update_room(&ctx, params).await
     }
     #[tool(
         description = "Update fields on any template type except rooms (use update_room for rooms)"
     )]
-    fn update_template(&self, params: Parameters<UpdateFieldsParams>) -> String {
+    async fn update_template(&self, params: Parameters<UpdateFieldsParams>) -> String {
         let ctx = self.handler_context();
-        crate::handlers::areas::update_template(&ctx, params)
+        crate::handlers::areas::update_template(&ctx, params).await
     }
     #[tool(description = "List all mob templates")]
     fn list_mobs(&self) -> String {

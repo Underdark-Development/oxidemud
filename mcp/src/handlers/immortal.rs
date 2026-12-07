@@ -2,15 +2,14 @@
 
 use rmcp::handler::server::wrapper::Parameters;
 
-use crate::context::{rpc_error_message, HandlerContext};
+use crate::context::{rpc_call_error_string, HandlerContext};
 use crate::params::*;
 
 pub async fn list_connected_players(ctx: &HandlerContext<'_>) -> String {
-    let client = match ctx.rpc().await {
-        Ok(c) => c,
-        Err(e) => return e,
-    };
-    match client.call("players.list", serde_json::json!({})).await {
+    match ctx
+        .call_rpc_raw("players.list", serde_json::json!({}))
+        .await
+    {
         Ok(value) => {
             if let Some(players) = value.as_array() {
                 if players.is_empty() {
@@ -36,7 +35,7 @@ pub async fn list_connected_players(ctx: &HandlerContext<'_>) -> String {
                 "Error parsing players list from server.".to_string()
             }
         }
-        Err(e) => rpc_error_message(e),
+        Err(e) => rpc_call_error_string(e),
     }
 }
 
@@ -147,16 +146,12 @@ pub async fn imm_stat(ctx: &HandlerContext<'_>, params: Parameters<StatParams>) 
         "target_name": p.target_name
     });
 
-    let client = match ctx.rpc().await {
-        Ok(c) => c,
-        Err(e) => return e,
-    };
-    match client.call("imm.stat", payload).await {
+    match ctx.call_rpc_raw("imm.stat", payload).await {
         Ok(value) => match serde_json::to_string(&value) {
             Ok(s) => s,
             Err(e) => format!("Failed to read response: {e}"),
         },
-        Err(e) => rpc_error_message(e),
+        Err(e) => rpc_call_error_string(e),
     }
 }
 
