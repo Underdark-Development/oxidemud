@@ -141,7 +141,37 @@ impl EntityInspectorScreen {
             }
         }
 
-        let content_lines = area.height.saturating_sub(2) as usize;
+        let filter_rows = u16::from(self.filter_bar_visible());
+        if filter_rows > 0 && area.height > 2 {
+            let filter_y = area.y + 1;
+            let bar_rect = Rect::new(area.x, filter_y, area.width, 1);
+            for x in bar_rect.x..bar_rect.right() {
+                if let Some(cell) = buf.cell_mut((x, filter_y)) {
+                    cell.set_bg(theme::BG_DARK);
+                }
+            }
+            buf.set_string(
+                area.x,
+                filter_y,
+                " / ",
+                ratatui::style::Style::default()
+                    .fg(theme::PRIMARY)
+                    .bg(theme::BG_DARK)
+                    .add_modifier(ratatui::style::Modifier::BOLD),
+            );
+            let input_rect = Rect::new(area.x + 3, filter_y, area.width.saturating_sub(4), 1);
+            self.filter_input.render(
+                buf,
+                input_rect,
+                self.filter_active && !self.muted,
+                theme::edit_cell(),
+                ratatui::style::Style::default()
+                    .fg(theme::FG_MUTED)
+                    .bg(theme::BG_DARK),
+            );
+        }
+
+        let content_lines = area.height.saturating_sub(2 + filter_rows) as usize;
         self.table.update_scroll(content_lines);
 
         self.table.hovered = match self.edit_mode {
@@ -149,7 +179,7 @@ impl EntityInspectorScreen {
                 None
             }
             _ => mouse_pos.and_then(|(col, row)| {
-                let table_top = area.y + 2;
+                let table_top = area.y + 2 + filter_rows;
                 if row >= table_top
                     && row < table_top + content_lines as u16
                     && col >= area.x
@@ -172,9 +202,9 @@ impl EntityInspectorScreen {
         self.table.muted = self.muted;
         let table_area = Rect::new(
             area.x,
-            area.y + 1,
+            area.y + 1 + filter_rows,
             area.width.saturating_sub(1),
-            area.height.saturating_sub(2),
+            area.height.saturating_sub(2 + filter_rows),
         );
         self.last_table_width = table_area.width;
         self.rebuild_custom_lines();
@@ -182,27 +212,58 @@ impl EntityInspectorScreen {
 
         let scrollbar_area = Rect::new(
             area.x + area.width - 1,
-            area.y + 1,
+            area.y + 1 + filter_rows,
             1,
-            area.height.saturating_sub(2),
+            area.height.saturating_sub(2 + filter_rows),
         );
         self.scrollbar.render(scrollbar_area, buf);
 
-        match &self.edit_mode {
-            EditMode::Text { row, cursor, .. } | EditMode::Number { row, cursor, .. } => {
-                self.render_cursor(area, buf, *row, *cursor);
+        let cursor_visible = self.cursor_is_visible() && !self.muted;
+        let cell_x = self.table.col_x(1, table_area) + 1;
+        let cell_w = self.table.col_width(1, table_area).saturating_sub(2);
+        let scroll_offset = self.table.scroll.offset;
+        let visible_lines = self.table.scroll.visible_lines;
+
+        let dropdown_action = match &mut self.edit_mode {
+            EditMode::Inline { row, input, .. } => {
+                let visible_row = (*row).saturating_sub(scroll_offset);
+                if visible_row < visible_lines && *row >= scroll_offset {
+                    let y = table_area.y + 1 + visible_row as u16;
+                    if y < table_area.bottom() && cell_w > 0 && cell_x < table_area.right() {
+                        let cell_rect = Rect::new(
+                            cell_x,
+                            y,
+                            cell_w.min(table_area.right().saturating_sub(cell_x)),
+                            1,
+                        );
+                        input.render(
+                            buf,
+                            cell_rect,
+                            cursor_visible,
+                            theme::edit_cell(),
+                            ratatui::style::Style::default()
+                                .fg(theme::FG_MUTED)
+                                .bg(theme::BG_DARK),
+                        );
+                    }
+                }
+                None
             }
-            EditMode::Dropdown { row, selection, .. } => {
-                self.render_dropdown(area, buf, *row, *selection, mouse_pos);
-            }
-            EditMode::MultiSelect { row, selection, .. } => {
-                self.render_multiselect(area, buf, *row, *selection, mouse_pos);
-            }
+            EditMode::Dropdown { row, selection, .. } => Some((true, *row, *selection)),
+            EditMode::MultiSelect { row, selection, .. } => Some((false, *row, *selection)),
             EditMode::Idle
             | EditMode::Multiline { .. }
             | EditMode::TagModal { .. }
             | EditMode::RecordModal(_) => {
                 self.dropdown_hovered = None;
+                None
+            }
+        };
+        if let Some((is_dropdown, row, selection)) = dropdown_action {
+            if is_dropdown {
+                self.render_dropdown(area, buf, row, selection, mouse_pos);
+            } else {
+                self.render_multiselect(area, buf, row, selection, mouse_pos);
             }
         }
     }
@@ -224,50 +285,6 @@ impl EntityInspectorScreen {
         }
     }
 
-    pub(super) fn render_cursor(
-        &mut self,
-        area: Rect,
-        buf: &mut Buffer,
-        row: usize,
-        cursor: usize,
-    ) {
-        let visible_row = row.saturating_sub(self.table.scroll.offset);
-        if visible_row >= self.table.scroll.visible_lines {
-            return;
-        }
-
-        let y = area.y + 1 + 1 + visible_row as u16;
-        if y >= area.y + area.height {
-            return;
-        }
-
-        let base_x = self.table.col_x(1, area) + 1;
-        let w = self.table.col_width(1, area);
-        let value = self
-            .table
-            .rows
-            .get(row)
-            .and_then(|r| r.get(1))
-            .map(|s| s.as_str())
-            .unwrap_or("");
-        let c_cursor = cursor.min(value.len());
-        let max_x = base_x + w.saturating_sub(1);
-
-        let x = base_x + c_cursor as u16;
-
-        if x >= max_x || x >= area.x + area.width {
-            return;
-        }
-
-        let show = self.cursor_is_visible();
-        if show {
-            if let Some(cell) = buf.cell_mut((x, y)) {
-                cell.set_bg(theme::PRIMARY);
-                cell.set_fg(theme::BG);
-            }
-        }
-    }
-
     pub(super) fn render_dropdown(
         &mut self,
         area: Rect,
@@ -286,7 +303,8 @@ impl EntityInspectorScreen {
         }
 
         let visible_row = row.saturating_sub(self.table.scroll.offset);
-        let row_y = area.y + 1 + 1 + visible_row as u16;
+        let filter_rows = u16::from(self.filter_bar_visible());
+        let row_y = area.y + 1 + filter_rows + 1 + visible_row as u16;
 
         let max_option_len = options.iter().map(|o| o.len()).max().unwrap_or(10);
         let col_width = self.table.col_width(1, area);
@@ -371,7 +389,8 @@ impl EntityInspectorScreen {
         }
 
         let visible_row = row.saturating_sub(self.table.scroll.offset);
-        let row_y = area.y + 1 + 1 + visible_row as u16;
+        let filter_rows = u16::from(self.filter_bar_visible());
+        let row_y = area.y + 1 + filter_rows + 1 + visible_row as u16;
 
         let max_option_len = options.iter().map(|o| o.len()).max().unwrap_or(10);
         let col_width = self.table.col_width(1, area);

@@ -8,8 +8,8 @@
 
 use crate::components::{
     Badge, BadgeKind, Button, ButtonRow, CatalogContext, ContextMenu, Dialog, HintBar, InputFilter,
-    LogStream, RecordModal, RowBadges, ScrollState, Table, Tabs, TabsStyle, TextInput,
-    TooltipPopup, Tree, TreeNode,
+    LogStream, RecordModal, RowBadges, ScrollState, Table, Tabs, TabsStyle, TextEditorModal,
+    TextInput, TooltipPopup, Tree, TreeNode,
 };
 use crate::screens::{has_action_modifier, Screen};
 use crate::theme::{self, ButtonState, ButtonVariant, DialogTone};
@@ -18,12 +18,13 @@ use ratatui::{
     crossterm::event::{KeyCode, KeyEvent, MouseEvent, MouseEventKind},
     layout::{Constraint, Rect},
     style::{Modifier, Style},
+    text::{Line, Span},
     widgets::{Gauge, Sparkline, Widget},
 };
 
 const SECTION_PAD: u16 = 2;
 const ROW_GAP: u16 = 1;
-const ROW_HEIGHTS: [u16; 8] = [12u16, 12, 16, 12, 14, 14, 33, 24];
+const ROW_HEIGHTS: [u16; 9] = [12u16, 12, 16, 12, 14, 14, 33, 24, 16];
 
 pub struct DesignPrototypeScreen {
     scroll: ScrollState,
@@ -162,6 +163,7 @@ impl Screen for DesignPrototypeScreen {
         let c15 = cell(1, 5);
         let c06 = full_cell(6);
         let c07 = full_cell(7);
+        let c08 = full_cell(8);
 
         Self::draw_cell(area, buf, c00, |b, r| self.render_buttons(b, r));
         Self::draw_cell(area, buf, c10, |b, r| self.render_status(b, r));
@@ -179,6 +181,7 @@ impl Screen for DesignPrototypeScreen {
         });
         Self::draw_cell(area, buf, c06, |b, r| self.render_dialogs(b, r));
         Self::draw_cell(area, buf, c07, |b, r| self.render_record_modal(b, r));
+        Self::draw_cell(area, buf, c08, |b, r| self.render_text_editor_modal(b, r));
 
         self.render_help_bar(buf, area);
     }
@@ -324,6 +327,21 @@ impl DesignPrototypeScreen {
         modal.render(sub, buf, None);
     }
 
+    fn render_text_editor_modal(&self, buf: &mut Buffer, area: Rect) {
+        Self::section(buf, area, "TextEditorModal (Multiline Word-Wrapped Editor)");
+        let sample = "A moss-covered stone archway opens onto an ancient courtyard. \
+                      Lantern light flickers across weathered flagstones while distant bells echo through the fog.\n\n\
+                      Lines wrap on word boundaries cleanly across any modal width.";
+        let mut modal = TextEditorModal::new("Edit Description", sample);
+        let sub = Rect::new(
+            area.x + 2,
+            area.y + 2,
+            area.width.saturating_sub(4).max(1),
+            area.height.saturating_sub(3).max(1),
+        );
+        modal.render(sub, buf, None);
+    }
+
     // -----------------------------------------------------------------------
     // Row 1 — Tabs (Underline + Chips) | Text Inputs
     // -----------------------------------------------------------------------
@@ -405,22 +423,69 @@ impl DesignPrototypeScreen {
     // -----------------------------------------------------------------------
 
     fn render_table(&self, buf: &mut Buffer, area: Rect, mouse_pos: Option<(u16, u16)>) {
-        Self::section(buf, area, "Table + Row Chips");
-        let mut table = Table::new(vec!["Name".into(), "Type".into(), "Lvl".into()]);
+        Self::section(buf, area, "Table + Form Section/Widgets + Row Chips");
+        let mut table = Table::new(vec!["Field".into(), "Value".into(), "Kind".into()]);
         table.column_widths = vec![
             Constraint::Length(14),
-            Constraint::Length(8),
+            Constraint::Length(18),
             Constraint::Length(5),
         ];
         for (name, kind, lvl) in [
-            ("Goblin", "mob", "3"),
-            ("Sword of Light", "item", "1"),
-            ("Forest Gate", "room", "0"),
-            ("Warlord", "mob", "9"),
-            ("Iron Shield", "item", "2"),
+            ("Identity", "", ""),
+            ("Hostile", "true", "bool"),
+            ("Terrain", "forest", "enum"),
+            ("Flags", "outdoor, safe", "tags"),
+            ("Description", "Ancient stone...", "text"),
+            ("Spawns", "3 items", "list"),
         ] {
             table.add_row(vec![name.into(), kind.into(), lvl.into()]);
         }
+        table.custom_full_row.insert(
+            0,
+            Line::from(vec![
+                Span::styled("▾ ", Style::default().fg(theme::PRIMARY)),
+                Span::styled(
+                    "IDENTITY",
+                    Style::default()
+                        .fg(theme::FG_BRIGHT)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Span::styled("  (4/4) ────", Style::default().fg(theme::FG_MUTED)),
+            ]),
+        );
+        table.custom_col1.insert(
+            1,
+            Line::from(vec![Span::styled(
+                "[✓] true",
+                Style::default().fg(theme::POSITIVE),
+            )]),
+        );
+        table.custom_col1.insert(
+            2,
+            Line::from(vec![
+                Span::styled("forest", Style::default().fg(theme::FG)),
+                Span::styled(" ▾", Style::default().fg(theme::PRIMARY)),
+            ]),
+        );
+        table.custom_col1.insert(
+            3,
+            Line::from(vec![
+                Span::styled(
+                    "[outdoor]",
+                    theme::chip_style(ButtonVariant::Default, false),
+                ),
+                Span::raw(" "),
+                Span::styled("[safe]", theme::chip_style(ButtonVariant::Default, false)),
+                Span::styled(" ✎", Style::default().fg(theme::PRIMARY)),
+            ]),
+        );
+        table.custom_col1.insert(
+            4,
+            Line::from(vec![
+                Span::styled("Ancient stone...", Style::default().fg(theme::FG)),
+                Span::styled(" ✎", Style::default().fg(theme::PRIMARY)),
+            ]),
+        );
         table.set_row_badges(
             3,
             RowBadges::new(

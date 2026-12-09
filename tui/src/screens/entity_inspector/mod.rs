@@ -15,8 +15,8 @@ use unicode_width::UnicodeWidthStr;
 
 use super::Screen;
 use crate::components::{
-    CatalogContext, CommandAction, Dialog, RecordModal, ScrollState, Table, Tabs, TabsStyle,
-    TextEditorAction, TextEditorModal,
+    CatalogContext, CommandAction, Dialog, InputFilter, RecordModal, ScrollState, Table, Tabs,
+    TabsStyle, TextEditorAction, TextEditorModal, TextInput,
 };
 use crate::content::FileMap;
 
@@ -45,14 +45,9 @@ pub struct RecordModalState {
 
 pub(super) enum EditMode {
     Idle,
-    Text {
+    Inline {
         row: usize,
-        cursor: usize,
-        original: String,
-    },
-    Number {
-        row: usize,
-        cursor: usize,
+        input: TextInput,
         original: String,
     },
     Multiline {
@@ -112,6 +107,8 @@ pub struct EntityInspectorScreen {
     pub collapsed_arrays: HashSet<String>,
     pub show_empty_chip_rect: Option<Rect>,
     pub last_table_width: u16,
+    pub filter_active: bool,
+    pub filter_input: TextInput,
 }
 
 impl EntityInspectorScreen {
@@ -158,6 +155,8 @@ impl EntityInspectorScreen {
             collapsed_arrays: HashSet::new(),
             show_empty_chip_rect: None,
             last_table_width: 60,
+            filter_active: false,
+            filter_input: TextInput::new().with_placeholder("filter fields..."),
         };
         screen.load_table();
         if is_raw_content_category(&screen.category) {
@@ -206,7 +205,7 @@ impl EntityInspectorScreen {
                             collapsed_sections: &self.collapsed_sections,
                             expanded_empty_sections: &self.expanded_empty_sections,
                             collapsed_arrays: &self.collapsed_arrays,
-                            filter: "",
+                            filter: &self.filter_input.text,
                         };
                         self.row_metadata = dynamic_form::populate_dynamic_table_with_options(
                             &mut table,
@@ -249,7 +248,12 @@ impl EntityInspectorScreen {
         table.column_widths = vec![Constraint::Length(first_col_width), Constraint::Fill(1)];
 
         if table.rows.is_empty() {
-            table.add_row(vec!["message".into(), "template not found".into()]);
+            let msg = if self.filter_input.text.trim().is_empty() {
+                "template not found".to_string()
+            } else {
+                format!("no fields matching \"{}\"", self.filter_input.text.trim())
+            };
+            table.add_row(vec!["message".into(), msg]);
         }
 
         let prev_selected = self.table.selected;
@@ -279,13 +283,9 @@ impl EntityInspectorScreen {
         self.table.custom_col1.clear();
         self.table.custom_full_row.clear();
         let selected_row = self.table.selected;
-        let is_inline_editing = matches!(
-            self.edit_mode,
-            EditMode::Text { .. } | EditMode::Number { .. }
-        );
+        let is_inline_editing = matches!(self.edit_mode, EditMode::Inline { .. });
         let editing_row = match &self.edit_mode {
-            EditMode::Text { row, .. }
-            | EditMode::Number { row, .. }
+            EditMode::Inline { row, .. }
             | EditMode::Multiline { row, .. }
             | EditMode::Dropdown { row, .. }
             | EditMode::MultiSelect { row, .. } => Some(*row),
@@ -686,17 +686,16 @@ impl EntityInspectorScreen {
                 | "multiplier"
         );
 
-        if is_number || value.parse::<f64>().is_ok() {
-            return EditMode::Number {
-                row,
-                cursor: value.len(),
-                original: value.clone(),
-            };
-        }
-
-        EditMode::Text {
+        let filter = if is_number || value.parse::<f64>().is_ok() {
+            InputFilter::Number
+        } else {
+            InputFilter::Any
+        };
+        EditMode::Inline {
             row,
-            cursor: value.len(),
+            input: TextInput::new()
+                .with_filter(filter)
+                .with_text(value.clone()),
             original: value.clone(),
         }
     }
@@ -728,9 +727,7 @@ impl EntityInspectorScreen {
 
         let (row, value_opt) = match &self.edit_mode {
             EditMode::Idle | EditMode::RecordModal(_) | EditMode::TagModal { .. } => return,
-            EditMode::Text { row, .. } | EditMode::Number { row, .. } => {
-                (*row, Some(self.table.rows[*row][1].clone()))
-            }
+            EditMode::Inline { row, input, .. } => (*row, Some(input.text.clone())),
             EditMode::Multiline { row, modal, .. } => (*row, Some(modal.text.clone())),
             EditMode::Dropdown {
                 row,
@@ -777,8 +774,7 @@ impl EntityInspectorScreen {
         let old_value = match &self.edit_mode {
             EditMode::Idle => return,
             m => match m {
-                EditMode::Text { original, .. }
-                | EditMode::Number { original, .. }
+                EditMode::Inline { original, .. }
                 | EditMode::Multiline { original, .. }
                 | EditMode::Dropdown { original, .. }
                 | EditMode::MultiSelect { original, .. } => original.clone(),
@@ -965,8 +961,14 @@ impl EntityInspectorScreen {
         std::mem::replace(&mut self.pending_action, super::ScreenAction::None)
     }
 
+    pub(super) fn filter_bar_visible(&self) -> bool {
+        self.filter_active || !self.filter_input.text.is_empty()
+    }
+
     pub fn is_editing(&self) -> bool {
-        !matches!(self.edit_mode, EditMode::Idle) || self.view_mode == ViewMode::RawToml
+        !matches!(self.edit_mode, EditMode::Idle)
+            || self.view_mode == ViewMode::RawToml
+            || self.filter_active
     }
 
     pub(crate) fn is_modal_edit(&self) -> bool {

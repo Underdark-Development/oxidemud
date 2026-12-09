@@ -359,6 +359,8 @@ impl EntitiesScreen {
                     ("↑/↓", "Navigate"),
                     ("Space", "Toggle"),
                     ("Enter", "Edit"),
+                    ("o", "Empty"),
+                    ("/", "Filter"),
                     ("Tab", "Tree"),
                     ("Ctrl+E", "Raw"),
                 ])

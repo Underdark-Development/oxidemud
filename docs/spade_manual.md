@@ -6,12 +6,12 @@
 
 ## Invocation Modes & Connectivity
 
-| Command                               | Mode              | Description                                                                                                                                              |
-| :------------------------------------ | :---------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `spade` / `spade --mode offline`      | Offline Builder   | Full-screen local TOML editor, room grid, validator, script console, and offline dashboard card.                                                         |
-| `spade --mode online --url wss://...` | Online Builder    | Live WebSocket RPC (`content.*`, `imm.*`) + `/ws/spade` telemetry and log streaming.                                                                     |
-| `spade connect wss://<host>:<port>`   | Standalone Client | Full-screen MUD player client (stream output, command input, macros, scrollback).                                                                        |
-| `spade --prototype`                   | Design Gallery    | Scrollable design-system component gallery (`Button`, `ButtonRow`, `Tabs`, `TextInput`, `Dialog`, `RecordModal`, `ContextMenu`, `LogStream`, `HintBar`). |
+| Command                               | Mode              | Description                                                                                                                                                                 |
+| :------------------------------------ | :---------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `spade` / `spade --mode offline`      | Offline Builder   | Full-screen local TOML editor, room grid, validator, script console, and offline dashboard card.                                                                            |
+| `spade --mode online --url wss://...` | Online Builder    | Live WebSocket RPC (`content.*`, `imm.*`) + `/ws/spade` telemetry and log streaming.                                                                                        |
+| `spade connect wss://<host>:<port>`   | Standalone Client | Full-screen MUD player client (stream output, command input, macros, scrollback).                                                                                           |
+| `spade --prototype`                   | Design Gallery    | Scrollable design-system component gallery (`Button`, `ButtonRow`, `Tabs`, `TextInput`, `TextEditorModal`, `Dialog`, `RecordModal`, `ContextMenu`, `LogStream`, `HintBar`). |
 
 ### Runtime Mode Switching & Offline Dashboard Card
 
@@ -36,9 +36,10 @@ Switch modes while running via the **Command Palette** (`Ctrl+P` -> `Switch Mode
 1. **Navigate Mode**:
    - Bare navigation keys work (`↑`/`↓`/`j`/`k`, `←`/`→`/`h`/`l`, `Tab`/`Shift+Tab` to cycle panes, `/` to search, `?` for help, `Enter` to open/edit, `Space` to toggle booleans or center room).
 2. **Edit Mode**:
-   - Triggered when editing an inline scalar, multiline text (`F2` or `Ctrl+Enter` commits), dropdown/multiselect, `RecordModal`, Raw TOML (`Ctrl+E`), Script Console editor, or `/` search/filter input.
-   - **100% of printable characters and cursor keys belong strictly to the active editor** — bare navigation/shortcut keys never hijack typing.
-   - Only `Esc` (cancel/close active editor), `Ctrl+S` (Save), `Ctrl+Shift+S` (Save All), `Ctrl+Enter` / `F2` (commit modal/multiline), and `Ctrl+P` escape Edit mode.
+   - Triggered when editing an inline scalar (`TextInput`), multiline `TextEditorModal`, dropdown/multiselect, `RecordModal`, Raw TOML (`Ctrl+E`), Script Console editor, or `/` search/filter input.
+   - **Printable characters and editor keys belong strictly to the active editor** (`Alt+B`/`F`/`D`/arrows work for word editing in text inputs) — bare shortcut keys never hijack typing.
+   - Inside **non-modal** text inputs (inline cell edit, `/` filter, Raw TOML, Script Console), global navigation and lifecycle shortcuts remain active: `F1`–`F6` screen switches, `Ctrl+P`, `Ctrl+S`, `Ctrl+Shift+S`, `Ctrl+D`, and `Ctrl+M`.
+   - Active **modals** (`TextEditorModal`, `RecordModal`, `Dialog`, `Dropdown`, `MultiSelect`, `ContextMenu`, Help/Preview `Modal`, Command Palette, and open menus) render over a dimmed full viewport without bleed-through and capture all input until committed (`Ctrl+Enter`/`Ctrl+S` or `Save` button) or dismissed (`Esc` or `Cancel` button). `Tab` cycles between editor content and action buttons in `TextEditorModal` and `RecordModal`.
 3. **Mouse Discipline**:
    - **Click-only focus**: Moving the pointer updates hover highlights only; focus changes exclusively on mouse click.
    - **Strict modal capture**: Active modals, dialogs, context menus, and open menu dropdowns absorb 100% of keyboard and mouse events so clicks never bleed through.
@@ -55,9 +56,9 @@ Split-pane template and asset editor:
   - Search with `/` across both entity names and IDs.
   - Right-click any entity or category header for a `ContextMenu` (`Open / Edit`, `Duplicate`, `New Entity`, `Delete`).
 - **Right (Entity Inspector)**:
-  - **Form / Raw TOML Chips**: Switch between structured editing and live-validated Raw TOML with `Ctrl+E` or clicking the `TabsStyle::Chips` header pills.
-  - **Inline Form**: Scalars support text, numbers, booleans (`Space` toggle), multiline modals, dropdowns, and `Ctrl+Z` undo.
-  - **Structured Sub-Tables (`RecordModal`)**: Clicking `✎` or pressing `Enter` on `spawns` and structured sub-table rows opens the scrollable UTF-8-safe `RecordModal` (text, numeric filters, toggles, multi-select restriction chips, and tag lists).
+  - **Form / Raw TOML Chips & Header Toggles**: Switch between structured editing and live-validated Raw TOML with `Ctrl+E` or clicking the `TabsStyle::Chips` header pills. Click `Show empty (o)` or press `o` to reveal unset optional fields; press `/` to filter fields live (`Enter` keeps the filter applied while navigating, `Esc` clears it).
+  - **Sectioned Inline Form**: Fields are grouped into collapsible titled sections (`Space` / `Enter` / `←` / `→`) with humanized labels and type widgets (`[✓]` / `[ ]` toggles, `▾` dropdowns, `✎` multiline fields, `(unset)` markers). Inline text and number cells use a horizontally scrolling `TextInput`, multiline fields open the word-wrapped `TextEditorModal` (`Ctrl+Enter`/`Ctrl+S` or `Save` button; `Esc`/`Cancel` to discard), and `Ctrl+Z` undoes the last commit.
+  - **Arrays (`PrimitiveArray` & `RecordModal`)**: Primitive lists (`tags`, `flags`, `prerequisites`, etc.) render as single-line chip rows (`✎`) opening `MultiSelect` or a tag-list `RecordModal`. Structured object arrays (`spawns`, `loot`, `steps`, `rewards`, etc.) render as collapsible headers (`+ Add Entry`, `Clear`) with summary rows (`▲`, `▼`, `✎`, `✕`, `Script`); pressing `Enter`, `✎`, or `+`/`a` opens `RecordModal` (`Select` cyclers, `MultiSelect` flags, `TagList`, numbers, toggles), rolling back newly appended entries on `Cancel`.
   - **Singleton Assets**: `socials.toml`, `weather.toml`, `motd.txt`, and `banner.txt` load from disk offline or the remote server cache online and save directly via `content.write`.
   - **Drafts**: Unsaved new entities persist to `~/.config/spade/drafts.json` automatically across restarts.
 
@@ -107,12 +108,15 @@ Client telemetry, RPC, and network diagnostics backed by the shared `LogStream` 
 | `F6`                        | Toggle Spade Logs view (also via `View -> Spade Logs` or `Ctrl+P`)                                  |
 | `Ctrl+P`                    | Open Command Palette                                                                                |
 | `Alt+W` / `Alt+V` / `Alt+H` | Open World / View / Help menu                                                                       |
-| `Ctrl+S`                    | Save active entity / asset / script                                                                 |
+| `Ctrl+S`                    | Save active entity / asset / script (or commit `TextEditorModal`)                                   |
 | `Ctrl+Shift+S`              | Save all modified entities & drafts                                                                 |
+| `Ctrl+Enter`                | Commit & close `TextEditorModal` or `RecordModal`                                                   |
 | `Ctrl+R`                    | Reload from disk (offline) or non-destructively sync remote catalog (online)                        |
 | `Ctrl+E`                    | Toggle Form / Raw TOML in Entity Inspector                                                          |
 | `Ctrl+N`                    | Create new entity under selected category/area                                                      |
 | `Ctrl+Z`                    | Undo last field edit in Entity Inspector                                                            |
+| `o`                         | Toggle unset optional fields (`Show empty`) in Entity Inspector form                                |
+| `/`                         | Search/filter World Tree, Entity Inspector form fields, or Log Stream                               |
 | `Ctrl+M`                    | Toggle mouse capture                                                                                |
 | `Ctrl+D`                    | Quit Spade (prompts `Cancel` / `Save & Quit` / `Quit Without Saving` if unsaved)                    |
 | `F9`                        | Run Rhai script & tests in Script Console                                                           |

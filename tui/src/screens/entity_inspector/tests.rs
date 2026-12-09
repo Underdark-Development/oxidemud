@@ -1455,3 +1455,136 @@ fn test_sectioned_form_collapsing_empty_toggle_and_widgets() {
         |m| matches!(m, dynamic_form::RowMeta::Scalar { field, .. } if field == "exits.south")
     ));
 }
+
+#[test]
+fn test_inline_text_input_number_filter_and_horizontal_scroll_commit() {
+    let mut registry = TemplateRegistry::default();
+    let mut skill = oxide_core::SkillDef::new(
+        "spark",
+        "Spark",
+        "Small bolt",
+        oxide_core::components::skills::SkillType::Magic,
+    );
+    skill.max_rank = 6;
+    registry.skills.insert("spark".to_string(), skill);
+    let mut inspector = EntityInspectorScreen::new(
+        registry,
+        "skills".to_string(),
+        "spark".to_string(),
+        FileMap::default(),
+        None,
+        false,
+    );
+
+    let rank_row = inspector
+        .row_metadata
+        .iter()
+        .position(
+            |m| matches!(m, dynamic_form::RowMeta::Scalar { field, .. } if field == "max_rank"),
+        )
+        .expect("max_rank row");
+    inspector.start_edit(rank_row);
+    assert!(matches!(inspector.edit_mode, EditMode::Inline { .. }));
+
+    // Number filter rejects letters and accepts digits
+    inspector.handle_key_inline(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
+    assert_eq!(inspector.table.rows[rank_row][1], "6");
+    inspector.handle_key_inline(KeyEvent::new(KeyCode::Char('5'), KeyModifiers::NONE));
+    assert_eq!(inspector.table.rows[rank_row][1], "65");
+    inspector.handle_key_inline(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert_eq!(inspector.registry.skills["spark"].max_rank, 65);
+
+    // Long inline string scrolls horizontally cleanly on narrow viewports
+    let name_row = inspector
+        .row_metadata
+        .iter()
+        .position(|m| matches!(m, dynamic_form::RowMeta::Scalar { field, .. } if field == "name"))
+        .expect("name row");
+    inspector.start_edit(name_row);
+    let extra = " Of The Endless Enchanted Horizon";
+    for ch in extra.chars() {
+        inspector.handle_key_inline(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+    }
+    let area_rect = Rect::new(0, 0, 42, 16);
+    let mut buf = Buffer::empty(area_rect);
+    inspector.render_body(area_rect, &mut buf, None);
+    let mut rendered_text = String::new();
+    for y in 0..area_rect.height {
+        for x in 0..area_rect.width {
+            if let Some(cell) = buf.cell((x, y)) {
+                rendered_text.push_str(cell.symbol());
+            }
+        }
+        rendered_text.push('\n');
+    }
+    assert!(
+        rendered_text.contains("Horizon"),
+        "narrow cell should scroll horizontally to keep cursor end visible: {rendered_text}"
+    );
+    inspector.handle_key_inline(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert_eq!(
+        inspector.registry.skills["spark"].name,
+        format!("Spark{extra}")
+    );
+}
+
+#[test]
+fn test_live_form_filter_matches_and_esc_clears() {
+    let mut exits = HashMap::new();
+    exits.insert(
+        "north".to_string(),
+        ExitTemplate::Simple("other_area:gate".to_string()),
+    );
+    let room1 = RoomTemplate {
+        id: "room1".to_string(),
+        area: "starting_vale".to_string(),
+        name: "Sanctuary".to_string(),
+        description: String::new(),
+        exits,
+        portals: Vec::new(),
+        flags: Vec::new(),
+        content: Default::default(),
+        allow_revive: true,
+        no_weather: false,
+        exclude_weather: Vec::new(),
+        additional_weather: HashMap::new(),
+        script: None,
+        params: HashMap::new(),
+    };
+    let mut inspector = make_test_inspector(vec![room1], "room1");
+    let full_row_count = inspector.row_metadata.len();
+
+    inspector.handle_key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
+    assert!(inspector.filter_active);
+    assert!(inspector.is_editing());
+
+    for ch in "revive".chars() {
+        inspector.handle_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+    }
+    assert!(inspector.row_metadata.len() < full_row_count);
+    assert!(inspector.row_metadata.iter().any(
+        |m| matches!(m, dynamic_form::RowMeta::Scalar { field, .. } if field == "allow_revive")
+    ));
+    assert!(!inspector.row_metadata.iter().any(
+        |m| matches!(m, dynamic_form::RowMeta::Scalar { field, .. } if field == "exits.north")
+    ));
+
+    let area_rect = Rect::new(0, 0, 80, 20);
+    let mut buf = Buffer::empty(area_rect);
+    inspector.render_body(area_rect, &mut buf, None);
+    let filter_row_str: String = (0..80u16)
+        .filter_map(|x| buf.cell((x, 1)).map(|c| c.symbol().to_string()))
+        .collect();
+    assert!(filter_row_str.contains("/ revive"));
+
+    // Enter exits filter typing mode while retaining the active filter
+    inspector.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert!(!inspector.filter_active);
+    assert!(!inspector.is_editing());
+    assert!(inspector.filter_bar_visible());
+
+    // Esc clears the retained filter and restores all rows
+    inspector.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    assert!(!inspector.filter_bar_visible());
+    assert_eq!(inspector.row_metadata.len(), full_row_count);
+}
