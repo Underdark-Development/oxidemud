@@ -101,19 +101,35 @@ pub fn handle_key(app: &mut App, key: KeyEvent) {
         }
     }
 
-    // In active Edit mode (inline text, Raw TOML, Script Editor, filter input),
-    // all remaining printable chars, cursor keys, Alt/Ctrl editing shortcuts belong
-    // strictly to the focused editor.
-    if app.active_screen().is_editing() {
-        app.active_screen_mut().handle_key(key);
-        return;
+    // F1..F6: screen switching always allowed in non-modal Navigate and Edit
+    if let KeyCode::F(n) = key.code {
+        if let Some(id) = ScreenId::from_fkey(n) {
+            app.switch_screen(id);
+            return;
+        }
     }
 
-    // Global: Ctrl+D to quit
+    // Global: Ctrl+D to quit (allowed while editing non-modal text areas)
     if (key.code == KeyCode::Char('d') || key.code == KeyCode::Char('D'))
         && key.modifiers == KeyModifiers::CONTROL
     {
         app.confirm_quit();
+        return;
+    }
+
+    // Global: Ctrl+M to toggle mouse capture (allowed while editing non-modal text areas)
+    if (key.code == KeyCode::Char('m') || key.code == KeyCode::Char('M'))
+        && key.modifiers == KeyModifiers::CONTROL
+    {
+        app.toggle_mouse();
+        return;
+    }
+
+    // In active Edit mode (inline text, Raw TOML, Script Editor, filter input),
+    // Alt/Ctrl word/redo shortcuts (e.g. Alt+B/F/D, Ctrl+R redo) and printable
+    // characters belong strictly to the focused editor.
+    if app.active_screen().is_editing() {
+        app.active_screen_mut().handle_key(key);
         return;
     }
 
@@ -124,22 +140,6 @@ pub fn handle_key(app: &mut App, key: KeyEvent) {
         if let Some(action) = app.menu_bar.handle_key(key) {
             app.handle_command_action(action);
         }
-        return;
-    }
-
-    // F1..F6: screen switching
-    if let KeyCode::F(n) = key.code {
-        if let Some(id) = ScreenId::from_fkey(n) {
-            app.switch_screen(id);
-            return;
-        }
-    }
-
-    // Global: Ctrl+M to toggle mouse capture
-    if (key.code == KeyCode::Char('m') || key.code == KeyCode::Char('M'))
-        && key.modifiers == KeyModifiers::CONTROL
-    {
-        app.toggle_mouse();
         return;
     }
 
@@ -345,5 +345,56 @@ mod tests {
             .map(|(msg, _)| msg.as_str())
             .unwrap_or_default()
             .contains("Mouse input: on"));
+    }
+
+    #[test]
+    fn script_console_editing_allows_global_navigation_and_quit_and_mouse() {
+        let mut app = test_app();
+        app.switch_screen(ScreenId::ScriptConsole);
+        assert_eq!(app.active_screen, ScreenId::ScriptConsole);
+        assert!(app.active_screen().is_editing());
+        assert!(!app.active_screen().modal_overlay_active());
+
+        // Ctrl+M still works while editing
+        handle_key(&mut app, ctrl(KeyCode::Char('m')));
+        assert!(!app.prefs.mouse);
+
+        // F1 switches back to Entities even while ScriptConsole editor is active
+        handle_key(&mut app, key(KeyCode::F(1)));
+        assert_eq!(app.active_screen, ScreenId::Entities);
+
+        // Switch back to ScriptConsole, make an edit, and test Ctrl+D quit dialog
+        handle_key(&mut app, key(KeyCode::F(4)));
+        assert_eq!(app.active_screen, ScreenId::ScriptConsole);
+        handle_key(&mut app, key(KeyCode::Char('x')));
+        handle_key(&mut app, ctrl(KeyCode::Char('d')));
+        assert!(app.quit_dialog.is_some());
+    }
+
+    #[test]
+    fn entities_search_editing_allows_f2_screen_switch() {
+        let mut app = test_app();
+        handle_key(&mut app, key(KeyCode::Char('/')));
+        assert!(app.active_screen().is_editing());
+        assert!(!app.active_screen().modal_overlay_active());
+
+        handle_key(&mut app, key(KeyCode::F(2)));
+        assert_eq!(app.active_screen, ScreenId::RoomGrid);
+    }
+
+    #[test]
+    fn modal_overlay_still_blocks_fkeys_ctrl_d_and_ctrl_m() {
+        let mut app = test_app();
+        app.active_screen_mut().handle_key(key(KeyCode::Char('?')));
+        assert!(app.active_screen().modal_overlay_active());
+
+        let initial_mouse = app.prefs.mouse;
+        handle_key(&mut app, key(KeyCode::F(2)));
+        handle_key(&mut app, ctrl(KeyCode::Char('d')));
+        handle_key(&mut app, ctrl(KeyCode::Char('m')));
+
+        assert_eq!(app.active_screen, ScreenId::Entities);
+        assert!(app.quit_dialog.is_none());
+        assert_eq!(app.prefs.mouse, initial_mouse);
     }
 }
