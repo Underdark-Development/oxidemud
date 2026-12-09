@@ -1,0 +1,640 @@
+use oxide_core::templates::TemplateRegistry;
+
+use super::*;
+
+impl EntityInspectorScreen {
+    pub(super) fn validate_entity(&self) -> Vec<String> {
+        let mut errors = Vec::new();
+
+        let room_exists = |room_ref: &str| -> bool {
+            if room_ref.is_empty() {
+                return true;
+            }
+            if let Some((target_area, target_room)) = room_ref.split_once(':') {
+                self.registry.room_exists(target_area, target_room)
+            } else {
+                self.registry
+                    .areas
+                    .values()
+                    .any(|a| a.rooms.contains_key(room_ref))
+            }
+        };
+
+        match self.category.as_str() {
+            "rooms" => {
+                if let Some((containing_area, room)) =
+                    self.registry.areas.iter().find_map(|(aid, a)| {
+                        a.rooms.get(&self.template_id).map(|r| (aid.as_str(), r))
+                    })
+                {
+                    let current_area_id = if !room.area.is_empty() {
+                        room.area.as_str()
+                    } else {
+                        containing_area
+                    };
+
+                    let validate_destination =
+                        |dest: &str, field_prefix: &str, errors: &mut Vec<String>| {
+                            if dest.is_empty() {
+                                return;
+                            }
+                            if let Some((target_area, target_room)) = dest.split_once(':') {
+                                if !self.registry.areas.contains_key(target_area) {
+                                    errors.push(format!(
+                                        "{field_prefix}: references unknown area '{target_area}'"
+                                    ));
+                                } else if !self.registry.room_exists(target_area, target_room) {
+                                    errors.push(format!(
+                                        "{field_prefix}: destination room '{target_room}' does not exist in area '{target_area}'"
+                                    ));
+                                }
+                            } else if !current_area_id.is_empty() {
+                                if !self.registry.room_exists(current_area_id, dest) {
+                                    errors.push(format!(
+                                        "{field_prefix}: destination room '{dest}' does not exist in area '{current_area_id}'"
+                                    ));
+                                }
+                            } else if !room_exists(dest) {
+                                errors.push(format!(
+                                    "{field_prefix}: destination room '{dest}' does not exist"
+                                ));
+                            }
+                        };
+
+                    // Validate exits
+                    for (dir, exit) in &room.exits {
+                        let dest = exit.dest();
+                        validate_destination(dest, &format!("exit.{dir}"), &mut errors);
+                    }
+                    // Validate portals
+                    for (i, portal) in room.portals.iter().enumerate() {
+                        validate_destination(&portal.dest, &format!("portal[{i}]"), &mut errors);
+                    }
+                    // Validate mob spawns
+                    for (i, spawn) in room.content.mobs.iter().enumerate() {
+                        if !spawn.template_id.is_empty()
+                            && !self.registry.mobs.contains_key(&spawn.template_id)
+                        {
+                            errors.push(format!(
+                                "content.mobs[{i}]: mob template '{}' does not exist",
+                                spawn.template_id
+                            ));
+                        }
+                    }
+                    // Validate item spawns
+                    for (i, spawn) in room.content.items.iter().enumerate() {
+                        if !spawn.template_id.is_empty()
+                            && !self.registry.items.contains_key(&spawn.template_id)
+                        {
+                            errors.push(format!(
+                                "content.items[{i}]: item template '{}' does not exist",
+                                spawn.template_id
+                            ));
+                        }
+                    }
+                }
+            }
+            "items" => {
+                if let Some(item) = self.registry.items.get(&self.template_id) {
+                    let valid_types = [
+                        "weapon",
+                        "armor",
+                        "potion",
+                        "scroll",
+                        "food",
+                        "drink",
+                        "container",
+                        "key",
+                        "quest",
+                        "misc",
+                        "treasure",
+                        "light",
+                        "wand",
+                    ];
+                    if !item.item_type.is_empty() && !valid_types.contains(&item.item_type.as_str())
+                    {
+                        errors.push(format!("item_type: invalid item type '{}'", item.item_type));
+                    }
+                    let valid_rarities = [
+                        "common",
+                        "uncommon",
+                        "rare",
+                        "epic",
+                        "legendary",
+                        "artifact",
+                    ];
+                    if !item.rarity.is_empty() && !valid_rarities.contains(&item.rarity.as_str()) {
+                        errors.push(format!("rarity: invalid rarity '{}'", item.rarity));
+                    }
+                    let valid_qualities = ["poor", "standard", "fine", "masterwork"];
+                    if !item.quality.is_empty() && !valid_qualities.contains(&item.quality.as_str())
+                    {
+                        errors.push(format!("quality: invalid quality '{}'", item.quality));
+                    }
+                    if let Some(ref w) = item.weapon {
+                        let valid_hands = [
+                            "one_hand",
+                            "two_hand",
+                            "one_or_two_hand",
+                            "onehand",
+                            "twohand",
+                            "one_hand_or_two_hand",
+                        ];
+                        if !w.hands.is_empty()
+                            && !valid_hands.contains(&w.hands.to_lowercase().as_str())
+                        {
+                            errors.push(format!("weapon.hands: invalid hands mode '{}'", w.hands));
+                        }
+                        let valid_dmg = [
+                            "slashing",
+                            "piercing",
+                            "bludgeoning",
+                            "fire",
+                            "cold",
+                            "lightning",
+                            "acid",
+                            "poison",
+                            "holy",
+                            "shadow",
+                            "arcane",
+                        ];
+                        if !w.damage_type.is_empty() && !valid_dmg.contains(&w.damage_type.as_str())
+                        {
+                            errors.push(format!(
+                                "weapon.damage_type: invalid damage type '{}'",
+                                w.damage_type
+                            ));
+                        }
+                    }
+                    if let Some(ref eq) = item.equipment {
+                        let valid_slots = [
+                            "head", "neck", "torso", "back", "arms", "hands", "finger", "legs",
+                            "feet", "shield", "weapon", "ranged", "ammo", "wrist", "waist",
+                        ];
+                        if !eq.slot.is_empty() && !valid_slots.contains(&eq.slot.as_str()) {
+                            errors.push(format!("equipment.slot: invalid slot '{}'", eq.slot));
+                        }
+                    }
+                }
+            }
+            "mobs" => {
+                if let Some(mob) = self.registry.mobs.get(&self.template_id) {
+                    let valid_modes = ["idle", "wander", "patrol", "aggressive", "guard", "flee"];
+                    if !mob.ai_mode.is_empty() && !valid_modes.contains(&mob.ai_mode.as_str()) {
+                        errors.push(format!("ai_mode: invalid AI mode '{}'", mob.ai_mode));
+                    }
+                    let valid_sizes = ["tiny", "small", "medium", "large", "huge", "giant"];
+                    if !mob.size.is_empty() && !valid_sizes.contains(&mob.size.as_str()) {
+                        errors.push(format!("size: invalid size '{}'", mob.size));
+                    }
+                    for entry in &mob.equipment {
+                        if !entry.template_id.is_empty()
+                            && !self.registry.items.contains_key(&entry.template_id)
+                        {
+                            errors.push(format!(
+                                "equipment.{}: item template '{}' does not exist",
+                                entry.slot, entry.template_id
+                            ));
+                        }
+                    }
+                    for (i, entry) in mob.loot.entries.iter().enumerate() {
+                        if !entry.item.is_empty() && !self.registry.items.contains_key(&entry.item)
+                        {
+                            errors.push(format!(
+                                "loot.entries[{i}]: item template '{}' does not exist",
+                                entry.item
+                            ));
+                        }
+                    }
+                    for room_id in &mob.patrol_route {
+                        if !room_exists(room_id) {
+                            errors.push(format!("patrol_route: room '{room_id}' does not exist"));
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+
+        errors
+    }
+
+    pub(super) fn validate_raw_editor(&mut self) {
+        let category = self.category.clone();
+        self.raw_editor.validate_with_schema(|content| {
+            try_parse_category(&category, content).unwrap_or(Ok(()))
+        });
+        if self.raw_editor.error.is_none() {
+            let sem_errors = self.validate_entity();
+            if let Some(err) = sem_errors.first() {
+                self.raw_editor.error = Some(raw_editor::RawEditorError {
+                    line: 0,
+                    col: 0,
+                    message: err.clone(),
+                    is_syntax: false,
+                });
+            }
+        }
+    }
+
+    pub(super) fn validate_toml(&self, toml_str: &str) -> Result<(), String> {
+        match category_type_label(&self.category) {
+            Some(label) => try_parse_category(&self.category, toml_str)
+                .ok_or_else(|| format!("unknown category: {}", self.category))
+                .and_then(|r| r.map_err(|e| format!("invalid {label}: {e}"))),
+            None if matches!(self.category.as_str(), "motd" | "banner") => Ok(()),
+            None => Err(format!("unknown category: {}", self.category)),
+        }
+    }
+
+    pub(super) fn get_dropdown_options(&self, field: &str) -> Option<Vec<String>> {
+        let clean = field.trim().trim_start_matches("  ");
+        let last_seg = clean.rsplit('.').next().unwrap_or(clean);
+        let base_seg = last_seg.split('[').next().unwrap_or(last_seg);
+
+        match base_seg {
+            "item_type" => Some(
+                vec![
+                    "weapon",
+                    "armor",
+                    "potion",
+                    "scroll",
+                    "food",
+                    "drink",
+                    "container",
+                    "key",
+                    "quest",
+                    "misc",
+                    "treasure",
+                    "light",
+                    "wand",
+                ]
+                .into_iter()
+                .map(String::from)
+                .collect(),
+            ),
+            "skill_type" => Some(
+                oxide_core::components::skills::SkillType::all()
+                    .iter()
+                    .map(|s| s.as_str().to_string())
+                    .collect(),
+            ),
+            "quality" => Some(
+                vec!["poor", "standard", "fine", "masterwork"]
+                    .into_iter()
+                    .map(String::from)
+                    .collect(),
+            ),
+            "ai_mode" => Some(
+                vec!["idle", "wander", "patrol", "aggressive", "guard", "flee"]
+                    .into_iter()
+                    .map(String::from)
+                    .collect(),
+            ),
+            "size" => Some(
+                vec!["tiny", "small", "medium", "large", "huge", "giant"]
+                    .into_iter()
+                    .map(String::from)
+                    .collect(),
+            ),
+            "slot" => Some(
+                oxide_core::components::item::EquipmentSlot::all()
+                    .iter()
+                    .map(|s| s.as_str().to_string())
+                    .collect(),
+            ),
+            "damage_type" => Some(
+                oxide_core::components::combat::DamageType::all()
+                    .iter()
+                    .map(|d| d.as_str().to_string())
+                    .collect(),
+            ),
+            "range" => Some(
+                oxide_core::components::item::WeaponRange::all()
+                    .iter()
+                    .map(|r| r.as_str().to_string())
+                    .collect(),
+            ),
+            "hands" => Some(
+                oxide_core::components::item::WeaponHands::all()
+                    .iter()
+                    .map(|h| h.as_str().to_string())
+                    .collect(),
+            ),
+            "consumable_kind" => Some(
+                oxide_core::components::item::ConsumableKind::all()
+                    .iter()
+                    .map(|k| k.as_str().to_string())
+                    .collect(),
+            ),
+            "trigger" => Some(vec![
+                "on_spawn".to_string(),
+                "on_tick".to_string(),
+                "on_death".to_string(),
+                "on_combat".to_string(),
+                "on_interact".to_string(),
+            ]),
+            "event" => Some(vec![
+                "on_hit".to_string(),
+                "on_equip".to_string(),
+                "on_unequip".to_string(),
+                "on_use".to_string(),
+                "on_tick".to_string(),
+                "on_kill".to_string(),
+                "on_death".to_string(),
+                "on_damage".to_string(),
+            ]),
+            "target" => Some(vec![
+                "target".to_string(),
+                "self".to_string(),
+                "room".to_string(),
+                "attacker".to_string(),
+            ]),
+            "condition" => Some(vec![
+                "none".to_string(),
+                "equipped".to_string(),
+                "held".to_string(),
+            ]),
+            "type" if clean == "type" || clean.ends_with(".type") => {
+                Some(vec!["prefix".to_string(), "suffix".to_string()])
+            }
+            "quality_min" => Some(
+                vec!["common", "uncommon", "rare", "epic", "legendary"]
+                    .into_iter()
+                    .map(String::from)
+                    .collect(),
+            ),
+            "friendly" | "banker" | "wander_area" | "aggro_players" | "is_locked" | "is_opaque"
+            | "allow_revive" | "allow_rest" | "allow_combat" | "indoors" | "pvp" | "unique"
+            | "two_handed" | "stackable" | "decayable" | "default" | "unlimited" => {
+                Some(vec!["true".to_string(), "false".to_string()])
+            }
+            "race" | "allowed_races" | "aggro_race" => {
+                let mut opts: Vec<String> = self.registry.races.keys().cloned().collect();
+                opts.sort();
+                Some(opts)
+            }
+            "class" | "allowed_classes" => {
+                let mut opts: Vec<String> = self.registry.classes.keys().cloned().collect();
+                opts.sort();
+                Some(opts)
+            }
+            "skill" | "skills" => {
+                let mut opts: Vec<String> = self.registry.skills.keys().cloned().collect();
+                opts.sort();
+                Some(opts)
+            }
+            "trainer_types" => Some(
+                oxide_core::components::SkillType::all()
+                    .iter()
+                    .map(|s| s.as_str().to_string())
+                    .collect(),
+            ),
+            "allowed_alignments" => Some(
+                oxide_core::components::Alignment::ALL
+                    .iter()
+                    .map(|s| s.to_string())
+                    .collect(),
+            ),
+            "exclude_weather" => self.registry.weather.as_ref().map(|w| {
+                let mut opts: Vec<String> = w.conditions.keys().cloned().collect();
+                opts.sort();
+                opts
+            }),
+            "faction" => {
+                let mut opts: Vec<String> = self.registry.factions.keys().cloned().collect();
+                opts.sort();
+                Some(opts)
+            }
+            "deity" => {
+                let mut opts: Vec<String> = self.registry.deities.keys().cloned().collect();
+                opts.sort();
+                Some(opts)
+            }
+            "area" => {
+                let mut opts: Vec<String> = self.registry.areas.keys().cloned().collect();
+                opts.sort();
+                Some(opts)
+            }
+            "stance" => {
+                let mut opts: Vec<String> = self.registry.stances.keys().cloned().collect();
+                opts.sort();
+                Some(opts)
+            }
+            "set" => {
+                let mut opts: Vec<String> = self.registry.sets.keys().cloned().collect();
+                opts.sort();
+                Some(opts)
+            }
+            "mob" => {
+                let mut opts: Vec<String> = self.registry.mobs.keys().cloned().collect();
+                opts.sort();
+                Some(opts)
+            }
+            "item" => {
+                let mut opts: Vec<String> = self.registry.items.keys().cloned().collect();
+                opts.sort();
+                Some(opts)
+            }
+            _ => None,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+/// Parse category content as that category's template type.
+///
+/// Returns `None` for categories without a parseable template type
+/// (`motd`, `banner`, unknown). Both the structured save path and the raw
+/// editor share this mapping so their coverage cannot drift.
+pub(super) fn try_parse_category(
+    category: &str,
+    content: &str,
+) -> Option<Result<(), toml::de::Error>> {
+    let parsed: Result<(), toml::de::Error> = match category {
+        "items" => toml::from_str::<oxide_core::templates::ItemTemplate>(content).map(|_| ()),
+        "mobs" => toml::from_str::<oxide_core::templates::MobTemplate>(content).map(|_| ()),
+        "races" => toml::from_str::<oxide_core::templates::RaceTemplate>(content).map(|_| ()),
+        "classes" => toml::from_str::<oxide_core::templates::ClassTemplate>(content).map(|_| ()),
+        "skills" => toml::from_str::<oxide_core::SkillDef>(content).map(|_| ()),
+        "stances" => toml::from_str::<oxide_core::templates::StanceDef>(content).map(|_| ()),
+        "sets" => toml::from_str::<oxide_core::templates::SetDef>(content).map(|_| ()),
+        "affixes" => toml::from_str::<oxide_core::templates::AffixDef>(content).map(|_| ()),
+        "passives" => toml::from_str::<oxide_core::templates::PassiveDef>(content).map(|_| ()),
+        "quests" => toml::from_str::<oxide_core::templates::QuestDef>(content).map(|_| ()),
+        "recipes" => toml::from_str::<oxide_core::templates::RecipeDef>(content).map(|_| ()),
+        "factions" => toml::from_str::<oxide_core::templates::FactionDef>(content).map(|_| ()),
+        "areas" => toml::from_str::<oxide_core::templates::AreaTemplate>(content).map(|_| ()),
+        "rooms" => toml::from_str::<oxide_core::templates::RoomTemplate>(content).map(|_| ()),
+        "shops" => toml::from_str::<oxide_core::templates::ShopTemplate>(content).map(|_| ()),
+        "deities" => toml::from_str::<oxide_core::templates::DeityTemplate>(content).map(|_| ()),
+        "socials" => toml::from_str::<
+            std::collections::HashMap<String, oxide_core::templates::SocialDef>,
+        >(content)
+        .map(|_| ()),
+        "weather" => toml::from_str::<oxide_core::templates::WeatherConfig>(content).map(|_| ()),
+        _ => return None,
+    };
+    Some(parsed)
+}
+
+/// Human label for a category's template type, used in validation messages.
+pub(super) fn category_type_label(category: &str) -> Option<&'static str> {
+    match category {
+        "items" => Some("ItemTemplate"),
+        "mobs" => Some("MobTemplate"),
+        "races" => Some("RaceTemplate"),
+        "classes" => Some("ClassTemplate"),
+        "skills" => Some("SkillDef"),
+        "stances" => Some("StanceDef"),
+        "sets" => Some("SetDef"),
+        "affixes" => Some("AffixDef"),
+        "passives" => Some("PassiveDef"),
+        "quests" => Some("QuestDef"),
+        "recipes" => Some("RecipeDef"),
+        "factions" => Some("FactionDef"),
+        "areas" => Some("AreaTemplate"),
+        "rooms" => Some("RoomTemplate"),
+        "shops" => Some("ShopTemplate"),
+        "deities" => Some("DeityTemplate"),
+        "socials" => Some("socials.toml"),
+        "weather" => Some("WeatherConfig"),
+        _ => None,
+    }
+}
+
+pub(super) fn try_deserialize_and_update(
+    category: &str,
+    template_id: &str,
+    content: &str,
+    registry: &mut TemplateRegistry,
+) -> Result<(), String> {
+    match category {
+        "items" => {
+            let val = toml::from_str::<oxide_core::templates::ItemTemplate>(content)
+                .map_err(|e| e.to_string())?;
+            registry.items.insert(template_id.to_string(), val);
+        }
+        "mobs" => {
+            let val = toml::from_str::<oxide_core::templates::MobTemplate>(content)
+                .map_err(|e| e.to_string())?;
+            registry.mobs.insert(template_id.to_string(), val);
+        }
+        "races" => {
+            let val = toml::from_str::<oxide_core::templates::RaceTemplate>(content)
+                .map_err(|e| e.to_string())?;
+            registry.races.insert(template_id.to_string(), val);
+        }
+        "classes" => {
+            let val = toml::from_str::<oxide_core::templates::ClassTemplate>(content)
+                .map_err(|e| e.to_string())?;
+            registry.classes.insert(template_id.to_string(), val);
+        }
+        "skills" => {
+            let val = toml::from_str::<oxide_core::SkillDef>(content).map_err(|e| e.to_string())?;
+            registry.skills.insert(template_id.to_string(), val);
+        }
+        "stances" => {
+            let val = toml::from_str::<oxide_core::templates::StanceDef>(content)
+                .map_err(|e| e.to_string())?;
+            registry.stances.insert(template_id.to_string(), val);
+        }
+        "sets" => {
+            let val = toml::from_str::<oxide_core::templates::SetDef>(content)
+                .map_err(|e| e.to_string())?;
+            registry.sets.insert(template_id.to_string(), val);
+        }
+        "affixes" => {
+            let val = toml::from_str::<oxide_core::templates::AffixDef>(content)
+                .map_err(|e| e.to_string())?;
+            registry.affixes.insert(template_id.to_string(), val);
+        }
+        "passives" => {
+            let val = toml::from_str::<oxide_core::templates::PassiveDef>(content)
+                .map_err(|e| e.to_string())?;
+            registry.passives.insert(template_id.to_string(), val);
+        }
+        "quests" => {
+            let val = toml::from_str::<oxide_core::templates::QuestDef>(content)
+                .map_err(|e| e.to_string())?;
+            registry.quests.insert(template_id.to_string(), val);
+        }
+        "recipes" => {
+            let val = toml::from_str::<oxide_core::templates::RecipeDef>(content)
+                .map_err(|e| e.to_string())?;
+            registry.recipes.insert(template_id.to_string(), val);
+        }
+        "factions" => {
+            let val = toml::from_str::<oxide_core::templates::FactionDef>(content)
+                .map_err(|e| e.to_string())?;
+            registry.factions.insert(template_id.to_string(), val);
+        }
+        "areas" => {
+            let mut val = toml::from_str::<oxide_core::templates::AreaTemplate>(content)
+                .map_err(|e| e.to_string())?;
+            if let Some(existing) = registry.areas.get(template_id) {
+                val.rooms = existing.rooms.clone();
+            }
+            registry.areas.insert(template_id.to_string(), val);
+        }
+        "rooms" => {
+            let val = toml::from_str::<oxide_core::templates::RoomTemplate>(content)
+                .map_err(|e| e.to_string())?;
+            let area_key = registry.areas.iter().find_map(|(aid, a)| {
+                if a.rooms.contains_key(template_id) {
+                    Some(aid.clone())
+                } else {
+                    None
+                }
+            });
+            if let Some(ak) = area_key {
+                if let Some(area) = registry.areas.get_mut(&ak) {
+                    area.rooms.insert(template_id.to_string(), val);
+                }
+            } else if let Some(area) = registry.areas.get_mut(&val.area) {
+                area.rooms.insert(template_id.to_string(), val);
+            }
+        }
+        "shops" => {
+            let val = toml::from_str::<oxide_core::templates::ShopTemplate>(content)
+                .map_err(|e| e.to_string())?;
+            registry.shops.insert(template_id.to_string(), val);
+        }
+        "deities" => {
+            let val = toml::from_str::<oxide_core::templates::DeityTemplate>(content)
+                .map_err(|e| e.to_string())?;
+            registry.deities.insert(template_id.to_string(), val);
+        }
+        _ => return Err(format!("unsupported category for update: {category}")),
+    }
+    Ok(())
+}
+
+pub(super) fn template_exists_in_registry(
+    registry: &TemplateRegistry,
+    category: &str,
+    id: &str,
+) -> bool {
+    match category {
+        "rooms" => registry.areas.values().any(|a| a.rooms.contains_key(id)),
+        "mobs" => registry.mobs.contains_key(id),
+        "items" => registry.items.contains_key(id),
+        "quests" => registry.quests.contains_key(id),
+        "recipes" => registry.recipes.contains_key(id),
+        "factions" => registry.factions.contains_key(id),
+        "races" => registry.races.contains_key(id),
+        "classes" => registry.classes.contains_key(id),
+        "areas" => registry.areas.contains_key(id),
+        "skills" => registry.skills.contains_key(id),
+        "stances" => registry.stances.contains_key(id),
+        "sets" => registry.sets.contains_key(id),
+        "affixes" => registry.affixes.contains_key(id),
+        "passives" => registry.passives.contains_key(id),
+        "shops" => registry.shops.contains_key(id),
+        "deities" => registry.deities.contains_key(id),
+        _ => false,
+    }
+}

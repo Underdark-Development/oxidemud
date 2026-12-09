@@ -108,7 +108,7 @@ impl ScreenId {
     /// - F-key / index notation (`"1"`..`"6"`, `"f1"`..`"f6"`)
     /// - Exact alias matches (e.g. `"dash"`, `"dashboard"`, `"live"`, `"entities"`, `"room"`, `"grid"`, `"logs"`)
     /// - Prefix matches (e.g. `"ent"`, `"val"`, `"scr"`)
-    /// - Substring matches (e.g. `"board"`, `"browser"`)
+    /// - Substring matches (e.g. `"board"`, `"console"`)
     pub fn from_pattern(query: &str) -> Option<Self> {
         let q = query.trim().to_lowercase();
         if q.is_empty() {
@@ -250,13 +250,6 @@ pub trait Screen {
         false
     }
 
-    /// Called each frame with the sidebar focus state so the screen can adjust its visual focus.
-    fn set_sidebar_focused(&mut self, _focused: bool) {}
-
-    /// Called when the sidebar releases focus back to the main area.
-    /// `backward` is true if Shift+Tab was pressed, false for plain Tab.
-    fn sidebar_focus_lost(&mut self, _backward: bool) {}
-
     /// Returns the number of unsaved changes in this screen.
     fn unsaved_count(&self) -> usize {
         0
@@ -283,7 +276,7 @@ pub trait Screen {
         Vec::new()
     }
 
-    /// Handle a command action from the sidebar. Returns Ok(true) if handled,
+    /// Handle a command action (from Menu Bar / Command Palette / ContextMenu). Returns Ok(true) if handled,
     /// Ok(false) if not handled, Err(msg) if handled but failed.
     fn handle_command_action(&mut self, _action: &CommandAction) -> Result<bool, String> {
         Ok(false)

@@ -1,0 +1,1234 @@
+use super::dialogs::{render_dialog_buttons, CONNECT_BUTTONS, KICK_BUTTONS};
+use super::*;
+use crate::network::OnlinePlayerInfo;
+use crate::theme;
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEventKind};
+
+fn make_key(code: KeyCode) -> KeyEvent {
+    KeyEvent::new(code, KeyModifiers::NONE)
+}
+
+#[test]
+fn test_dialog_button_row_preserves_right_border() {
+    let w = 66u16;
+    let h = 2u16;
+    let mut buf = Buffer::empty(Rect::new(0, 0, w, h));
+    for y in 0..h {
+        if let Some(cell) = buf.cell_mut((w - 1, y)) {
+            cell.set_symbol("│");
+        }
+    }
+    render_dialog_buttons(
+        &mut buf,
+        Rect::new(0, 0, w, h),
+        1,
+        &[
+            ("Connect (Enter)", crate::theme::ButtonVariant::Default),
+            ("Cancel (Esc)", crate::theme::ButtonVariant::Neutral),
+        ],
+        0,
+        None,
+    );
+    assert_eq!(buf[(w - 1, 1)].symbol(), "│");
+    assert_eq!(buf[(w - 2, 1)].symbol(), " ");
+}
+
+#[test]
+fn test_buttons_conform_to_design_guide() {
+    // Verify 2-space gap and 1-space padding per side in dialog buttons
+    let dialog_area = Rect::new(0, 0, 80, 5);
+    let rects = dialog_button_rects(dialog_area, 3, &CONNECT_BUTTONS);
+    assert_eq!(rects.len(), 2);
+    // Connect (Enter) is 15 chars + 2 padding = 17 width
+    assert_eq!(rects[0].width, 17);
+    // Cancel (Esc) is 12 chars + 2 padding = 14 width
+    assert_eq!(rects[1].width, 14);
+    // Exactly 2-space gap between buttons
+    assert_eq!(rects[1].x - (rects[0].x + rects[0].width), 2);
+
+    // Verify rendered buffer has NO bracket characters for buttons
+    let mut buf = Buffer::empty(dialog_area);
+    render_dialog_buttons(&mut buf, dialog_area, 3, &CONNECT_BUTTONS, 0, None);
+    for x in dialog_area.x..dialog_area.x + dialog_area.width {
+        let ch = buf[(x, 3)].symbol();
+        assert_ne!(ch, "[", "Found bracket '[' in button row at x={x}");
+        assert_ne!(ch, "]", "Found bracket ']' in button row at x={x}");
+    }
+
+    // Test hover state activation:
+    // 1. Hovering Connect button (Default variant) activates PRIMARY bg
+    let mut buf_hover0 = Buffer::empty(dialog_area);
+    render_dialog_buttons(
+        &mut buf_hover0,
+        dialog_area,
+        3,
+        &CONNECT_BUTTONS,
+        0,
+        Some((rects[0].x, 3)),
+    );
+    let cell0 = &buf_hover0[(rects[0].x + 1, 3)];
+    assert_eq!(cell0.style().bg, Some(theme::PRIMARY));
+
+    // 2. Hovering Cancel button (Neutral variant) activates FG_MUTED bg
+    let mut buf_hover1 = Buffer::empty(dialog_area);
+    render_dialog_buttons(
+        &mut buf_hover1,
+        dialog_area,
+        3,
+        &CONNECT_BUTTONS,
+        0,
+        Some((rects[1].x, 3)),
+    );
+    let cell1 = &buf_hover1[(rects[1].x + 1, 3)];
+    assert_eq!(cell1.style().bg, Some(theme::FG_MUTED));
+}
+
+#[test]
+fn test_gecho_action_emits_rpc_call() {
+    let mut screen = LiveDashboardScreen::new();
+    screen.status = ConnectionStatus::Connected;
+
+    // Press 'g' to open gecho dialog
+    assert!(screen.handle_key(make_key(KeyCode::Char('g'))));
+    assert!(screen.gecho_dialog_open);
+    assert!(screen.modal_overlay_active());
+
+    // Type "Server rebooting soon"
+    for c in "Server rebooting soon".chars() {
+        screen.handle_key(make_key(KeyCode::Char(c)));
+    }
+    assert_eq!(screen.gecho_input, "Server rebooting soon");
+
+    // Press Enter to submit
+    assert!(screen.handle_key(make_key(KeyCode::Enter)));
+    assert!(!screen.gecho_dialog_open);
+
+    // Verify emitted ScreenAction
+    match screen.take_action() {
+        ScreenAction::RpcCall {
+            method,
+            params,
+            description,
+        } => {
+            assert_eq!(method, "imm.gecho");
+            assert_eq!(params["message"], "Server rebooting soon");
+            assert!(description.contains("Global Echo"));
+        }
+        other => panic!("Expected RpcCall, got {other:?}"),
+    }
+}
+
+#[test]
+fn test_kick_action_emits_rpc_call() {
+    let mut screen = LiveDashboardScreen::new();
+    let telemetry = SpadeTelemetry {
+        status: "connected".into(),
+        uptime_secs: 100,
+        memory_used_bytes: 1000,
+        total_memory_bytes: 2000,
+        wal_size_bytes: 0,
+        dirty_entities: 0,
+        pulse_drift_ms: 0.0,
+        room_count: 10,
+        mob_count: 5,
+        item_count: 5,
+        game_time: "12:00".into(),
+        season: "Spring".into(),
+        weather: "Clear".into(),
+        rhai_timers: 0,
+        players: vec![OnlinePlayerInfo {
+            name: "Gimli".into(),
+            level: 10,
+            class: "Warrior".into(),
+            race: "Dwarf".into(),
+            room: "vale_start".into(),
+            idle_secs: 12,
+            protocol: "Telnet".into(),
+        }],
+        logs: vec![],
+    };
+    screen.update_telemetry(telemetry, ConnectionStatus::Connected, 5);
+
+    // Press 'k' to open kick dialog for selected player
+    assert!(screen.handle_key(make_key(KeyCode::Char('k'))));
+    assert!(screen.kick_dialog_open);
+    assert_eq!(screen.kick_target.as_deref(), Some("Gimli"));
+    assert!(screen.modal_overlay_active());
+
+    // Press Enter to confirm kick
+    assert!(screen.handle_key(make_key(KeyCode::Enter)));
+    assert!(!screen.kick_dialog_open);
+
+    // Verify emitted ScreenAction
+    match screen.take_action() {
+        ScreenAction::RpcCall {
+            method,
+            params,
+            description,
+        } => {
+            assert_eq!(method, "imm.force_command");
+            assert_eq!(params["player_name"], "Gimli");
+            assert_eq!(params["command"], "quit");
+            assert_eq!(params["confirm"], true);
+            assert!(description.contains("Kick Player Gimli"));
+        }
+        other => panic!("Expected RpcCall, got {other:?}"),
+    }
+}
+
+#[test]
+fn test_shutdown_action_emits_rpc_call() {
+    let mut screen = LiveDashboardScreen::new();
+    screen.status = ConnectionStatus::Connected;
+
+    // Press 's' to open shutdown dialog
+    assert!(screen.handle_key(make_key(KeyCode::Char('s'))));
+    assert!(screen.shutdown_dialog_open);
+    assert!(screen.modal_overlay_active());
+
+    // Type delay "5"
+    screen.handle_key(make_key(KeyCode::Char('5')));
+    assert_eq!(screen.shutdown_delay_input, "5");
+
+    // Press Enter to confirm
+    assert!(screen.handle_key(make_key(KeyCode::Enter)));
+    assert!(!screen.shutdown_dialog_open);
+
+    // Verify emitted ScreenAction
+    match screen.take_action() {
+        ScreenAction::RpcCall {
+            method,
+            params,
+            description,
+        } => {
+            assert_eq!(method, "imm.shutdown");
+            assert_eq!(params["confirm"], true);
+            assert_eq!(params["delay_mins"], 5);
+            assert!(description.contains("Server Shutdown"));
+        }
+        other => panic!("Expected RpcCall, got {other:?}"),
+    }
+}
+
+#[test]
+fn test_dashboard_pane_focus_cycling_and_number_shortcuts() {
+    let mut screen = LiveDashboardScreen::new();
+    assert_eq!(screen.focused_pane, DashboardPane::Players);
+
+    // Tab cycles forward: Players -> Logs -> Metrics -> Players
+    assert!(screen.handle_key(make_key(KeyCode::Tab)));
+    assert_eq!(screen.focused_pane, DashboardPane::Logs);
+
+    assert!(screen.handle_key(make_key(KeyCode::Tab)));
+    assert_eq!(screen.focused_pane, DashboardPane::Metrics);
+
+    assert!(screen.handle_key(make_key(KeyCode::Tab)));
+    assert_eq!(screen.focused_pane, DashboardPane::Players);
+
+    // BackTab cycles backward
+    assert!(screen.handle_key(make_key(KeyCode::BackTab)));
+    assert_eq!(screen.focused_pane, DashboardPane::Metrics);
+
+    // Number keys jump directly to panes
+    assert!(screen.handle_key(make_key(KeyCode::Char('3'))));
+    assert_eq!(screen.focused_pane, DashboardPane::Logs);
+
+    assert!(screen.handle_key(make_key(KeyCode::Char('1'))));
+    assert_eq!(screen.focused_pane, DashboardPane::Metrics);
+
+    assert!(screen.handle_key(make_key(KeyCode::Char('2'))));
+    assert_eq!(screen.focused_pane, DashboardPane::Players);
+}
+
+#[test]
+fn test_connect_dialog_multi_field_navigation_and_reconnect_action() {
+    let mut screen = LiveDashboardScreen::new();
+
+    // Press 'c' to open connect dialog
+    assert!(screen.handle_key(make_key(KeyCode::Char('c'))));
+    assert!(screen.connect_dialog.is_open);
+    assert_eq!(screen.connect_dialog.active_field, ConnectField::Host);
+    assert!(screen.modal_overlay_active());
+
+    // Clear default host and type "mud.oxide.org"
+    screen.connect_dialog.host.clear();
+    for c in "mud.oxide.org".chars() {
+        screen.handle_key(make_key(KeyCode::Char(c)));
+    }
+    assert_eq!(screen.connect_dialog.host, "mud.oxide.org");
+
+    // Tab to Port
+    assert!(screen.handle_key(make_key(KeyCode::Tab)));
+    assert_eq!(screen.connect_dialog.active_field, ConnectField::Port);
+    screen.connect_dialog.port.clear();
+    for c in "9000".chars() {
+        screen.handle_key(make_key(KeyCode::Char(c)));
+    }
+    assert_eq!(screen.connect_dialog.port, "9000");
+
+    // Tab to TLS and toggle on
+    assert!(screen.handle_key(make_key(KeyCode::Tab)));
+    assert_eq!(screen.connect_dialog.active_field, ConnectField::Tls);
+    assert!(!screen.connect_dialog.tls);
+    assert!(screen.handle_key(make_key(KeyCode::Char(' '))));
+    assert!(screen.connect_dialog.tls);
+
+    // Tab to ApiKey and type secret
+    assert!(screen.handle_key(make_key(KeyCode::Tab)));
+    assert_eq!(screen.connect_dialog.active_field, ConnectField::ApiKey);
+    for c in "adminkey123".chars() {
+        screen.handle_key(make_key(KeyCode::Char(c)));
+    }
+    assert_eq!(screen.connect_dialog.api_key, "adminkey123");
+
+    // Tab to SaveDefault
+    assert!(screen.handle_key(make_key(KeyCode::Tab)));
+    assert_eq!(
+        screen.connect_dialog.active_field,
+        ConnectField::SaveDefault
+    );
+    assert!(screen.connect_dialog.save_default);
+
+    // Submit form
+    assert!(screen.handle_key(make_key(KeyCode::Enter)));
+    assert!(!screen.connect_dialog.is_open);
+
+    // Verify emitted ScreenAction::Reconnect
+    match screen.take_action() {
+        ScreenAction::Reconnect {
+            host,
+            port,
+            tls,
+            api_key,
+            save_default,
+            ..
+        } => {
+            assert_eq!(host, "mud.oxide.org");
+            assert_eq!(port, 9000);
+            assert!(tls);
+            assert_eq!(api_key.as_deref(), Some("adminkey123"));
+            assert!(save_default);
+        }
+        other => panic!("Expected Reconnect action, got {other:?}"),
+    }
+}
+
+#[test]
+fn test_connect_dialog_url_auto_parse_on_reconnect() {
+    let mut screen = LiveDashboardScreen::new();
+    screen.open_connect_dialog("localhost", 4000, false, None);
+    assert!(screen.connect_dialog.is_open);
+
+    // Type full URL into host field
+    screen.connect_dialog.host = "wss://game.domain.com:8443/ws/spade".into();
+
+    // Submit
+    assert!(screen.handle_key(make_key(KeyCode::Enter)));
+    assert!(!screen.connect_dialog.is_open);
+
+    // Verify auto-parsed parameters
+    match screen.take_action() {
+        ScreenAction::Reconnect {
+            host,
+            port,
+            tls,
+            url,
+            ..
+        } => {
+            assert_eq!(host, "game.domain.com");
+            assert_eq!(port, 8443);
+            assert!(tls);
+            assert_eq!(url.as_deref(), Some("wss://game.domain.com:8443/ws/spade"));
+        }
+        other => panic!("Expected Reconnect action, got {other:?}"),
+    }
+}
+
+#[test]
+fn test_ctrl_c_does_not_open_connect_dialog_but_bare_c_still_does() {
+    let mut screen = LiveDashboardScreen::new();
+    screen.status = ConnectionStatus::Disconnected;
+
+    let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    assert!(!screen.handle_key(ctrl_c));
+    assert!(
+        !screen.connect_dialog.is_open,
+        "Ctrl+C must not open the connect dialog"
+    );
+    assert!(!screen.modal_overlay_active());
+
+    let bare_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE);
+    assert!(screen.handle_key(bare_c));
+    assert!(
+        screen.connect_dialog.is_open,
+        "bare 'c' must still open the connect dialog"
+    );
+}
+
+#[test]
+fn test_mouse_interaction_with_connect_dialog() {
+    let mut screen = LiveDashboardScreen::new();
+    screen.open_connect_dialog("127.0.0.1", 8080, false, Some("key123"));
+    assert!(screen.connect_dialog.is_open);
+
+    let area = Rect {
+        x: 0,
+        y: 0,
+        width: 100,
+        height: 30,
+    };
+    let mut buf = Buffer::empty(area);
+    screen.render(area, &mut buf, None);
+    assert!(screen.connect_dialog_rect.width > 0);
+
+    let dialog = screen.connect_dialog_rect;
+
+    // 1. Click on Port row (inner_y + 3)
+    let click_port = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: dialog.x + 10,
+        row: dialog.y + 4,
+        modifiers: KeyModifiers::NONE,
+    };
+    screen.handle_mouse(click_port, area);
+    assert_eq!(screen.connect_dialog.active_field, ConnectField::Port);
+
+    // 2. Click on TLS row (inner_y + 5) -> toggles TLS
+    assert!(!screen.connect_dialog.tls);
+    let click_tls = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: dialog.x + 10,
+        row: dialog.y + 6,
+        modifiers: KeyModifiers::NONE,
+    };
+    screen.handle_mouse(click_tls, area);
+    assert_eq!(screen.connect_dialog.active_field, ConnectField::Tls);
+    assert!(screen.connect_dialog.tls);
+
+    // 3. Click the right-aligned Connect chip (row: dialog.y + 13)
+    let btn_row = dialog.y + 13;
+    let connect_btn = dialog_button_rects(dialog, btn_row, &CONNECT_BUTTONS)[0];
+    let cancel_btn = dialog_button_rects(dialog, btn_row, &CONNECT_BUTTONS)[1];
+    let click_connect_btn = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: connect_btn.x + 3,
+        row: btn_row,
+        modifiers: KeyModifiers::NONE,
+    };
+    screen.handle_mouse(click_connect_btn, area);
+    assert!(!screen.connect_dialog.is_open);
+
+    match screen.take_action() {
+        ScreenAction::Reconnect {
+            host,
+            port,
+            tls,
+            api_key,
+            ..
+        } => {
+            assert_eq!(host, "127.0.0.1");
+            assert_eq!(port, 8080);
+            assert!(tls);
+            assert_eq!(api_key.as_deref(), Some("key123"));
+        }
+        other => panic!("Expected Reconnect action from button click, got {other:?}"),
+    }
+
+    // 4. Click at the old centered ghost position is inert
+    screen.open_connect_dialog("127.0.0.1", 8080, false, None);
+    assert!(screen.connect_dialog.is_open);
+    let click_ghost = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: dialog.x + 20,
+        row: btn_row,
+        modifiers: KeyModifiers::NONE,
+    };
+    screen.handle_mouse(click_ghost, area);
+    assert!(screen.connect_dialog.is_open);
+    assert!(matches!(screen.take_action(), ScreenAction::None));
+
+    // 5. Click the Cancel chip closes without submitting
+    let click_cancel_btn = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: cancel_btn.x + 2,
+        row: btn_row,
+        modifiers: KeyModifiers::NONE,
+    };
+    screen.handle_mouse(click_cancel_btn, area);
+    assert!(!screen.connect_dialog.is_open);
+    assert!(matches!(screen.take_action(), ScreenAction::None));
+
+    // 6. Click outside dialog dismisses
+    screen.open_connect_dialog("127.0.0.1", 8080, false, None);
+    assert!(screen.connect_dialog.is_open);
+    let click_outside = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: 1,
+        row: 1,
+        modifiers: KeyModifiers::NONE,
+    };
+    screen.handle_mouse(click_outside, area);
+    assert!(!screen.connect_dialog.is_open);
+}
+
+#[test]
+fn test_mouse_chips_on_kick_dialog() {
+    let mut screen = LiveDashboardScreen::new();
+    screen.kick_target = Some("Player1".into());
+    screen.kick_dialog_open = true;
+
+    let area = Rect {
+        x: 0,
+        y: 0,
+        width: 100,
+        height: 30,
+    };
+    let mut buf = Buffer::empty(area);
+    screen.render(area, &mut buf, None);
+    assert!(screen.kick_dialog_rect.width > 0);
+
+    let dialog = screen.kick_dialog_rect;
+    let btn_row = dialog.y + 1 + dialog.height.saturating_sub(2) - 1;
+    let rects = dialog_button_rects(dialog, btn_row, &KICK_BUTTONS);
+    let click_at = |x: u16| MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: x,
+        row: btn_row,
+        modifiers: KeyModifiers::NONE,
+    };
+
+    screen.handle_mouse(click_at(rects[1].x + 2), area);
+    assert!(!screen.kick_dialog_open);
+    assert!(matches!(screen.take_action(), ScreenAction::None));
+
+    screen.kick_target = Some("Player1".into());
+    screen.kick_dialog_open = true;
+    screen.handle_mouse(click_at(rects[0].x + 3), area);
+    assert!(!screen.kick_dialog_open);
+    match screen.take_action() {
+        ScreenAction::RpcCall { method, params, .. } => {
+            assert_eq!(method, "imm.force_command");
+            assert_eq!(params["player_name"], "Player1");
+        }
+        other => panic!("Expected RpcCall kick action, got {other:?}"),
+    }
+}
+
+#[test]
+fn test_mouse_interaction_with_dashboard_panes() {
+    let mut screen = LiveDashboardScreen::new();
+    let telemetry = SpadeTelemetry {
+        status: "Running".into(),
+        uptime_secs: 100,
+        memory_used_bytes: 500,
+        total_memory_bytes: 1000,
+        wal_size_bytes: 0,
+        dirty_entities: 0,
+        pulse_drift_ms: 0.0,
+        room_count: 5,
+        mob_count: 2,
+        item_count: 3,
+        game_time: "10:00".into(),
+        season: "Spring".into(),
+        weather: "Clear".into(),
+        rhai_timers: 0,
+        players: vec![
+            OnlinePlayerInfo {
+                name: "Player1".into(),
+                level: 1,
+                class: "Warrior".into(),
+                race: "Human".into(),
+                room: "start".into(),
+                idle_secs: 0,
+                protocol: "Telnet".into(),
+            },
+            OnlinePlayerInfo {
+                name: "Player2".into(),
+                level: 2,
+                class: "Mage".into(),
+                race: "Elf".into(),
+                room: "tower".into(),
+                idle_secs: 5,
+                protocol: "WebSocket".into(),
+            },
+        ],
+        logs: vec![],
+    };
+    screen.update_telemetry(telemetry, ConnectionStatus::Connected, 10);
+
+    let area = Rect {
+        x: 0,
+        y: 0,
+        width: 120,
+        height: 30,
+    };
+    let mut buf = Buffer::empty(area);
+    screen.render(area, &mut buf, None);
+
+    // Click on Logs pane
+    let logs_click = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: screen.logs_rect.x + 2,
+        row: screen.logs_rect.y + 2,
+        modifiers: KeyModifiers::NONE,
+    };
+    screen.handle_mouse(logs_click, area);
+    assert_eq!(screen.focused_pane, DashboardPane::Logs);
+
+    // Click on Players pane row 1 (Player2)
+    let player2_click = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: screen.players_rect.x + 5,
+        row: screen.players_rect.y + 3,
+        modifiers: KeyModifiers::NONE,
+    };
+    screen.handle_mouse(player2_click, area);
+    assert_eq!(screen.focused_pane, DashboardPane::Players);
+    assert_eq!(screen.table_state.selected(), Some(1));
+
+    // Click on Metrics pane
+    let metrics_click = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: screen.metrics_rect.x + 2,
+        row: screen.metrics_rect.y + 2,
+        modifiers: KeyModifiers::NONE,
+    };
+    screen.handle_mouse(metrics_click, area);
+    assert_eq!(screen.focused_pane, DashboardPane::Metrics);
+
+    // Click on Header opens connect dialog
+    let header_click = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: screen.header_rect.x + 5,
+        row: screen.header_rect.y + 1,
+        modifiers: KeyModifiers::NONE,
+    };
+    screen.handle_mouse(header_click, area);
+    assert!(screen.connect_dialog.is_open);
+}
+
+#[test]
+fn test_word_boundary_functions() {
+    let s = "mud.oxide.org";
+    // End of "mud.oxide.org" (13): word is "org" (indices 10..13)
+    assert_eq!(prev_word_boundary(s, 13), 10);
+    // At "." (10): punctuation is "." (indices 9..10)
+    assert_eq!(prev_word_boundary(s, 10), 9);
+    // At "oxide" (9): word is "oxide" (indices 4..9)
+    assert_eq!(prev_word_boundary(s, 9), 4);
+    // Start: 0
+    assert_eq!(prev_word_boundary(s, 0), 0);
+
+    // Forward
+    assert_eq!(next_word_boundary(s, 0), 3); // "mud"
+    assert_eq!(next_word_boundary(s, 3), 4); // "."
+    assert_eq!(next_word_boundary(s, 4), 9); // "oxide"
+    assert_eq!(next_word_boundary(s, 10), 13); // "org"
+    assert_eq!(next_word_boundary(s, 13), 13);
+}
+
+#[test]
+fn test_text_field_os_shortcuts() {
+    let mut screen = LiveDashboardScreen::new();
+    screen.open_connect_dialog("mud.oxide.org", 8080, false, None);
+    assert_eq!(screen.connect_dialog.host, "mud.oxide.org");
+    assert_eq!(screen.connect_dialog.host_cursor, 13);
+
+    // 1. Option+Backspace (Alt+Backspace) deletes word backward: "org"
+    screen.handle_key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::ALT));
+    assert_eq!(screen.connect_dialog.host, "mud.oxide.");
+    assert_eq!(screen.connect_dialog.host_cursor, 10);
+
+    // 2. Ctrl+W deletes word/symbol backward: "."
+    screen.handle_key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::CONTROL));
+    assert_eq!(screen.connect_dialog.host, "mud.oxide");
+    assert_eq!(screen.connect_dialog.host_cursor, 9);
+
+    // 3. Home / Cmd+Left moves to start
+    screen.handle_key(KeyEvent::new(KeyCode::Left, KeyModifiers::SUPER));
+    assert_eq!(screen.connect_dialog.host_cursor, 0);
+
+    // 4. Option+Right moves word forward
+    screen.handle_key(KeyEvent::new(KeyCode::Right, KeyModifiers::ALT));
+    assert_eq!(screen.connect_dialog.host_cursor, 3); // after "mud"
+
+    // 5. Option+Delete (Alt+Delete) deletes word forward: "."
+    screen.handle_key(KeyEvent::new(KeyCode::Delete, KeyModifiers::ALT));
+    assert_eq!(screen.connect_dialog.host, "mudoxide");
+    assert_eq!(screen.connect_dialog.host_cursor, 3);
+
+    // 6. Cmd+Delete (Super+Delete) deletes to end of line: deletes "oxide"
+    screen.handle_key(KeyEvent::new(KeyCode::Delete, KeyModifiers::SUPER));
+    assert_eq!(screen.connect_dialog.host, "mud");
+    assert_eq!(screen.connect_dialog.host_cursor, 3);
+
+    // 7. Cmd+Backspace (Super+Backspace) deletes to start of line: deletes "mud"
+    screen.handle_key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::SUPER));
+    assert_eq!(screen.connect_dialog.host, "");
+    assert_eq!(screen.connect_dialog.host_cursor, 0);
+
+    // 8. Type "hello world"
+    for c in "hello world".chars() {
+        screen.handle_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+    }
+    assert_eq!(screen.connect_dialog.host, "hello world");
+    assert_eq!(screen.connect_dialog.host_cursor, 11);
+
+    // 9. Ctrl+U deletes entire line to start
+    screen.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+    assert_eq!(screen.connect_dialog.host, "");
+    assert_eq!(screen.connect_dialog.host_cursor, 0);
+
+    // 10. Port field ignores non-digits
+    screen.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+    assert_eq!(screen.connect_dialog.active_field, ConnectField::Port);
+    screen.connect_dialog.port.clear();
+    screen.connect_dialog.port_cursor = 0;
+    for c in "abc890xyz!".chars() {
+        screen.handle_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+    }
+    assert_eq!(screen.connect_dialog.port, "890");
+}
+
+#[test]
+fn test_mouse_click_cursor_placement() {
+    let mut screen = LiveDashboardScreen::new();
+    screen.open_connect_dialog("example.com", 8080, false, None);
+
+    let area = Rect {
+        x: 0,
+        y: 0,
+        width: 100,
+        height: 30,
+    };
+    let mut buf = Buffer::empty(area);
+    screen.render(area, &mut buf, None);
+
+    let dialog = screen.connect_dialog_rect;
+    let inner_x = dialog.x + 2;
+    let text_input_x = inner_x + 13 + 1;
+
+    // Click on 4th character of Host ("m" in "example")
+    let click_host = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: text_input_x + 4,
+        row: dialog.y + 2,
+        modifiers: KeyModifiers::NONE,
+    };
+    screen.handle_mouse(click_host, area);
+    assert_eq!(screen.connect_dialog.active_field, ConnectField::Host);
+    assert_eq!(screen.connect_dialog.host_cursor, 4);
+}
+
+#[test]
+fn test_log_stream_severity_filter_tabs() {
+    assert_eq!(LogFilterTab::all().len(), 6);
+    assert_eq!(LogFilterTab::All.next(), LogFilterTab::Errors);
+    assert_eq!(LogFilterTab::All.prev(), LogFilterTab::Game);
+
+    let err_line = "[2026-09-06] [SERVER] ERROR Database connection timed out";
+    let warn_line = "[2026-09-06] [SERVER] WARN Memory threshold exceeded";
+    let info_line = "[2026-09-06] [SERVER] INFO World tick completed in 2ms";
+    let net_line = "[2026-09-06] [NETWORK] New WebSocket client connected from 127.0.0.1";
+    let combat_line = "[2026-09-06] [COMBAT] Player attacked Goblin for 15 damage";
+
+    assert!(LogFilterTab::All.matches(err_line));
+    assert!(LogFilterTab::All.matches(warn_line));
+    assert!(LogFilterTab::All.matches(info_line));
+    assert!(LogFilterTab::All.matches(net_line));
+    assert!(LogFilterTab::All.matches(combat_line));
+
+    assert!(LogFilterTab::Errors.matches(err_line));
+    assert!(!LogFilterTab::Errors.matches(info_line));
+
+    assert!(LogFilterTab::Warnings.matches(warn_line));
+    assert!(!LogFilterTab::Warnings.matches(err_line));
+
+    assert!(LogFilterTab::Info.matches(info_line));
+    assert!(!LogFilterTab::Info.matches(err_line));
+
+    assert!(LogFilterTab::NetworkRpc.matches(net_line));
+    assert!(!LogFilterTab::NetworkRpc.matches(combat_line));
+
+    assert!(LogFilterTab::Game.matches(combat_line));
+    assert!(!LogFilterTab::Game.matches(net_line));
+}
+
+#[test]
+fn test_log_stream_scrollback_and_pause() {
+    let mut screen = LiveDashboardScreen::new();
+    for i in 0..50 {
+        screen.add_log(format!("Log message line {i}"));
+    }
+    assert_eq!(screen.logs.len(), 50);
+    assert_eq!(screen.log_stream.scroll_offset, 0);
+    assert!(!screen.log_stream.paused);
+
+    // Scroll up
+    screen.scroll_log_up(5);
+    assert_eq!(screen.log_stream.scroll_offset, 5);
+    assert!(screen.log_stream.paused);
+
+    // Scroll down
+    screen.scroll_log_down(2);
+    assert_eq!(screen.log_stream.scroll_offset, 3);
+    assert!(screen.log_stream.paused);
+
+    // Scroll to bottom
+    screen.scroll_log_to_bottom();
+    assert_eq!(screen.log_stream.scroll_offset, 0);
+    assert!(!screen.log_stream.paused);
+
+    // Scroll to top
+    screen.scroll_log_to_top();
+    assert_eq!(screen.log_stream.scroll_offset, 50);
+    assert!(screen.log_stream.paused);
+}
+
+#[test]
+fn test_log_filter_matching_and_clear() {
+    let mut screen = LiveDashboardScreen::new();
+    screen.add_log("alpha error 1".into());
+    screen.add_log("beta warning 2".into());
+    screen.add_log("gamma error 3".into());
+    screen.add_log("delta info 4".into());
+    screen.add_log("epsilon error 5".into());
+
+    // Focus logs pane and press '/' to open filter
+    screen.focused_pane = DashboardPane::Logs;
+    screen.handle_key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
+    assert!(screen.log_stream.filter_text.active);
+
+    // Type "error"
+    for c in "error".chars() {
+        screen.handle_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+    }
+    assert_eq!(screen.log_stream.filter_text.query, "error");
+
+    // Commit filter with Enter
+    screen.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert!(!screen.log_stream.filter_text.active);
+    assert_eq!(screen.log_stream.filter_text.query, "error");
+
+    // Esc clears the filter query while active
+    screen.handle_key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
+    screen.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    assert!(!screen.log_stream.filter_text.active);
+    assert!(screen.log_stream.filter_text.query.is_empty());
+}
+
+#[test]
+fn test_log_text_filter_removes_non_matching_lines() {
+    let mut screen = LiveDashboardScreen::new();
+    screen.add_log("alpha error 1".into());
+    screen.add_log("beta warning 2".into());
+    screen.add_log("gamma error 3".into());
+    screen.add_log("delta info 4".into());
+    screen.add_log("epsilon error 5".into());
+
+    let area = Rect {
+        x: 0,
+        y: 0,
+        width: 120,
+        height: 30,
+    };
+    let mut buf = Buffer::empty(area);
+
+    // Without a query, all 5 lines pass the combined filter.
+    for l in &screen.logs {
+        assert!(screen.log_line_matches_filters(l));
+    }
+
+    // Apply a text filter: only lines containing "error" should remain.
+    screen.log_stream.filter_text.query = "error".to_string();
+    let filtered_count = screen
+        .logs
+        .iter()
+        .filter(|l| screen.log_line_matches_filters(l))
+        .count();
+    assert_eq!(filtered_count, 3);
+    assert!(screen.log_line_matches_filters("alpha error 1"));
+    assert!(!screen.log_line_matches_filters("beta warning 2"));
+    assert!(screen.log_line_matches_filters("gamma error 3"));
+    assert!(!screen.log_line_matches_filters("delta info 4"));
+    assert!(screen.log_line_matches_filters("epsilon error 5"));
+
+    // Render produces no panic and the chip reports the filtered count.
+    screen.render(area, &mut buf, None);
+    let chip_row = screen.log_stream.tab_rects[0].1.y;
+    let mut chip_text = String::new();
+    for x in 0..area.width {
+        if let Some(cell) = buf.cell((x, chip_row)) {
+            chip_text.push_str(cell.symbol());
+        }
+    }
+    assert!(chip_text.contains("3 / 5 lines"), "chip text: {chip_text}");
+}
+
+#[test]
+fn test_format_log_line_highlighting() {
+    let line = "[2026-09-06] [NETWORK] ERROR connection failed";
+    let formatted = format_log_line(line, "fail");
+    // Spans: timestamp, tag, level/body with query match
+    assert!(!formatted.spans.is_empty());
+    let full_text: String = formatted.spans.iter().map(|s| s.content.as_ref()).collect();
+    assert!(full_text.contains("connection failed"));
+
+    // Match span should have bold styling
+    let match_span = formatted.spans.iter().find(|s| s.content == "fail");
+    assert!(match_span.is_some());
+}
+
+#[test]
+fn test_log_mouse_scroll_and_tab_clicks() {
+    let mut screen = LiveDashboardScreen::new();
+    for i in 0..30 {
+        screen.add_log(format!("[NETWORK] Client packet {i}"));
+    }
+
+    let area = Rect {
+        x: 0,
+        y: 0,
+        width: 120,
+        height: 30,
+    };
+    let mut buf = Buffer::empty(area);
+    screen.render(area, &mut buf, None);
+
+    // Verify tabs were registered in tab_rects
+    assert!(!screen.log_stream.tab_rects.is_empty());
+
+    // Click on 2nd tab (Errors)
+    let errors_tab_rect = screen.log_stream.tab_rects[1].1;
+    let click_errors = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: errors_tab_rect.x + 1,
+        row: errors_tab_rect.y,
+        modifiers: KeyModifiers::NONE,
+    };
+    screen.handle_mouse(click_errors, area);
+    assert_eq!(screen.log_stream.filter_tab, LogFilterTab::Errors);
+
+    // Click back on 1st tab (All) to have logs to scroll
+    let all_tab_rect = screen.log_stream.tab_rects[0].1;
+    let click_all = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: all_tab_rect.x + 1,
+        row: all_tab_rect.y,
+        modifiers: KeyModifiers::NONE,
+    };
+    screen.handle_mouse(click_all, area);
+    assert_eq!(screen.log_stream.filter_tab, LogFilterTab::All);
+
+    // Mouse Wheel Scroll Up over logs_rect
+    let scroll_up = MouseEvent {
+        kind: MouseEventKind::ScrollUp,
+        column: screen.logs_rect.x + 2,
+        row: screen.logs_rect.y + 2,
+        modifiers: KeyModifiers::NONE,
+    };
+    screen.handle_mouse(scroll_up, area);
+    assert_eq!(screen.log_stream.scroll_offset, 3);
+    assert!(screen.log_stream.paused);
+
+    // Mouse Wheel Scroll Down
+    let scroll_down = MouseEvent {
+        kind: MouseEventKind::ScrollDown,
+        column: screen.logs_rect.x + 2,
+        row: screen.logs_rect.y + 2,
+        modifiers: KeyModifiers::NONE,
+    };
+    screen.handle_mouse(scroll_down, area);
+    assert_eq!(screen.log_stream.scroll_offset, 0);
+
+    // Click on pause chip toggles pause
+    screen.log_stream.paused = false;
+    screen.log_scroll_paused = false;
+    let pause_rect = screen.log_stream.pause_chip_rect;
+    if pause_rect.width > 0 {
+        let click_pause = MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: pause_rect.x + 1,
+            row: pause_rect.y,
+            modifiers: KeyModifiers::NONE,
+        };
+        screen.handle_mouse(click_pause, area);
+        assert!(screen.log_stream.paused);
+
+        screen.handle_mouse(click_pause, area);
+        assert!(!screen.log_stream.paused);
+    }
+}
+
+#[test]
+fn test_log_export_to_file() {
+    let mut screen = LiveDashboardScreen::new();
+    screen.add_log("Line 1 test export".into());
+    screen.add_log("Line 2 test export".into());
+
+    screen.export_logs();
+    assert!(screen.log_stream.toast.is_some());
+    let toast = screen.log_stream.toast.as_ref().unwrap().0.clone();
+    assert!(toast.contains("Exported 2 lines to spade-logs-"));
+
+    // Extract filename and verify file exists, then delete it
+    if let Some(pos) = toast.find("spade-logs-") {
+        let filename = &toast[pos..];
+        assert!(std::path::Path::new(filename).exists());
+        let _ = std::fs::remove_file(filename);
+    }
+}
+
+#[test]
+fn test_character_inspector_open_and_close() {
+    let mut screen = LiveDashboardScreen::new();
+    let player = OnlinePlayerInfo {
+        name: "Gandalf".into(),
+        level: 50,
+        room: "Wizard Tower".into(),
+        idle_secs: 12,
+        class: "Mage".into(),
+        race: "Human".into(),
+        protocol: "Telnet".into(),
+    };
+
+    // Open inspector
+    screen.open_character_inspector(player);
+    assert!(screen.character_inspector.is_open);
+    assert_eq!(
+        screen
+            .character_inspector
+            .player
+            .as_ref()
+            .map(|p| p.name.as_str()),
+        Some("Gandalf")
+    );
+    match screen.take_action() {
+        ScreenAction::RpcCall { method, params, .. } => {
+            assert_eq!(method, "imm.stat");
+            assert_eq!(
+                params.get("target_name").and_then(|v| v.as_str()),
+                Some("Gandalf")
+            );
+        }
+        other => panic!("Expected RpcCall imm.stat, got {:?}", other),
+    }
+
+    // Close inspector via Esc
+    assert!(screen.modal_overlay_active());
+    let consumed = screen.handle_key(make_key(KeyCode::Esc));
+    assert!(consumed);
+    assert!(!screen.character_inspector.is_open);
+    assert!(!screen.modal_overlay_active());
+}
+
+#[test]
+fn test_character_inspector_rpc_response_parsing() {
+    let mut screen = LiveDashboardScreen::new();
+    let player = OnlinePlayerInfo {
+        name: "Conan".into(),
+        level: 30,
+        room: "Arena".into(),
+        idle_secs: 5,
+        class: "Warrior".into(),
+        race: "Human".into(),
+        protocol: "WebSocket".into(),
+    };
+    screen.open_character_inspector(player);
+
+    let json_val = serde_json::json!({
+        "target": "Conan",
+        "health": { "current": 250, "max": 300 },
+        "mana": { "current": 40, "max": 100 },
+        "stamina": { "current": 180, "max": 200 },
+        "attributes": {
+            "strength": 18,
+            "dexterity": 15,
+            "constitution": 17,
+            "intelligence": 10,
+            "wisdom": 12,
+            "charisma": 14
+        }
+    });
+
+    screen.handle_rpc_response("Character Stats for Conan", &json_val);
+
+    assert_eq!(
+        screen.character_inspector.health,
+        Some(CharacterVitals {
+            current: 250,
+            max: 300
+        })
+    );
+    assert_eq!(
+        screen.character_inspector.mana,
+        Some(CharacterVitals {
+            current: 40,
+            max: 100
+        })
+    );
+    assert_eq!(
+        screen.character_inspector.stamina,
+        Some(CharacterVitals {
+            current: 180,
+            max: 200
+        })
+    );
+    assert_eq!(
+        screen.character_inspector.attributes,
+        Some(CharacterAttributes {
+            strength: 18,
+            dexterity: 15,
+            constitution: 17,
+            intelligence: 10,
+            wisdom: 12,
+            charisma: 14,
+        })
+    );
+}
+
+#[test]
+fn test_character_inspector_imm_actions() {
+    let mut screen = LiveDashboardScreen::new();
+    let player = OnlinePlayerInfo {
+        name: "Legolas".into(),
+        level: 40,
+        room: "Lothlorien".into(),
+        idle_secs: 0,
+        class: "Ranger".into(),
+        race: "Elf".into(),
+        protocol: "TLS-WebSocket".into(),
+    };
+    screen.open_character_inspector(player);
+    let _ = screen.take_action();
+
+    // 1. Heal
+    let consumed = screen.handle_key(make_key(KeyCode::Char('h')));
+    assert!(consumed);
+    match screen.take_action() {
+        ScreenAction::RpcCall { method, params, .. } => {
+            assert_eq!(method, "imm.heal");
+            assert_eq!(
+                params.get("target_name").and_then(|v| v.as_str()),
+                Some("Legolas")
+            );
+        }
+        other => panic!("Expected RpcCall imm.heal, got {:?}", other),
+    }
+
+    // 2. Revive
+    let consumed = screen.handle_key(make_key(KeyCode::Char('r')));
+    assert!(consumed);
+    match screen.take_action() {
+        ScreenAction::RpcCall { method, params, .. } => {
+            assert_eq!(method, "imm.revive");
+            assert_eq!(
+                params.get("target_name").and_then(|v| v.as_str()),
+                Some("Legolas")
+            );
+        }
+        other => panic!("Expected RpcCall imm.revive, got {:?}", other),
+    }
+
+    // 3. Advance level dialog
+    let consumed = screen.handle_key(make_key(KeyCode::Char('a')));
+    assert!(consumed);
+    assert!(screen.character_inspector.advance_dialog_open);
+    // Type level "45"
+    screen.character_inspector.advance_input = "45".into();
+    let consumed = screen.handle_key(make_key(KeyCode::Enter));
+    assert!(consumed);
+    assert!(!screen.character_inspector.advance_dialog_open);
+    match screen.take_action() {
+        ScreenAction::RpcCall { method, params, .. } => {
+            assert_eq!(method, "imm.advance");
+            assert_eq!(
+                params.get("player_name").and_then(|v| v.as_str()),
+                Some("Legolas")
+            );
+            assert_eq!(
+                params.get("target_level").and_then(|v| v.as_u64()),
+                Some(45)
+            );
+        }
+        other => panic!("Expected RpcCall imm.advance, got {:?}", other),
+    }
+
+    // 4. Force command dialog
+    let consumed = screen.handle_key(make_key(KeyCode::Char('m')));
+    assert!(consumed);
+    assert!(screen.character_inspector.force_cmd_dialog_open);
+    screen.character_inspector.force_cmd_input = "dance".into();
+    let consumed = screen.handle_key(make_key(KeyCode::Enter));
+    assert!(consumed);
+    assert!(!screen.character_inspector.force_cmd_dialog_open);
+    match screen.take_action() {
+        ScreenAction::RpcCall { method, params, .. } => {
+            assert_eq!(method, "imm.force_command");
+            assert_eq!(
+                params.get("player_name").and_then(|v| v.as_str()),
+                Some("Legolas")
+            );
+            assert_eq!(
+                params.get("command").and_then(|v| v.as_str()),
+                Some("dance")
+            );
+            assert_eq!(params.get("confirm").and_then(|v| v.as_bool()), Some(true));
+        }
+        other => panic!("Expected RpcCall imm.force_command, got {:?}", other),
+    }
+}
+
+#[test]
+fn test_character_inspector_mouse_and_render() {
+    let mut screen = LiveDashboardScreen::new();
+    let player = OnlinePlayerInfo {
+        name: "Frodo".into(),
+        level: 15,
+        room: "Bag End".into(),
+        idle_secs: 2,
+        class: "Burglar".into(),
+        race: "Hobbit".into(),
+        protocol: "Telnet".into(),
+    };
+    screen.open_character_inspector(player);
+    let _ = screen.take_action();
+
+    let area = Rect::new(0, 0, 100, 40);
+    let mut buf = Buffer::empty(area);
+    screen.render(area, &mut buf, None);
+
+    // Verify drawer rendered
+    assert!(screen.character_inspector.drawer_rect.width > 0);
+    assert!(!screen.character_inspector.button_rects.is_empty());
+
+    // Find "heal" button rect and click it
+    let heal_rect = screen
+        .character_inspector
+        .button_rects
+        .iter()
+        .find(|(id, _)| *id == "heal")
+        .map(|(_, r)| *r)
+        .expect("heal button rect");
+    let click_heal = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: heal_rect.x,
+        row: heal_rect.y,
+        modifiers: KeyModifiers::NONE,
+    };
+    screen.handle_mouse(click_heal, area);
+    match screen.take_action() {
+        ScreenAction::RpcCall { method, .. } => assert_eq!(method, "imm.heal"),
+        other => panic!("Expected RpcCall imm.heal, got {:?}", other),
+    }
+
+    // Clicking outside drawer closes it
+    let click_outside = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: screen.character_inspector.drawer_rect.x.saturating_sub(5),
+        row: screen.character_inspector.drawer_rect.y + 5,
+        modifiers: KeyModifiers::NONE,
+    };
+    screen.handle_mouse(click_outside, area);
+    assert!(!screen.character_inspector.is_open);
+}

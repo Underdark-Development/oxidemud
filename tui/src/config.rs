@@ -24,7 +24,7 @@ pub struct Config {
     #[arg(short = 'k', long = "api-key", alias = "key")]
     pub api_key: Option<String>,
 
-    /// Default startup screen (e.g. "dash", "entities", "room", "validation", "console", "files")
+    /// Default startup screen (e.g. "dash", "entities", "room", "validation", "console", "logs")
     #[arg(short = 's', long = "screen")]
     pub screen: Option<String>,
 

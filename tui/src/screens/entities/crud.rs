@@ -1,0 +1,1129 @@
+use oxide_core::templates::TemplateRegistry;
+use oxide_core::templates::{
+    AffixDef, AppearanceBounds, AreaTemplate, ClassAttributeMods, ClassTemplate, DeityPolicy,
+    HealthBounds, ItemTemplate, LootTable, MobTemplate, PassiveDef, QuestDef, QuestRewards,
+    RaceAttributes, RaceTemplate, RoomContent, RoomTemplate, SetDef, StanceDef, WalletAmount,
+};
+use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use super::super::entity_inspector::EntityInspectorScreen;
+use super::*;
+use crate::content::{self};
+
+impl EntitiesScreen {
+    pub(super) fn is_online(&self) -> bool {
+        matches!(
+            self.sync_state,
+            RemoteSyncState::Syncing
+                | RemoteSyncState::Synced { .. }
+                | RemoteSyncState::Disconnected { .. }
+        )
+    }
+
+    pub fn set_online_status(&mut self, connected: bool) {
+        match (&self.sync_state, connected) {
+            (RemoteSyncState::Local, true) => {
+                self.sync_state = RemoteSyncState::Syncing;
+            }
+            (RemoteSyncState::Synced { count }, false) => {
+                self.sync_state = RemoteSyncState::Disconnected { count: *count };
+            }
+            (RemoteSyncState::Syncing, false) => {
+                self.sync_state = RemoteSyncState::Disconnected { count: 0 };
+            }
+            (RemoteSyncState::Disconnected { count }, true) => {
+                self.sync_state = RemoteSyncState::Synced { count: *count };
+            }
+            _ => {}
+        }
+    }
+
+    pub fn set_sync_error(&mut self, err: String) {
+        self.sync_state = RemoteSyncState::Error(err);
+    }
+
+    /// Inserts a draft and marks the sidecar dirty for persistence.
+    pub(super) fn insert_draft(&mut self, cat: String, id: String, toml: String) {
+        self.draft_data.insert((cat, id), toml);
+        self.drafts_dirty = true;
+    }
+
+    /// Removes a draft and marks the sidecar dirty for persistence.
+    pub(super) fn remove_draft(&mut self, cat: &str, id: &str) {
+        self.draft_data.remove(&(cat.to_string(), id.to_string()));
+        self.drafts_dirty = true;
+    }
+
+    /// Merges persisted drafts from a previous session into the working copy.
+    pub fn restore_drafts(&mut self, drafts: BTreeMap<String, String>) {
+        for (key, toml) in drafts {
+            let Some((cat, id)) = key.split_once('/') else {
+                continue;
+            };
+            let cat = cat.to_string();
+            let id = id.to_string();
+            insert_draft_into_registry(&mut self.registry, &cat, &id, &toml);
+            insert_draft_into_registry(&mut self.working_registry, &cat, &id, &toml);
+            self.draft_data.insert((cat, id), toml);
+        }
+        if !self.draft_data.is_empty() {
+            self.rebuild_tree();
+        }
+    }
+
+    /// Returns `true` if drafts changed since the last persistence.
+    pub fn take_drafts_dirty(&mut self) -> bool {
+        std::mem::take(&mut self.drafts_dirty)
+    }
+
+    /// Serializes the current draft set as `"{category}/{id}" -> TOML`.
+    pub fn drafts_map(&self) -> BTreeMap<String, String> {
+        self.draft_data
+            .iter()
+            .map(|((cat, id), toml)| (format!("{cat}/{id}"), toml.clone()))
+            .collect()
+    }
+
+    pub fn apply_remote_content(&mut self, files: Vec<(String, String)>) {
+        self.sync_detail_changes();
+        let count = files.len();
+        let load = crate::content::load_registry_from_memory(&files);
+
+        // Snapshot existing working registry, drafts, and unsaved edits
+        let old_working = self.working_registry.clone();
+        let preserved_unsaved = self.unsaved.clone();
+        let preserved_drafts = self.draft_data.clone();
+
+        // Update server baseline and file map
+        self.registry = load.registry.clone();
+        self.file_map = load.file_map;
+
+        // Initialize new working registry from remote baseline
+        let mut new_working = load.registry;
+
+        // 1. Re-insert preserved drafts into working copy
+        for ((cat, id), toml_str) in &preserved_drafts {
+            insert_draft_into_registry(&mut new_working, cat, id, toml_str);
+        }
+
+        // 2. Re-apply preserved unsaved modifications from old working copy
+        for (cat, id) in &preserved_unsaved {
+            copy_entity_between_registries(&old_working, &mut new_working, cat, id);
+        }
+
+        self.working_registry = new_working;
+        self.draft_data = preserved_drafts;
+        self.unsaved = preserved_unsaved;
+        self.sync_state = RemoteSyncState::Synced { count };
+        self.rebuild_tree();
+
+        // 3. Maintain open detail inspector if present
+        if let Some(detail) = self.detail.take() {
+            let cat = detail.category;
+            let id = detail.template_id;
+            let was_dirty = detail.dirty;
+            let is_draft = self.draft_data.contains_key(&(cat.clone(), id.clone()));
+            if entity_exists_in_registry(&self.working_registry, &cat, &id) {
+                let mut new_detail = EntityInspectorScreen::new(
+                    self.working_registry.clone(),
+                    cat,
+                    id,
+                    self.file_map.clone(),
+                    Some(self.content_path.clone()),
+                    is_draft,
+                );
+                if was_dirty {
+                    new_detail.dirty = true;
+                }
+                self.detail = Some(new_detail);
+            } else {
+                self.focus = Focus::Tree;
+            }
+        }
+    }
+
+    /// Reverts unsaved changes on the currently selected or inspected entity,
+    /// restoring it to the server/disk baseline (or removing it if it's an unsaved draft).
+    pub(super) fn revert_current_entity(&mut self) -> Result<bool, String> {
+        let (cat, id) = if let Some(ref detail) = self.detail {
+            (detail.category.clone(), detail.template_id.clone())
+        } else if let Some(data) = self.tree.selected_data() {
+            (data.category.clone(), data.id.clone())
+        } else {
+            return Err("No entity selected to revert".to_string());
+        };
+
+        if cat.is_empty() || id.is_empty() {
+            return Err("No entity selected to revert".to_string());
+        }
+
+        let is_draft = self.draft_data.contains_key(&(cat.clone(), id.clone()));
+        if is_draft {
+            self.remove_draft(&cat, &id);
+            self.unsaved.remove(&(cat.clone(), id.clone()));
+            remove_from_registry(&mut self.working_registry, &cat, &id);
+            self.detail = None;
+            self.focus = Focus::Tree;
+            self.rebuild_tree();
+            return Ok(true);
+        }
+
+        let was_unsaved = self.unsaved.remove(&(cat.clone(), id.clone()));
+        let was_dirty = self.detail.as_ref().map(|d| d.dirty).unwrap_or(false);
+
+        if !was_unsaved && !was_dirty {
+            return Ok(false);
+        }
+
+        // Restore pristine version from self.registry into self.working_registry
+        copy_entity_between_registries(&self.registry, &mut self.working_registry, &cat, &id);
+
+        if let Some(ref detail) = self.detail {
+            if detail.category == cat && detail.template_id == id {
+                let new_detail = EntityInspectorScreen::new(
+                    self.working_registry.clone(),
+                    cat.clone(),
+                    id.clone(),
+                    self.file_map.clone(),
+                    Some(self.content_path.clone()),
+                    false,
+                );
+                self.detail = Some(new_detail);
+            }
+        }
+        self.rebuild_tree();
+        Ok(true)
+    }
+
+    pub fn commit_saved_entity(&mut self, cat: &str, id: &str) {
+        if let Some(ref mut detail) = self.detail {
+            if detail.category == cat && detail.template_id == id {
+                detail.apply_changes(&mut self.working_registry);
+                detail.dirty = false;
+            }
+        }
+        copy_entity_between_registries(&self.working_registry, &mut self.registry, cat, id);
+        self.unsaved.remove(&(cat.to_string(), id.to_string()));
+        self.remove_draft(cat, id);
+        self.rebuild_tree();
+    }
+
+    pub fn get_displayed_modified_room(&self, room_id: &str) -> Option<&RoomTemplate> {
+        if let Some(room) = self.detail.as_ref().and_then(|d| d.working_room(room_id)) {
+            return Some(room);
+        }
+        if self
+            .unsaved
+            .contains(&("rooms".to_string(), room_id.to_string()))
+        {
+            return self
+                .working_registry
+                .areas
+                .values()
+                .find_map(|a| a.rooms.get(room_id));
+        }
+        None
+    }
+
+    pub fn apply_remote_catalog(&mut self, files: Vec<RemoteFileInfo>) {
+        let mut map = HashMap::new();
+        for file in files {
+            map.insert(file.path.clone(), file);
+        }
+        self.remote_catalog = Some(map);
+    }
+
+    pub(super) fn reload_from_disk(&mut self) {
+        self.sync_detail_changes();
+        let saved_drafts = std::mem::take(&mut self.draft_data);
+        let preserved_unsaved = std::mem::take(&mut self.unsaved);
+        let old_working = self.working_registry.clone();
+        let (mut registry, file_map) = content::load_templates(&self.content_path);
+        // Re-insert draft entities into the new registry
+        for ((cat, id), toml_str) in &saved_drafts {
+            insert_draft_into_registry(&mut registry, cat, id, toml_str);
+        }
+        // Re-apply preserved unsaved modifications on top of the disk baseline
+        for (cat, id) in &preserved_unsaved {
+            copy_entity_between_registries(&old_working, &mut registry, cat, id);
+        }
+        self.registry = registry.clone();
+        self.working_registry = registry;
+        self.file_map = file_map;
+        self.draft_data = saved_drafts;
+        self.unsaved = preserved_unsaved;
+        self.sync_state = RemoteSyncState::Local;
+        // Maintain open detail inspector if present
+        if let Some(detail) = self.detail.take() {
+            let cat = detail.category;
+            let id = detail.template_id;
+            let was_dirty = detail.dirty;
+            let is_draft = self.draft_data.contains_key(&(cat.clone(), id.clone()));
+            if entity_exists_in_registry(&self.working_registry, &cat, &id) {
+                let mut new_detail = EntityInspectorScreen::new(
+                    self.working_registry.clone(),
+                    cat,
+                    id,
+                    self.file_map.clone(),
+                    Some(self.content_path.clone()),
+                    is_draft,
+                );
+                if was_dirty {
+                    new_detail.dirty = true;
+                }
+                self.detail = Some(new_detail);
+            } else {
+                self.focus = Focus::Tree;
+            }
+        }
+        self.show_help = false;
+        self.search = None;
+        self.search_focus = false;
+        self.rebuild_tree();
+    }
+
+    pub(super) fn sync_detail_changes(&mut self) {
+        if let Some(ref mut detail) = self.detail {
+            if detail.dirty {
+                let old_id = detail.template_id.clone();
+                detail.apply_changes(&mut self.working_registry);
+                let renamed = detail.template_id != old_id;
+                if renamed {
+                    self.unsaved
+                        .remove(&(detail.category.clone(), old_id.clone()));
+                    self.draft_data.remove(&(detail.category.clone(), old_id));
+                    self.drafts_dirty = true;
+                }
+                let inserted = self
+                    .unsaved
+                    .insert((detail.category.clone(), detail.template_id.clone()));
+                if inserted || renamed {
+                    self.rebuild_tree();
+                }
+            }
+        }
+    }
+
+    pub(super) fn open_detail(&mut self, category: String, template_id: String) {
+        if let Some(ref detail) = self.detail {
+            if detail.category == category && detail.template_id == template_id {
+                self.focus = Focus::Detail;
+                return;
+            }
+        }
+        self.sync_detail_changes();
+        let is_draft = self
+            .draft_data
+            .contains_key(&(category.clone(), template_id.clone()));
+        let is_dirty = self
+            .unsaved
+            .contains(&(category.clone(), template_id.clone()));
+        let mut detail = EntityInspectorScreen::new(
+            self.working_registry.clone(),
+            category,
+            template_id,
+            self.file_map.clone(),
+            Some(self.content_path.clone()),
+            is_draft,
+        );
+        if is_dirty {
+            detail.dirty = true;
+        }
+        self.detail = Some(detail);
+        self.focus = Focus::Detail;
+    }
+
+    pub(super) fn create_new_entity(&mut self, category: &str, context_id: Option<&str>) {
+        let category = normalize_category(category);
+        // Shared-file categories (socials/weather/motd/banner) have no per-ID
+        // templates, so there is nothing to create.
+        if crate::screens::entity_inspector::is_raw_content_category(category) {
+            return;
+        }
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let stem = category.strip_suffix('s').unwrap_or(category);
+        let id = format!("{stem}_{ts}");
+
+        let toml_str = match generate_default_content(category, &id) {
+            Ok(s) => s,
+            Err(e) => {
+                tracing::error!("failed to generate default content for {category}/{id}: {e}");
+                return;
+            }
+        };
+
+        // For rooms, directly insert into the parent area instead of
+        // insert_draft_into_registry (which can't handle area-less rooms).
+        if category == "rooms" {
+            if let Some(area_id) = context_id {
+                if let Ok(mut room) =
+                    toml::from_str::<oxide_core::templates::RoomTemplate>(&toml_str)
+                {
+                    room.area = area_id.to_string();
+                    if let Ok(new_toml) = toml::to_string_pretty(&room) {
+                        if let Some(area) = self.registry.areas.get_mut(area_id) {
+                            area.rooms.insert(id.clone(), room.clone());
+                            self.insert_draft(category.to_string(), id.clone(), new_toml);
+                        }
+                        if let Some(area) = self.working_registry.areas.get_mut(area_id) {
+                            area.rooms.insert(id.clone(), room);
+                        }
+                    }
+                }
+            }
+        } else {
+            insert_draft_into_registry(&mut self.registry, category, &id, &toml_str);
+            insert_draft_into_registry(&mut self.working_registry, category, &id, &toml_str);
+            self.insert_draft(category.to_string(), id.clone(), toml_str);
+        }
+
+        self.rebuild_tree();
+        self.open_detail(category.to_string(), id);
+    }
+
+    /// Apply the post-delete bookkeeping shared by keyboard and mouse deletes:
+    /// clears the open detail, drops unsaved/draft state, and removes the
+    /// entity from disk (local or remote).
+    pub(super) fn apply_detail_deletion(&mut self, cat: &str, id: &str, is_draft: bool) {
+        self.detail = None;
+        self.unsaved.remove(&(cat.to_string(), id.to_string()));
+        if is_draft {
+            // Remove from registry and drafts without reloading disk
+            self.remove_draft(cat, id);
+            remove_from_registry(&mut self.working_registry, cat, id);
+            remove_from_registry(&mut self.registry, cat, id);
+            self.rebuild_tree();
+        } else if self.is_online() {
+            let area_id = if cat == "rooms" {
+                find_room_area(&self.registry, id)
+                    .or_else(|| find_room_area(&self.working_registry, id))
+                    .unwrap_or("")
+            } else {
+                ""
+            };
+            let lookup = if cat == "rooms" {
+                format!("{area_id}:{id}")
+            } else {
+                id.to_string()
+            };
+            let raw_path = if let Some(path) = self.file_map.get(cat).and_then(|m| m.get(&lookup)) {
+                path.to_string_lossy().to_string()
+            } else {
+                construct_fallback_path(cat, id, area_id)
+            };
+            let rel_path = clean_remote_path(&raw_path, &self.content_path);
+            self.pending_action = crate::screens::ScreenAction::RpcCall {
+                method: "content.delete".to_string(),
+                params: serde_json::json!({
+                    "path": rel_path,
+                    "confirm": true,
+                }),
+                description: format!(
+                    "delete remote entity {}",
+                    crate::content::display_ref(cat, id)
+                ),
+            };
+            remove_from_registry(&mut self.working_registry, cat, id);
+            remove_from_registry(&mut self.registry, cat, id);
+            self.rebuild_tree();
+        } else {
+            self.reload_from_disk();
+        }
+        self.focus = Focus::Tree;
+    }
+
+    pub(super) fn selected_entity_name(&self) -> Option<String> {
+        let data = self.tree.selected_data()?;
+        if data.id.is_empty() {
+            return None;
+        }
+        if data.category == "areas" {
+            return self
+                .working_registry
+                .areas
+                .get(&data.id)
+                .map(|a| a.name.clone());
+        }
+        if data.category == "rooms" {
+            for area in self.working_registry.areas.values() {
+                if let Some(room) = area.rooms.get(&data.id) {
+                    return Some(room.name.clone());
+                }
+            }
+            return None;
+        }
+        match data.category.as_str() {
+            "mobs" => self
+                .working_registry
+                .mobs
+                .get(&data.id)
+                .map(|m| m.name.clone()),
+            "items" => self
+                .working_registry
+                .items
+                .get(&data.id)
+                .map(|i| i.name.clone()),
+            "quests" => self
+                .working_registry
+                .quests
+                .get(&data.id)
+                .map(|q| q.name.clone()),
+            "factions" => self
+                .working_registry
+                .factions
+                .get(&data.id)
+                .map(|f| f.name.clone()),
+            "recipes" => self
+                .working_registry
+                .recipes
+                .get(&data.id)
+                .map(|r| r.name.clone()),
+            "races" => self
+                .working_registry
+                .races
+                .get(&data.id)
+                .map(|r| r.name.clone()),
+            "classes" => self
+                .working_registry
+                .classes
+                .get(&data.id)
+                .map(|c| c.name.clone()),
+            "skills" => self
+                .working_registry
+                .skills
+                .get(&data.id)
+                .map(|s| s.name.clone()),
+            "stances" => self
+                .working_registry
+                .stances
+                .get(&data.id)
+                .map(|s| s.name.clone()),
+            "sets" => self
+                .working_registry
+                .sets
+                .get(&data.id)
+                .map(|s| s.name.clone()),
+            "affixes" => self
+                .working_registry
+                .affixes
+                .get(&data.id)
+                .map(|a| a.name.clone()),
+            "passives" => self
+                .working_registry
+                .passives
+                .get(&data.id)
+                .map(|p| p.name.clone()),
+            _ => None,
+        }
+    }
+}
+
+pub(super) fn normalize_category(category: &str) -> &str {
+    const MAP: &[(&str, &str)] = &[
+        ("class", "classes"),
+        ("race", "races"),
+        ("skill", "skills"),
+        ("stance", "stances"),
+        ("set", "sets"),
+        ("affix", "affixes"),
+        ("passive", "passives"),
+        ("item", "items"),
+        ("mob", "mobs"),
+        ("room", "rooms"),
+        ("area", "areas"),
+        ("quest", "quests"),
+        ("faction", "factions"),
+        ("recipe", "recipes"),
+        ("shop", "shops"),
+        ("deity", "deities"),
+        ("social", "socials"),
+    ];
+    for (s, p) in MAP {
+        if *s == category {
+            return p;
+        }
+    }
+    category
+}
+
+pub(super) fn generate_default_content(
+    category: &str,
+    id: &str,
+) -> Result<String, Box<dyn std::error::Error>> {
+    let content = match category {
+        "recipes" => toml::to_string_pretty(&oxide_core::RecipeDef {
+            id: id.to_string(),
+            name: id.to_string(),
+            description: String::new(),
+            station: None,
+            skill_requirement: None,
+            difficulty: 1,
+            materials: Vec::new(),
+            result: oxide_core::RecipeResult {
+                template_id: String::new(),
+                quantity: 1,
+            },
+            success_chance: 95,
+            quality_scaling: false,
+            script: None,
+        })?,
+        "factions" => toml::to_string_pretty(&oxide_core::FactionDef {
+            id: id.to_string(),
+            name: id.to_string(),
+            description: String::new(),
+            starting_standing: 0,
+            min_standing: -10000,
+            max_standing: 10000,
+            ranks: Vec::new(),
+            relationships: std::collections::HashMap::new(),
+            aggro_below: -500,
+        })?,
+        "quests" => toml::to_string_pretty(&QuestDef {
+            id: id.to_string(),
+            name: id.to_string(),
+            description: String::new(),
+            level_requirement: 1,
+            repeatable: false,
+            auto_complete: false,
+            giver_npc: None,
+            turn_in_npc: None,
+            prerequisites: Vec::new(),
+            objectives: Vec::new(),
+            rewards: QuestRewards {
+                xp: 0,
+                gold: 0,
+                items: Vec::new(),
+                faction: Vec::new(),
+            },
+            scripts: None,
+            params: HashMap::new(),
+        })?,
+        "items" => toml::to_string_pretty(&ItemTemplate {
+            id: id.to_string(),
+            name: id.to_string(),
+            description: String::new(),
+            item_type: "misc".to_string(),
+            subtype: String::new(),
+            rarity: "common".to_string(),
+            quality: "standard".to_string(),
+            level_requirement: 1,
+            weight: 1.0,
+            value: 0,
+            flags: Vec::new(),
+            allowed_classes: Vec::new(),
+            allowed_races: Vec::new(),
+            allowed_alignments: Vec::new(),
+            requires_skill: None,
+            weapon: None,
+            equipment: None,
+            set: None,
+            triggers: Vec::new(),
+            params: HashMap::new(),
+            ..Default::default()
+        })?,
+        "mobs" => toml::to_string_pretty(&MobTemplate {
+            id: id.to_string(),
+            name: id.to_string(),
+            description: String::new(),
+            short_desc: String::new(),
+            level: 1,
+            attributes: RaceAttributes::default(),
+            health: HealthBounds {
+                current: 10,
+                max: 10,
+            },
+            armor: 0,
+            damage: None,
+            damage_type: None,
+            race: None,
+            size: "medium".to_string(),
+            equipment: Vec::new(),
+            xp_value: 0,
+            loot: LootTable::default(),
+            ai_mode: "idle".to_string(),
+            patrol_route: Vec::new(),
+            wander_rooms: Vec::new(),
+            wander_area: false,
+            aggro_range: 0,
+            aggro_players: false,
+            aggro_mobs: false,
+            aggro_race: Vec::new(),
+            faction: None,
+            faction_standing: 0,
+            trainer_types: Vec::new(),
+            languages: Vec::new(),
+            shop: None,
+            friendly: false,
+            banker: false,
+            skills: Vec::new(),
+            scripts: Vec::new(),
+            params: HashMap::new(),
+        })?,
+        "races" => toml::to_string_pretty(&RaceTemplate {
+            id: id.to_string(),
+            name: id.to_string(),
+            description: String::new(),
+            attributes: RaceAttributes::default(),
+            allowed_classes: Vec::new(),
+            allowed_alignments: Vec::new(),
+            racial_abilities: Vec::new(),
+            allowed_genders: HashMap::new(),
+            appearance_bounds: AppearanceBounds::default(),
+            age_default: 20,
+            age_max: 100,
+            params: HashMap::new(),
+        })?,
+        "classes" => toml::to_string_pretty(&ClassTemplate {
+            id: id.to_string(),
+            name: id.to_string(),
+            description: String::new(),
+            hit_die: 8,
+            attribute_mods: ClassAttributeMods::default(),
+            bab: "poor".to_string(),
+            fort_save: "poor".to_string(),
+            ref_save: "poor".to_string(),
+            will_save: "poor".to_string(),
+            allowed_races: Vec::new(),
+            allowed_alignments: Vec::new(),
+            auto_skills: Vec::new(),
+            params: HashMap::new(),
+            skill_pool: Vec::new(),
+            starting_skill_slots: 3,
+            starting_items: Vec::new(),
+            starting_gold: WalletAmount::default(),
+            deity_policy: DeityPolicy::Any,
+            prestige: false,
+            prestige_gate: None,
+        })?,
+        "skills" => toml::to_string_pretty(&oxide_core::SkillDef::new(
+            id,
+            id,
+            "",
+            oxide_core::SkillType::Combat,
+        ))?,
+        "stances" => toml::to_string_pretty(&StanceDef {
+            id: id.to_string(),
+            name: id.to_string(),
+            ac_bonus: 0,
+            attack_penalty: 0,
+            damage_bonus: 0,
+            ac_penalty: 0,
+            min_level: 1,
+            params: HashMap::new(),
+        })?,
+        "sets" => toml::to_string_pretty(&SetDef {
+            id: id.to_string(),
+            name: id.to_string(),
+            bonuses: Vec::new(),
+            params: HashMap::new(),
+        })?,
+        "affixes" => toml::to_string_pretty(&AffixDef {
+            id: id.to_string(),
+            name: id.to_string(),
+            description: String::new(),
+            affix_type: "prefix".to_string(),
+            element: None,
+            amount: None,
+            stat: None,
+            quality_min: "common".to_string(),
+            slot: Vec::new(),
+            weight: 1,
+            params: HashMap::new(),
+        })?,
+        "passives" => toml::to_string_pretty(&PassiveDef {
+            id: id.to_string(),
+            name: id.to_string(),
+            description: String::new(),
+            effects: Vec::new(),
+            params: HashMap::new(),
+        })?,
+        "areas" => toml::to_string_pretty(&AreaTemplate {
+            id: id.to_string(),
+            name: id.to_string(),
+            description: String::new(),
+            level_range: None,
+            flags: Vec::new(),
+            weather_zone: None,
+            no_weather: false,
+            weather_matrix: HashMap::new(),
+            reset_interval: None,
+            credits: None,
+            spawns: Vec::new(),
+            rooms: HashMap::new(),
+        })?,
+        "rooms" => toml::to_string_pretty(&RoomTemplate {
+            id: id.to_string(),
+            area: String::new(),
+            name: id.to_string(),
+            description: String::new(),
+            exits: HashMap::new(),
+            portals: Vec::new(),
+            flags: Vec::new(),
+            content: RoomContent::default(),
+            allow_revive: false,
+            no_weather: false,
+            exclude_weather: Vec::new(),
+            additional_weather: HashMap::new(),
+            script: None,
+            params: HashMap::new(),
+        })?,
+        "shops" => toml::to_string_pretty(&oxide_core::templates::ShopTemplate {
+            id: id.to_string(),
+            name: id.to_string(),
+            buy_rate: 1.0,
+            sell_rate: 1.0,
+            restock_secs: 300,
+            inventory: Vec::new(),
+            buy_types: Vec::new(),
+            price_mods: HashMap::new(),
+            params: HashMap::new(),
+        })?,
+        "deities" => toml::to_string_pretty(&oxide_core::templates::DeityTemplate {
+            id: id.to_string(),
+            name: id.to_string(),
+            description: String::new(),
+            alignment: None,
+            symbol: String::new(),
+            favored_weapon: None,
+            tenets: Vec::new(),
+            domains: Vec::new(),
+            allowed_races: Vec::new(),
+            allowed_classes: Vec::new(),
+            allowed_alignments: Vec::new(),
+            prayer_effect: None,
+            params: HashMap::new(),
+        })?,
+        _ => return Err(format!("unknown category: {category}").into()),
+    };
+    Ok(content)
+}
+
+/// Parse a raw TOML string into the proper struct and insert into the registry.
+pub fn insert_draft_into_registry(
+    registry: &mut TemplateRegistry,
+    category: &str,
+    id: &str,
+    toml_str: &str,
+) {
+    match category {
+        "quests" => {
+            if let Ok(t) = toml::from_str::<QuestDef>(toml_str) {
+                registry.quests.insert(id.to_string(), t);
+            }
+        }
+        "factions" => {
+            if let Ok(t) = toml::from_str::<oxide_core::FactionDef>(toml_str) {
+                registry.factions.insert(id.to_string(), t);
+            }
+        }
+        "recipes" => {
+            if let Ok(t) = toml::from_str::<oxide_core::RecipeDef>(toml_str) {
+                registry.recipes.insert(id.to_string(), t);
+            }
+        }
+        "items" => {
+            if let Ok(t) = toml::from_str::<ItemTemplate>(toml_str) {
+                registry.items.insert(id.to_string(), t);
+            }
+        }
+        "mobs" => {
+            if let Ok(t) = toml::from_str::<MobTemplate>(toml_str) {
+                registry.mobs.insert(id.to_string(), t);
+            }
+        }
+        "races" => {
+            if let Ok(t) = toml::from_str::<RaceTemplate>(toml_str) {
+                registry.races.insert(id.to_string(), t);
+            }
+        }
+        "classes" => {
+            if let Ok(t) = toml::from_str::<ClassTemplate>(toml_str) {
+                registry.classes.insert(id.to_string(), t);
+            }
+        }
+        "skills" => {
+            if let Ok(t) = toml::from_str::<oxide_core::SkillDef>(toml_str) {
+                registry.skills.insert(id.to_string(), t);
+            }
+        }
+        "stances" => {
+            if let Ok(t) = toml::from_str::<StanceDef>(toml_str) {
+                registry.stances.insert(id.to_string(), t);
+            }
+        }
+        "sets" => {
+            if let Ok(t) = toml::from_str::<SetDef>(toml_str) {
+                registry.sets.insert(id.to_string(), t);
+            }
+        }
+        "affixes" => {
+            if let Ok(t) = toml::from_str::<AffixDef>(toml_str) {
+                registry.affixes.insert(id.to_string(), t);
+            }
+        }
+        "passives" => {
+            if let Ok(t) = toml::from_str::<PassiveDef>(toml_str) {
+                registry.passives.insert(id.to_string(), t);
+            }
+        }
+        "areas" => {
+            if let Ok(t) = toml::from_str::<AreaTemplate>(toml_str) {
+                registry.areas.insert(id.to_string(), t);
+            }
+        }
+        "shops" => {
+            if let Ok(t) = toml::from_str::<oxide_core::templates::ShopTemplate>(toml_str) {
+                registry.shops.insert(id.to_string(), t);
+            }
+        }
+        "deities" => {
+            if let Ok(t) = toml::from_str::<oxide_core::templates::DeityTemplate>(toml_str) {
+                registry.deities.insert(id.to_string(), t);
+            }
+        }
+        "rooms" => {
+            if let Ok(room) = toml::from_str::<RoomTemplate>(toml_str) {
+                let area_id = room.area.clone();
+                if !area_id.is_empty() {
+                    if let Some(area) = registry.areas.get_mut(&area_id) {
+                        area.rooms.insert(id.to_string(), room);
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Remove an entity from the in-memory registry (used for draft deletion).
+pub(crate) fn remove_from_registry(registry: &mut TemplateRegistry, category: &str, id: &str) {
+    match category {
+        "quests" => {
+            registry.quests.remove(id);
+        }
+        "factions" => {
+            registry.factions.remove(id);
+        }
+        "recipes" => {
+            registry.recipes.remove(id);
+        }
+        "items" => {
+            registry.items.remove(id);
+        }
+        "mobs" => {
+            registry.mobs.remove(id);
+        }
+        "races" => {
+            registry.races.remove(id);
+        }
+        "classes" => {
+            registry.classes.remove(id);
+        }
+        "skills" => {
+            registry.skills.remove(id);
+        }
+        "stances" => {
+            registry.stances.remove(id);
+        }
+        "sets" => {
+            registry.sets.remove(id);
+        }
+        "affixes" => {
+            registry.affixes.remove(id);
+        }
+        "passives" => {
+            registry.passives.remove(id);
+        }
+        "areas" => {
+            registry.areas.remove(id);
+        }
+        "shops" => {
+            registry.shops.remove(id);
+        }
+        "deities" => {
+            registry.deities.remove(id);
+        }
+        "rooms" => {
+            for area in registry.areas.values_mut() {
+                area.rooms.remove(id);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Copy a single entity template from `src` registry into `dst` registry.
+pub(crate) fn copy_entity_between_registries(
+    src: &TemplateRegistry,
+    dst: &mut TemplateRegistry,
+    category: &str,
+    id: &str,
+) {
+    match category {
+        "quests" => {
+            if let Some(t) = src.quests.get(id) {
+                dst.quests.insert(id.to_string(), t.clone());
+            }
+        }
+        "factions" => {
+            if let Some(t) = src.factions.get(id) {
+                dst.factions.insert(id.to_string(), t.clone());
+            }
+        }
+        "recipes" => {
+            if let Some(t) = src.recipes.get(id) {
+                dst.recipes.insert(id.to_string(), t.clone());
+            }
+        }
+        "items" => {
+            if let Some(t) = src.items.get(id) {
+                dst.items.insert(id.to_string(), t.clone());
+            }
+        }
+        "mobs" => {
+            if let Some(t) = src.mobs.get(id) {
+                dst.mobs.insert(id.to_string(), t.clone());
+            }
+        }
+        "races" => {
+            if let Some(t) = src.races.get(id) {
+                dst.races.insert(id.to_string(), t.clone());
+            }
+        }
+        "classes" => {
+            if let Some(t) = src.classes.get(id) {
+                dst.classes.insert(id.to_string(), t.clone());
+            }
+        }
+        "skills" => {
+            if let Some(t) = src.skills.get(id) {
+                dst.skills.insert(id.to_string(), t.clone());
+            }
+        }
+        "stances" => {
+            if let Some(t) = src.stances.get(id) {
+                dst.stances.insert(id.to_string(), t.clone());
+            }
+        }
+        "sets" => {
+            if let Some(t) = src.sets.get(id) {
+                dst.sets.insert(id.to_string(), t.clone());
+            }
+        }
+        "affixes" => {
+            if let Some(t) = src.affixes.get(id) {
+                dst.affixes.insert(id.to_string(), t.clone());
+            }
+        }
+        "passives" => {
+            if let Some(t) = src.passives.get(id) {
+                dst.passives.insert(id.to_string(), t.clone());
+            }
+        }
+        "areas" => {
+            if let Some(t) = src.areas.get(id) {
+                dst.areas.insert(id.to_string(), t.clone());
+            }
+        }
+        "shops" => {
+            if let Some(t) = src.shops.get(id) {
+                dst.shops.insert(id.to_string(), t.clone());
+            }
+        }
+        "deities" => {
+            if let Some(t) = src.deities.get(id) {
+                dst.deities.insert(id.to_string(), t.clone());
+            }
+        }
+        "rooms" => {
+            if let Some((containing_area, room)) = src
+                .areas
+                .iter()
+                .find_map(|(aid, a)| a.rooms.get(id).map(|r| (aid.as_str(), r.clone())))
+            {
+                let target_area = if !room.area.is_empty() {
+                    room.area.as_str()
+                } else {
+                    containing_area
+                };
+                for area in dst.areas.values_mut() {
+                    area.rooms.remove(id);
+                }
+                if let Some(area) = dst.areas.get_mut(target_area) {
+                    area.rooms.insert(id.to_string(), room);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+pub(crate) fn find_room_area<'a>(registry: &'a TemplateRegistry, room_id: &str) -> Option<&'a str> {
+    registry.areas.iter().find_map(|(area_id, area)| {
+        if let Some(room) = area.rooms.get(room_id) {
+            if !room.area.is_empty() {
+                Some(room.area.as_str())
+            } else {
+                Some(area_id.as_str())
+            }
+        } else {
+            None
+        }
+    })
+}
+
+pub(crate) fn clean_remote_path(path_str: &str, content_path: &Path) -> String {
+    let p = Path::new(path_str);
+    let relative = p.strip_prefix(content_path).unwrap_or(p);
+    let s = relative.to_string_lossy().replace('\\', "/");
+    let trimmed = s.trim_start_matches('/');
+    let without_content = if let Some(rest) = trimmed.strip_prefix("content/") {
+        rest
+    } else if let Some(idx) = trimmed.rfind("/content/") {
+        &trimmed[idx + "/content/".len()..]
+    } else {
+        trimmed
+    };
+    without_content.trim_start_matches('/').to_string()
+}
+
+pub(super) fn construct_fallback_path(cat: &str, id: &str, area_id: &str) -> String {
+    match cat {
+        "rooms" => {
+            if !area_id.is_empty() {
+                format!("areas/{area_id}/rooms/{id}.toml")
+            } else {
+                format!("rooms/{id}.toml")
+            }
+        }
+        "areas" => format!("areas/{id}/area.toml"),
+        _ => format!("{cat}/{id}.toml"),
+    }
+}
+
+pub fn entity_exists_in_registry(registry: &TemplateRegistry, cat: &str, id: &str) -> bool {
+    match cat {
+        "items" => registry.items.contains_key(id),
+        "mobs" => registry.mobs.contains_key(id),
+        "races" => registry.races.contains_key(id),
+        "classes" => registry.classes.contains_key(id),
+        "skills" => registry.skills.contains_key(id),
+        "stances" => registry.stances.contains_key(id),
+        "sets" => registry.sets.contains_key(id),
+        "affixes" => registry.affixes.contains_key(id),
+        "passives" => registry.passives.contains_key(id),
+        "areas" => registry.areas.contains_key(id),
+        "rooms" => registry.areas.values().any(|a| a.rooms.contains_key(id)),
+        "quests" => registry.quests.contains_key(id),
+        "factions" => registry.factions.contains_key(id),
+        "recipes" => registry.recipes.contains_key(id),
+        "shops" => registry.shops.contains_key(id),
+        "deities" => registry.deities.contains_key(id),
+        _ => false,
+    }
+}

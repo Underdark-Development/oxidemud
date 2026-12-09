@@ -1,6 +1,6 @@
 use crate::app::App;
 use crate::components::CommandAction;
-use crate::screens::{has_action_modifier, ScreenId};
+use crate::screens::ScreenId;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 pub fn handle_key(app: &mut App, key: KeyEvent) {
@@ -113,12 +113,6 @@ pub fn handle_key(app: &mut App, key: KeyEvent) {
         }
     }
 
-    // Global: Ctrl+B to toggle sidebar
-    if key.code == KeyCode::Char('b') && key.modifiers == KeyModifiers::CONTROL {
-        app.handle_command_action(CommandAction::ToggleSidebar);
-        return;
-    }
-
     // Global: Ctrl+M to toggle mouse capture
     if (key.code == KeyCode::Char('m') || key.code == KeyCode::Char('M'))
         && key.modifiers == KeyModifiers::CONTROL
@@ -147,49 +141,6 @@ pub fn handle_key(app: &mut App, key: KeyEvent) {
             }
             _ => {}
         }
-    }
-
-    // Sidebar focused: dispatch to sidebar
-    if app.sidebar_visible && app.sidebar_focused {
-        match key.code {
-            KeyCode::Tab | KeyCode::BackTab => {
-                app.sidebar_focused = false;
-                app.active_screen_mut().sidebar_focus_lost(
-                    key.code == KeyCode::BackTab || key.modifiers == KeyModifiers::SHIFT,
-                );
-                return;
-            }
-            KeyCode::Esc => {
-                app.sidebar_focused = false;
-                return;
-            }
-            KeyCode::Char('/') if !has_action_modifier(&key) => {
-                app.handle_command_action(CommandAction::ToggleSearch);
-                app.sidebar_focused = false;
-                return;
-            }
-            KeyCode::Char('?') if !has_action_modifier(&key) => {
-                app.handle_command_action(CommandAction::ToggleHelp);
-                app.sidebar_focused = false;
-                return;
-            }
-            _ => {
-                if let Some(action) = app.command_sidebar.handle_key(key) {
-                    app.sidebar_focused = false;
-                    app.handle_command_action(action);
-                }
-                return;
-            }
-        }
-    }
-
-    // Tab/BackTab in main area: forward to screen first
-    if matches!(key.code, KeyCode::Tab | KeyCode::BackTab) {
-        let handled = app.active_screen_mut().handle_key(key);
-        if !handled && app.sidebar_visible {
-            app.sidebar_focused = true;
-        }
-        return;
     }
 
     // Forward to active screen
@@ -259,18 +210,10 @@ mod tests {
         };
         let app = App::new(cli.clone(), config.clone());
         assert_eq!(app.active_screen, ScreenId::LiveDashboard);
-        assert!(
-            !app.sidebar_visible,
-            "LiveDashboard should start with sidebar hidden"
-        );
 
         cli.screen = Some("room".to_string());
         let app2 = App::new(cli, config);
         assert_eq!(app2.active_screen, ScreenId::RoomGrid);
-        assert!(
-            !app2.sidebar_visible,
-            "RoomGrid should honor default sidebar_open (false)"
-        );
     }
 
     #[test]
@@ -307,12 +250,10 @@ mod tests {
         handle_key(&mut app, ctrl(KeyCode::Char('p')));
         handle_key(&mut app, key(KeyCode::F(2)));
         handle_key(&mut app, ctrl(KeyCode::Char('d')));
-        handle_key(&mut app, ctrl(KeyCode::Char('b')));
 
         assert!(!app.command_palette_open);
         assert_eq!(app.active_screen, ScreenId::Entities);
         assert!(app.quit_dialog.is_none());
-        assert!(!app.sidebar_visible);
         assert!(app.active_screen().modal_overlay_active());
     }
 
@@ -342,9 +283,6 @@ mod tests {
 
         handle_key(&mut app, key(KeyCode::F(2)));
         assert_eq!(app.active_screen, ScreenId::RoomGrid);
-
-        handle_key(&mut app, ctrl(KeyCode::Char('b')));
-        assert!(app.sidebar_visible);
     }
 
     #[test]

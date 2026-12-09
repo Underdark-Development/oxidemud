@@ -1,6 +1,6 @@
+mod actions;
 pub mod button;
 pub mod command_palette;
-pub mod command_sidebar;
 mod context_menu;
 pub mod dialog;
 pub mod dropdown;
@@ -14,9 +14,9 @@ mod tabs;
 pub mod tooltip;
 mod tree;
 
+pub use actions::CommandAction;
 pub use button::Button;
 pub use command_palette::{CommandPalette, PaletteItem};
-pub use command_sidebar::CommandAction;
 pub use context_menu::ContextMenu;
 pub use dialog::Dialog;
 pub use form::{FieldType, Form, FormField};

@@ -101,11 +101,6 @@ impl CommandPalette {
             ),
             PaletteItem::new("Validate Content", None, CommandAction::ValidateContent),
             PaletteItem::new(
-                "Toggle Sidebar",
-                Some("Ctrl+B"),
-                CommandAction::ToggleSidebar,
-            ),
-            PaletteItem::new(
                 "Show Notification History Log",
                 None,
                 CommandAction::ShowNotificationHistory,

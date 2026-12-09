@@ -1,0 +1,1205 @@
+use ratatui::{
+    crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind},
+    layout::{Constraint, Layout, Rect},
+};
+
+use std::time::Instant;
+
+use super::dialogs::*;
+use super::*;
+use crate::screens::has_action_modifier;
+
+fn is_word_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+fn prev_char_boundary(s: &str, cursor: usize) -> usize {
+    let cur = cursor.min(s.len());
+    if cur == 0 {
+        return 0;
+    }
+    s.char_indices()
+        .map(|(idx, _)| idx)
+        .take_while(|&idx| idx < cur)
+        .last()
+        .unwrap_or(0)
+}
+
+fn next_char_boundary(s: &str, cursor: usize) -> usize {
+    let cur = cursor.min(s.len());
+    s.char_indices()
+        .map(|(idx, _)| idx)
+        .find(|&idx| idx > cur)
+        .unwrap_or(s.len())
+}
+
+pub(super) fn prev_word_boundary(s: &str, cursor: usize) -> usize {
+    let cur = cursor.min(s.len());
+    if cur == 0 {
+        return 0;
+    }
+    let chars: Vec<(usize, char)> = s.char_indices().collect();
+    let idx = chars
+        .iter()
+        .position(|&(byte_idx, _)| byte_idx >= cur)
+        .unwrap_or(chars.len());
+    if idx == 0 {
+        return 0;
+    }
+    let mut i = idx;
+    while i > 0 && chars[i - 1].1.is_whitespace() {
+        i -= 1;
+    }
+    if i == 0 {
+        return 0;
+    }
+    if is_word_char(chars[i - 1].1) {
+        while i > 0 && is_word_char(chars[i - 1].1) {
+            i -= 1;
+        }
+    } else {
+        while i > 0 && !is_word_char(chars[i - 1].1) && !chars[i - 1].1.is_whitespace() {
+            i -= 1;
+        }
+    }
+    if i < chars.len() {
+        chars[i].0
+    } else {
+        0
+    }
+}
+
+pub(super) fn next_word_boundary(s: &str, cursor: usize) -> usize {
+    let cur = cursor.min(s.len());
+    let chars: Vec<(usize, char)> = s.char_indices().collect();
+    let idx = chars
+        .iter()
+        .position(|&(byte_idx, _)| byte_idx >= cur)
+        .unwrap_or(chars.len());
+    if idx >= chars.len() {
+        return s.len();
+    }
+    let mut i = idx;
+    if chars[i].1.is_whitespace() {
+        while i < chars.len() && chars[i].1.is_whitespace() {
+            i += 1;
+        }
+    } else if is_word_char(chars[i].1) {
+        while i < chars.len() && is_word_char(chars[i].1) {
+            i += 1;
+        }
+    } else {
+        while i < chars.len() && !is_word_char(chars[i].1) && !chars[i].1.is_whitespace() {
+            i += 1;
+        }
+    }
+    if i < chars.len() {
+        chars[i].0
+    } else {
+        s.len()
+    }
+}
+
+pub(super) fn handle_text_field_key(
+    text: &mut String,
+    cursor: &mut usize,
+    key: KeyEvent,
+    is_digits_only: bool,
+) -> bool {
+    let m = key.modifiers;
+    *cursor = (*cursor).min(text.len());
+    if !text.is_char_boundary(*cursor) {
+        *cursor = prev_char_boundary(text, *cursor);
+    }
+
+    // Line navigation (Home / Cmd+Left / Ctrl+A)
+    if key.code == KeyCode::Home
+        || (m.contains(KeyModifiers::SUPER) && key.code == KeyCode::Left)
+        || (m.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('a'))
+    {
+        *cursor = 0;
+        return true;
+    }
+
+    // Line navigation (End / Cmd+Right / Ctrl+E)
+    if key.code == KeyCode::End
+        || (m.contains(KeyModifiers::SUPER) && key.code == KeyCode::Right)
+        || (m.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('e'))
+    {
+        *cursor = text.len();
+        return true;
+    }
+
+    // Word navigation (Alt+Left / Option+Left / Ctrl+Left / Alt+b)
+    if ((m.contains(KeyModifiers::ALT) || m.contains(KeyModifiers::CONTROL))
+        && key.code == KeyCode::Left)
+        || (m.contains(KeyModifiers::ALT) && key.code == KeyCode::Char('b'))
+    {
+        *cursor = prev_word_boundary(text, *cursor);
+        return true;
+    }
+
+    // Word navigation (Alt+Right / Option+Right / Ctrl+Right / Alt+f)
+    if ((m.contains(KeyModifiers::ALT) || m.contains(KeyModifiers::CONTROL))
+        && key.code == KeyCode::Right)
+        || (m.contains(KeyModifiers::ALT) && key.code == KeyCode::Char('f'))
+    {
+        *cursor = next_word_boundary(text, *cursor);
+        return true;
+    }
+
+    // Line deletion to start (Cmd+Backspace / Ctrl+U)
+    if (m.contains(KeyModifiers::SUPER) && key.code == KeyCode::Backspace)
+        || (m.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('u'))
+    {
+        if *cursor > 0 {
+            text.drain(..*cursor);
+            *cursor = 0;
+        }
+        return true;
+    }
+
+    // Line deletion to end (Cmd+Delete / Ctrl+K)
+    if (m.contains(KeyModifiers::SUPER) && key.code == KeyCode::Delete)
+        || (m.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('k'))
+    {
+        if *cursor < text.len() {
+            text.truncate(*cursor);
+        }
+        return true;
+    }
+
+    // Word deletion backward (Alt+Backspace / Option+Backspace / Ctrl+Backspace / Ctrl+W)
+    if (m.contains(KeyModifiers::ALT) && key.code == KeyCode::Backspace)
+        || (m.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Backspace)
+        || (m.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('w'))
+    {
+        let prev = prev_word_boundary(text, *cursor);
+        if prev < *cursor {
+            text.drain(prev..*cursor);
+            *cursor = prev;
+        }
+        return true;
+    }
+
+    // Word deletion forward (Alt+Delete / Option+Delete / Ctrl+Delete / Alt+d)
+    if (m.contains(KeyModifiers::ALT) && key.code == KeyCode::Delete)
+        || (m.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Delete)
+        || (m.contains(KeyModifiers::ALT) && key.code == KeyCode::Char('d'))
+    {
+        let next = next_word_boundary(text, *cursor);
+        if next > *cursor {
+            text.drain(*cursor..next);
+        }
+        return true;
+    }
+
+    // Single character deletion backward (Backspace / Ctrl+H)
+    if key.code == KeyCode::Backspace
+        || (m == KeyModifiers::CONTROL && key.code == KeyCode::Char('h'))
+    {
+        if *cursor > 0 {
+            let prev = prev_char_boundary(text, *cursor);
+            text.drain(prev..*cursor);
+            *cursor = prev;
+        }
+        return true;
+    }
+
+    // Single character deletion forward (Delete / Ctrl+D)
+    if key.code == KeyCode::Delete || (m == KeyModifiers::CONTROL && key.code == KeyCode::Char('d'))
+    {
+        if *cursor < text.len() {
+            let next = next_char_boundary(text, *cursor);
+            text.drain(*cursor..next);
+        }
+        return true;
+    }
+
+    // Single character navigation (Left / Ctrl+B)
+    if key.code == KeyCode::Left || (m == KeyModifiers::CONTROL && key.code == KeyCode::Char('b')) {
+        *cursor = prev_char_boundary(text, *cursor);
+        return true;
+    }
+
+    // Single character navigation (Right / Ctrl+F)
+    if key.code == KeyCode::Right || (m == KeyModifiers::CONTROL && key.code == KeyCode::Char('f'))
+    {
+        *cursor = next_char_boundary(text, *cursor);
+        return true;
+    }
+
+    // Character insertion
+    if let KeyCode::Char(c) = key.code {
+        if !m.contains(KeyModifiers::CONTROL)
+            && !m.contains(KeyModifiers::SUPER)
+            && !m.contains(KeyModifiers::ALT)
+            && (!is_digits_only || c.is_ascii_digit())
+        {
+            text.insert(*cursor, c);
+            *cursor += c.len_utf8();
+            return true;
+        }
+    }
+
+    false
+}
+
+impl LiveDashboardScreen {
+    pub(super) fn handle_key_inner(&mut self, key: KeyEvent) -> bool {
+        if self.connect_dialog.is_open {
+            match key.code {
+                KeyCode::Esc => {
+                    self.connect_dialog.is_open = false;
+                    return true;
+                }
+                KeyCode::Tab | KeyCode::Down => {
+                    self.connect_dialog.active_field = self.connect_dialog.active_field.next();
+                    self.connect_dialog.sync_cursor_to_end();
+                    return true;
+                }
+                KeyCode::BackTab | KeyCode::Up => {
+                    self.connect_dialog.active_field = self.connect_dialog.active_field.prev();
+                    self.connect_dialog.sync_cursor_to_end();
+                    return true;
+                }
+                KeyCode::Enter => {
+                    self.submit_reconnect();
+                    return true;
+                }
+                KeyCode::Char(' ') => match self.connect_dialog.active_field {
+                    ConnectField::Tls => {
+                        self.connect_dialog.tls = !self.connect_dialog.tls;
+                        return true;
+                    }
+                    ConnectField::SaveDefault => {
+                        self.connect_dialog.save_default = !self.connect_dialog.save_default;
+                        return true;
+                    }
+                    _ => {}
+                },
+                _ => {}
+            }
+
+            match self.connect_dialog.active_field {
+                ConnectField::Host => {
+                    handle_text_field_key(
+                        &mut self.connect_dialog.host,
+                        &mut self.connect_dialog.host_cursor,
+                        key,
+                        false,
+                    );
+                    return true;
+                }
+                ConnectField::Port => {
+                    handle_text_field_key(
+                        &mut self.connect_dialog.port,
+                        &mut self.connect_dialog.port_cursor,
+                        key,
+                        true,
+                    );
+                    return true;
+                }
+                ConnectField::Tls => match key.code {
+                    KeyCode::Left | KeyCode::Right => {
+                        self.connect_dialog.tls = !self.connect_dialog.tls;
+                        return true;
+                    }
+                    _ => return true,
+                },
+                ConnectField::ApiKey => {
+                    handle_text_field_key(
+                        &mut self.connect_dialog.api_key,
+                        &mut self.connect_dialog.api_key_cursor,
+                        key,
+                        false,
+                    );
+                    return true;
+                }
+                ConnectField::SaveDefault => match key.code {
+                    KeyCode::Left | KeyCode::Right => {
+                        self.connect_dialog.save_default = !self.connect_dialog.save_default;
+                        return true;
+                    }
+                    _ => return true,
+                },
+            }
+        }
+
+        if self.gecho_dialog_open {
+            match key.code {
+                KeyCode::Esc => {
+                    self.gecho_dialog_open = false;
+                    self.gecho_input.clear();
+                    self.gecho_cursor = 0;
+                    return true;
+                }
+                KeyCode::Enter => {
+                    self.submit_gecho();
+                    return true;
+                }
+                _ => {
+                    handle_text_field_key(
+                        &mut self.gecho_input,
+                        &mut self.gecho_cursor,
+                        key,
+                        false,
+                    );
+                    return true;
+                }
+            }
+        }
+
+        if self.kick_dialog_open {
+            match key.code {
+                KeyCode::Esc | KeyCode::Char('n') | KeyCode::Char('N') => {
+                    self.kick_dialog_open = false;
+                    self.kick_target = None;
+                    return true;
+                }
+                KeyCode::Enter | KeyCode::Char('y') | KeyCode::Char('Y') => {
+                    self.submit_kick();
+                    return true;
+                }
+                _ => return true,
+            }
+        }
+
+        if self.shutdown_dialog_open {
+            match key.code {
+                KeyCode::Esc => {
+                    self.shutdown_dialog_open = false;
+                    self.shutdown_delay_input.clear();
+                    self.shutdown_cursor = 0;
+                    return true;
+                }
+                KeyCode::Enter => {
+                    self.submit_shutdown();
+                    return true;
+                }
+                _ => {
+                    handle_text_field_key(
+                        &mut self.shutdown_delay_input,
+                        &mut self.shutdown_cursor,
+                        key,
+                        true,
+                    );
+                    return true;
+                }
+            }
+        }
+
+        if self.character_inspector.advance_dialog_open {
+            match key.code {
+                KeyCode::Esc => {
+                    self.character_inspector.advance_dialog_open = false;
+                    return true;
+                }
+                KeyCode::Enter => {
+                    let lvl = self
+                        .character_inspector
+                        .advance_input
+                        .trim()
+                        .parse::<u8>()
+                        .unwrap_or(1);
+                    self.submit_advance(lvl);
+                    return true;
+                }
+                _ => {
+                    handle_text_field_key(
+                        &mut self.character_inspector.advance_input,
+                        &mut self.character_inspector.advance_cursor,
+                        key,
+                        true,
+                    );
+                    return true;
+                }
+            }
+        }
+
+        if self.character_inspector.force_cmd_dialog_open {
+            match key.code {
+                KeyCode::Esc => {
+                    self.character_inspector.force_cmd_dialog_open = false;
+                    return true;
+                }
+                KeyCode::Enter => {
+                    let cmd = self.character_inspector.force_cmd_input.trim().to_string();
+                    self.submit_force_command(&cmd);
+                    return true;
+                }
+                _ => {
+                    handle_text_field_key(
+                        &mut self.character_inspector.force_cmd_input,
+                        &mut self.character_inspector.force_cmd_cursor,
+                        key,
+                        false,
+                    );
+                    return true;
+                }
+            }
+        }
+
+        if self.character_inspector.is_open {
+            match key.code {
+                KeyCode::Esc => {
+                    self.close_character_inspector();
+                    return true;
+                }
+                KeyCode::Char('h') | KeyCode::Char('H') if !has_action_modifier(&key) => {
+                    self.submit_heal();
+                    return true;
+                }
+                KeyCode::Char('r') | KeyCode::Char('R') if !has_action_modifier(&key) => {
+                    self.submit_revive();
+                    return true;
+                }
+                KeyCode::Char('a') | KeyCode::Char('A') if !has_action_modifier(&key) => {
+                    self.character_inspector.advance_dialog_open = true;
+                    self.character_inspector.advance_input = "50".into();
+                    self.character_inspector.advance_cursor = 2;
+                    return true;
+                }
+                KeyCode::Char('m') | KeyCode::Char('M') if !has_action_modifier(&key) => {
+                    self.character_inspector.force_cmd_dialog_open = true;
+                    self.character_inspector.force_cmd_input.clear();
+                    self.character_inspector.force_cmd_cursor = 0;
+                    return true;
+                }
+                KeyCode::Char('k') | KeyCode::Char('K') if !has_action_modifier(&key) => {
+                    if let Some(ref p) = self.character_inspector.player {
+                        self.kick_target = Some(p.name.clone());
+                        self.kick_dialog_open = true;
+                    }
+                    return true;
+                }
+                _ => return true,
+            }
+        }
+
+        // Filter Input Overlay
+        if self.log_stream.filter_text.active {
+            match key.code {
+                KeyCode::Esc => {
+                    self.log_stream.filter_text.query.clear();
+                    self.log_stream.filter_text.cursor = 0;
+                    self.log_stream.filter_text.active = false;
+                    return true;
+                }
+                KeyCode::Enter => {
+                    self.log_stream.filter_text.active = false;
+                    return true;
+                }
+                _ => {
+                    handle_text_field_key(
+                        &mut self.log_stream.filter_text.query,
+                        &mut self.log_stream.filter_text.cursor,
+                        key,
+                        false,
+                    );
+                    return true;
+                }
+            }
+        }
+
+        // Dedicated Full Log Screen View
+        if self.view_mode == DashboardView::FullLog {
+            match key.code {
+                KeyCode::Esc if !self.log_stream.filter_text.query.trim().is_empty() => {
+                    self.log_stream.filter_text.query.clear();
+                    self.log_stream.filter_text.cursor = 0;
+                    return true;
+                }
+                KeyCode::Esc | KeyCode::Tab | KeyCode::Char('q') | KeyCode::Char('Q')
+                    if !has_action_modifier(&key) =>
+                {
+                    self.view_mode = DashboardView::Dashboard;
+                    return true;
+                }
+                KeyCode::Char('l') | KeyCode::Char('L') if !has_action_modifier(&key) => {
+                    self.view_mode = DashboardView::Dashboard;
+                    return true;
+                }
+                KeyCode::Char('e') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                    self.export_logs();
+                    return true;
+                }
+                KeyCode::Char(' ') if !has_action_modifier(&key) => {
+                    self.log_stream.paused = !self.log_stream.paused;
+                    self.log_scroll_paused = self.log_stream.paused;
+                    return true;
+                }
+                KeyCode::Char('/') if !has_action_modifier(&key) => {
+                    self.log_stream.filter_text.active = true;
+                    self.log_stream.filter_text.cursor = self.log_stream.filter_text.query.len();
+                    return true;
+                }
+                KeyCode::Char('[') if !has_action_modifier(&key) => {
+                    self.log_stream.filter_tab = self.log_stream.filter_tab.prev();
+                    self.log_stream.scroll_offset = 0;
+                    return true;
+                }
+                KeyCode::Char(']') if !has_action_modifier(&key) => {
+                    self.log_stream.filter_tab = self.log_stream.filter_tab.next();
+                    self.log_stream.scroll_offset = 0;
+                    return true;
+                }
+                KeyCode::Left => {
+                    self.log_stream.filter_tab = self.log_stream.filter_tab.prev();
+                    self.log_stream.scroll_offset = 0;
+                    return true;
+                }
+                KeyCode::Right => {
+                    self.log_stream.filter_tab = self.log_stream.filter_tab.next();
+                    self.log_stream.scroll_offset = 0;
+                    return true;
+                }
+                KeyCode::Char('k') if !has_action_modifier(&key) => {
+                    self.scroll_log_up(1);
+                    return true;
+                }
+                KeyCode::Char('j') if !has_action_modifier(&key) => {
+                    self.scroll_log_down(1);
+                    return true;
+                }
+                KeyCode::Up => {
+                    self.scroll_log_up(1);
+                    return true;
+                }
+                KeyCode::Down => {
+                    self.scroll_log_down(1);
+                    return true;
+                }
+                KeyCode::PageUp => {
+                    self.scroll_log_up(10);
+                    return true;
+                }
+                KeyCode::PageDown => {
+                    self.scroll_log_down(10);
+                    return true;
+                }
+                KeyCode::Home => {
+                    self.scroll_log_to_top();
+                    return true;
+                }
+                KeyCode::End => {
+                    self.scroll_log_to_bottom();
+                    return true;
+                }
+                _ => return false,
+            }
+        }
+
+        // Export hotkey works anywhere in Dashboard
+        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('e') {
+            self.export_logs();
+            return true;
+        }
+
+        // Log-pane specific keys when DashboardPane::Logs is focused
+        if self.focused_pane == DashboardPane::Logs {
+            match key.code {
+                KeyCode::Esc if !self.log_stream.filter_text.query.trim().is_empty() => {
+                    self.log_stream.filter_text.query.clear();
+                    self.log_stream.filter_text.cursor = 0;
+                    return true;
+                }
+                KeyCode::Char('/') if !has_action_modifier(&key) => {
+                    self.log_stream.filter_text.active = true;
+                    self.log_stream.filter_text.cursor = self.log_stream.filter_text.query.len();
+                    return true;
+                }
+                KeyCode::Char(' ') if !has_action_modifier(&key) => {
+                    self.log_stream.paused = !self.log_stream.paused;
+                    self.log_scroll_paused = self.log_stream.paused;
+                    return true;
+                }
+                KeyCode::Char('[') if !has_action_modifier(&key) => {
+                    self.log_stream.filter_tab = self.log_stream.filter_tab.prev();
+                    self.log_stream.scroll_offset = 0;
+                    return true;
+                }
+                KeyCode::Char(']') if !has_action_modifier(&key) => {
+                    self.log_stream.filter_tab = self.log_stream.filter_tab.next();
+                    self.log_stream.scroll_offset = 0;
+                    return true;
+                }
+                KeyCode::Char('k') if !has_action_modifier(&key) => {
+                    self.scroll_log_up(1);
+                    return true;
+                }
+                KeyCode::Char('j') if !has_action_modifier(&key) => {
+                    self.scroll_log_down(1);
+                    return true;
+                }
+                KeyCode::Up => {
+                    self.scroll_log_up(1);
+                    return true;
+                }
+                KeyCode::Down => {
+                    self.scroll_log_down(1);
+                    return true;
+                }
+                KeyCode::PageUp => {
+                    self.scroll_log_up(6);
+                    return true;
+                }
+                KeyCode::PageDown => {
+                    self.scroll_log_down(6);
+                    return true;
+                }
+                KeyCode::Home => {
+                    self.scroll_log_to_top();
+                    return true;
+                }
+                KeyCode::End => {
+                    self.scroll_log_to_bottom();
+                    return true;
+                }
+                _ => {}
+            }
+        }
+
+        // Global dashboard navigation
+        match key.code {
+            KeyCode::Tab => {
+                self.focused_pane = self.focused_pane.next();
+                true
+            }
+            KeyCode::BackTab => {
+                self.focused_pane = self.focused_pane.prev();
+                true
+            }
+            KeyCode::Char('1') if !has_action_modifier(&key) => {
+                self.focused_pane = DashboardPane::Metrics;
+                true
+            }
+            KeyCode::Char('2') if !has_action_modifier(&key) => {
+                self.focused_pane = DashboardPane::Players;
+                true
+            }
+            KeyCode::Char('3') if !has_action_modifier(&key) => {
+                self.focused_pane = DashboardPane::Logs;
+                true
+            }
+            KeyCode::Char('l') | KeyCode::Char('L') if !has_action_modifier(&key) => {
+                self.view_mode = match self.view_mode {
+                    DashboardView::Dashboard => DashboardView::FullLog,
+                    DashboardView::FullLog => DashboardView::Dashboard,
+                };
+                true
+            }
+            KeyCode::Char('c') | KeyCode::Char('C') if !has_action_modifier(&key) => {
+                self.connect_dialog.is_open = true;
+                self.connect_dialog.active_field = ConnectField::Host;
+                self.connect_dialog.sync_cursor_to_end();
+                true
+            }
+            KeyCode::Char('g') | KeyCode::Char('G') if !has_action_modifier(&key) => {
+                self.gecho_dialog_open = true;
+                self.gecho_cursor = self.gecho_input.len();
+                true
+            }
+            KeyCode::Char('k') | KeyCode::Char('K') if !has_action_modifier(&key) => {
+                if let Some(ref t) = self.telemetry {
+                    if let Some(sel) = self.table_state.selected() {
+                        if let Some(p) = t.players.get(sel) {
+                            self.kick_target = Some(p.name.clone());
+                            self.kick_dialog_open = true;
+                            return true;
+                        }
+                    }
+                }
+                true
+            }
+            KeyCode::Char('s') | KeyCode::Char('S') if !has_action_modifier(&key) => {
+                self.shutdown_dialog_open = true;
+                self.shutdown_cursor = self.shutdown_delay_input.len();
+                true
+            }
+            KeyCode::Char('i') | KeyCode::Char('I')
+                if !has_action_modifier(&key) && self.focused_pane == DashboardPane::Players =>
+            {
+                if let Some(ref t) = self.telemetry {
+                    if let Some(sel) = self.table_state.selected() {
+                        if let Some(p) = t.players.get(sel) {
+                            self.open_character_inspector(p.clone());
+                            return true;
+                        }
+                    }
+                }
+                true
+            }
+            KeyCode::Enter if self.focused_pane == DashboardPane::Players => {
+                if let Some(ref t) = self.telemetry {
+                    if let Some(sel) = self.table_state.selected() {
+                        if let Some(p) = t.players.get(sel) {
+                            self.open_character_inspector(p.clone());
+                            return true;
+                        }
+                    }
+                }
+                true
+            }
+            KeyCode::Char('j')
+                if !has_action_modifier(&key) && self.focused_pane == DashboardPane::Players =>
+            {
+                if let Some(ref t) = self.telemetry {
+                    if !t.players.is_empty() {
+                        let i = match self.table_state.selected() {
+                            Some(i) => (i + 1) % t.players.len(),
+                            None => 0,
+                        };
+                        self.table_state.select(Some(i));
+                    }
+                }
+                true
+            }
+            KeyCode::Down if self.focused_pane == DashboardPane::Players => {
+                if let Some(ref t) = self.telemetry {
+                    if !t.players.is_empty() {
+                        let i = match self.table_state.selected() {
+                            Some(i) => (i + 1) % t.players.len(),
+                            None => 0,
+                        };
+                        self.table_state.select(Some(i));
+                    }
+                }
+                true
+            }
+            KeyCode::Up if self.focused_pane == DashboardPane::Players => {
+                if let Some(ref t) = self.telemetry {
+                    if !t.players.is_empty() {
+                        let i = match self.table_state.selected() {
+                            Some(i) => {
+                                if i == 0 {
+                                    t.players.len() - 1
+                                } else {
+                                    i - 1
+                                }
+                            }
+                            None => 0,
+                        };
+                        self.table_state.select(Some(i));
+                    }
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub(super) fn handle_mouse_inner(&mut self, mouse: MouseEvent, _area: Rect) {
+        let (col, row) = (mouse.column, mouse.row);
+
+        // 1. Connection Dialog mouse handling
+        if self.connect_dialog.is_open {
+            if let MouseEventKind::Down(MouseButton::Left) = mouse.kind {
+                let rect = self.connect_dialog_rect;
+                if rect.width > 0 && rect.height > 0 {
+                    // Click outside dialog closes/dismisses it
+                    if col < rect.x
+                        || col >= rect.x + rect.width
+                        || row < rect.y
+                        || row >= rect.y + rect.height
+                    {
+                        self.connect_dialog.is_open = false;
+                        return;
+                    }
+
+                    let inner_y = rect.y + 1;
+                    let inner_x = rect.x + 2;
+
+                    let text_input_x = inner_x + 13 + 1;
+                    if row == inner_y + 1 {
+                        self.connect_dialog.active_field = ConnectField::Host;
+                        if col >= text_input_x {
+                            let click_col = (col - text_input_x) as usize;
+                            self.connect_dialog.host_cursor = self
+                                .connect_dialog
+                                .host
+                                .char_indices()
+                                .nth(click_col)
+                                .map(|(i, _)| i)
+                                .unwrap_or(self.connect_dialog.host.len());
+                        } else {
+                            self.connect_dialog.host_cursor = self.connect_dialog.host.len();
+                        }
+                    } else if row == inner_y + 3 {
+                        self.connect_dialog.active_field = ConnectField::Port;
+                        if col >= text_input_x {
+                            let click_col = (col - text_input_x) as usize;
+                            self.connect_dialog.port_cursor = self
+                                .connect_dialog
+                                .port
+                                .char_indices()
+                                .nth(click_col)
+                                .map(|(i, _)| i)
+                                .unwrap_or(self.connect_dialog.port.len());
+                        } else {
+                            self.connect_dialog.port_cursor = self.connect_dialog.port.len();
+                        }
+                    } else if row == inner_y + 5 {
+                        self.connect_dialog.active_field = ConnectField::Tls;
+                        self.connect_dialog.tls = !self.connect_dialog.tls;
+                    } else if row == inner_y + 7 {
+                        self.connect_dialog.active_field = ConnectField::ApiKey;
+                        if col >= text_input_x {
+                            let click_col = (col - text_input_x) as usize;
+                            self.connect_dialog.api_key_cursor = self
+                                .connect_dialog
+                                .api_key
+                                .char_indices()
+                                .nth(click_col)
+                                .map(|(i, _)| i)
+                                .unwrap_or(self.connect_dialog.api_key.len());
+                        } else {
+                            self.connect_dialog.api_key_cursor = self.connect_dialog.api_key.len();
+                        }
+                    } else if row == inner_y + 9 {
+                        self.connect_dialog.active_field = ConnectField::SaveDefault;
+                        self.connect_dialog.save_default = !self.connect_dialog.save_default;
+                    } else if row == inner_y + 12 {
+                        let rects = dialog_button_rects(rect, inner_y + 12, &CONNECT_BUTTONS);
+                        if let Some(connect) = rects.first() {
+                            if col >= connect.x && col < connect.x + connect.width {
+                                self.submit_reconnect();
+                            }
+                        }
+                        if let Some(cancel) = rects.last() {
+                            if col >= cancel.x && col < cancel.x + cancel.width {
+                                self.connect_dialog.is_open = false;
+                            }
+                        }
+                    }
+                }
+            }
+            return;
+        }
+
+        // 2. Kick Dialog mouse handling
+        if self.kick_dialog_open {
+            if let MouseEventKind::Down(MouseButton::Left) = mouse.kind {
+                let r = self.kick_dialog_rect;
+                if r.width > 0 && r.height > 0 {
+                    if col < r.x || col >= r.x + r.width || row < r.y || row >= r.y + r.height {
+                        self.kick_dialog_open = false;
+                        self.kick_target = None;
+                    } else if row == r.y + 1 + r.height.saturating_sub(2) - 1 {
+                        let rects = dialog_button_rects(r, row, &KICK_BUTTONS);
+                        if let Some(rect) = rects.first() {
+                            if col >= rect.x && col < rect.x + rect.width {
+                                self.submit_kick();
+                            }
+                        }
+                        if let Some(rect) = rects.last() {
+                            if col >= rect.x && col < rect.x + rect.width {
+                                self.kick_dialog_open = false;
+                                self.kick_target = None;
+                            }
+                        }
+                    }
+                }
+            }
+            return;
+        }
+
+        // 3. Gecho & Shutdown dialogs
+        if self.gecho_dialog_open {
+            if let MouseEventKind::Down(MouseButton::Left) = mouse.kind {
+                let r = self.gecho_dialog_rect;
+                if r.width > 0
+                    && (col < r.x || col >= r.x + r.width || row < r.y || row >= r.y + r.height)
+                {
+                    self.gecho_dialog_open = false;
+                    self.gecho_input.clear();
+                    self.gecho_cursor = 0;
+                } else if row == r.y + 1 + r.height.saturating_sub(2) - 1 {
+                    let rects = dialog_button_rects(r, row, &GECHO_BUTTONS);
+                    if let Some(rect) = rects.first() {
+                        if col >= rect.x && col < rect.x + rect.width {
+                            self.submit_gecho();
+                        }
+                    }
+                    if let Some(rect) = rects.last() {
+                        if col >= rect.x && col < rect.x + rect.width {
+                            self.gecho_dialog_open = false;
+                            self.gecho_input.clear();
+                            self.gecho_cursor = 0;
+                        }
+                    }
+                }
+            }
+            return;
+        }
+        if self.shutdown_dialog_open {
+            if let MouseEventKind::Down(MouseButton::Left) = mouse.kind {
+                let r = self.shutdown_dialog_rect;
+                if r.width > 0
+                    && (col < r.x || col >= r.x + r.width || row < r.y || row >= r.y + r.height)
+                {
+                    self.shutdown_dialog_open = false;
+                    self.shutdown_delay_input.clear();
+                    self.shutdown_cursor = 0;
+                } else if row == r.y + 1 + r.height.saturating_sub(2) - 1 {
+                    let rects = dialog_button_rects(r, row, &SHUTDOWN_BUTTONS);
+                    if let Some(rect) = rects.first() {
+                        if col >= rect.x && col < rect.x + rect.width {
+                            self.submit_shutdown();
+                        }
+                    }
+                    if let Some(rect) = rects.last() {
+                        if col >= rect.x && col < rect.x + rect.width {
+                            self.shutdown_dialog_open = false;
+                            self.shutdown_delay_input.clear();
+                            self.shutdown_cursor = 0;
+                        }
+                    }
+                }
+            }
+            return;
+        }
+
+        // 3b. Advance Dialog
+        if self.character_inspector.advance_dialog_open {
+            if let MouseEventKind::Down(MouseButton::Left) = mouse.kind {
+                let r = self.character_inspector.advance_dialog_rect;
+                if r.width > 0 {
+                    if col < r.x || col >= r.x + r.width || row < r.y || row >= r.y + r.height {
+                        self.character_inspector.advance_dialog_open = false;
+                    } else if row == r.y + 1 + r.height.saturating_sub(2) - 1 {
+                        let rects = dialog_button_rects(r, row, &ADVANCE_BUTTONS);
+                        if let Some(rect) = rects.first() {
+                            if col >= rect.x && col < rect.x + rect.width {
+                                let lvl = self
+                                    .character_inspector
+                                    .advance_input
+                                    .trim()
+                                    .parse::<u8>()
+                                    .unwrap_or(1);
+                                self.submit_advance(lvl);
+                            }
+                        }
+                        if let Some(rect) = rects.last() {
+                            if col >= rect.x && col < rect.x + rect.width {
+                                self.character_inspector.advance_dialog_open = false;
+                            }
+                        }
+                    }
+                }
+            }
+            return;
+        }
+
+        // 3c. Force Command Dialog
+        if self.character_inspector.force_cmd_dialog_open {
+            if let MouseEventKind::Down(MouseButton::Left) = mouse.kind {
+                let r = self.character_inspector.force_cmd_dialog_rect;
+                if r.width > 0 {
+                    if col < r.x || col >= r.x + r.width || row < r.y || row >= r.y + r.height {
+                        self.character_inspector.force_cmd_dialog_open = false;
+                    } else if row == r.y + 1 + r.height.saturating_sub(2) - 1 {
+                        let rects = dialog_button_rects(r, row, &FORCE_CMD_BUTTONS);
+                        if let Some(rect) = rects.first() {
+                            if col >= rect.x && col < rect.x + rect.width {
+                                let cmd =
+                                    self.character_inspector.force_cmd_input.trim().to_string();
+                                self.submit_force_command(&cmd);
+                            }
+                        }
+                        if let Some(rect) = rects.last() {
+                            if col >= rect.x && col < rect.x + rect.width {
+                                self.character_inspector.force_cmd_dialog_open = false;
+                            }
+                        }
+                    }
+                }
+            }
+            return;
+        }
+
+        // 3d. Character Inspector Drawer
+        if self.character_inspector.is_open {
+            if let MouseEventKind::Down(MouseButton::Left) = mouse.kind {
+                let r = self.character_inspector.drawer_rect;
+                if r.width > 0 {
+                    if col < r.x || col >= r.x + r.width || row < r.y || row >= r.y + r.height {
+                        self.close_character_inspector();
+                        return;
+                    }
+
+                    for &(btn_id, rect) in &self.character_inspector.button_rects {
+                        if col >= rect.x
+                            && col < rect.x + rect.width
+                            && row >= rect.y
+                            && row < rect.y + rect.height
+                        {
+                            match btn_id {
+                                "heal" => self.submit_heal(),
+                                "revive" => self.submit_revive(),
+                                "advance" => {
+                                    self.character_inspector.advance_dialog_open = true;
+                                    self.character_inspector.advance_input = "50".into();
+                                    self.character_inspector.advance_cursor = 2;
+                                }
+                                "force_cmd" => {
+                                    self.character_inspector.force_cmd_dialog_open = true;
+                                    self.character_inspector.force_cmd_input.clear();
+                                    self.character_inspector.force_cmd_cursor = 0;
+                                }
+                                "kick" => {
+                                    if let Some(ref p) = self.character_inspector.player {
+                                        self.kick_target = Some(p.name.clone());
+                                        self.kick_dialog_open = true;
+                                    }
+                                }
+                                "close" => self.close_character_inspector(),
+                                _ => {}
+                            }
+                            return;
+                        }
+                    }
+                }
+            }
+            return;
+        }
+
+        // 4. Main Dashboard Panes
+        let in_rect = |r: Rect| {
+            r.width > 0
+                && r.height > 0
+                && col >= r.x
+                && col < r.x + r.width
+                && row >= r.y
+                && row < r.y + r.height
+        };
+
+        match mouse.kind {
+            MouseEventKind::ScrollUp
+                if self.view_mode == DashboardView::FullLog || in_rect(self.logs_rect) =>
+            {
+                self.scroll_log_up(3);
+                return;
+            }
+            MouseEventKind::ScrollDown
+                if self.view_mode == DashboardView::FullLog || in_rect(self.logs_rect) =>
+            {
+                self.scroll_log_down(3);
+                return;
+            }
+            _ => {}
+        }
+
+        if let MouseEventKind::Down(MouseButton::Left) = mouse.kind {
+            if self.view_mode == DashboardView::FullLog || in_rect(self.logs_rect) {
+                for &(tab, rect) in &self.log_stream.tab_rects {
+                    if col >= rect.x
+                        && col < rect.x + rect.width
+                        && row >= rect.y
+                        && row < rect.y + rect.height
+                    {
+                        self.log_stream.filter_tab = tab;
+                        self.log_stream.scroll_offset = 0;
+                        if self.view_mode != DashboardView::FullLog {
+                            self.focused_pane = DashboardPane::Logs;
+                        }
+                        return;
+                    }
+                }
+                let p_rect = self.log_stream.pause_chip_rect;
+                if p_rect.width > 0
+                    && col >= p_rect.x
+                    && col < p_rect.x + p_rect.width
+                    && row >= p_rect.y
+                    && row < p_rect.y + p_rect.height
+                {
+                    self.log_stream.paused = !self.log_stream.paused;
+                    self.log_scroll_paused = self.log_stream.paused;
+                    if self.view_mode != DashboardView::FullLog {
+                        self.focused_pane = DashboardPane::Logs;
+                    }
+                    return;
+                }
+                let f_rect = self.log_stream.filter_chip_rect;
+                if f_rect.width > 0
+                    && col >= f_rect.x
+                    && col < f_rect.x + f_rect.width
+                    && row >= f_rect.y
+                    && row < f_rect.y + f_rect.height
+                {
+                    self.log_stream.filter_text.active = !self.log_stream.filter_text.active;
+                    if self.log_stream.filter_text.active {
+                        self.log_stream.filter_text.cursor =
+                            self.log_stream.filter_text.query.len();
+                    }
+                    if self.view_mode != DashboardView::FullLog {
+                        self.focused_pane = DashboardPane::Logs;
+                    }
+                    return;
+                }
+            }
+
+            if self.view_mode == DashboardView::Dashboard {
+                if in_rect(self.players_rect) {
+                    self.focused_pane = DashboardPane::Players;
+                    let header_row = self.players_rect.y + 1;
+                    let min_data_row = self.players_rect.y + 2;
+                    let max_data_row =
+                        self.players_rect.y + self.players_rect.height.saturating_sub(1);
+                    if row == header_row {
+                        let header_inner = Rect::new(
+                            self.players_rect.x + 1,
+                            header_row,
+                            self.players_rect.width.saturating_sub(2),
+                            1,
+                        );
+                        let col_areas = Layout::horizontal([
+                            Constraint::Percentage(20),
+                            Constraint::Percentage(10),
+                            Constraint::Percentage(20),
+                            Constraint::Percentage(25),
+                            Constraint::Percentage(10),
+                            Constraint::Percentage(15),
+                        ])
+                        .split(header_inner);
+                        for (col_idx, r) in col_areas.iter().enumerate() {
+                            if col >= r.x && col < r.x + r.width {
+                                self.handle_player_header_click(col_idx);
+                                break;
+                            }
+                        }
+                    } else if row >= min_data_row && row < max_data_row {
+                        let rel_y = row - min_data_row;
+                        if let Some(ref t) = self.telemetry {
+                            let sel_idx = rel_y as usize;
+                            if sel_idx < t.players.len() {
+                                self.table_state.select(Some(sel_idx));
+                                if let Some((prev_idx, prev_time)) = self.last_player_click {
+                                    if prev_idx == sel_idx && prev_time.elapsed().as_millis() < 400
+                                    {
+                                        if let Some(p) = t.players.get(sel_idx) {
+                                            self.open_character_inspector(p.clone());
+                                        }
+                                        self.last_player_click = None;
+                                        return;
+                                    }
+                                }
+                                self.last_player_click = Some((sel_idx, Instant::now()));
+                            }
+                        }
+                    }
+                } else if in_rect(self.metrics_rect) {
+                    self.focused_pane = DashboardPane::Metrics;
+                } else if in_rect(self.logs_rect) {
+                    self.focused_pane = DashboardPane::Logs;
+                } else if in_rect(self.header_rect) {
+                    let host = self.connect_dialog.host.clone();
+                    let port = self.connect_dialog.port.parse().unwrap_or(8080);
+                    let tls = self.connect_dialog.tls;
+                    let api_key = self.connect_dialog.api_key.clone();
+                    self.open_connect_dialog(&host, port, tls, Some(&api_key));
+                }
+            }
+        }
+    }
+}

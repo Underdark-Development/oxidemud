@@ -182,11 +182,6 @@ impl MenuBar {
                     MenuItem::submenu("Screens", screen_items),
                     MenuItem::separator(),
                     MenuItem::action(
-                        "Toggle Sidebar",
-                        Some("Ctrl+B".into()),
-                        CommandAction::ToggleSidebar,
-                    ),
-                    MenuItem::action(
                         "Toggle Raw TOML View",
                         Some("Ctrl+E".into()),
                         CommandAction::ToggleViewMode,

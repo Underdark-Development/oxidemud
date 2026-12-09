@@ -31,8 +31,6 @@ pub struct ConnectionConfig {
     #[serde(default = "default_port")]
     pub port: u16,
     #[serde(default)]
-    pub username: String,
-    #[serde(default)]
     pub tls: bool,
     #[serde(default)]
     pub api_key: Option<String>,
@@ -43,7 +41,6 @@ impl Default for ConnectionConfig {
         ConnectionConfig {
             host: default_host(),
             port: default_port(),
-            username: String::new(),
             tls: false,
             api_key: None,
         }
@@ -56,8 +53,6 @@ pub struct PrefsConfig {
     pub mouse: bool,
     #[serde(default = "default_scrollback")]
     pub scrollback_size: usize,
-    #[serde(default = "default_false")]
-    pub sidebar_open: bool,
 }
 
 impl Default for PrefsConfig {
@@ -65,7 +60,6 @@ impl Default for PrefsConfig {
         PrefsConfig {
             mouse: true,
             scrollback_size: 5000,
-            sidebar_open: false,
         }
     }
 }
@@ -80,10 +74,6 @@ const fn default_port() -> u16 {
 
 const fn default_true() -> bool {
     true
-}
-
-const fn default_false() -> bool {
-    false
 }
 
 const fn default_scrollback() -> usize {

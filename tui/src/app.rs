@@ -1,5 +1,4 @@
 use crate::components::command_palette::CommandPalette;
-use crate::components::command_sidebar::CommandSidebar;
 use crate::components::menu_bar::MenuBar;
 use crate::components::CommandAction;
 use crate::config_file::{PrefsConfig, SpadeConfig};
@@ -62,10 +61,7 @@ pub struct App {
     pub active_screen: ScreenId,
     pub registry: TemplateRegistry,
     pub file_map: FileMap,
-    pub command_sidebar: CommandSidebar,
     pub menu_bar: MenuBar,
-    pub sidebar_visible: bool,
-    pub sidebar_focused: bool,
     pub command_palette_open: bool,
     pub command_palette: CommandPalette,
     pub quit_dialog: Option<crate::components::Dialog>,
@@ -162,12 +158,6 @@ impl App {
             ScreenId::Entities
         };
 
-        let sidebar_visible = if active_screen == ScreenId::LiveDashboard {
-            false
-        } else {
-            file_config.prefs.sidebar_open
-        };
-
         Self {
             mode,
             should_quit: false,
@@ -178,16 +168,13 @@ impl App {
             connection_port: port,
             connection_tls: tls,
             api_key: api_key.clone(),
-            sidebar_visible,
             prefs: file_config.prefs,
             content_path,
             screens,
             active_screen,
             registry,
             file_map,
-            command_sidebar: CommandSidebar::new(),
             menu_bar: MenuBar::new(),
-            sidebar_focused: false,
             command_palette_open: false,
             command_palette: CommandPalette::new(),
             quit_dialog: None,
@@ -254,10 +241,6 @@ impl App {
 
     pub fn switch_screen(&mut self, id: ScreenId) {
         self.active_screen = id;
-        if id == ScreenId::LiveDashboard {
-            self.sidebar_visible = false;
-            self.sidebar_focused = false;
-        }
         let entities_idx = ScreenId::Entities.as_index();
         if let Some(registry) = self.snapshot_entities_registry() {
             let idx = id.as_index();
@@ -390,22 +373,6 @@ impl App {
                 if let Some(id) = ScreenId::from_index(idx) {
                     self.switch_screen(id);
                     self.set_status(format!("Switched to {}", id.name()));
-                }
-            }
-            CommandAction::ToggleSidebar => {
-                if self.active_screen == ScreenId::LiveDashboard {
-                    self.sidebar_visible = false;
-                    self.sidebar_focused = false;
-                } else {
-                    self.sidebar_visible = !self.sidebar_visible;
-                    if self.sidebar_visible {
-                        self.sidebar_focused = true;
-                    }
-                    self.set_status(if self.sidebar_visible {
-                        "Sidebar shown"
-                    } else {
-                        "Sidebar hidden"
-                    });
                 }
             }
             CommandAction::ShowNotificationHistory => {
@@ -1005,7 +972,6 @@ impl App {
                     self.menu_bar.hovered_label = None;
 
                     let content_area = main_area;
-                    self.sidebar_focused = false;
                     self.active_screen_mut().handle_mouse(mouse, content_area);
                 }
                 _ => {}

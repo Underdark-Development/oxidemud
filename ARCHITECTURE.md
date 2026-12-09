@@ -207,23 +207,29 @@ Tokens are 256-indexed to match the existing appearance exactly. Components must
 
 ### App shell layout
 
-Four stacked regions: **menu/top bar** (1 row), **separator**, **main content**, and **two-row status bar**. Overlays (command palette, dialogs, dropdowns, notifications) render above the shell and dim the content behind them.
+Three stacked regions: **menu bar** (1 row: `World / View / Help` + active screen/mode badge), **separator**, **main content**, and **two-row status + contextual hint bar**. Overlays (command palette, dialogs, record modals, dropdowns, notifications, Spade Logs) render **above** the shell and dim the content behind them (`dim_backdrop`).
+
+Primary navigation exposes 5 core screens (`F1 Entities`, `F2 Map`, `F3 Validation`, `F4 Scripts`, `F5 Live Dashboard`), plus **Spade Logs** as a toggleable overlay/view (`View → Spade Logs`, `Ctrl+P`, or `F6` alias). When Offline or disconnected, `F5 Live Dashboard` presents a centered Connect prompt rather than empty zeroed telemetry gauges. `CommandSidebar` (`Ctrl+B`) is retired in favor of the Menu Bar, `Ctrl+P` Command Palette, and contextual right-click `ContextMenu`.
 
 ### Component standards
 
-- **Buttons:** chip style `Label` with one space padding each side, joined horizontally with two-space gaps. **Active** = `PRIMARY` background, dark text, bold; **inactive** = `PRIMARY` text on `BG`; **disabled** = faint text. Destructive-confirm buttons fill with `DANGER` and white bold text when selected; warning actions (e.g. clear) fill with `WARNING`. Optional inline accelerators (`Allow (a)`). Keyboard: `←/→`/`Tab` cycle, `Enter`/`Space` confirm, `Esc` cancels, and dialogs default focus to the **safe** option (Cancel/No).
-- **Dialogs:** rounded border, muted (`BORDER`) color, content on `BG`, sized relative to the terminal and centered. The title is an **inline bold `PRIMARY` line** (no title-bar strip) above the message, which word-wraps to the dialog width. Buttons form a **right-aligned row** below the message. Dialog tone (info/confirm/destructive) is carried by the border color (`DANGER` for destructive confirmations such as delete or quit-with-unsaved-changes).
+- **Buttons & ButtonRow:** chip style `Label` with one space padding each side, joined horizontally with two-space gaps (`Button` / `ButtonRow`). **Active** = `PRIMARY` background, dark text, bold; **inactive** = `PRIMARY` text on `BG`; **disabled** = faint text. Destructive-confirm buttons fill with `DANGER` and white bold text when selected; warning actions fill with `WARNING`. Keyboard: `←/→`/`Tab` cycle, `Enter`/`Space` activate the currently focused button, `Esc` cancels, and dialogs default focus to the **safe** option (`Cancel`/`No`).
+- **Dialogs & RecordModal:** rounded border, muted (`BORDER`) or tone color (`DANGER` for destructive confirmations), content on `BG`, centered with dimmed backdrop. Title is an **inline bold `PRIMARY` line** (no title-bar strip) above the body/fields, with a right-aligned `ButtonRow` at the bottom. Complex sub-table rows and live-dashboard forms use scrollable `RecordModal`; alerts and confirmations use `Dialog`.
+- **Inputs (`TextInput`):** all single-line inputs share one UTF-8-safe editor widget with `>` prompt (`prompt_style`), horizontal clipping, cursor movement/word editing, and consistent `PRIMARY`/`BG` cursor.
+- **Tabs & ContextMenu:** section switches (log severity tabs, Form/Raw TOML toggle) use `Tabs`; contextual right-click actions across Entities, Room Grid, and Live Dashboard players use `ContextMenu`.
+- **LogStream & HintBar:** log viewers share one `VecDeque`-backed `LogStream` widget with true scroll pause/resume, `/` live search highlighting, and `ButtonRow` chips; the bottom chrome displays `HintBar` consistently across screens.
 - **Selection:** focused/hovered list, tree, table, and palette rows fill with `PRIMARY` (dark text, bold) — one treatment everywhere. The old gray-240 highlighted-row style is retired.
-- **Input & prompt:** command entries and modal inputs use a bold `PRIMARY` `>` prompt with muted placeholder text.
-- **Borders:** idle panels use `BORDER`; the pane or field holding focus uses `BORDER_FOCUS`.
+- **Borders:** idle panels use `BORDER`; the pane or field holding focus uses `BORDER_FOCUS`. Rounded corners (`╭─╮`) are required everywhere.
 - **Menus, dropdowns, palette, tooltips:** share the rounded-border and filled-selection conventions; tooltips keep their severity coloring (`DANGER` for TOML errors, `WARNING` for validation warnings) on the border and title.
-- **Forms:** focus marker `▸` and focus labels in `PRIMARY`; validation errors in `DANGER` with `⚠` prefix; read-only values in `FG_MUTED`.
-- **Status bar & mode badge:** mode badges (offline, or online with `connecting`/`connected`/`disconnected` states) keep their existing semantic colors (`POSITIVE`, `WARNING`, `DANGER`); transient status messages in `WARNING`.
+- **Forms:** inline scalar editing uses `▸` focus markers in `PRIMARY`, validation errors in `DANGER` with `⚠` prefix, and read-only values in `FG_MUTED`; structured multi-field row editing opens `RecordModal`; raw TOML mode (`Ctrl+E`) stays synced on save.
+- **Status bar & mode badge:** mode badges (offline, or online with `connecting`/`connected`/`disconnected` states) keep their existing semantic colors (`POSITIVE`, `WARNING`, `DANGER`) measured by Unicode display width; transient status messages render in `WARNING`.
 
 ### Interaction conventions
 
-- `Tab`/`Shift+Tab` cycle focus between panes and the sidebar; arrows navigate within a pane. `Esc` closes overlays and cancels dialogs. `Enter` confirms the focused action or default button.
-- Mouse: click selects, double-click opens, wheel scrolls; hover highlights interactive rows only when no overlay owns focus.
+- **Strict Navigate vs Edit modes:**
+  - **Navigate mode** (trees, tables, map, dashboard): `Tab`/`Shift+Tab` cycle focus between panes; arrows / `j`/`k` navigate; `Enter` edits/opens; `/` searches; `?` opens contextual help; `F1`–`F5` (`F6` alias for Spade Logs) switch screens.
+  - **Edit mode** (active inline field, `TextInput`, `RecordModal`, multiline box, `RawTomlEditor`, `ScriptConsole` editor): 100% of printable characters and cursor keys belong to the editor — bare shortcuts (`?`, `k`, `j`, `n`, `d`, `Space`) never fire mid-edit. Only `Esc` (exit/cancel), `Ctrl+S` (save), `Ctrl+Enter` (commit multiline/modal), and `Ctrl+P` (palette) escape.
+- **Mouse:** click selects/focuses, double-click opens, right-click opens `ContextMenu`, wheel scrolls; hover highlights interactive rows only when no overlay owns focus and **never changes keyboard focus**. When any modal or overlay is active, it captures 100% of keyboard and mouse events (no bleed-through to the menu bar or underlying panes).
 
 ### Implementation status
 

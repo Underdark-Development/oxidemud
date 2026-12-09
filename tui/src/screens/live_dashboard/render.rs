@@ -1,0 +1,862 @@
+use ratatui::{
+    buffer::Buffer,
+    layout::{Constraint, Direction, Layout, Rect},
+    style::{Modifier, Style},
+    text::{Line, Span},
+    widgets::{
+        Block, BorderType, Borders, Gauge, List, ListItem, Paragraph, Row, Sparkline,
+        StatefulWidget, Table, Widget,
+    },
+};
+
+use std::time::Instant;
+
+use super::*;
+use crate::components::Button;
+use crate::network::ConnectionStatus;
+use crate::theme::{self, ButtonState, ButtonVariant};
+
+pub(super) fn pane_block(title: &str, focused: bool) -> Block<'static> {
+    let base = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .title(format!(" {title} "));
+    if focused {
+        base.title_style(
+            Style::default()
+                .fg(theme::PRIMARY)
+                .add_modifier(Modifier::BOLD),
+        )
+        .border_style(theme::border_accent())
+    } else {
+        base.title_style(Style::default().fg(theme::FG_MUTED))
+            .border_style(Style::default().fg(theme::SURFACE))
+    }
+}
+
+pub fn split_highlight(
+    text: &str,
+    query: &str,
+    base_style: Style,
+    highlight_style: Style,
+    spans: &mut Vec<Span<'static>>,
+) {
+    let trimmed_q = query.trim();
+    if trimmed_q.is_empty() {
+        spans.push(Span::styled(text.to_string(), base_style));
+        return;
+    }
+    let text_lower = text.to_lowercase();
+    let q_lower = trimmed_q.to_lowercase();
+    let mut cursor = 0;
+    while let Some(rel_pos) = text_lower[cursor..].find(&q_lower) {
+        let match_start = cursor + rel_pos;
+        let match_end = match_start + q_lower.len();
+        if match_start > cursor {
+            spans.push(Span::styled(
+                text[cursor..match_start].to_string(),
+                base_style,
+            ));
+        }
+        spans.push(Span::styled(
+            text[match_start..match_end].to_string(),
+            highlight_style,
+        ));
+        cursor = match_end;
+    }
+    if cursor < text.len() {
+        spans.push(Span::styled(text[cursor..].to_string(), base_style));
+    }
+}
+
+pub fn format_log_line(line: &str, filter_query: &str) -> Line<'static> {
+    let mut spans = Vec::new();
+    let highlight_style = Style::default()
+        .bg(theme::PRIMARY)
+        .fg(theme::BG)
+        .add_modifier(Modifier::BOLD);
+
+    let upper = line.to_uppercase();
+    let is_error = upper.contains("ERROR") || upper.contains("FATAL") || upper.contains("CRITICAL");
+    let is_warn = !is_error && upper.contains("WARN");
+    let is_info = !is_error && !is_warn && upper.contains("INFO");
+
+    let trimmed = line.trim_start();
+    let mut rest = trimmed;
+
+    // 1. Check for bracketed or bare timestamp
+    if rest.starts_with('[') {
+        if let Some(close_bracket) = rest.find(']') {
+            let inside = &rest[1..close_bracket];
+            if inside.chars().any(|c| c.is_ascii_digit())
+                && (inside.contains(':') || inside.contains('-'))
+            {
+                let tag = &rest[..=close_bracket];
+                split_highlight(
+                    tag,
+                    filter_query,
+                    Style::default().fg(theme::FG_MUTED),
+                    highlight_style,
+                    &mut spans,
+                );
+                spans.push(Span::raw(" "));
+                rest = rest[close_bracket + 1..].trim_start();
+            }
+        }
+    } else if rest.len() >= 19
+        && (rest.chars().nth(4) == Some('-') || rest.chars().nth(2) == Some(':'))
+    {
+        if let Some(space_idx) = rest.find(' ') {
+            let ts = &rest[..space_idx];
+            split_highlight(
+                ts,
+                filter_query,
+                Style::default().fg(theme::FG_MUTED),
+                highlight_style,
+                &mut spans,
+            );
+            spans.push(Span::raw(" "));
+            rest = rest[space_idx + 1..].trim_start();
+        }
+    }
+
+    // 2. Check for bracketed tag [TAG]
+    if rest.starts_with('[') {
+        if let Some(close_bracket) = rest.find(']') {
+            let tag = &rest[..=close_bracket];
+            let tag_style = if is_error {
+                Style::default()
+                    .fg(theme::DANGER)
+                    .add_modifier(Modifier::BOLD)
+            } else if is_warn {
+                Style::default()
+                    .fg(theme::WARNING)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default()
+                    .fg(theme::PRIMARY)
+                    .add_modifier(Modifier::BOLD)
+            };
+            split_highlight(tag, filter_query, tag_style, highlight_style, &mut spans);
+            spans.push(Span::raw(" "));
+            rest = rest[close_bracket + 1..].trim_start();
+        }
+    }
+
+    // 3. Body text styling
+    let body_style = if is_error {
+        Style::default()
+            .fg(theme::DANGER)
+            .add_modifier(Modifier::BOLD)
+    } else if is_warn {
+        Style::default().fg(theme::WARNING)
+    } else if is_info {
+        Style::default().fg(theme::POSITIVE)
+    } else {
+        Style::default().fg(theme::FG_BRIGHT)
+    };
+
+    split_highlight(rest, filter_query, body_style, highlight_style, &mut spans);
+
+    Line::from(spans)
+}
+
+pub(super) fn render_log_tab_controls(
+    area: Rect,
+    buf: &mut Buffer,
+    log_stream: &mut LogStreamState,
+    total_lines: usize,
+    raw_total: usize,
+    _visible_height: usize,
+    mouse_pos: Option<(u16, u16)>,
+) {
+    if area.width < 10 || area.height < 1 {
+        return;
+    }
+    log_stream.tab_rects.clear();
+
+    // 1. Render Tabs on the left
+    let mut x = area.x;
+    for &tab in LogFilterTab::all() {
+        let btn = Button::new(tab.label(), ButtonVariant::Default);
+        let w = btn.width();
+        if x + w > area.x + area.width {
+            break;
+        }
+        let is_hovered =
+            mouse_pos.is_some_and(|(col, row)| row == area.y && col >= x && col < x + w);
+        let state = if tab == log_stream.filter_tab || is_hovered {
+            ButtonState::Active
+        } else {
+            ButtonState::Inactive
+        };
+        let tab_rect = btn.render(buf, x, area.y, state);
+        log_stream.tab_rects.push((tab, tab_rect));
+        x += w + 2;
+    }
+
+    // 2. Right-aligned status chips
+    let is_chip_hovered = |rx: u16, rw: u16| {
+        mouse_pos.is_some_and(|(col, row)| row == area.y && col >= rx && col < rx + rw)
+    };
+
+    let pause_btn = if log_stream.paused {
+        Button::new("⏸ PAUSED", ButtonVariant::Warning)
+    } else {
+        Button::new("● LIVE", ButtonVariant::Default)
+    };
+    let pause_w = pause_btn.width();
+
+    let scroll_text = if total_lines == 0 {
+        "Empty".to_string()
+    } else if log_stream.scroll_offset == 0 {
+        format!("{total_lines}/{total_lines}")
+    } else {
+        let current = total_lines.saturating_sub(log_stream.scroll_offset);
+        format!("{current}/{total_lines} ↑{}L", log_stream.scroll_offset)
+    };
+    let scroll_chip = Button::new(scroll_text, ButtonVariant::Neutral);
+    let scroll_w = scroll_chip.width();
+
+    let filter_label = if !log_stream.filter_text.query.trim().is_empty() {
+        format!(
+            "Filter (/): \"{}\" — {} / {} lines",
+            log_stream.filter_text.query, total_lines, raw_total,
+        )
+    } else {
+        "Filter (/)".to_string()
+    };
+    let filter_variant =
+        if log_stream.filter_text.active || !log_stream.filter_text.query.trim().is_empty() {
+            ButtonVariant::Default
+        } else {
+            ButtonVariant::Neutral
+        };
+    let filter_btn = Button::new(filter_label, filter_variant);
+    let filter_w = filter_btn.width();
+
+    let total_right_w = pause_w + 2 + scroll_w + 2 + filter_w;
+    if area.width > total_right_w + 2 {
+        let mut rx = area.x + area.width - pause_w;
+        let p_hover = is_chip_hovered(rx, pause_w);
+        let pause_state = if log_stream.paused || p_hover {
+            ButtonState::Active
+        } else {
+            ButtonState::Inactive
+        };
+        log_stream.pause_chip_rect = pause_btn.render(buf, rx, area.y, pause_state);
+
+        rx = rx.saturating_sub(scroll_w + 2);
+        let _ = scroll_chip.render(buf, rx, area.y, ButtonState::Inactive);
+
+        rx = rx.saturating_sub(filter_w + 2);
+        let f_hover = is_chip_hovered(rx, filter_w);
+        let filter_state = if log_stream.filter_text.active || f_hover {
+            ButtonState::Active
+        } else {
+            ButtonState::Inactive
+        };
+        log_stream.filter_chip_rect = filter_btn.render(buf, rx, area.y, filter_state);
+    }
+}
+
+pub(super) fn render_log_filter_prompt(
+    area: Rect,
+    buf: &mut Buffer,
+    filter: &LogFilterState,
+    toast: &Option<(String, Instant)>,
+    filtered_count: usize,
+    raw_total: usize,
+) {
+    if area.width < 10 || area.height < 1 {
+        return;
+    }
+    for x in area.x..area.x + area.width {
+        if let Some(cell) = buf.cell_mut((x, area.y)) {
+            cell.set_char(' ');
+            cell.set_style(Style::default().bg(theme::BG_DARK));
+        }
+    }
+
+    if let Some((ref msg, instant)) = toast {
+        if instant.elapsed().as_secs() < 4 {
+            let toast_text = format!(" {msg} ");
+            let toast_style = Style::default()
+                .bg(theme::POSITIVE)
+                .fg(theme::BG)
+                .add_modifier(Modifier::BOLD);
+            for (i, ch) in toast_text.chars().enumerate() {
+                if let Some(cell) = buf.cell_mut((area.x + i as u16, area.y)) {
+                    cell.set_char(ch);
+                    cell.set_style(toast_style);
+                }
+            }
+            return;
+        }
+    }
+
+    let prompt_prefix = " > ";
+    let prefix_style = Style::default()
+        .fg(theme::PRIMARY)
+        .add_modifier(Modifier::BOLD)
+        .bg(theme::BG_DARK);
+    for (i, ch) in prompt_prefix.chars().enumerate() {
+        if let Some(cell) = buf.cell_mut((area.x + i as u16, area.y)) {
+            cell.set_char(ch);
+            cell.set_style(prefix_style);
+        }
+    }
+
+    let input_x = area.x + prompt_prefix.len() as u16;
+    let query = &filter.query;
+    let cursor = filter.cursor;
+
+    if query.is_empty() {
+        let placeholder = "Filter logs... (Enter to apply, Esc to clear)";
+        let ph_style = Style::default().fg(theme::FG_MUTED).bg(theme::BG_DARK);
+        for (i, ch) in placeholder.chars().enumerate() {
+            if input_x + i as u16 >= area.x + area.width {
+                break;
+            }
+            if let Some(cell) = buf.cell_mut((input_x + i as u16, area.y)) {
+                cell.set_char(ch);
+                cell.set_style(ph_style);
+            }
+        }
+        if let Some(cell) = buf.cell_mut((input_x, area.y)) {
+            cell.set_char('█');
+            cell.set_style(Style::default().fg(theme::PRIMARY).bg(theme::BG_DARK));
+        }
+    } else {
+        let mut draw_x = input_x;
+        for (byte_idx, ch) in query.char_indices() {
+            if draw_x >= area.x + area.width {
+                break;
+            }
+            let is_cursor = byte_idx == cursor;
+            let style = if is_cursor {
+                Style::default()
+                    .bg(theme::PRIMARY)
+                    .fg(theme::BG)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(theme::FG).bg(theme::BG_DARK)
+            };
+            if let Some(cell) = buf.cell_mut((draw_x, area.y)) {
+                cell.set_char(ch);
+                cell.set_style(style);
+            }
+            draw_x += 1;
+        }
+        if cursor >= query.len() && draw_x < area.x + area.width {
+            if let Some(cell) = buf.cell_mut((draw_x, area.y)) {
+                cell.set_char('█');
+                cell.set_style(Style::default().fg(theme::PRIMARY).bg(theme::BG_DARK));
+            }
+        }
+
+        let line_info = format!(" [{filtered_count} / {raw_total} lines] ");
+        let info_w = line_info.chars().count() as u16;
+        if area.width > info_w + 5 {
+            let info_x = area.x + area.width - info_w;
+            let info_style = Style::default()
+                .fg(theme::PRIMARY)
+                .bg(theme::BG_DARK)
+                .add_modifier(Modifier::BOLD);
+            for (i, ch) in line_info.chars().enumerate() {
+                if let Some(cell) = buf.cell_mut((info_x + i as u16, area.y)) {
+                    cell.set_char(ch);
+                    cell.set_style(info_style);
+                }
+            }
+        }
+    }
+}
+
+impl LiveDashboardScreen {
+    pub(super) fn render_inner(
+        &mut self,
+        area: Rect,
+        buf: &mut Buffer,
+        mouse_pos: Option<(u16, u16)>,
+    ) {
+        if area.width < 10 || area.height < 5 {
+            return;
+        }
+
+        match self.view_mode {
+            DashboardView::Dashboard => self.render_dashboard(area, buf, mouse_pos),
+            DashboardView::FullLog => self.render_full_log(area, buf, mouse_pos),
+        }
+
+        if self.gecho_dialog_open {
+            self.render_gecho_dialog(area, buf, mouse_pos);
+        }
+
+        if self.kick_dialog_open {
+            self.render_kick_dialog(area, buf, mouse_pos);
+        }
+
+        if self.shutdown_dialog_open {
+            self.render_shutdown_dialog(area, buf, mouse_pos);
+        }
+
+        if self.connect_dialog.is_open {
+            self.render_connect_dialog(area, buf, mouse_pos);
+        }
+
+        if self.character_inspector.is_open {
+            self.render_character_inspector(area, buf, mouse_pos);
+        }
+
+        if self.character_inspector.advance_dialog_open {
+            self.render_advance_dialog(area, buf, mouse_pos);
+        }
+
+        if self.character_inspector.force_cmd_dialog_open {
+            self.render_force_cmd_dialog(area, buf, mouse_pos);
+        }
+    }
+
+    pub(super) fn render_dashboard(
+        &mut self,
+        area: Rect,
+        buf: &mut Buffer,
+        mouse_pos: Option<(u16, u16)>,
+    ) {
+        let is_small = area.width < 100 || area.height < 28;
+
+        let chunks = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([
+                Constraint::Length(3), // 0: Top Header Banner
+                Constraint::Min(10),   // 1: Middle (Metrics & Players)
+                Constraint::Length(8), // 2: Bottom Log Feed
+                Constraint::Length(1), // 3: Quick Keybindings Bar
+            ])
+            .split(area);
+
+        self.header_rect = chunks[0];
+        self.logs_rect = chunks[2];
+
+        // 1. Header Box (Server Telemetry Summary)
+        let uptime = self.telemetry.as_ref().map(|t| t.uptime_secs).unwrap_or(0);
+        let uptime_str = format!(
+            "{}h {}m {}s",
+            uptime / 3600,
+            (uptime % 3600) / 60,
+            uptime % 60
+        );
+        let ping_str = if self.status == ConnectionStatus::Connected {
+            format!("{}ms", self.ping_ms)
+        } else {
+            "--".to_string()
+        };
+
+        let wal_kb = self
+            .telemetry
+            .as_ref()
+            .map(|t| t.wal_size_bytes / 1024)
+            .unwrap_or(0);
+
+        let header_text = format!(
+            " Host: {} | Ping: {} | Uptime: {} | WAL: {} KB ",
+            self.connect_input, ping_str, uptime_str, wal_kb
+        );
+        let header_block = Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .title(" Server Telemetry ")
+            .style(Style::default().fg(theme::SURFACE));
+        Paragraph::new(header_text)
+            .block(header_block)
+            .style(theme::text())
+            .render(chunks[0], buf);
+
+        // 2. Middle Row: Adaptive Split (Horizontal on wide, Vertical on narrow)
+        let (sys_area, player_area) = if is_small {
+            let small_chunks = Layout::default()
+                .direction(Direction::Vertical)
+                .constraints([Constraint::Length(9), Constraint::Min(6)])
+                .split(chunks[1]);
+            (small_chunks[0], small_chunks[1])
+        } else {
+            let wide_chunks = Layout::default()
+                .direction(Direction::Horizontal)
+                .constraints([Constraint::Percentage(40), Constraint::Percentage(60)])
+                .split(chunks[1]);
+            (wide_chunks[0], wide_chunks[1])
+        };
+
+        self.metrics_rect = sys_area;
+        self.players_rect = player_area;
+
+        // --- Left/Top: System & Database Health Pane ---
+        let sys_block = pane_block("System Health", self.focused_pane == DashboardPane::Metrics);
+        sys_block.render(sys_area, buf);
+
+        let inner_sys = Layout::default()
+            .direction(Direction::Vertical)
+            .margin(1)
+            .constraints([
+                Constraint::Length(2), // Memory Gauge
+                Constraint::Length(2), // Players Gauge
+                Constraint::Length(2), // Sparkline Tick Drift
+                Constraint::Min(3),    // Stats Summary
+            ])
+            .split(sys_area);
+
+        // Memory Gauge
+        let mem_used = self
+            .telemetry
+            .as_ref()
+            .map(|t| t.memory_used_bytes)
+            .unwrap_or(0);
+        let mem_total = self
+            .telemetry
+            .as_ref()
+            .map(|t| t.total_memory_bytes)
+            .unwrap_or(0);
+        let mem_ratio = if mem_total > 0 {
+            (mem_used as f64 / mem_total as f64).min(1.0)
+        } else {
+            0.0
+        };
+        let mem_used_mb = mem_used as f64 / (1024.0 * 1024.0);
+        let mem_total_gb = mem_total as f64 / (1024.0 * 1024.0 * 1024.0);
+        let mem_color = if mem_ratio > 0.85 {
+            theme::DANGER
+        } else if mem_ratio > 0.60 {
+            theme::WARNING
+        } else {
+            theme::PRIMARY
+        };
+        let mem_label = if mem_total > 0 {
+            format!(
+                "{:.1} MB / {:.1} GB ({:.1}%)",
+                mem_used_mb,
+                mem_total_gb,
+                mem_ratio * 100.0
+            )
+        } else {
+            "-".to_string()
+        };
+
+        Gauge::default()
+            .block(Block::default().title("Memory Usage"))
+            .gauge_style(Style::default().fg(mem_color).bg(theme::PANEL))
+            .ratio(mem_ratio)
+            .label(mem_label)
+            .render(inner_sys[0], buf);
+
+        // Players Gauge
+        let players_count = self
+            .telemetry
+            .as_ref()
+            .map(|t| t.players.len())
+            .unwrap_or(0);
+        let players_ratio = (players_count as f64 / 50.0).min(1.0);
+        let players_label = format!("{} / 50 Active", players_count);
+        Gauge::default()
+            .block(Block::default().title("Active Players"))
+            .gauge_style(Style::default().fg(theme::POSITIVE).bg(theme::PANEL))
+            .ratio(players_ratio)
+            .label(players_label)
+            .render(inner_sys[1], buf);
+
+        // Tick Drift Sparkline
+        let last_drift = self.drift_history.last().copied().unwrap_or(0) as f64 / 10.0;
+        let drift_color = if last_drift > 50.0 {
+            theme::DANGER
+        } else if last_drift > 15.0 {
+            theme::WARNING
+        } else {
+            theme::POSITIVE
+        };
+        let drift_title = format!("Tick Drift: {:.1}ms", last_drift);
+        Sparkline::default()
+            .block(Block::default().title(drift_title))
+            .data(&self.drift_history)
+            .style(Style::default().fg(drift_color))
+            .render(inner_sys[2], buf);
+
+        // Stats summary
+        let rooms = self.telemetry.as_ref().map(|t| t.room_count).unwrap_or(0);
+        let mobs = self.telemetry.as_ref().map(|t| t.mob_count).unwrap_or(0);
+        let items = self.telemetry.as_ref().map(|t| t.item_count).unwrap_or(0);
+        let dirty = self
+            .telemetry
+            .as_ref()
+            .map(|t| t.dirty_entities)
+            .unwrap_or(0);
+        let rhai_timers = self.telemetry.as_ref().map(|t| t.rhai_timers).unwrap_or(0);
+        let game_time = self
+            .telemetry
+            .as_ref()
+            .map(|t| t.game_time.as_str())
+            .unwrap_or("N/A");
+        let season = self
+            .telemetry
+            .as_ref()
+            .map(|t| t.season.as_str())
+            .unwrap_or("N/A");
+        let weather = self
+            .telemetry
+            .as_ref()
+            .map(|t| t.weather.as_str())
+            .unwrap_or("N/A");
+
+        let stats_text = format!(
+            "SQLite WAL : {} KB (Queue: {} dirty)\n\
+             Entities   : {} Rooms, {} Mobs, {} Items\n\
+             Clock/Env  : {} ({}, {})\n\
+             Rhai Timers: {} active scripts",
+            wal_kb, dirty, rooms, mobs, items, game_time, season, weather, rhai_timers
+        );
+        Paragraph::new(stats_text)
+            .style(theme::text())
+            .render(inner_sys[3], buf);
+
+        // --- Right/Bottom: Online Players Table Pane ---
+        let player_title = format!("Online Players ({})", players_count);
+        let player_block = pane_block(&player_title, self.focused_pane == DashboardPane::Players);
+
+        let rows: Vec<Row> = if let Some(ref t) = self.telemetry {
+            t.players
+                .iter()
+                .map(|p| {
+                    Row::new(vec![
+                        p.name.clone(),
+                        p.level.to_string(),
+                        p.class.clone(),
+                        p.room.clone(),
+                        format!("{}s", p.idle_secs),
+                        p.protocol.clone(),
+                    ])
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+
+        let mut headers = vec![
+            "Player".to_string(),
+            "Lvl".to_string(),
+            "Class".to_string(),
+            "Room".to_string(),
+            "Idle".to_string(),
+            "Proto".to_string(),
+        ];
+        if self.player_sort_column < headers.len() {
+            headers[self.player_sort_column].push_str(if self.player_sort_ascending {
+                " ▲"
+            } else {
+                " ▼"
+            });
+        }
+
+        let table = Table::new(
+            rows,
+            [
+                Constraint::Percentage(20),
+                Constraint::Percentage(10),
+                Constraint::Percentage(20),
+                Constraint::Percentage(25),
+                Constraint::Percentage(10),
+                Constraint::Percentage(15),
+            ],
+        )
+        .header(
+            Row::new(headers).style(
+                theme::text()
+                    .fg(theme::WARNING)
+                    .add_modifier(Modifier::BOLD),
+            ),
+        )
+        .block(player_block)
+        .row_highlight_style(
+            Style::default()
+                .bg(theme::SURFACE)
+                .fg(theme::PRIMARY)
+                .add_modifier(Modifier::BOLD),
+        );
+
+        StatefulWidget::render(table, player_area, buf, &mut self.table_state);
+
+        // --- 3. Bottom Panel: Event Log Feed ---
+        let log_block = pane_block("Server Logs", self.focused_pane == DashboardPane::Logs);
+        let inner_log = log_block.inner(chunks[2]);
+        Widget::render(log_block, chunks[2], buf);
+
+        if inner_log.height >= 2 {
+            let show_filter_prompt = self.log_filter_prompt_active();
+
+            let log_constraints = if show_filter_prompt && inner_log.height >= 3 {
+                vec![
+                    Constraint::Length(1), // Top control tabs
+                    Constraint::Min(1),    // Log lines
+                    Constraint::Length(1), // Search prompt or Toast
+                ]
+            } else {
+                vec![
+                    Constraint::Length(1), // Top control tabs
+                    Constraint::Min(1),    // Log lines
+                ]
+            };
+
+            let log_layout = Layout::default()
+                .direction(Direction::Vertical)
+                .constraints(log_constraints)
+                .split(inner_log);
+
+            let visible_h = log_layout[1].height as usize;
+            let (slice, total, clamped) = self.log_window(visible_h);
+            self.log_stream.scroll_offset = clamped;
+            let raw_total = self.logs.len();
+
+            render_log_tab_controls(
+                log_layout[0],
+                buf,
+                &mut self.log_stream,
+                total,
+                raw_total,
+                visible_h,
+                mouse_pos,
+            );
+
+            let filter_q = &self.log_stream.filter_text.query;
+            let items: Vec<ListItem> = slice
+                .iter()
+                .map(|line| ListItem::new(format_log_line(line, filter_q)))
+                .collect();
+
+            Widget::render(List::new(items), log_layout[1], buf);
+
+            if show_filter_prompt && log_layout.len() > 2 {
+                render_log_filter_prompt(
+                    log_layout[2],
+                    buf,
+                    &self.log_stream.filter_text,
+                    &self.log_stream.toast,
+                    total,
+                    raw_total,
+                );
+            }
+        }
+
+        // --- 4. Footer Action Bar ---
+        let footer_text = match self.focused_pane {
+            DashboardPane::Logs => {
+                " [Tab] Switch Pane • [L] Full Logs • [/] Filter • [Space] Pause • [Ctrl+E] Export • [[]/[]] Tab • [Esc] Clear Filter • [C] Settings "
+            }
+            DashboardPane::Players => {
+                " [Tab] Switch Pane • [↑↓] Select • [I/Enter] Inspect • [K] Kick • [G] Echo • [L] Logs • [S] Shutdown • [C] Settings "
+            }
+            DashboardPane::Metrics => {
+                " [Tab] Switch Pane • [L] Full Logs • [G] Global Echo • [S] Shutdown • [C] Settings "
+            }
+        };
+        Paragraph::new(footer_text)
+            .style(Style::default().bg(theme::BG_DARK).fg(theme::FG_BRIGHT))
+            .render(chunks[3], buf);
+    }
+
+    pub(super) fn render_full_log(
+        &mut self,
+        area: Rect,
+        buf: &mut Buffer,
+        mouse_pos: Option<(u16, u16)>,
+    ) {
+        let show_filter_prompt = self.log_filter_prompt_active();
+
+        let constraints = if show_filter_prompt {
+            vec![
+                Constraint::Length(3), // Header & Tab controls
+                Constraint::Min(5),    // Full log stream
+                Constraint::Length(1), // Search prompt or Toast
+                Constraint::Length(1), // Footer bar
+            ]
+        } else {
+            vec![
+                Constraint::Length(3), // Header & Tab controls
+                Constraint::Min(5),    // Full log stream
+                Constraint::Length(1), // Footer bar
+            ]
+        };
+
+        let chunks = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints(constraints)
+            .split(area);
+
+        self.logs_rect = chunks[1];
+
+        let total = self.filtered_log_lines().len();
+
+        let header_block = Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .title(" SERVER LOG VIEW - DIAGNOSTIC STREAM ")
+            .title_style(
+                Style::default()
+                    .fg(theme::PRIMARY)
+                    .add_modifier(Modifier::BOLD),
+            )
+            .border_style(theme::border_accent());
+        let header_inner = header_block.inner(chunks[0]);
+        Widget::render(header_block, chunks[0], buf);
+
+        render_log_tab_controls(
+            header_inner,
+            buf,
+            &mut self.log_stream,
+            total,
+            self.logs.len(),
+            chunks[1].height.saturating_sub(2) as usize,
+            mouse_pos,
+        );
+
+        let log_block = Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .style(theme::border_accent());
+        let log_inner = log_block.inner(chunks[1]);
+        Widget::render(log_block, chunks[1], buf);
+
+        let visible_h = log_inner.height as usize;
+        let (slice, _, clamped) = self.log_window(visible_h);
+        self.log_stream.scroll_offset = clamped;
+
+        let filter_q = &self.log_stream.filter_text.query;
+        let items: Vec<ListItem> = slice
+            .iter()
+            .map(|line| ListItem::new(format_log_line(line, filter_q)))
+            .collect();
+
+        Widget::render(List::new(items), log_inner, buf);
+
+        let footer_area = if show_filter_prompt {
+            render_log_filter_prompt(
+                chunks[2],
+                buf,
+                &self.log_stream.filter_text,
+                &self.log_stream.toast,
+                total,
+                self.logs.len(),
+            );
+            chunks[3]
+        } else {
+            chunks[2]
+        };
+
+        let footer_text = " [Tab/Esc] Dashboard • [Space] Pause Stream • [/] Filter • [Ctrl+E] Export • [[]/[]] Filter Tab • [Esc] Clear Filter ";
+        Paragraph::new(footer_text)
+            .style(
+                Style::default()
+                    .bg(theme::PRIMARY)
+                    .fg(theme::BG)
+                    .add_modifier(Modifier::BOLD),
+            )
+            .render(footer_area, buf);
+    }
+}

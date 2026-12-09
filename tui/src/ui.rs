@@ -50,7 +50,6 @@ pub fn render(app: &mut App, frame: &mut Frame) {
         || app.notification_dialog.is_some()
         || app.menu_bar.open_menu.is_some();
     let mouse_pos = if overlay_active { None } else { app.mouse_pos };
-    app.active_screen_mut().set_sidebar_focused(false);
     app.active_screen_mut().render(content_area, buf, mouse_pos);
 
     // --- Command Palette Overlay ---

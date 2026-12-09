@@ -1,0 +1,1349 @@
+use super::*;
+use crate::theme;
+use oxide_core::templates::{AreaTemplate, ExitTemplate, RoomPortalTemplate, RoomTemplate};
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEventKind};
+use std::collections::HashMap;
+
+fn make_test_inspector(rooms: Vec<RoomTemplate>, target_room_id: &str) -> EntityInspectorScreen {
+    let mut registry = TemplateRegistry::default();
+    let mut area = AreaTemplate {
+        id: "starting_vale".to_string(),
+        name: "Starting Vale".to_string(),
+        description: String::new(),
+        rooms: HashMap::new(),
+        level_range: Some([1, 10]),
+        flags: Vec::new(),
+        weather_zone: None,
+        no_weather: false,
+        weather_matrix: HashMap::new(),
+        reset_interval: None,
+        credits: None,
+        spawns: Vec::new(),
+    };
+
+    for r in rooms {
+        area.rooms.insert(r.id.clone(), r);
+    }
+    registry.areas.insert("starting_vale".to_string(), area);
+
+    let mut other_area = AreaTemplate {
+        id: "other_area".to_string(),
+        name: "Other Area".to_string(),
+        description: String::new(),
+        rooms: HashMap::new(),
+        level_range: Some([1, 10]),
+        flags: Vec::new(),
+        weather_zone: None,
+        no_weather: false,
+        weather_matrix: HashMap::new(),
+        reset_interval: None,
+        credits: None,
+        spawns: Vec::new(),
+    };
+    other_area.rooms.insert(
+        "gate".to_string(),
+        RoomTemplate {
+            id: "gate".to_string(),
+            area: "other_area".to_string(),
+            name: "Gate".to_string(),
+            description: String::new(),
+            exits: HashMap::new(),
+            portals: Vec::new(),
+            flags: Vec::new(),
+            content: Default::default(),
+            allow_revive: false,
+            no_weather: false,
+            exclude_weather: Vec::new(),
+            additional_weather: HashMap::new(),
+            script: None,
+            params: HashMap::new(),
+        },
+    );
+    registry.areas.insert("other_area".to_string(), other_area);
+
+    EntityInspectorScreen::new(
+        registry,
+        "rooms".to_string(),
+        target_room_id.to_string(),
+        HashMap::new(),
+        None,
+        false,
+    )
+}
+
+#[test]
+fn test_validate_room_exits_unqualified_and_qualified() {
+    let mut room1 = RoomTemplate {
+        id: "room1".to_string(),
+        area: "starting_vale".to_string(),
+        name: "Room 1".to_string(),
+        description: String::new(),
+        exits: HashMap::new(),
+        portals: Vec::new(),
+        flags: Vec::new(),
+        content: Default::default(),
+        allow_revive: false,
+        no_weather: false,
+        exclude_weather: Vec::new(),
+        additional_weather: HashMap::new(),
+        script: None,
+        params: HashMap::new(),
+    };
+    room1.exits.insert(
+        "north".to_string(),
+        ExitTemplate::Simple("room2".to_string()),
+    );
+    room1.exits.insert(
+        "east".to_string(),
+        ExitTemplate::Simple("starting_vale:room2".to_string()),
+    );
+    room1.exits.insert(
+        "south".to_string(),
+        ExitTemplate::Simple("other_area:gate".to_string()),
+    );
+
+    let room2 = RoomTemplate {
+        id: "room2".to_string(),
+        area: "starting_vale".to_string(),
+        name: "Room 2".to_string(),
+        description: String::new(),
+        exits: HashMap::new(),
+        portals: Vec::new(),
+        flags: Vec::new(),
+        content: Default::default(),
+        allow_revive: false,
+        no_weather: false,
+        exclude_weather: Vec::new(),
+        additional_weather: HashMap::new(),
+        script: None,
+        params: HashMap::new(),
+    };
+
+    let inspector = make_test_inspector(vec![room1, room2], "room1");
+    let errors = inspector.validate_entity();
+    assert!(errors.is_empty(), "expected no errors, got: {:?}", errors);
+}
+
+#[test]
+fn test_validate_room_exits_invalid_destinations() {
+    let mut room1 = RoomTemplate {
+        id: "room1".to_string(),
+        area: "starting_vale".to_string(),
+        name: "Room 1".to_string(),
+        description: String::new(),
+        exits: HashMap::new(),
+        portals: Vec::new(),
+        flags: Vec::new(),
+        content: Default::default(),
+        allow_revive: false,
+        no_weather: false,
+        exclude_weather: Vec::new(),
+        additional_weather: HashMap::new(),
+        script: None,
+        params: HashMap::new(),
+    };
+    room1.exits.insert(
+        "north".to_string(),
+        ExitTemplate::Simple("nonexistent".to_string()),
+    );
+    room1.exits.insert(
+        "east".to_string(),
+        ExitTemplate::Simple("starting_vale:nonexistent".to_string()),
+    );
+    room1.exits.insert(
+        "south".to_string(),
+        ExitTemplate::Simple("missing_area:gate".to_string()),
+    );
+
+    let inspector = make_test_inspector(vec![room1], "room1");
+    let errors = inspector.validate_entity();
+    assert_eq!(errors.len(), 3, "expected 3 errors, got: {:?}", errors);
+    assert!(errors
+        .iter()
+        .any(|e| e.contains("exit.north") && e.contains("does not exist in area 'starting_vale'")));
+    assert!(errors
+        .iter()
+        .any(|e| e.contains("exit.east") && e.contains("does not exist in area 'starting_vale'")));
+    assert!(errors
+        .iter()
+        .any(|e| e.contains("exit.south") && e.contains("references unknown area 'missing_area'")));
+}
+
+#[test]
+fn test_validate_room_portals() {
+    let room1 = RoomTemplate {
+        id: "room1".to_string(),
+        area: "starting_vale".to_string(),
+        name: "Room 1".to_string(),
+        description: String::new(),
+        exits: HashMap::new(),
+        portals: vec![
+            RoomPortalTemplate {
+                keyword: "portal1".to_string(),
+                dest: "other_area:gate".to_string(),
+                description: "A portal".to_string(),
+                flags: Vec::new(),
+            },
+            RoomPortalTemplate {
+                keyword: "portal2".to_string(),
+                dest: "invalid_area:room".to_string(),
+                description: "Broken portal".to_string(),
+                flags: Vec::new(),
+            },
+        ],
+        flags: Vec::new(),
+        content: Default::default(),
+        allow_revive: false,
+        no_weather: false,
+        exclude_weather: Vec::new(),
+        additional_weather: HashMap::new(),
+        script: None,
+        params: HashMap::new(),
+    };
+
+    let inspector = make_test_inspector(vec![room1], "room1");
+    let errors = inspector.validate_entity();
+    assert_eq!(errors.len(), 1, "expected 1 error, got: {:?}", errors);
+    assert!(
+        errors[0].contains("portal[1]")
+            && errors[0].contains("references unknown area 'invalid_area'")
+    );
+}
+
+#[test]
+fn ctrl_c_does_not_insert_inline_char_but_bare_c_still_does() {
+    let room1 = RoomTemplate {
+        id: "room1".to_string(),
+        area: "starting_vale".to_string(),
+        name: "Room 1".to_string(),
+        description: String::new(),
+        exits: HashMap::new(),
+        portals: Vec::new(),
+        flags: Vec::new(),
+        content: Default::default(),
+        allow_revive: false,
+        no_weather: false,
+        exclude_weather: Vec::new(),
+        additional_weather: HashMap::new(),
+        script: None,
+        params: HashMap::new(),
+    };
+    let mut inspector = make_test_inspector(vec![room1], "room1");
+    inspector.start_edit(0);
+    let original = inspector.table.rows[0][1].clone();
+
+    let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    inspector.handle_key_inline(ctrl_c);
+    assert_eq!(
+        inspector.table.rows[0][1], original,
+        "Ctrl+C must not insert 'c' into the inline field"
+    );
+
+    let bare_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE);
+    inspector.handle_key_inline(bare_c);
+    assert!(
+        inspector.table.rows[0][1].ends_with('c'),
+        "bare 'c' must still insert into the inline field"
+    );
+}
+
+#[test]
+fn test_dynamic_form_skill_shows_all_properties_and_open_script_badge() {
+    let mut registry = TemplateRegistry::default();
+    let mut skill = oxide_core::SkillDef::new(
+        "fireball",
+        "Fireball",
+        "A ball of fire",
+        oxide_core::components::skills::SkillType::Magic,
+    );
+    skill.script = Some("spells/fireball.rhai".to_string());
+    registry.skills.insert("fireball".to_string(), skill);
+
+    let inspector = EntityInspectorScreen::new(
+        registry,
+        "skills".to_string(),
+        "fireball".to_string(),
+        HashMap::new(),
+        Some(std::path::PathBuf::from("/test/content")),
+        false,
+    );
+
+    let field_names: Vec<String> = inspector
+        .table
+        .rows
+        .iter()
+        .map(|r| r[0].trim().to_string())
+        .collect();
+
+    // Must contain all properties including optional ones
+    assert!(field_names.contains(&"id".to_string()));
+    assert!(field_names.contains(&"name".to_string()));
+    assert!(field_names.contains(&"description".to_string()));
+    assert!(field_names.contains(&"skill_type".to_string()));
+    assert!(field_names.contains(&"max_rank".to_string()));
+    assert!(field_names.contains(&"level_requirement".to_string()));
+    assert!(field_names.contains(&"cooldown_secs".to_string()));
+    assert!(field_names.iter().any(|f| f.starts_with("targeting")));
+    assert!(field_names.iter().any(|f| f.starts_with("cost")));
+    assert!(field_names.contains(&"allowed_classes".to_string()));
+    assert!(field_names.contains(&"allowed_races".to_string()));
+    assert!(field_names.contains(&"requires_skill".to_string()));
+    assert!(field_names.contains(&"must_train".to_string()));
+    assert!(field_names.contains(&"trainer_types".to_string()));
+    assert!(field_names.contains(&"use_while_fighting".to_string()));
+    assert!(field_names.contains(&"use_while_sitting".to_string()));
+    assert!(field_names.contains(&"script".to_string()));
+    assert!(field_names.contains(&"params".to_string()));
+
+    // The script field row must have BadgeKind::OpenScript
+    let script_row_idx = inspector
+        .table
+        .rows
+        .iter()
+        .position(|r| r[0].trim() == "script")
+        .expect("script row must exist");
+    let badges = inspector
+        .table
+        .overlays
+        .get(script_row_idx)
+        .and_then(|o| o.as_ref());
+    assert!(badges.is_some(), "script row must have badges");
+    assert!(
+        badges
+            .unwrap()
+            .badges
+            .iter()
+            .any(|b| matches!(b.kind, crate::components::BadgeKind::OpenScript)),
+        "script row must have OpenScript badge"
+    );
+}
+
+#[test]
+fn test_open_script_badge_click_emits_load_script_action() {
+    let mut registry = TemplateRegistry::default();
+    let mut skill = oxide_core::SkillDef::new(
+        "chain_lightning",
+        "Chain Lightning",
+        "Shocking",
+        oxide_core::components::skills::SkillType::Magic,
+    );
+    skill.script = Some("spells/chain_lightning.rhai".to_string());
+    registry.skills.insert("chain_lightning".to_string(), skill);
+
+    let mut inspector = EntityInspectorScreen::new(
+        registry,
+        "skills".to_string(),
+        "chain_lightning".to_string(),
+        HashMap::new(),
+        Some(std::path::PathBuf::from("/workspace/content")),
+        false,
+    );
+
+    let script_row_idx = inspector
+        .table
+        .rows
+        .iter()
+        .position(|r| r[0].trim() == "script")
+        .unwrap();
+
+    // Render table to populate badge render rects
+    let render_rect = Rect::new(0, 1, 80, 20);
+    let spans = inspector.table.badge_spans(script_row_idx, render_rect);
+    let open_script_span = spans
+        .iter()
+        .find(|s| matches!(s.kind, crate::components::BadgeKind::OpenScript))
+        .expect("must have OpenScript badge span");
+
+    // Simulate left click on the badge
+    let mouse_event = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: open_script_span.x0,
+        row: (script_row_idx as u16) + 2,
+        modifiers: KeyModifiers::NONE,
+    };
+    inspector.handle_mouse_idle(mouse_event, Rect::new(0, 0, 80, 24));
+
+    match inspector.take_action() {
+        super::super::ScreenAction::LoadScript(p) => {
+            assert!(
+                p.ends_with("content/scripts/spells/chain_lightning.rhai"),
+                "unexpected script path: {:?}",
+                p
+            );
+        }
+        other => panic!("expected LoadScript action, got: {:?}", other),
+    }
+}
+
+#[test]
+fn test_dropdown_options_enums_and_registry() {
+    let mut registry = TemplateRegistry::default();
+    let race: oxide_core::templates::RaceTemplate =
+        toml::from_str("id = 'elf'\nname = 'Elf'\ndescription = ''\n").unwrap();
+    registry.races.insert("elf".to_string(), race);
+
+    let class: oxide_core::templates::ClassTemplate =
+        toml::from_str("id = 'mage'\nname = 'Mage'\ndescription = ''\n").unwrap();
+    registry.classes.insert("mage".to_string(), class);
+
+    let inspector = EntityInspectorScreen::new(
+        registry,
+        "races".to_string(),
+        "elf".to_string(),
+        HashMap::new(),
+        None,
+        false,
+    );
+
+    // Enums
+    let skill_types = inspector.get_dropdown_options("skill_type").unwrap();
+    assert!(skill_types.contains(&"combat".to_string()));
+    assert!(skill_types.contains(&"magic".to_string()));
+
+    let damage_types = inspector
+        .get_dropdown_options("weapon.damage_type")
+        .unwrap();
+    assert!(damage_types.contains(&"slash".to_string()));
+    assert!(damage_types.contains(&"fire".to_string()));
+
+    let slots = inspector.get_dropdown_options("equipment.slot").unwrap();
+    assert!(slots.contains(&"head".to_string()));
+    assert!(slots.contains(&"torso".to_string()));
+
+    let ranges = inspector.get_dropdown_options("weapon.range").unwrap();
+    assert!(ranges.contains(&"melee".to_string()));
+    assert!(ranges.contains(&"ranged".to_string()));
+
+    let hands = inspector.get_dropdown_options("weapon.hands").unwrap();
+    assert!(hands.contains(&"one_hand".to_string()));
+    assert!(hands.contains(&"two_hand".to_string()));
+
+    let consumables = inspector.get_dropdown_options("consumable_kind").unwrap();
+    assert!(consumables.contains(&"potion".to_string()));
+    assert!(consumables.contains(&"scroll".to_string()));
+
+    // Registry dynamic foreign keys
+    let races = inspector.get_dropdown_options("race").unwrap();
+    assert!(races.contains(&"elf".to_string()));
+    let allowed_races = inspector.get_dropdown_options("allowed_races").unwrap();
+    assert!(allowed_races.contains(&"elf".to_string()));
+
+    let classes = inspector.get_dropdown_options("class").unwrap();
+    assert!(classes.contains(&"mage".to_string()));
+    let allowed_classes = inspector.get_dropdown_options("allowed_classes").unwrap();
+    assert!(allowed_classes.contains(&"mage".to_string()));
+
+    let trainer_types = inspector.get_dropdown_options("trainer_types").unwrap();
+    assert!(trainer_types.contains(&"combat".to_string()));
+
+    let alignments = inspector
+        .get_dropdown_options("allowed_alignments")
+        .unwrap();
+    assert!(alignments.contains(&"lawful_good".to_string()));
+}
+
+#[test]
+fn test_dynamic_form_update_registry() {
+    let mut registry = TemplateRegistry::default();
+    let skill = oxide_core::SkillDef::new(
+        "heal",
+        "Heal",
+        "Heals wounds",
+        oxide_core::components::skills::SkillType::Magic,
+    );
+    registry.skills.insert("heal".to_string(), skill);
+
+    let mut inspector = EntityInspectorScreen::new(
+        registry,
+        "skills".to_string(),
+        "heal".to_string(),
+        HashMap::new(),
+        None,
+        false,
+    );
+
+    // Update description
+    inspector
+        .update_registry("description", "Restores health points")
+        .unwrap();
+    assert_eq!(
+        inspector.registry.skills.get("heal").unwrap().description,
+        "Restores health points"
+    );
+
+    // Update level_requirement (number)
+    inspector.update_registry("level_requirement", "5").unwrap();
+    assert_eq!(
+        inspector
+            .registry
+            .skills
+            .get("heal")
+            .unwrap()
+            .level_requirement,
+        5
+    );
+
+    // Update must_train (boolean)
+    inspector.update_registry("must_train", "true").unwrap();
+    assert!(inspector.registry.skills.get("heal").unwrap().must_train);
+
+    // Update script
+    inspector
+        .update_registry("script", "spells/heal.rhai")
+        .unwrap();
+    assert_eq!(
+        inspector
+            .registry
+            .skills
+            .get("heal")
+            .unwrap()
+            .script
+            .as_deref(),
+        Some("spells/heal.rhai")
+    );
+
+    // Array operations: add allowed_classes
+    inspector.add_array_entry("allowed_classes", 0).unwrap();
+    assert_eq!(
+        inspector
+            .registry
+            .skills
+            .get("heal")
+            .unwrap()
+            .allowed_classes
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn test_sub_table_rendering_and_navigation() {
+    let room = RoomTemplate {
+        id: "portal_room".to_string(),
+        area: "starting_vale".to_string(),
+        name: "Portal Room".to_string(),
+        description: "A room with portals".to_string(),
+        exits: HashMap::new(),
+        portals: vec![RoomPortalTemplate {
+            keyword: "mirror".to_string(),
+            dest: "other_area:gate".to_string(),
+            description: "A shimmering obsidian mirror.".to_string(),
+            flags: Vec::new(),
+        }],
+        flags: Vec::new(),
+        content: Default::default(),
+        allow_revive: false,
+        no_weather: false,
+        exclude_weather: Vec::new(),
+        additional_weather: HashMap::new(),
+        script: None,
+        params: HashMap::new(),
+    };
+
+    let mut inspector = make_test_inspector(vec![room], "portal_room");
+
+    // Find portals header row
+    let header_row_idx = inspector
+        .table
+        .rows
+        .iter()
+        .position(|r| r[0].trim() == "portals")
+        .expect("portals header row should exist");
+
+    // The following rows are TableTopBorder, SubTableHeader, TableHeaderSep, SubTableRow [0], TableBottomBorder
+    assert!(matches!(
+        inspector.row_metadata.get(header_row_idx),
+        Some(dynamic_form::RowMeta::ArrayHeader { count: 1, .. })
+    ));
+    assert!(matches!(
+        inspector.row_metadata.get(header_row_idx + 1),
+        Some(dynamic_form::RowMeta::TableTopBorder { .. })
+    ));
+    assert!(matches!(
+        inspector.row_metadata.get(header_row_idx + 2),
+        Some(dynamic_form::RowMeta::SubTableHeader { .. })
+    ));
+    assert!(matches!(
+        inspector.row_metadata.get(header_row_idx + 3),
+        Some(dynamic_form::RowMeta::TableHeaderSep { .. })
+    ));
+    assert!(matches!(
+        inspector.row_metadata.get(header_row_idx + 4),
+        Some(dynamic_form::RowMeta::SubTableRow { index: 0, .. })
+    ));
+    assert!(matches!(
+        inspector.row_metadata.get(header_row_idx + 5),
+        Some(dynamic_form::RowMeta::TableBottomBorder { .. })
+    ));
+
+    // Test navigation skipping decoration rows (TopBorder, SubTableHeader, TableHeaderSep)
+    inspector.table.selected = Some(header_row_idx);
+    let down_event = KeyEvent::new(KeyCode::Down, KeyModifiers::NONE);
+    inspector.handle_key(down_event);
+
+    // Should have skipped all decoration rows directly to SubTableRow!
+    assert_eq!(inspector.table.selected, Some(header_row_idx + 4));
+
+    // Test 2D cell navigation on SubTableRow
+    assert_eq!(inspector.active_sub_col, 0);
+
+    let right_event = KeyEvent::new(KeyCode::Right, KeyModifiers::NONE);
+    inspector.handle_key(right_event);
+    assert_eq!(inspector.active_sub_col, 1);
+
+    let left_event = KeyEvent::new(KeyCode::Left, KeyModifiers::NONE);
+    inspector.handle_key(left_event);
+    assert_eq!(inspector.active_sub_col, 0);
+
+    // Test cell editing
+    // Move to column for 'keyword'
+    if let Some(dynamic_form::RowMeta::SubTableRow { columns, .. }) =
+        inspector.row_metadata.get(header_row_idx + 4).cloned()
+    {
+        let kw_col = columns.iter().position(|c| c == "keyword").unwrap();
+        inspector.active_sub_col = kw_col;
+
+        // Start edit via Enter
+        let enter_event = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+        inspector.handle_key(enter_event);
+        assert!(inspector.is_editing());
+
+        // Type a new character 's'
+        let char_event = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE);
+        inspector.handle_key(char_event);
+
+        // Commit edit via Enter
+        let commit_event = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+        inspector.handle_key(commit_event);
+        assert!(!inspector.is_editing());
+        assert!(inspector.dirty);
+
+        let room_after = inspector
+            .registry
+            .areas
+            .get("starting_vale")
+            .unwrap()
+            .rooms
+            .get("portal_room")
+            .unwrap();
+        assert_eq!(room_after.portals[0].keyword, "mirrors");
+    }
+}
+
+#[test]
+fn test_sub_table_add_and_remove() {
+    let room = RoomTemplate {
+        id: "portal_room".to_string(),
+        area: "starting_vale".to_string(),
+        name: "Portal Room".to_string(),
+        description: "A room with portals".to_string(),
+        exits: HashMap::new(),
+        portals: vec![RoomPortalTemplate {
+            keyword: "mirror".to_string(),
+            dest: "other_area:gate".to_string(),
+            description: "A shimmering obsidian mirror.".to_string(),
+            flags: Vec::new(),
+        }],
+        flags: Vec::new(),
+        content: Default::default(),
+        allow_revive: false,
+        no_weather: false,
+        exclude_weather: Vec::new(),
+        additional_weather: HashMap::new(),
+        script: None,
+        params: HashMap::new(),
+    };
+
+    let mut inspector = make_test_inspector(vec![room], "portal_room");
+
+    // Add entry via 'a'
+    let header_row_idx = inspector
+        .table
+        .rows
+        .iter()
+        .position(|r| r[0].trim() == "portals")
+        .expect("portals header row should exist");
+
+    inspector.table.selected = Some(header_row_idx);
+    let add_event = KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE);
+    inspector.handle_key(add_event);
+
+    let room_after = inspector
+        .registry
+        .areas
+        .get("starting_vale")
+        .unwrap()
+        .rooms
+        .get("portal_room")
+        .unwrap();
+    assert_eq!(room_after.portals.len(), 2);
+
+    // Remove the second entry via Delete key on that row
+    let sub_row_1 = inspector
+        .table
+        .rows
+        .iter()
+        .position(|r| r[0].trim() == "[1]")
+        .expect("second portal row should exist");
+    inspector.table.selected = Some(sub_row_1);
+
+    let del_event = KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE);
+    inspector.handle_key(del_event);
+
+    let room_final = inspector
+        .registry
+        .areas
+        .get("starting_vale")
+        .unwrap()
+        .rooms
+        .get("portal_room")
+        .unwrap();
+    assert_eq!(room_final.portals.len(), 1);
+}
+
+#[test]
+fn test_primitive_array_table_rendering_and_editing() {
+    let room = RoomTemplate {
+        id: "flag_room".to_string(),
+        area: "starting_vale".to_string(),
+        name: "Flag Room".to_string(),
+        description: "A room with primitive array flags".to_string(),
+        exits: HashMap::new(),
+        portals: Vec::new(),
+        flags: vec!["indoors".to_string(), "peaceful".to_string()],
+        content: Default::default(),
+        allow_revive: false,
+        no_weather: false,
+        exclude_weather: Vec::new(),
+        additional_weather: HashMap::new(),
+        script: None,
+        params: HashMap::new(),
+    };
+
+    let mut inspector = make_test_inspector(vec![room], "flag_room");
+
+    // Find flags header row
+    let header_row_idx = inspector
+        .table
+        .rows
+        .iter()
+        .position(|r| r[0].trim() == "flags")
+        .expect("flags header row should exist");
+
+    // Array has 2 items -> framed table rows
+    assert!(matches!(
+        inspector.row_metadata.get(header_row_idx),
+        Some(dynamic_form::RowMeta::ArrayHeader { count: 2, .. })
+    ));
+    assert!(matches!(
+        inspector.row_metadata.get(header_row_idx + 1),
+        Some(dynamic_form::RowMeta::TableTopBorder { .. })
+    ));
+    assert!(matches!(
+        inspector.row_metadata.get(header_row_idx + 2),
+        Some(dynamic_form::RowMeta::SubTableHeader { .. })
+    ));
+    assert!(matches!(
+        inspector.row_metadata.get(header_row_idx + 3),
+        Some(dynamic_form::RowMeta::TableHeaderSep { .. })
+    ));
+    assert!(matches!(
+        inspector.row_metadata.get(header_row_idx + 4),
+        Some(dynamic_form::RowMeta::SubTableRow {
+            index: 0,
+            ref columns,
+            ref values,
+            ..
+        }) if columns == &["value"] && values == &["indoors"]
+    ));
+    assert!(matches!(
+        inspector.row_metadata.get(header_row_idx + 5),
+        Some(dynamic_form::RowMeta::SubTableRow {
+            index: 1,
+            ref columns,
+            ref values,
+            ..
+        }) if columns == &["value"] && values == &["peaceful"]
+    ));
+    assert!(matches!(
+        inspector.row_metadata.get(header_row_idx + 6),
+        Some(dynamic_form::RowMeta::TableBottomBorder { .. })
+    ));
+
+    // Test editing a primitive array entry
+    inspector.table.selected = Some(header_row_idx + 4);
+    inspector.active_sub_col = 0;
+
+    // Start edit via Enter
+    inspector.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert!(inspector.is_editing());
+
+    // Append 'X'
+    inspector.handle_key(KeyEvent::new(KeyCode::Char('X'), KeyModifiers::NONE));
+
+    // Commit edit
+    inspector.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert!(!inspector.is_editing());
+    assert!(inspector.dirty);
+
+    let room_after = inspector
+        .registry
+        .areas
+        .get("starting_vale")
+        .unwrap()
+        .rooms
+        .get("flag_room")
+        .unwrap();
+    assert_eq!(room_after.flags[0], "indoorsX");
+}
+
+#[test]
+fn test_inline_edit_cell_styling_and_cursor() {
+    let room = RoomTemplate {
+        id: "style_room".to_string(),
+        area: "starting_vale".to_string(),
+        name: "Style Room".to_string(),
+        description: "A room for testing edit style".to_string(),
+        exits: HashMap::new(),
+        portals: Vec::new(),
+        flags: vec!["indoors".to_string()],
+        content: Default::default(),
+        allow_revive: false,
+        no_weather: false,
+        exclude_weather: Vec::new(),
+        additional_weather: HashMap::new(),
+        script: None,
+        params: HashMap::new(),
+    };
+
+    let mut inspector = make_test_inspector(vec![room], "style_room");
+
+    // 1. Scalar row edit: edit 'name'
+    let name_row = inspector
+        .table
+        .rows
+        .iter()
+        .position(|r| r[0].trim() == "name")
+        .expect("name row should exist");
+
+    inspector.table.selected = Some(name_row);
+    assert_eq!(inspector.table.editing_cell, None);
+
+    // Enter edit mode
+    inspector.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert!(inspector.is_editing());
+    inspector.rebuild_custom_lines();
+    assert_eq!(inspector.table.editing_cell, Some((name_row, 1)));
+
+    // Cancel edit
+    inspector.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    assert!(!inspector.is_editing());
+    inspector.rebuild_custom_lines();
+    assert_eq!(inspector.table.editing_cell, None);
+
+    // 2. SubTableRow edit: edit flags[0]
+    let flag_row = inspector
+        .table
+        .rows
+        .iter()
+        .position(|r| r[0].trim() == "[0]")
+        .expect("flag row 0 should exist");
+
+    inspector.table.selected = Some(flag_row);
+    inspector.active_sub_col = 0;
+
+    // Enter edit mode
+    inspector.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert!(inspector.is_editing());
+    inspector.rebuild_custom_lines();
+
+    // The sub_table_row custom line for flag_row should be present in custom_full_row
+    let custom_line = inspector.table.custom_full_row.get(&flag_row).unwrap();
+    // In the custom line, the span for "indoors" should have theme::edit_cell() style (bg is BG / Black)
+    let cell_span = custom_line
+        .spans
+        .iter()
+        .find(|s| s.content.contains("indoors"))
+        .expect("span containing indoors should exist");
+    assert_eq!(cell_span.style.bg, Some(theme::BG));
+    assert_eq!(cell_span.style.fg, Some(theme::FG));
+}
+
+#[test]
+fn test_area_spawns_sub_table_columns_and_multiselect() {
+    let mut registry = TemplateRegistry::default();
+    let class_mage: oxide_core::templates::ClassTemplate =
+        toml::from_str("id = 'mage'\nname = 'Mage'\ndescription = ''\n").unwrap();
+    let class_warrior: oxide_core::templates::ClassTemplate =
+        toml::from_str("id = 'warrior'\nname = 'Warrior'\ndescription = ''\n").unwrap();
+    registry.classes.insert("mage".to_string(), class_mage);
+    registry
+        .classes
+        .insert("warrior".to_string(), class_warrior);
+
+    let area = oxide_core::templates::AreaTemplate {
+        id: "vale".to_string(),
+        name: "The Vale".to_string(),
+        description: "A valley".to_string(),
+        level_range: None,
+        flags: Vec::new(),
+        weather_zone: None,
+        no_weather: false,
+        weather_matrix: HashMap::new(),
+        reset_interval: None,
+        credits: None,
+        spawns: vec![oxide_core::templates::SpawnEntry {
+            room: "town_square".to_string(),
+            label: "Village Square".to_string(),
+            description: "Starting location".to_string(),
+            allowed_classes: vec!["mage".to_string()],
+            allowed_races: Vec::new(),
+            allowed_alignments: Vec::new(),
+        }],
+        rooms: HashMap::new(),
+    };
+    registry.areas.insert("vale".to_string(), area);
+
+    let mut inspector = EntityInspectorScreen::new(
+        registry,
+        "areas".to_string(),
+        "vale".to_string(),
+        HashMap::new(),
+        None,
+        false,
+    );
+
+    // Find spawns sub_table row
+    let sub_row_idx = inspector
+        .table
+        .rows
+        .iter()
+        .position(|r| r[0].trim() == "[0]")
+        .expect("spawn row 0 should exist");
+
+    // Verify columns on SubTableRow
+    if let Some(dynamic_form::RowMeta::SubTableRow {
+        columns, values, ..
+    }) = inspector.row_metadata.get(sub_row_idx)
+    {
+        assert!(columns.contains(&"room".to_string()));
+        assert!(columns.contains(&"label".to_string()));
+        assert!(columns.contains(&"restrictions".to_string()));
+
+        let restr_col = columns.iter().position(|c| c == "restrictions").unwrap();
+        assert_eq!(values[restr_col], "class: mage");
+
+        inspector.table.selected = Some(sub_row_idx);
+    } else {
+        panic!("expected SubTableRow at sub_row_idx");
+    }
+
+    // Press Enter on spawn row -> should open SpawnDetail modal!
+    inspector.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert!(inspector.is_editing());
+
+    match &mut inspector.edit_mode {
+        EditMode::SpawnDetail(state) => {
+            assert_eq!(state.label, "Village Square");
+            assert_eq!(state.room, "town_square");
+            assert!(state.allowed_classes.contains("mage"));
+            assert!(!state.allowed_classes.contains("warrior"));
+            assert!(state.class_options.contains(&"mage".to_string()));
+            assert!(state.class_options.contains(&"warrior".to_string()));
+
+            // Focus AllowedClasses and cursor on warrior
+            state.focused_field = SpawnModalField::AllowedClasses;
+            state.class_cursor = state
+                .class_options
+                .iter()
+                .position(|c| c == "warrior")
+                .unwrap();
+        }
+        other => panic!(
+            "expected SpawnDetail mode, got discriminant {:?}",
+            std::mem::discriminant(other)
+        ),
+    }
+
+    // Toggle warrior on with Space
+    inspector.handle_key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+
+    // Switch to Save button and press Enter
+    if let EditMode::SpawnDetail(ref mut state) = inspector.edit_mode {
+        state.focused_field = SpawnModalField::SaveBtn;
+    }
+    inspector.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert!(!inspector.is_editing());
+    assert!(inspector.dirty);
+
+    // Verify that registry now has both mage and warrior in allowed_classes
+    let area_after = inspector.registry.areas.get("vale").unwrap();
+    assert_eq!(area_after.spawns.len(), 1);
+    assert!(area_after.spawns[0]
+        .allowed_classes
+        .contains(&"mage".to_string()));
+    assert!(area_after.spawns[0]
+        .allowed_classes
+        .contains(&"warrior".to_string()));
+
+    // Verify the sub-table row in the table now displays updated restrictions
+    let sub_row_after = &inspector.table.rows[sub_row_idx];
+    assert!(sub_row_after[1].contains("mage") && sub_row_after[1].contains("warrior"));
+}
+
+#[test]
+fn test_spawn_modal_render_and_dropdown_event_options() {
+    let mut registry = TemplateRegistry::default();
+    let class_mage: oxide_core::templates::ClassTemplate =
+        toml::from_str("id = 'mage'\nname = 'Mage'\ndescription = ''\n").unwrap();
+    registry.classes.insert("mage".to_string(), class_mage);
+
+    let area = oxide_core::templates::AreaTemplate {
+        id: "vale".to_string(),
+        name: "The Vale".to_string(),
+        description: "A valley".to_string(),
+        level_range: None,
+        flags: Vec::new(),
+        weather_zone: None,
+        no_weather: false,
+        weather_matrix: HashMap::new(),
+        reset_interval: None,
+        credits: None,
+        spawns: vec![oxide_core::templates::SpawnEntry {
+            room: "town_square".to_string(),
+            label: "Village Square".to_string(),
+            description: "Starting location".to_string(),
+            allowed_classes: vec!["mage".to_string()],
+            allowed_races: Vec::new(),
+            allowed_alignments: Vec::new(),
+        }],
+        rooms: HashMap::new(),
+    };
+    registry.areas.insert("vale".to_string(), area);
+
+    let mut inspector = EntityInspectorScreen::new(
+        registry,
+        "areas".to_string(),
+        "vale".to_string(),
+        HashMap::new(),
+        None,
+        false,
+    );
+
+    // Verify dropdown options for event, target, condition
+    let event_opts = inspector
+        .get_dropdown_options("event")
+        .expect("event options");
+    assert!(event_opts.contains(&"on_hit".to_string()));
+    assert!(event_opts.contains(&"on_damage".to_string()));
+    assert!(event_opts.contains(&"on_equip".to_string()));
+
+    let target_opts = inspector
+        .get_dropdown_options("target")
+        .expect("target options");
+    assert!(target_opts.contains(&"target".to_string()));
+    assert!(target_opts.contains(&"self".to_string()));
+
+    let cond_opts = inspector
+        .get_dropdown_options("condition")
+        .expect("condition options");
+    assert!(cond_opts.contains(&"none".to_string()));
+    assert!(cond_opts.contains(&"equipped".to_string()));
+
+    // Open modal
+    inspector.open_spawn_detail_modal(0);
+    assert!(matches!(inspector.edit_mode, EditMode::SpawnDetail(_)));
+
+    let mut buf = Buffer::empty(Rect::new(0, 0, 80, 30));
+    inspector.render(Rect::new(0, 0, 80, 30), &mut buf, None);
+
+    // Find cell containing "mage" in the modal area
+    let mut found_mage_cell = false;
+    for y in 0..30 {
+        for x in 0..75 {
+            let cell = buf.cell((x, y)).unwrap();
+            if cell.symbol() == "m" {
+                let next_a = buf.cell((x + 1, y)).map(|c| c.symbol()).unwrap_or("");
+                let next_g = buf.cell((x + 2, y)).map(|c| c.symbol()).unwrap_or("");
+                let next_e = buf.cell((x + 3, y)).map(|c| c.symbol()).unwrap_or("");
+                if next_a == "a" && next_g == "g" && next_e == "e" {
+                    found_mage_cell = true;
+                    // Crucial UX check: checkbox chips must NOT have grey theme::SURFACE background!
+                    assert_ne!(cell.style().bg, Some(theme::SURFACE));
+                    assert_eq!(cell.style().bg, Some(theme::BG_DARK));
+                }
+            }
+        }
+    }
+    assert!(
+        found_mage_cell,
+        "mage checkbox chip should be rendered in modal"
+    );
+}
+
+#[test]
+fn test_spacebar_toggles_boolean_scalar_row() {
+    let room = RoomTemplate {
+        id: "revive_room".to_string(),
+        area: "starting_vale".to_string(),
+        name: "Revive Room".to_string(),
+        description: "A room for testing".to_string(),
+        exits: HashMap::new(),
+        portals: Vec::new(),
+        flags: Vec::new(),
+        content: Default::default(),
+        allow_revive: false,
+        no_weather: false,
+        exclude_weather: Vec::new(),
+        additional_weather: HashMap::new(),
+        script: None,
+        params: HashMap::new(),
+    };
+
+    let mut inspector = make_test_inspector(vec![room], "revive_room");
+
+    // Find allow_revive row
+    let revive_row = inspector
+        .table
+        .rows
+        .iter()
+        .position(|r| r[0].contains("allow_revive"))
+        .expect("allow_revive row must exist");
+
+    inspector.table.selected = Some(revive_row);
+    assert_eq!(inspector.table.rows[revive_row][1], "false");
+
+    // Press Space to toggle
+    inspector.handle_key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+    assert!(inspector.dirty);
+    assert_eq!(inspector.table.rows[revive_row][1], "true");
+
+    let room_check = inspector
+        .registry
+        .areas
+        .get("starting_vale")
+        .unwrap()
+        .rooms
+        .get("revive_room")
+        .unwrap();
+    assert!(room_check.allow_revive);
+
+    // Press Space again to toggle back
+    inspector.handle_key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+    assert_eq!(inspector.table.rows[revive_row][1], "false");
+    let room_check2 = inspector
+        .registry
+        .areas
+        .get("starting_vale")
+        .unwrap()
+        .rooms
+        .get("revive_room")
+        .unwrap();
+    assert!(!room_check2.allow_revive);
+}
+
+#[test]
+fn test_record_modal_opens_and_renders() {
+    let room = RoomTemplate {
+        id: "portal_room_modal".to_string(),
+        area: "starting_vale".to_string(),
+        name: "Portal Room".to_string(),
+        description: "A room with portals".to_string(),
+        exits: HashMap::new(),
+        portals: vec![RoomPortalTemplate {
+            keyword: "mirror".to_string(),
+            dest: "other_area:gate".to_string(),
+            description: "A shimmering obsidian mirror.".to_string(),
+            flags: Vec::new(),
+        }],
+        flags: Vec::new(),
+        content: Default::default(),
+        allow_revive: false,
+        no_weather: false,
+        exclude_weather: Vec::new(),
+        additional_weather: HashMap::new(),
+        script: None,
+        params: HashMap::new(),
+    };
+
+    let mut inspector = make_test_inspector(vec![room], "portal_room_modal");
+
+    // Open the record modal for portals[0]
+    inspector.open_record_modal("portals", 0, Some("keyword"));
+    assert!(inspector.modal_overlay_active());
+    assert!(matches!(inspector.edit_mode, EditMode::RecordModal(_)));
+
+    // Render to buffer and verify title and button elements exist
+    let mut buf = Buffer::empty(Rect::new(0, 0, 80, 24));
+    inspector.render(Rect::new(0, 0, 80, 24), &mut buf, None);
+
+    let mut found_save_btn = false;
+    for y in 0..24 {
+        for x in 0..76 {
+            let s0 = buf.cell((x, y)).map(|c| c.symbol()).unwrap_or("");
+            let s1 = buf.cell((x + 1, y)).map(|c| c.symbol()).unwrap_or("");
+            let s2 = buf.cell((x + 2, y)).map(|c| c.symbol()).unwrap_or("");
+            let s3 = buf.cell((x + 3, y)).map(|c| c.symbol()).unwrap_or("");
+            if s0 == "S" && s1 == "a" && s2 == "v" && s3 == "e" {
+                found_save_btn = true;
+            }
+        }
+    }
+    assert!(
+        found_save_btn,
+        "Save button should render in RecordModal shell"
+    );
+
+    // Press Esc to dismiss
+    inspector.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    assert!(!inspector.modal_overlay_active());
+    assert!(matches!(inspector.edit_mode, EditMode::Idle));
+}
+
+#[test]
+fn test_mode_button_chips_and_mouse_click() {
+    let room = RoomTemplate {
+        id: "mode_room".to_string(),
+        area: "starting_vale".to_string(),
+        name: "Mode Room".to_string(),
+        description: "Room for testing mode buttons".to_string(),
+        exits: HashMap::new(),
+        portals: Vec::new(),
+        flags: Vec::new(),
+        content: Default::default(),
+        allow_revive: false,
+        no_weather: false,
+        exclude_weather: Vec::new(),
+        additional_weather: HashMap::new(),
+        script: None,
+        params: HashMap::new(),
+    };
+
+    let mut inspector = make_test_inspector(vec![room], "mode_room");
+    assert_eq!(inspector.view_mode, ViewMode::Structured);
+
+    let area = Rect::new(0, 0, 100, 30);
+    let mut buf = Buffer::empty(area);
+    inspector.render(area, &mut buf, None);
+
+    let raw_rect = inspector
+        .raw_btn_rect
+        .expect("raw_btn_rect should be computed");
+    let form_rect = inspector
+        .form_btn_rect
+        .expect("form_btn_rect should be computed");
+
+    // Click on raw button
+    inspector.handle_mouse(
+        MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: raw_rect.x,
+            row: raw_rect.y,
+            modifiers: KeyModifiers::NONE,
+        },
+        area,
+    );
+    assert_eq!(inspector.view_mode, ViewMode::RawToml);
+
+    // Click on form button
+    inspector.handle_mouse(
+        MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: form_rect.x,
+            row: form_rect.y,
+            modifiers: KeyModifiers::NONE,
+        },
+        area,
+    );
+    assert_eq!(inspector.view_mode, ViewMode::Structured);
+}
+
+#[test]
+fn test_validation_tooltip_does_not_appear_on_table_border() {
+    let room = RoomTemplate {
+        id: "err_room".to_string(),
+        area: "starting_vale".to_string(),
+        name: "Error Room".to_string(),
+        description: "Room with bad portal".to_string(),
+        exits: HashMap::new(),
+        portals: vec![RoomPortalTemplate {
+            keyword: "mirror".to_string(),
+            dest: "nonexistent_area:void".to_string(),
+            description: "A bad portal".to_string(),
+            flags: Vec::new(),
+        }],
+        flags: Vec::new(),
+        content: Default::default(),
+        allow_revive: false,
+        no_weather: false,
+        exclude_weather: Vec::new(),
+        additional_weather: HashMap::new(),
+        script: None,
+        params: HashMap::new(),
+    };
+
+    let mut inspector = make_test_inspector(vec![room], "err_room");
+    let val_errors = inspector.validate_entity();
+    assert!(
+        !val_errors.is_empty(),
+        "Room should have validation error for invalid portal"
+    );
+
+    let area = Rect::new(0, 0, 100, 30);
+    let mut buf = Buffer::empty(area);
+
+    // Render once to populate row_errors
+    inspector.render(area, &mut buf, None);
+    assert!(!inspector.table.row_errors.is_empty());
+
+    // Make sure no decoration border rows received an error entry
+    for (idx, meta) in inspector.row_metadata.iter().enumerate() {
+        if meta.is_decoration() {
+            assert!(
+                !inspector.table.row_errors.contains_key(&idx),
+                "Decoration border row {} should not have row_errors",
+                idx
+            );
+        }
+    }
+
+    // Select the row that has the error
+    let err_row_idx = *inspector.table.row_errors.keys().next().unwrap();
+    inspector.table.selected = Some(err_row_idx);
+
+    let buffer_has_tooltip = |b: &Buffer| -> bool {
+        for y in 0..area.height {
+            for x in 0..area.width.saturating_sub(16) {
+                let mut s = String::new();
+                for dx in 0..16 {
+                    if let Some(cell) = b.cell((x + dx, y)) {
+                        s.push_str(cell.symbol());
+                    }
+                }
+                if s.contains("Validation Error") {
+                    return true;
+                }
+            }
+        }
+        false
+    };
+
+    // 1. Hover on top border of table (area.y + 1 or area.y)
+    let mut buf_border = Buffer::empty(area);
+    inspector.render(area, &mut buf_border, Some((area.x + 5, area.y + 1)));
+    assert!(
+        !buffer_has_tooltip(&buf_border),
+        "TooltipPopup should NOT render when mouse is over a table border"
+    );
+
+    // 2. Hover directly on the error row
+    let mut buf_hover = Buffer::empty(area);
+    let row_screen_y = area.y + 2 + err_row_idx as u16;
+    if row_screen_y < area.height {
+        inspector.render(area, &mut buf_hover, Some((area.x + 10, row_screen_y)));
+        assert!(
+            buffer_has_tooltip(&buf_hover),
+            "TooltipPopup SHOULD render when hovering directly on error row"
+        );
+    }
+}

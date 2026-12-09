@@ -7,8 +7,8 @@
 //! normal app flow and must not gain production responsibilities.
 
 use crate::components::{
-    command_sidebar::CommandSidebar, Badge, BadgeKind, Button, CommandAction, ContextMenu, Dialog,
-    Form, FormField, RowBadges, ScrollState, Table, TooltipPopup, Tree, TreeNode,
+    Badge, BadgeKind, Button, ContextMenu, Dialog, Form, FormField, RowBadges, ScrollState, Table,
+    TooltipPopup, Tree, TreeNode,
 };
 use crate::screens::{has_action_modifier, Screen};
 use crate::theme::{self, ButtonState, ButtonVariant, DialogTone};
@@ -27,27 +27,15 @@ const ROW_HEIGHTS: [u16; 7] = [12u16, 12, 16, 12, 14, 14, 33];
 pub struct DesignPrototypeScreen {
     scroll: ScrollState,
     menu_bar: crate::components::menu_bar::MenuBar,
-    sidebar: CommandSidebar,
 }
 
 impl DesignPrototypeScreen {
     pub fn new() -> Self {
         let mut menu_bar = crate::components::menu_bar::MenuBar::new();
         menu_bar.open_menu = Some(1);
-        let mut sidebar = CommandSidebar::new();
-        sidebar.update_context(
-            Some(("Goblin".to_string(), "mob".to_string())),
-            &[
-                ("Inspect".into(), CommandAction::LookMobDetail),
-                ("Edit".into(), CommandAction::EditEntity),
-                ("Duplicate".into(), CommandAction::DuplicateEntity),
-                ("Delete".into(), CommandAction::DeleteEntity),
-            ],
-        );
         DesignPrototypeScreen {
             scroll: ScrollState::new(),
             menu_bar,
-            sidebar,
         }
     }
 
@@ -181,9 +169,7 @@ impl Screen for DesignPrototypeScreen {
         Self::draw_cell(area, buf, c12, |b, r| self.render_tree(b, r, mouse_pos));
         Self::draw_cell(area, buf, c03, |b, r| self.render_gauges(b, r));
         Self::draw_cell(area, buf, c13, |b, r| self.render_menus(b, r));
-        Self::draw_cell(area, buf, c04, |b, r| {
-            self.sidebar.render(r, b, true, mouse_pos);
-        });
+        Self::draw_cell(area, buf, c04, |b, r| self.render_buttons(b, r));
         Self::draw_cell(area, buf, c14, |b, r| self.render_context_menu(b, r));
         Self::draw_cell(area, buf, c05, |b, r| self.render_tooltips(b, r));
         Self::draw_cell(area, buf, c15, |b, r| {
