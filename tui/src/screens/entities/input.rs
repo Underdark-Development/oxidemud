@@ -13,7 +13,7 @@ use super::crud::{
     remove_from_registry,
 };
 use super::*;
-use crate::components::CommandAction;
+use crate::components::{CommandAction, ContextMenu, ContextMenuAction};
 use oxide_core::format::preview;
 
 impl EntitiesScreen {
@@ -84,31 +84,7 @@ impl EntitiesScreen {
                 }
             }
             KeyCode::Char('n') if key.modifiers == KeyModifiers::CONTROL => {
-                let node_info = self.tree.selected_data().cloned();
-                if let Some(info) = node_info {
-                    if info.id.is_empty() {
-                        self.create_new_entity("items", None);
-                    } else if info.category == "areas"
-                        || info.category == "areas_folder"
-                        || info.category == "rooms"
-                    {
-                        let area_id = if info.category == "areas" || info.category == "areas_folder"
-                        {
-                            Some(info.id.clone())
-                        } else {
-                            self.working_registry
-                                .areas
-                                .iter()
-                                .find(|(_, a)| a.rooms.contains_key(&info.id))
-                                .map(|(id, _)| id.clone())
-                        };
-                        if let Some(aid) = area_id {
-                            self.create_new_entity("rooms", Some(&aid));
-                        }
-                    } else {
-                        self.create_new_entity(&info.category, None);
-                    }
-                }
+                self.create_new_from_selection();
             }
             KeyCode::Char('/') if !has_action_modifier(&key) => {
                 self.search_focus = true;
@@ -137,6 +113,60 @@ impl EntitiesScreen {
         self.sync_detail_changes();
     }
 
+    fn create_new_from_selection(&mut self) {
+        let Some(info) = self.tree.selected_data().cloned() else {
+            return;
+        };
+        if info.id.is_empty() {
+            let cat = if info.category.is_empty() {
+                "items"
+            } else {
+                &info.category
+            };
+            self.create_new_entity(cat, None);
+        } else if info.category == "areas"
+            || info.category == "areas_folder"
+            || info.category == "rooms"
+        {
+            let area_id = if info.category == "areas" || info.category == "areas_folder" {
+                Some(info.id.clone())
+            } else {
+                self.working_registry
+                    .areas
+                    .iter()
+                    .find(|(_, a)| a.rooms.contains_key(&info.id))
+                    .map(|(id, _)| id.clone())
+            };
+            if let Some(aid) = area_id {
+                self.create_new_entity("rooms", Some(&aid));
+            }
+        } else {
+            self.create_new_entity(&info.category, None);
+        }
+    }
+
+    fn dispatch_context_action(&mut self, action: &str) {
+        match action {
+            "open" => {
+                if let Some(data) = self.tree.selected_data().cloned() {
+                    if !data.id.is_empty() && data.category != "areas_folder" {
+                        self.open_detail(data.category, data.id);
+                    }
+                }
+            }
+            "duplicate" => {
+                let _ = self.handle_command_action_inner(&CommandAction::DuplicateEntity);
+            }
+            "new" => {
+                self.create_new_from_selection();
+            }
+            "delete" => {
+                let _ = self.handle_command_action_inner(&CommandAction::DeleteEntity);
+            }
+            _ => {}
+        }
+    }
+
     pub(super) fn handle_tree_mouse(&mut self, mouse: MouseEvent, area: Rect, _tree_width: u16) {
         match mouse.kind {
             MouseEventKind::ScrollUp => self.tree.scroll_up(),
@@ -162,6 +192,37 @@ impl EntitiesScreen {
                     }
                 }
             }
+            MouseEventKind::Down(MouseButton::Right) => {
+                let row_in_tree = mouse.row.saturating_sub(area.y) as usize;
+                let idx = row_in_tree.saturating_add(self.tree.scroll.offset);
+                if idx < self.tree.flatten().len() {
+                    self.tree.selected = Some(idx);
+                    if let Some(data) = self.tree.selected_data() {
+                        let mut items = Vec::new();
+                        if !data.id.is_empty() && data.category != "areas_folder" {
+                            items.push(("Open / Edit".to_string(), "open".to_string()));
+                            if !crate::screens::entity_inspector::is_raw_content_category(
+                                &data.category,
+                            ) {
+                                items.push(("Duplicate".to_string(), "duplicate".to_string()));
+                                items.push(("New Entity".to_string(), "new".to_string()));
+                                items.push(("Delete".to_string(), "delete".to_string()));
+                            }
+                        } else if data.category == "areas_folder"
+                            || (!data.category.is_empty()
+                                && !crate::screens::entity_inspector::is_raw_content_category(
+                                    &data.category,
+                                ))
+                        {
+                            items.push(("New Entity".to_string(), "new".to_string()));
+                        }
+                        if !items.is_empty() {
+                            self.context_menu =
+                                Some(ContextMenu::new(items, mouse.column, mouse.row));
+                        }
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -170,6 +231,21 @@ impl EntitiesScreen {
         if self.search_focus {
             self.handle_search_key(key);
             return true;
+        }
+
+        if let Some(ref mut menu) = self.context_menu {
+            match menu.handle_key(key) {
+                ContextMenuAction::Handled => return true,
+                ContextMenuAction::Dismiss => {
+                    self.context_menu = None;
+                    return true;
+                }
+                ContextMenuAction::Triggered(act) => {
+                    self.context_menu = None;
+                    self.dispatch_context_action(&act);
+                    return true;
+                }
+            }
         }
 
         // A modal dialog in the detail pane captures all keys.
@@ -203,6 +279,9 @@ impl EntitiesScreen {
                 KeyCode::Char('?') if self.show_help && !has_action_modifier(&key) => {
                     self.show_help = false;
                 }
+                KeyCode::Enter if self.preview.is_some() => {
+                    self.preview = None;
+                }
                 KeyCode::Esc => {
                     if self.preview.is_some() {
                         self.preview = None;
@@ -212,6 +291,24 @@ impl EntitiesScreen {
                 }
                 _ => {}
             }
+            return true;
+        }
+
+        // Strict Edit contract: when Detail has an active editor (inline text,
+        // multiline, dropdown, Raw TOML), forward typing/editing keys directly to
+        // Detail so bare `?` and `Tab` do not hijack editor input.
+        if self.focus == Focus::Detail && self.detail.as_ref().is_some_and(|d| d.is_editing()) {
+            if matches!(key.code, KeyCode::BackTab)
+                && self.detail.as_ref().is_some_and(|d| {
+                    d.view_mode == crate::screens::entity_inspector::raw_editor::ViewMode::RawToml
+                        && !d.is_modal_edit()
+                })
+            {
+                self.sync_detail_changes();
+                self.focus = Focus::Tree;
+                return true;
+            }
+            self.handle_detail_key(key);
             return true;
         }
 
@@ -230,6 +327,12 @@ impl EntitiesScreen {
             if let Some(mut detail) = self.detail.take() {
                 if detail.dirty {
                     detail.apply_changes(&mut self.working_registry);
+                    if crate::screens::entity_inspector::is_raw_content_category(&detail.category) {
+                        self.unsaved_raw_files.insert(
+                            detail.category.clone(),
+                            detail.raw_editor.to_string_content(),
+                        );
+                    }
                     self.unsaved
                         .insert((detail.category.clone(), detail.template_id.clone()));
                 }
@@ -242,6 +345,13 @@ impl EntitiesScreen {
         match (key.code, key.modifiers) {
             (KeyCode::BackTab, _) | (KeyCode::Tab, KeyModifiers::SHIFT) => match self.focus {
                 Focus::Detail => {
+                    if self
+                        .detail
+                        .as_ref()
+                        .is_some_and(|d| d.handle_tab_backtab(true))
+                    {
+                        return true;
+                    }
                     self.focus = Focus::Tree;
                     return true;
                 }
@@ -260,6 +370,14 @@ impl EntitiesScreen {
                     }
                 }
                 Focus::Detail => {
+                    if self
+                        .detail
+                        .as_ref()
+                        .is_some_and(|d| d.handle_tab_backtab(false))
+                    {
+                        self.handle_detail_key(key);
+                        return true;
+                    }
                     self.focus = Focus::Tree;
                     return true;
                 }
@@ -277,6 +395,21 @@ impl EntitiesScreen {
     pub(super) fn handle_mouse_inner(&mut self, mouse: MouseEvent, area: Rect) {
         if self.show_help || self.preview.is_some() || area.width < 2 {
             return;
+        }
+
+        if let Some(ref mut menu) = self.context_menu {
+            match menu.handle_mouse(mouse, area) {
+                ContextMenuAction::Handled => return,
+                ContextMenuAction::Dismiss => {
+                    self.context_menu = None;
+                    return;
+                }
+                ContextMenuAction::Triggered(act) => {
+                    self.context_menu = None;
+                    self.dispatch_context_action(&act);
+                    return;
+                }
+            }
         }
 
         if matches!(mouse.kind, MouseEventKind::Down(_)) {
@@ -298,7 +431,7 @@ impl EntitiesScreen {
                 self.pending_action = crate::screens::ScreenAction::RpcCall {
                     method: "content.list".to_string(),
                     params: serde_json::json!({ "include_content": true }),
-                    description: "sync from server".to_string(),
+                    description: "fetch remote content catalog".to_string(),
                 };
                 return;
             }
@@ -348,10 +481,14 @@ impl EntitiesScreen {
             && mouse.row >= tree_area.y
             && mouse.row < tree_area.y + tree_area.height
         {
-            self.focus = Focus::Tree;
+            if matches!(mouse.kind, MouseEventKind::Down(_)) {
+                self.focus = Focus::Tree;
+            }
             self.handle_tree_mouse(mouse, tree_area, tree_width);
         } else if mouse.column >= area.x + tree_width {
-            self.focus = Focus::Detail;
+            if matches!(mouse.kind, MouseEventKind::Down(_)) {
+                self.focus = Focus::Detail;
+            }
             let detail_x = area.x + tree_width + 1;
             let detail_area = Rect::new(
                 detail_x,
@@ -483,6 +620,9 @@ impl EntitiesScreen {
                         Some(self.content_path.clone()),
                         is_draft,
                     );
+                    if let Some(raw) = self.raw_content_override(&cat) {
+                        inspector.set_raw_content(&raw);
+                    }
                     if self.is_online() {
                         let toml_str = inspector
                             .serialize_registry_data()
@@ -548,7 +688,8 @@ impl EntitiesScreen {
                                 .insert(lookup_key, path);
                         }
                     }
-                    self.unsaved.remove(&(cat, id));
+                    self.unsaved.remove(&(cat.clone(), id));
+                    self.unsaved_raw_files.remove(&cat);
                     self.rebuild_tree();
                     return Ok(true);
                 }
@@ -598,6 +739,10 @@ impl EntitiesScreen {
                     };
 
                     detail.apply_changes(&mut self.working_registry);
+                    if crate::screens::entity_inspector::is_raw_content_category(&cat) {
+                        self.remote_raw_files.insert(cat.clone(), toml_str.clone());
+                        self.unsaved_raw_files.remove(&cat);
+                    }
                     if old_id != new_id {
                         remove_from_registry(&mut self.working_registry, &cat, &old_id);
                         remove_from_registry(&mut self.registry, &cat, &old_id);
@@ -699,7 +844,8 @@ impl EntitiesScreen {
                             .insert(lookup_key, path);
                     }
                 }
-                self.unsaved.remove(&(cat, new_id));
+                self.unsaved.remove(&(cat.clone(), new_id));
+                self.unsaved_raw_files.remove(&cat);
                 self.rebuild_tree();
                 Ok(true)
             }
@@ -865,7 +1011,7 @@ impl EntitiesScreen {
                     let mut calls = Vec::new();
                     for (cat, id) in &targets {
                         let is_draft = self.draft_data.contains_key(&(cat.clone(), id.clone()));
-                        let inspector = EntityInspectorScreen::new(
+                        let mut inspector = EntityInspectorScreen::new(
                             self.working_registry.clone(),
                             cat.clone(),
                             id.clone(),
@@ -873,6 +1019,9 @@ impl EntitiesScreen {
                             Some(self.content_path.clone()),
                             is_draft,
                         );
+                        if let Some(raw) = self.raw_content_override(cat) {
+                            inspector.set_raw_content(&raw);
+                        }
                         let toml_str = inspector
                             .serialize_registry_data()
                             .map_err(|e| e.to_string())?;
@@ -925,6 +1074,9 @@ impl EntitiesScreen {
                         Some(self.content_path.clone()),
                         is_draft,
                     );
+                    if let Some(raw) = self.raw_content_override(cat) {
+                        inspector.set_raw_content(&raw);
+                    }
                     let result = inspector.save_to_disk();
                     match result {
                         Ok(()) => {

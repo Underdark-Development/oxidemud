@@ -250,6 +250,11 @@ pub trait Screen {
         false
     }
 
+    /// Returns true while a text/inline/Raw-TOML editor has keyboard focus.
+    fn is_editing(&self) -> bool {
+        false
+    }
+
     /// Returns the number of unsaved changes in this screen.
     fn unsaved_count(&self) -> usize {
         0

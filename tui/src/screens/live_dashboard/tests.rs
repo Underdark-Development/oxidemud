@@ -149,8 +149,10 @@ fn test_kick_action_emits_rpc_call() {
     };
     screen.update_telemetry(telemetry, ConnectionStatus::Connected, 5);
 
-    // Press 'k' to open kick dialog for selected player
+    // Press 'k' moves selection up in Players pane; 'K' (Shift+K) opens kick dialog
     assert!(screen.handle_key(make_key(KeyCode::Char('k'))));
+    assert!(!screen.kick_dialog_open);
+    assert!(screen.handle_key(make_key(KeyCode::Char('K'))));
     assert!(screen.kick_dialog_open);
     assert_eq!(screen.kick_target.as_deref(), Some("Gimli"));
     assert!(screen.modal_overlay_active());
@@ -160,8 +162,8 @@ fn test_kick_action_emits_rpc_call() {
     assert!(!screen.kick_dialog_open);
     assert!(matches!(screen.take_action(), ScreenAction::None));
 
-    // Re-open kick dialog and confirm explicitly with 'y'
-    assert!(screen.handle_key(make_key(KeyCode::Char('k'))));
+    // Re-open kick dialog with 'K' and confirm explicitly with 'y'
+    assert!(screen.handle_key(make_key(KeyCode::Char('K'))));
     assert!(screen.kick_dialog_open);
     assert!(screen.handle_key(make_key(KeyCode::Char('y'))));
     assert!(!screen.kick_dialog_open);

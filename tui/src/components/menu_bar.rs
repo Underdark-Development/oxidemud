@@ -97,6 +97,7 @@ pub struct MenuBar {
     pub hovered: Option<usize>,
     pub open_submenu: Option<Box<(usize, SubmenuState)>>,
     pub hovered_label: Option<usize>,
+    last_hover_col: u16,
 }
 
 impl Default for MenuBar {
@@ -115,6 +116,7 @@ impl MenuBar {
             hovered: None,
             open_submenu: None,
             hovered_label: None,
+            last_hover_col: 0,
         }
     }
 
@@ -536,19 +538,43 @@ impl MenuBar {
                 KeyCode::Right => {
                     if let Some(sel) = self.selected {
                         if sel < items.len() && items[sel].has_submenu() {
+                            let first_sub =
+                                items[sel].submenu.iter().position(|it| !it.is_separator());
                             self.open_submenu = Some(Box::new((
                                 sel,
                                 SubmenuState {
-                                    selected: None,
+                                    selected: first_sub,
                                     hovered: None,
                                 },
                             )));
+                            return None;
                         }
+                    }
+                    if !self.menus.is_empty() {
+                        let next_menu = (menu_idx + 1) % self.menus.len();
+                        let first_sel = self.menus[next_menu]
+                            .items
+                            .iter()
+                            .position(|it| !it.is_separator());
+                        self.open_menu = Some(next_menu);
+                        self.open_submenu = None;
+                        self.selected = first_sel;
+                        self.hovered = None;
                     }
                     None
                 }
                 KeyCode::Left => {
-                    self.close_all();
+                    if !self.menus.is_empty() {
+                        let prev_menu = (menu_idx + self.menus.len() - 1) % self.menus.len();
+                        let first_sel = self.menus[prev_menu]
+                            .items
+                            .iter()
+                            .position(|it| !it.is_separator());
+                        self.open_menu = Some(prev_menu);
+                        self.open_submenu = None;
+                        self.selected = first_sel;
+                        self.hovered = None;
+                    }
                     None
                 }
                 KeyCode::Esc => {
@@ -560,10 +586,12 @@ impl MenuBar {
                         if sel < items.len() {
                             let item = &items[sel];
                             if item.has_submenu() {
+                                let first_sub =
+                                    item.submenu.iter().position(|it| !it.is_separator());
                                 self.open_submenu = Some(Box::new((
                                     sel,
                                     SubmenuState {
-                                        selected: None,
+                                        selected: first_sub,
                                         hovered: None,
                                     },
                                 )));
@@ -656,19 +684,24 @@ impl MenuBar {
                     self.hovered = Some(row);
 
                     if matches!(mouse.kind, MouseEventKind::Moved) {
+                        let moving_right = x > self.last_hover_col;
+                        self.last_hover_col = x;
                         if item.has_submenu() {
-                            self.open_submenu = Some(Box::new((
-                                row,
-                                SubmenuState {
-                                    selected: None,
-                                    hovered: None,
-                                },
-                            )));
-                        } else {
+                            if self.open_submenu.as_ref().is_none_or(|s| s.0 != row) {
+                                self.open_submenu = Some(Box::new((
+                                    row,
+                                    SubmenuState {
+                                        selected: None,
+                                        hovered: None,
+                                    },
+                                )));
+                            }
+                        } else if !(self.open_submenu.is_some() && moving_right) {
                             self.open_submenu = None;
                         }
                         return None;
                     }
+                    self.last_hover_col = x;
 
                     if matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left)) {
                         if item.has_submenu() {

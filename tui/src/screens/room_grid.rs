@@ -11,10 +11,11 @@ use ratatui::{
     style::{Modifier, Style},
 };
 
-use crate::components::CommandAction;
+use crate::components::{CommandAction, ContextMenu, ContextMenuAction};
 use crate::content::FileMap;
 use crate::screens::{has_action_modifier, EntityContext, Screen, ScreenAction};
 use crate::theme;
+use ratatui::widgets::Widget;
 
 #[derive(Debug, Clone)]
 struct GridCell {
@@ -33,6 +34,7 @@ pub struct RoomGridScreen {
     selected_cell: Option<(i32, i32)>, // (dx, dy) relative to center (0, 0)
     last_click: Option<((i32, i32), Instant)>,
     action: ScreenAction,
+    context_menu: Option<ContextMenu>,
 }
 
 impl RoomGridScreen {
@@ -46,6 +48,7 @@ impl RoomGridScreen {
             selected_cell: Some((0, 0)),
             last_click: None,
             action: ScreenAction::None,
+            context_menu: None,
         };
         screen.rebuild_graph();
         screen
@@ -197,14 +200,45 @@ impl RoomGridScreen {
         self.selected_cell = Some((nx, ny));
 
         let cells = self.get_grid_cells();
-        if let Some(cell) = cells.get(&(nx, ny)) {
-            if let Some(ref dest) = cell.dest {
-                self.selected_room = Some(dest.clone());
-            } else {
-                self.selected_room = None;
+        self.selected_room = cells.get(&(nx, ny)).and_then(|c| c.dest.clone());
+    }
+
+    fn cell_at_point(&self, area: Rect, col: u16, row: u16) -> Option<(i32, i32)> {
+        let map_area = Rect::new(
+            area.x,
+            area.y + 1,
+            area.width,
+            area.height.saturating_sub(1),
+        );
+        let center_x = map_area.x as i32 + map_area.width as i32 / 2;
+        let center_y = map_area.y as i32 + map_area.height as i32 / 2;
+        let col = col as i32;
+        let row = row as i32;
+        for dx in -2..=2 {
+            for dy in -1..=1 {
+                let rx = center_x + dx * 20 - 8;
+                let ry = center_y + dy * 7 - 2;
+                if col >= rx && col < rx + 16 && row >= ry && row < ry + 5 {
+                    return Some((dx, dy));
+                }
             }
-        } else {
-            self.selected_room = None;
+        }
+        None
+    }
+
+    fn dispatch_context_action(&mut self, action: &str) {
+        if let Some(rest) = action.strip_prefix("inspect:") {
+            if let Some((_area_id, room_id)) = rest.split_once(':') {
+                self.action = ScreenAction::Inspect("rooms".to_string(), room_id.to_string());
+            }
+        } else if let Some(rest) = action.strip_prefix("center:") {
+            if let Some((area_id, room_id)) = rest.split_once(':') {
+                self.active_room = Some((area_id.to_string(), room_id.to_string()));
+                self.selected_cell = Some((0, 0));
+                self.rebuild_graph();
+            }
+        } else if let Some(dir) = action.strip_prefix("dig:") {
+            let _ = self.handle_command_action(&CommandAction::DigRoom(dir.to_string()));
         }
     }
 }
@@ -212,6 +246,10 @@ impl RoomGridScreen {
 impl Screen for RoomGridScreen {
     fn name(&self) -> &str {
         "Room Grid"
+    }
+
+    fn modal_overlay_active(&self) -> bool {
+        self.context_menu.is_some()
     }
 
     fn registry(&self) -> Option<&TemplateRegistry> {
@@ -231,6 +269,20 @@ impl Screen for RoomGridScreen {
     }
 
     fn handle_key(&mut self, key: KeyEvent) -> bool {
+        if let Some(ref mut menu) = self.context_menu {
+            match menu.handle_key(key) {
+                ContextMenuAction::Handled => return true,
+                ContextMenuAction::Dismiss => {
+                    self.context_menu = None;
+                    return true;
+                }
+                ContextMenuAction::Triggered(act) => {
+                    self.context_menu = None;
+                    self.dispatch_context_action(&act);
+                    return true;
+                }
+            }
+        }
         match key.code {
             KeyCode::Char(' ') if !has_action_modifier(&key) => {
                 if let Some(ref selected) = self.selected_room {
@@ -426,35 +478,30 @@ impl Screen for RoomGridScreen {
                 );
             }
         }
+
+        if let Some(ref menu) = self.context_menu {
+            menu.render(area, buf);
+        }
     }
 
     fn handle_mouse(&mut self, mouse: MouseEvent, area: Rect) {
-        if mouse.kind == MouseEventKind::Down(MouseButton::Left) {
-            let col = mouse.column as i32;
-            let row = mouse.row as i32;
-
-            let map_area = Rect::new(
-                area.x,
-                area.y + 1,
-                area.width,
-                area.height.saturating_sub(1),
-            );
-            let center_x = map_area.x as i32 + map_area.width as i32 / 2;
-            let center_y = map_area.y as i32 + map_area.height as i32 / 2;
-
-            let mut clicked_coord = None;
-            for dx in -2..=2 {
-                for dy in -1..=1 {
-                    let rx = center_x + dx * 20 - 8;
-                    let ry = center_y + dy * 7 - 2;
-                    if col >= rx && col < rx + 16 && row >= ry && row < ry + 5 {
-                        clicked_coord = Some((dx, dy));
-                        break;
-                    }
+        if let Some(ref mut menu) = self.context_menu {
+            match menu.handle_mouse(mouse, area) {
+                ContextMenuAction::Handled => return,
+                ContextMenuAction::Dismiss => {
+                    self.context_menu = None;
+                    return;
+                }
+                ContextMenuAction::Triggered(act) => {
+                    self.context_menu = None;
+                    self.dispatch_context_action(&act);
+                    return;
                 }
             }
+        }
 
-            if let Some((dx, dy)) = clicked_coord {
+        if mouse.kind == MouseEventKind::Down(MouseButton::Left) {
+            if let Some((dx, dy)) = self.cell_at_point(area, mouse.column, mouse.row) {
                 let now = Instant::now();
                 let is_double_click = if let Some((ref last_pos, last_time)) = self.last_click {
                     last_pos == &(dx, dy)
@@ -482,6 +529,37 @@ impl Screen for RoomGridScreen {
                             self.action =
                                 ScreenAction::Inspect("rooms".to_string(), dest.1.clone());
                         }
+                    }
+                }
+            }
+        } else if mouse.kind == MouseEventKind::Down(MouseButton::Right) {
+            if let Some((dx, dy)) = self.cell_at_point(area, mouse.column, mouse.row) {
+                let cells = self.get_grid_cells();
+                if let Some(cell) = cells.get(&(dx, dy)) {
+                    self.selected_cell = Some((dx, dy));
+                    self.selected_room = cell.dest.clone();
+                    let mut items = Vec::new();
+                    if cell.is_dig {
+                        items.push((format!("Dig {}", cell.dir), format!("dig:{}", cell.dir)));
+                    } else if let Some((ref aid, ref rid)) = cell.dest {
+                        items.push(("Inspect Room".to_string(), format!("inspect:{aid}:{rid}")));
+                        items.push(("Center on Room".to_string(), format!("center:{aid}:{rid}")));
+                        if let Some(room) =
+                            self.registry.areas.get(aid).and_then(|a| a.rooms.get(rid))
+                        {
+                            for dir in ["north", "east", "south", "west"] {
+                                let has_dir = room.exits.keys().any(|k| {
+                                    let kl = k.to_lowercase();
+                                    kl == dir || (kl.len() == 1 && dir.starts_with(&kl))
+                                });
+                                if !has_dir {
+                                    items.push((format!("Dig {dir}"), format!("dig:{dir}")));
+                                }
+                            }
+                        }
+                    }
+                    if !items.is_empty() {
+                        self.context_menu = Some(ContextMenu::new(items, mouse.column, mouse.row));
                     }
                 }
             }

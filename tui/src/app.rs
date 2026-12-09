@@ -1018,8 +1018,10 @@ impl App {
                         continue;
                     }
 
-                    // Route mouse to menu bar (top bar + dropdowns)
-                    if mouse.row <= 1 || self.menu_bar.open_menu.is_some() {
+                    // Route mouse to menu bar only when no screen modal overlay is active.
+                    if !self.active_screen().modal_overlay_active()
+                        && (mouse.row <= 1 || self.menu_bar.open_menu.is_some())
+                    {
                         if let Some(action) = self
                             .menu_bar
                             .handle_mouse(mouse, Rect::new(0, 0, size.width, size.height))

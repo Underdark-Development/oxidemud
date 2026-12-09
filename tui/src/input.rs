@@ -86,6 +86,29 @@ pub fn handle_key(app: &mut App, key: KeyEvent) {
         return;
     }
 
+    // Ctrl shortcuts (save, save all) always allowed in Navigate and Edit
+    if key.modifiers.contains(KeyModifiers::CONTROL) {
+        if (key.modifiers.contains(KeyModifiers::SHIFT)
+            && matches!(key.code, KeyCode::Char('s') | KeyCode::Char('S')))
+            || (key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('S'))
+        {
+            app.handle_command_action(CommandAction::SaveAllEntities);
+            return;
+        }
+        if key.code == KeyCode::Char('s') && !key.modifiers.contains(KeyModifiers::ALT) {
+            app.handle_command_action(CommandAction::SaveEntity);
+            return;
+        }
+    }
+
+    // In active Edit mode (inline text, Raw TOML, Script Editor, filter input),
+    // all remaining printable chars, cursor keys, Alt/Ctrl editing shortcuts belong
+    // strictly to the focused editor.
+    if app.active_screen().is_editing() {
+        app.active_screen_mut().handle_key(key);
+        return;
+    }
+
     // Global: Ctrl+D to quit
     if (key.code == KeyCode::Char('d') || key.code == KeyCode::Char('D'))
         && key.modifiers == KeyModifiers::CONTROL
@@ -120,26 +143,10 @@ pub fn handle_key(app: &mut App, key: KeyEvent) {
         return;
     }
 
-    // Ctrl shortcuts (reload, save, save all)
-    if key.modifiers.contains(KeyModifiers::CONTROL) {
-        if (key.modifiers.contains(KeyModifiers::SHIFT)
-            && matches!(key.code, KeyCode::Char('s') | KeyCode::Char('S')))
-            || (key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('S'))
-        {
-            app.handle_command_action(CommandAction::SaveAllEntities);
-            return;
-        }
-        match key.code {
-            KeyCode::Char('r') => {
-                app.reload_content();
-                return;
-            }
-            KeyCode::Char('s') => {
-                app.handle_command_action(CommandAction::SaveEntity);
-                return;
-            }
-            _ => {}
-        }
+    // Ctrl+R reload
+    if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('r') {
+        app.reload_content();
+        return;
     }
 
     // Forward to active screen

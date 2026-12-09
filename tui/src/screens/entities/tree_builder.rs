@@ -27,10 +27,10 @@ impl EntitiesScreen {
             .filter(|s| !s.is_empty())
             .map(|s| s.to_lowercase());
 
-        let matches = |name: &str| -> bool {
-            filter
-                .as_ref()
-                .is_none_or(|f| name.to_lowercase().contains(f.as_str()))
+        let matches = |name: &str, id: &str| -> bool {
+            filter.as_ref().is_none_or(|f| {
+                name.to_lowercase().contains(f.as_str()) || id.to_lowercase().contains(f.as_str())
+            })
         };
 
         let mut roots = Vec::new();
@@ -40,7 +40,7 @@ impl EntitiesScreen {
             let mut area_node = TreeNode::new(
                 "Areas".to_string(),
                 NodeInfo {
-                    category: String::new(),
+                    category: "areas".to_string(),
                     id: String::new(),
                 },
             );
@@ -48,7 +48,7 @@ impl EntitiesScreen {
             ids.sort();
             for id in ids {
                 let area = &self.working_registry.areas[id];
-                let area_matches = matches(&area.name) || filter.is_none();
+                let area_matches = matches(&area.name, id) || filter.is_none();
                 let mut area_child = TreeNode::new(
                     area.name.clone(),
                     NodeInfo {
@@ -74,7 +74,7 @@ impl EntitiesScreen {
                 room_ids.sort();
                 for room_id in room_ids {
                     let room = &area.rooms[room_id];
-                    if matches(&room.name) {
+                    if matches(&room.name, room_id) {
                         let room_dirty = self.unsaved.contains(&("rooms".into(), room_id.clone()));
                         area_child.add_child(TreeNode {
                             label: room.name.clone(),
@@ -286,7 +286,7 @@ fn add_group<T, F>(
     let mut node = TreeNode::new(
         label.to_string(),
         NodeInfo {
-            category: String::new(),
+            category: category.to_string(),
             id: String::new(),
         },
     );
@@ -296,7 +296,10 @@ fn add_group<T, F>(
         if let Some(item) = items.get(id) {
             let name = display(item);
             let is_dirty = unsaved.contains(&(category.to_string(), id.clone()));
-            if filter.is_none_or(|f| name.to_lowercase().contains(&f.to_lowercase())) {
+            if filter.is_none_or(|f| {
+                let fl = f.to_lowercase();
+                name.to_lowercase().contains(&fl) || id.to_lowercase().contains(&fl)
+            }) {
                 node.add_child(TreeNode {
                     label: name,
                     data: NodeInfo {

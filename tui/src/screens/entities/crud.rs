@@ -117,6 +117,31 @@ impl EntitiesScreen {
         self.working_registry = new_working;
         self.draft_data = preserved_drafts;
         self.unsaved = preserved_unsaved;
+        self.remote_raw_files.clear();
+        for (path, content) in &files {
+            let norm = path.trim_start_matches("./").replace('\\', "/");
+            match norm.as_str() {
+                "socials.toml" => {
+                    self.remote_raw_files
+                        .insert("socials".to_string(), content.clone());
+                }
+                "weather.toml" => {
+                    self.remote_raw_files
+                        .insert("weather".to_string(), content.clone());
+                }
+                "motd.txt" => {
+                    self.remote_raw_files
+                        .insert("motd".to_string(), content.clone());
+                }
+                "banner.txt" => {
+                    self.remote_raw_files
+                        .insert("banner".to_string(), content.clone());
+                }
+                _ => {}
+            }
+        }
+        self.unsaved_raw_files
+            .retain(|cat, _| self.unsaved.contains(&(cat.clone(), cat.clone())));
         self.sync_state = RemoteSyncState::Synced { count };
         self.rebuild_tree();
 
@@ -129,12 +154,15 @@ impl EntitiesScreen {
             if entity_exists_in_registry(&self.working_registry, &cat, &id) {
                 let mut new_detail = EntityInspectorScreen::new(
                     self.working_registry.clone(),
-                    cat,
+                    cat.clone(),
                     id,
                     self.file_map.clone(),
                     Some(self.content_path.clone()),
                     is_draft,
                 );
+                if let Some(raw) = self.raw_content_override(&cat) {
+                    new_detail.set_raw_content(&raw);
+                }
                 if was_dirty {
                     new_detail.dirty = true;
                 }
@@ -173,9 +201,10 @@ impl EntitiesScreen {
         }
 
         let was_unsaved = self.unsaved.remove(&(cat.clone(), id.clone()));
+        let was_raw_unsaved = self.unsaved_raw_files.remove(&cat).is_some();
         let was_dirty = self.detail.as_ref().map(|d| d.dirty).unwrap_or(false);
 
-        if !was_unsaved && !was_dirty {
+        if !was_unsaved && !was_raw_unsaved && !was_dirty {
             return Ok(false);
         }
 
@@ -184,7 +213,7 @@ impl EntitiesScreen {
 
         if let Some(ref detail) = self.detail {
             if detail.category == cat && detail.template_id == id {
-                let new_detail = EntityInspectorScreen::new(
+                let mut new_detail = EntityInspectorScreen::new(
                     self.working_registry.clone(),
                     cat.clone(),
                     id.clone(),
@@ -192,6 +221,12 @@ impl EntitiesScreen {
                     Some(self.content_path.clone()),
                     false,
                 );
+                if crate::screens::entity_inspector::is_raw_content_category(&cat)
+                    && self.is_online()
+                {
+                    let baseline = self.remote_raw_files.get(&cat).cloned().unwrap_or_default();
+                    new_detail.set_raw_content(&baseline);
+                }
                 self.detail = Some(new_detail);
             }
         }
@@ -201,15 +236,29 @@ impl EntitiesScreen {
 
     pub fn commit_saved_entity(&mut self, cat: &str, id: &str) {
         let mut prev_id = None;
+        let mut saved_raw: Option<String> = None;
         if let Some(ref mut detail) = self.detail {
             if detail.category == cat && detail.template_id == id {
                 let was_id = detail.template_id.clone();
+                if crate::screens::entity_inspector::is_raw_content_category(cat) {
+                    saved_raw = Some(detail.raw_editor.to_string_content());
+                }
                 detail.apply_changes(&mut self.working_registry);
                 detail.dirty = false;
                 detail.raw_editor.dirty = false;
                 detail.is_draft = false;
                 if was_id != detail.template_id {
                     prev_id = Some(was_id);
+                }
+            }
+        }
+        if crate::screens::entity_inspector::is_raw_content_category(cat) {
+            if let Some(prev_unsaved) = self.unsaved_raw_files.remove(cat) {
+                saved_raw.get_or_insert(prev_unsaved);
+            }
+            if let Some(raw) = saved_raw {
+                if self.is_online() {
+                    self.remote_raw_files.insert(cat.to_string(), raw);
                 }
             }
         }
@@ -271,6 +320,9 @@ impl EntitiesScreen {
         self.draft_data = saved_drafts;
         self.unsaved = preserved_unsaved;
         self.sync_state = RemoteSyncState::Local;
+        self.remote_raw_files.clear();
+        self.unsaved_raw_files
+            .retain(|cat, _| self.unsaved.contains(&(cat.clone(), cat.clone())));
         // Maintain open detail inspector if present
         if let Some(detail) = self.detail.take() {
             let cat = detail.category;
@@ -280,12 +332,15 @@ impl EntitiesScreen {
             if entity_exists_in_registry(&self.working_registry, &cat, &id) {
                 let mut new_detail = EntityInspectorScreen::new(
                     self.working_registry.clone(),
-                    cat,
+                    cat.clone(),
                     id,
                     self.file_map.clone(),
                     Some(self.content_path.clone()),
                     is_draft,
                 );
+                if let Some(raw) = self.unsaved_raw_files.get(&cat).cloned() {
+                    new_detail.set_raw_content(&raw);
+                }
                 if was_dirty {
                     new_detail.dirty = true;
                 }
@@ -322,6 +377,12 @@ impl EntitiesScreen {
                         self.drafts_dirty = true;
                     }
                 }
+                if crate::screens::entity_inspector::is_raw_content_category(&detail.category) {
+                    self.unsaved_raw_files.insert(
+                        detail.category.clone(),
+                        detail.raw_editor.to_string_content(),
+                    );
+                }
                 if was_draft {
                     if let Ok(toml_str) = detail.serialize_registry_data() {
                         self.draft_data
@@ -335,6 +396,27 @@ impl EntitiesScreen {
                 }
             }
         }
+    }
+
+    /// Returns override raw content for singleton config/text categories (`socials`,
+    /// `weather`, `motd`, `banner`), preferring unsaved edits and otherwise returning
+    /// the fetched remote content when online.
+    pub(super) fn raw_content_override(&self, category: &str) -> Option<String> {
+        if !crate::screens::entity_inspector::is_raw_content_category(category) {
+            return None;
+        }
+        if let Some(unsaved) = self.unsaved_raw_files.get(category) {
+            return Some(unsaved.clone());
+        }
+        if self.is_online() {
+            return Some(
+                self.remote_raw_files
+                    .get(category)
+                    .cloned()
+                    .unwrap_or_default(),
+            );
+        }
+        None
     }
 
     pub(super) fn open_detail(&mut self, category: String, template_id: String) {
@@ -353,12 +435,15 @@ impl EntitiesScreen {
             .contains(&(category.clone(), template_id.clone()));
         let mut detail = EntityInspectorScreen::new(
             self.working_registry.clone(),
-            category,
+            category.clone(),
             template_id,
             self.file_map.clone(),
             Some(self.content_path.clone()),
             is_draft,
         );
+        if let Some(raw) = self.raw_content_override(&category) {
+            detail.set_raw_content(&raw);
+        }
         if is_dirty {
             detail.dirty = true;
         }
@@ -549,6 +634,16 @@ impl EntitiesScreen {
                 .passives
                 .get(&data.id)
                 .map(|p| p.name.clone()),
+            "shops" => self
+                .working_registry
+                .shops
+                .get(&data.id)
+                .map(|s| s.name.clone()),
+            "deities" => self
+                .working_registry
+                .deities
+                .get(&data.id)
+                .map(|d| d.name.clone()),
             _ => None,
         }
     }
@@ -1133,6 +1228,10 @@ pub(super) fn construct_fallback_path(cat: &str, id: &str, area_id: &str) -> Str
             }
         }
         "areas" => format!("areas/{id}/area.toml"),
+        "socials" => "socials.toml".to_string(),
+        "weather" => "weather.toml".to_string(),
+        "motd" => "motd.txt".to_string(),
+        "banner" => "banner.txt".to_string(),
         _ => format!("{cat}/{id}.toml"),
     }
 }

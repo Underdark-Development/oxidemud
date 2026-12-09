@@ -12,7 +12,7 @@ use ratatui::{
 use std::time::Instant;
 
 use super::*;
-use crate::components::Button;
+use crate::components::{Button, Tabs, TabsStyle};
 use crate::network::ConnectionStatus;
 use crate::theme::{self, ButtonState, ButtonVariant};
 
@@ -150,24 +150,20 @@ pub(super) fn render_log_tab_controls(
     }
     log_stream.tab_rects.clear();
 
-    // 1. Render Tabs on the left
-    let mut x = area.x;
-    for &tab in LogFilterTab::all() {
-        let btn = Button::new(tab.label(), ButtonVariant::Default);
-        let w = btn.width();
-        if x + w > area.x + area.width {
-            break;
-        }
-        let is_hovered =
-            mouse_pos.is_some_and(|(col, row)| row == area.y && col >= x && col < x + w);
-        let state = if tab == log_stream.filter_tab || is_hovered {
-            ButtonState::Active
-        } else {
-            ButtonState::Inactive
-        };
-        let tab_rect = btn.render(buf, x, area.y, state);
-        log_stream.tab_rects.push((tab, tab_rect));
-        x += w + 2;
+    // 1. Render Tabs (Chips) on the left
+    let all_tabs = LogFilterTab::all();
+    let mut tabs = Tabs::new(
+        all_tabs.iter().map(|t| t.label().to_string()).collect(),
+        all_tabs.to_vec(),
+    )
+    .with_variant(TabsStyle::Chips);
+    if let Some(active_idx) = all_tabs.iter().position(|&t| t == log_stream.filter_tab) {
+        tabs.select(active_idx);
+    }
+    let tab_rects = tabs.tab_rects(area);
+    (&tabs).render(area, buf);
+    for (tab, rect) in all_tabs.iter().zip(tab_rects) {
+        log_stream.tab_rects.push((*tab, rect));
     }
 
     // 2. Right-aligned status chips
@@ -390,6 +386,10 @@ impl LiveDashboardScreen {
 
         if self.character_inspector.force_cmd_dialog_open {
             self.render_force_cmd_dialog(area, buf, mouse_pos);
+        }
+
+        if let Some(ref menu) = self.context_menu {
+            menu.render(area, buf);
         }
     }
 

@@ -8,8 +8,8 @@ use super::*;
 use crate::components::dropdown::{
     dropdown_item_style, highlight_dropdown_row, render_dropdown_box,
 };
-use crate::components::{Button, ScrollState};
-use crate::theme::{self, ButtonState, ButtonVariant};
+use crate::components::ScrollState;
+use crate::theme;
 
 impl EntityInspectorScreen {
     pub(super) fn render_inner(
@@ -50,30 +50,23 @@ impl EntityInspectorScreen {
         };
         buf.set_string(area.x, area.y, &info, header_style);
 
-        // Render Button components for Form and Raw TOML
-        let raw_btn = Button::new("Raw TOML (Ctrl+E)", ButtonVariant::Default);
-        let form_btn = Button::new("Form", ButtonVariant::Default);
-        let right_x = area.x + area.width;
-        let raw_x = right_x.saturating_sub(raw_btn.width() + 1);
-        let form_x = raw_x.saturating_sub(form_btn.width() + 1);
-
-        let form_state = if self.view_mode == ViewMode::Structured {
-            ButtonState::Active
+        // Render Tabs (Chips) for Form and Raw TOML
+        self.mode_tabs.select(match self.view_mode {
+            ViewMode::Structured => 0,
+            ViewMode::RawToml => 1,
+        });
+        let probe_rects = self
+            .mode_tabs
+            .tab_rects(Rect::new(area.x, area.y, area.width, 1));
+        let tabs_w: u16 = probe_rects.iter().map(|r| r.width).sum::<u16>()
+            + probe_rects.len().saturating_sub(1) as u16;
+        let tabs_x = (area.x + area.width).saturating_sub(tabs_w + 1);
+        if tabs_x > area.x + (info.chars().count() as u16) + 2 {
+            let tabs_area = Rect::new(tabs_x, area.y, tabs_w, 1);
+            (&self.mode_tabs).render(tabs_area, buf);
+            self.mode_tabs_rect = Some(tabs_area);
         } else {
-            ButtonState::Inactive
-        };
-        let raw_state = if self.view_mode == ViewMode::RawToml {
-            ButtonState::Active
-        } else {
-            ButtonState::Inactive
-        };
-
-        if form_x > area.x + (info.len() as u16) + 2 {
-            self.form_btn_rect = Some(form_btn.render(buf, form_x, area.y, form_state));
-            self.raw_btn_rect = Some(raw_btn.render(buf, raw_x, area.y, raw_state));
-        } else {
-            self.form_btn_rect = None;
-            self.raw_btn_rect = None;
+            self.mode_tabs_rect = None;
         }
 
         let inner_area = Rect::new(
@@ -151,7 +144,7 @@ impl EntityInspectorScreen {
         self.table.update_scroll(content_lines);
 
         self.table.hovered = match self.edit_mode {
-            EditMode::Dropdown { .. } | EditMode::SpawnDetail(_) => None,
+            EditMode::Dropdown { .. } | EditMode::RecordModal(_) => None,
             _ => mouse_pos.and_then(|(col, row)| {
                 let table_top = area.y + 2;
                 if row >= table_top
@@ -204,62 +197,18 @@ impl EntityInspectorScreen {
                 self.render_multiline(area, buf, *row, *cursor, *scroll);
             }
             EditMode::Dropdown { row, selection, .. } => {
-                // Recompute hover from current mouse_pos so it's render-cycle
-                // accurate, not dependent on handle_mouse_dropdown timing.
-                if let Some(rect) = self.dropdown_rect {
-                    let inner_top = rect.y + 1;
-                    let inner_bottom = rect.y + rect.height - 1;
-                    self.dropdown_hovered = mouse_pos.and_then(|(col, row_pos)| {
-                        let inside_inner = col > rect.x
-                            && col < rect.x + rect.width - 1
-                            && row_pos >= inner_top
-                            && row_pos < inner_bottom;
-                        if inside_inner {
-                            let idx = self.dropdown_scroll + (row_pos - inner_top) as usize;
-                            if let EditMode::Dropdown { options, .. } = &self.edit_mode {
-                                (idx < options.len()).then_some(idx)
-                            } else {
-                                None
-                            }
-                        } else {
-                            None
-                        }
-                    });
-                }
-                self.render_dropdown(area, buf, *row, *selection);
+                self.render_dropdown(area, buf, *row, *selection, mouse_pos);
             }
             EditMode::MultiSelect { row, selection, .. } => {
-                if let Some(rect) = self.dropdown_rect {
-                    let inner_top = rect.y + 1;
-                    let inner_bottom = rect.y + rect.height - 1;
-                    self.dropdown_hovered = mouse_pos.and_then(|(col, row_pos)| {
-                        let inside_inner = col > rect.x
-                            && col < rect.x + rect.width - 1
-                            && row_pos >= inner_top
-                            && row_pos < inner_bottom;
-                        if inside_inner {
-                            let idx = self.dropdown_scroll + (row_pos - inner_top) as usize;
-                            if let EditMode::MultiSelect { options, .. } = &self.edit_mode {
-                                (idx < options.len()).then_some(idx)
-                            } else {
-                                None
-                            }
-                        } else {
-                            None
-                        }
-                    });
-                }
-                self.render_multiselect(area, buf, *row, *selection);
+                self.render_multiselect(area, buf, *row, *selection, mouse_pos);
             }
-            EditMode::Idle | EditMode::SpawnDetail(_) | EditMode::RecordModal(_) => {
+            EditMode::Idle | EditMode::RecordModal(_) => {
                 self.dropdown_hovered = None;
             }
         }
 
         if let Some(ref mut dialog) = self.delete_dialog {
             dialog.render(area, buf, mouse_pos);
-        } else if matches!(self.edit_mode, EditMode::SpawnDetail(_)) {
-            self.render_spawn_modal(area, buf);
         } else if let EditMode::RecordModal(ref mut state) = self.edit_mode {
             state.modal.render(area, buf, mouse_pos);
         }
@@ -416,6 +365,7 @@ impl EntityInspectorScreen {
         buf: &mut Buffer,
         row: usize,
         selection: usize,
+        mouse_pos: Option<(u16, u16)>,
     ) {
         let options = match &self.edit_mode {
             EditMode::Dropdown { options, .. } => options.clone(),
@@ -467,6 +417,20 @@ impl EntityInspectorScreen {
         let visible_count = (overlay.height.saturating_sub(2)) as usize;
         let scroll = selection.saturating_sub(visible_count.saturating_sub(1));
         self.dropdown_scroll = scroll;
+        let inner_top = overlay.y + 1;
+        let inner_bottom = overlay.y + overlay.height.saturating_sub(1);
+        self.dropdown_hovered = mouse_pos.and_then(|(col, row_pos)| {
+            let inside_inner = col > overlay.x
+                && col < overlay.x + overlay.width.saturating_sub(1)
+                && row_pos >= inner_top
+                && row_pos < inner_bottom;
+            if inside_inner {
+                let idx = scroll + (row_pos - inner_top) as usize;
+                (idx < options.len()).then_some(idx)
+            } else {
+                None
+            }
+        });
 
         for i in 0..visible_count {
             let idx = scroll + i;
@@ -495,6 +459,7 @@ impl EntityInspectorScreen {
         buf: &mut Buffer,
         row: usize,
         selection: usize,
+        mouse_pos: Option<(u16, u16)>,
     ) {
         let (options, selected) = match &self.edit_mode {
             EditMode::MultiSelect {
@@ -553,6 +518,20 @@ impl EntityInspectorScreen {
         let visible_count = (overlay.height.saturating_sub(2)) as usize;
         let scroll = selection.saturating_sub(visible_count.saturating_sub(1));
         self.dropdown_scroll = scroll;
+        let inner_top = overlay.y + 1;
+        let inner_bottom = overlay.y + overlay.height.saturating_sub(1);
+        self.dropdown_hovered = mouse_pos.and_then(|(col, row_pos)| {
+            let inside_inner = col > overlay.x
+                && col < overlay.x + overlay.width.saturating_sub(1)
+                && row_pos >= inner_top
+                && row_pos < inner_bottom;
+            if inside_inner {
+                let idx = scroll + (row_pos - inner_top) as usize;
+                (idx < options.len()).then_some(idx)
+            } else {
+                None
+            }
+        });
 
         for i in 0..visible_count {
             let idx = scroll + i;

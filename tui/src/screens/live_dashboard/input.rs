@@ -246,7 +246,45 @@ pub(super) fn handle_text_field_key(
 }
 
 impl LiveDashboardScreen {
+    fn dispatch_context_action(&mut self, action: &str) {
+        let Some(player) = self.selected_player() else {
+            return;
+        };
+        match action {
+            "inspect" => self.open_character_inspector(player),
+            "heal" => {
+                let name = player.name;
+                self.action = ScreenAction::RpcCall {
+                    method: "imm.heal".into(),
+                    params: serde_json::json!({ "target_name": name }),
+                    description: format!("Heal {name}"),
+                };
+            }
+            "kick" => {
+                self.kick_target = Some(player.name);
+                self.kick_focus_idx = 1;
+                self.kick_dialog_open = true;
+            }
+            _ => {}
+        }
+    }
+
     pub(super) fn handle_key_inner(&mut self, key: KeyEvent) -> bool {
+        if let Some(ref mut menu) = self.context_menu {
+            match menu.handle_key(key) {
+                ContextMenuAction::Handled => return true,
+                ContextMenuAction::Dismiss => {
+                    self.context_menu = None;
+                    return true;
+                }
+                ContextMenuAction::Triggered(act) => {
+                    self.context_menu = None;
+                    self.dispatch_context_action(&act);
+                    return true;
+                }
+            }
+        }
+
         if self.connect_dialog.is_open {
             match key.code {
                 KeyCode::Esc => {
@@ -732,7 +770,7 @@ impl LiveDashboardScreen {
                 self.gecho_cursor = self.gecho_input.len();
                 true
             }
-            KeyCode::Char('k') | KeyCode::Char('K') if !has_action_modifier(&key) => {
+            KeyCode::Char('K') if !has_action_modifier(&key) => {
                 if let Some(ref t) = self.telemetry {
                     if let Some(sel) = self.table_state.selected() {
                         if let Some(p) = t.players.get(sel) {
@@ -744,6 +782,21 @@ impl LiveDashboardScreen {
                     }
                 }
                 true
+            }
+            KeyCode::Char('k') if !has_action_modifier(&key) => {
+                if self.focused_pane == DashboardPane::Players {
+                    if let Some(ref t) = self.telemetry {
+                        if !t.players.is_empty() {
+                            let i = match self.table_state.selected() {
+                                Some(0) | None => t.players.len() - 1,
+                                Some(i) => i - 1,
+                            };
+                            self.table_state.select(Some(i));
+                        }
+                    }
+                    return true;
+                }
+                false
             }
             KeyCode::Char('s') | KeyCode::Char('S') if !has_action_modifier(&key) => {
                 self.shutdown_focus_idx = 1;
@@ -823,8 +876,23 @@ impl LiveDashboardScreen {
         }
     }
 
-    pub(super) fn handle_mouse_inner(&mut self, mouse: MouseEvent, _area: Rect) {
+    pub(super) fn handle_mouse_inner(&mut self, mouse: MouseEvent, area: Rect) {
         let (col, row) = (mouse.column, mouse.row);
+
+        if let Some(ref mut menu) = self.context_menu {
+            match menu.handle_mouse(mouse, area) {
+                ContextMenuAction::Handled => return,
+                ContextMenuAction::Dismiss => {
+                    self.context_menu = None;
+                    return;
+                }
+                ContextMenuAction::Triggered(act) => {
+                    self.context_menu = None;
+                    self.dispatch_context_action(&act);
+                    return;
+                }
+            }
+        }
 
         // 1. Connection Dialog mouse handling
         if self.connect_dialog.is_open {
@@ -1121,6 +1189,31 @@ impl LiveDashboardScreen {
                 if self.view_mode == DashboardView::FullLog || in_rect(self.logs_rect) =>
             {
                 self.scroll_log_down(3);
+                return;
+            }
+            MouseEventKind::Down(MouseButton::Right)
+                if self.view_mode == DashboardView::Dashboard && in_rect(self.players_rect) =>
+            {
+                self.focused_pane = DashboardPane::Players;
+                let min_data_row = self.players_rect.y + 2;
+                let max_data_row = self.players_rect.y + self.players_rect.height.saturating_sub(1);
+                if row >= min_data_row && row < max_data_row {
+                    let sel_idx = (row - min_data_row) as usize + self.table_state.offset();
+                    if let Some(ref t) = self.telemetry {
+                        if sel_idx < t.players.len() {
+                            self.table_state.select(Some(sel_idx));
+                            self.context_menu = Some(ContextMenu::new(
+                                vec![
+                                    ("Inspect".to_string(), "inspect".to_string()),
+                                    ("Heal".to_string(), "heal".to_string()),
+                                    ("Kick".to_string(), "kick".to_string()),
+                                ],
+                                col,
+                                row,
+                            ));
+                        }
+                    }
+                }
                 return;
             }
             _ => {}

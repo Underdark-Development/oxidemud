@@ -25,11 +25,15 @@ impl EntitiesScreen {
             "  Enter      Open entity detail",
             "  /          Search/filter tree",
             "",
-            "  Ctrl+S     Save entity",
-            "  Ctrl+N     Create new entity",
-            "  Ctrl+R     Reload / sync (online)",
-            "  F1-F5      Switch screens",
-            "  Ctrl+D     Quit",
+            "  Ctrl+S       Save entity",
+            "  Ctrl+Shift+S Save all entities",
+            "  Ctrl+N       Create new entity",
+            "  Ctrl+Shift+D Duplicate entity",
+            "  Ctrl+E       Toggle Form / Raw TOML",
+            "  Ctrl+R       Reload / sync (online)",
+            "  Ctrl+P       Command palette",
+            "  F1-F5        Switch screens",
+            "  Ctrl+D       Quit",
             "",
             " Mouse ",
             "",
@@ -395,6 +399,10 @@ impl EntitiesScreen {
             } else if detail_area.width >= 4 && detail_area.height >= 2 {
                 detail.render(detail_area, buf, mouse_pos);
             }
+        }
+
+        if let Some(ref menu) = self.context_menu {
+            ratatui::widgets::Widget::render(menu, area, buf);
         }
     }
 }

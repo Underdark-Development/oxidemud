@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use super::{entity_inspector::EntityInspectorScreen, EntityContext, Screen};
-use crate::components::{CommandAction, ScrollState, Tree};
+use crate::components::{CommandAction, ContextMenu, ScrollState, Tree};
 use crate::content::{self, FileMap};
 use crate::theme;
 use oxide_core::format::RichText;
@@ -80,12 +80,17 @@ pub struct EntitiesScreen {
     pub(super) unsaved: HashSet<(String, String)>,
     /// Remote file catalog received via content.list RPC endpoint.
     pub remote_catalog: Option<HashMap<String, RemoteFileInfo>>,
+    /// Remote raw content for singleton config/text files (`socials`, `weather`, `motd`, `banner`).
+    pub(super) remote_raw_files: HashMap<String, String>,
+    /// Unsaved in-memory edits for singleton config/text files preserved across entity switches.
+    pub(super) unsaved_raw_files: HashMap<String, String>,
     /// Remote synchronization and connection state.
     pub sync_state: RemoteSyncState,
     /// Pending action to be taken by App event loop.
     pub pending_action: crate::screens::ScreenAction,
     /// Set whenever `draft_data` changes so the App can persist the sidecar.
     pub(super) drafts_dirty: bool,
+    pub(super) context_menu: Option<ContextMenu>,
 }
 
 impl EntitiesScreen {
@@ -116,9 +121,12 @@ impl EntitiesScreen {
             draft_data: HashMap::new(),
             unsaved: HashSet::new(),
             remote_catalog: None,
+            remote_raw_files: HashMap::new(),
+            unsaved_raw_files: HashMap::new(),
             sync_state: RemoteSyncState::Local,
             pending_action: crate::screens::ScreenAction::None,
             drafts_dirty: false,
+            context_menu: None,
         };
         screen.rebuild_tree();
         screen
@@ -191,10 +199,16 @@ impl Screen for EntitiesScreen {
     fn modal_overlay_active(&self) -> bool {
         self.show_help
             || self.preview.is_some()
+            || self.context_menu.is_some()
             || self
                 .detail
                 .as_ref()
                 .is_some_and(|d| d.modal_overlay_active())
+    }
+
+    fn is_editing(&self) -> bool {
+        self.search_focus
+            || (self.focus == Focus::Detail && self.detail.as_ref().is_some_and(|d| d.is_editing()))
     }
 
     fn unsaved_count(&self) -> usize {

@@ -74,7 +74,7 @@ impl EntityInspectorScreen {
                 ..
             } => {
                 if array_field == "spawns" {
-                    self.open_spawn_detail_modal(*index);
+                    self.open_record_modal(array_field, *index, None);
                     return;
                 }
                 if columns.is_empty() {
@@ -230,15 +230,12 @@ impl EntityInspectorScreen {
     }
 
     pub(super) fn cancel_edit(&mut self) {
-        if matches!(
-            self.edit_mode,
-            EditMode::SpawnDetail(_) | EditMode::RecordModal(_)
-        ) {
+        if matches!(self.edit_mode, EditMode::RecordModal(_)) {
             self.edit_mode = EditMode::Idle;
             return;
         }
         let (row, original) = match &self.edit_mode {
-            EditMode::Idle | EditMode::SpawnDetail(_) | EditMode::RecordModal(_) => return,
+            EditMode::Idle | EditMode::RecordModal(_) => return,
             EditMode::Text { row, original, .. }
             | EditMode::Number { row, original, .. }
             | EditMode::Multiline { row, original, .. }
@@ -919,10 +916,17 @@ impl EntityInspectorScreen {
                             }
                             BadgeKind::Edit => {
                                 if let Some((prefix, idx)) = self.get_array_info_at_row(row) {
-                                    if prefix == "spawns" {
-                                        self.open_spawn_detail_modal(idx);
-                                        return;
-                                    }
+                                    let col = if let Some(dynamic_form::RowMeta::SubTableRow {
+                                        columns,
+                                        ..
+                                    }) = self.row_metadata.get(row)
+                                    {
+                                        columns.get(self.active_sub_col).cloned()
+                                    } else {
+                                        None
+                                    };
+                                    self.open_record_modal(&prefix, idx, col.as_deref());
+                                    return;
                                 }
                             }
                             BadgeKind::AddEntry => {
@@ -942,7 +946,7 @@ impl EntityInspectorScreen {
                                     self.dirty = true;
                                     self.load_table();
                                     if prefix == "spawns" {
-                                        self.open_spawn_detail_modal(idx);
+                                        self.open_record_modal(&prefix, idx, Some("label"));
                                         return;
                                     }
                                 }
@@ -1107,6 +1111,7 @@ impl EntityInspectorScreen {
         match key.code {
             KeyCode::Esc => self.cancel_edit(),
             KeyCode::F(2) => self.commit_edit(),
+            KeyCode::Enter if key.modifiers.contains(KeyModifiers::CONTROL) => self.commit_edit(),
             KeyCode::Enter => self.multiline_newline(),
             KeyCode::Backspace => self.backspace_char(),
             KeyCode::Delete => self.delete_char(),
@@ -1388,9 +1393,6 @@ impl EntityInspectorScreen {
             EditMode::Multiline { .. } => self.handle_key_multiline(key),
             EditMode::Dropdown { .. } => self.handle_key_dropdown(key),
             EditMode::MultiSelect { .. } => self.handle_key_multiselect(key),
-            EditMode::SpawnDetail(_) => {
-                self.handle_key_spawn_modal(key);
-            }
             EditMode::RecordModal(_) => {}
         }
         true
@@ -1417,26 +1419,14 @@ impl EntityInspectorScreen {
         }
 
         if matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left)) {
-            if let Some(rect) = self.form_btn_rect {
-                if mouse.column >= rect.x
-                    && mouse.column < rect.x + rect.width
-                    && mouse.row == rect.y
-                {
-                    if self.view_mode != ViewMode::Structured {
-                        self.toggle_view_mode();
+            if let Some(rect) = self.mode_tabs_rect {
+                if let Some(tab_idx) = self.mode_tabs.hit_test(rect, mouse.column, mouse.row) {
+                    if let Some(&target_mode) = self.mode_tabs.data.get(tab_idx) {
+                        if self.view_mode != target_mode {
+                            self.toggle_view_mode();
+                        }
+                        return;
                     }
-                    return;
-                }
-            }
-            if let Some(rect) = self.raw_btn_rect {
-                if mouse.column >= rect.x
-                    && mouse.column < rect.x + rect.width
-                    && mouse.row == rect.y
-                {
-                    if self.view_mode != ViewMode::RawToml {
-                        self.toggle_view_mode();
-                    }
-                    return;
                 }
             }
         }
@@ -1473,7 +1463,6 @@ impl EntityInspectorScreen {
             EditMode::Idle => self.handle_mouse_idle(mouse, area),
             EditMode::Dropdown { .. } => self.handle_mouse_dropdown(mouse, area),
             EditMode::MultiSelect { .. } => self.handle_mouse_multiselect(mouse, area),
-            EditMode::SpawnDetail(_) => self.handle_mouse_spawn_modal(mouse, area),
             _ => {}
         }
     }

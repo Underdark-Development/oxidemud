@@ -198,19 +198,19 @@ pub fn known_table_array_columns(array_field: &str) -> Option<&'static [&'static
         "spawns" => Some(&["label", "room", "restrictions"]),
         "triggers" => Some(&["event", "chance", "script", "cast", "target"]),
         "portals" => Some(&["keyword", "dest", "description"]),
-        "skills" => Some(&["id", "level", "chance"]),
-        "scripts" => Some(&["trigger", "script"]),
+        "skills" => Some(&["id", "level"]),
+        "scripts" => Some(&["event", "script"]),
         "equipment" => Some(&["slot", "template_id"]),
-        "materials" => Some(&["item", "count"]),
+        "materials" => Some(&["template_id", "quantity"]),
         "loot.entries" => Some(&["item", "chance", "count"]),
-        "inventory" => Some(&["item", "price", "unlimited"]),
-        "price_mods" => Some(&["tag", "multiplier"]),
-        "objectives" => Some(&["kind", "target", "count", "description"]),
-        "rewards.items" => Some(&["item", "count"]),
-        "rewards.faction" => Some(&["faction", "amount"]),
-        "ranks" => Some(&["name", "rep_required"]),
-        "bonuses" => Some(&["pieces_required", "stat", "amount"]),
-        "permanent_affects" => Some(&["name", "stat", "amount", "condition"]),
+        "inventory" => Some(&["item", "count", "price"]),
+        "objectives" => Some(&["type", "mob", "item", "npc", "room", "count"]),
+        "rewards.items" => Some(&["item_template_id", "count"]),
+        "rewards.faction" => Some(&["faction_id", "amount"]),
+        "ranks" => Some(&["name", "threshold"]),
+        "bonuses" => Some(&["min_pieces", "conditions", "effects"]),
+        "content.mobs" => Some(&["template_id", "count", "respawn_secs"]),
+        "content.items" => Some(&["template_id", "count"]),
         _ => None,
     }
 }
@@ -774,7 +774,13 @@ fn flatten_table_recursive(rows: &mut Vec<FlattenedRow>, prefix: &str, map: &Tom
                             )
                         }
                     });
-                    let actions_width = if is_spawns || has_script_col { 16 } else { 12 };
+                    let actions_width = if is_table_array && has_script_col {
+                        22
+                    } else if is_spawns || is_table_array || has_script_col {
+                        16
+                    } else {
+                        12
+                    };
 
                     // Add top border
                     rows.push(FlattenedRow {
@@ -913,6 +919,12 @@ fn flatten_table_recursive(rows: &mut Vec<FlattenedRow>, prefix: &str, map: &Tom
                                 text: "✕",
                                 kind: BadgeKind::Remove,
                             });
+                            if is_table_array {
+                                item_badges.push(Badge {
+                                    text: "✎",
+                                    kind: BadgeKind::Edit,
+                                });
+                            }
                         }
 
                         let row_display = format_sub_table_row(&values, &col_widths);
@@ -1135,9 +1147,13 @@ fn inject_missing_fields(rows: &mut Vec<FlattenedRow>, category: &str) {
                 || field == "spawns"
                 || field == "materials"
                 || field == "inventory"
-                || field == "price_mods"
                 || field == "objectives"
+                || field == "rewards.items"
+                || field == "rewards.faction"
                 || field == "ranks"
+                || field == "bonuses"
+                || field == "content.mobs"
+                || field == "content.items"
                 || field == "portals";
 
             if is_arr {
@@ -1241,7 +1257,7 @@ pub fn apply_array_add(toml_str: &str, array_path: &str) -> Result<String, Strin
     let default_val = match clean {
         "scripts" => {
             let mut m = TomlTable::new();
-            m.insert("trigger".to_string(), Value::String("on_spawn".to_string()));
+            m.insert("event".to_string(), Value::String("on_spawn".to_string()));
             m.insert("script".to_string(), Value::String(String::new()));
             Value::Table(m)
         }
@@ -1256,13 +1272,12 @@ pub fn apply_array_add(toml_str: &str, array_path: &str) -> Result<String, Strin
             let mut m = TomlTable::new();
             m.insert("id".to_string(), Value::String(String::new()));
             m.insert("level".to_string(), Value::Integer(1));
-            m.insert("chance".to_string(), Value::Float(1.0));
             Value::Table(m)
         }
         "materials" => {
             let mut m = TomlTable::new();
-            m.insert("item".to_string(), Value::String(String::new()));
-            m.insert("count".to_string(), Value::Integer(1));
+            m.insert("template_id".to_string(), Value::String(String::new()));
+            m.insert("quantity".to_string(), Value::Integer(1));
             Value::Table(m)
         }
         "spawns" => {
@@ -1288,40 +1303,36 @@ pub fn apply_array_add(toml_str: &str, array_path: &str) -> Result<String, Strin
         "inventory" => {
             let mut m = TomlTable::new();
             m.insert("item".to_string(), Value::String(String::new()));
+            let mut c = TomlTable::new();
+            c.insert("min".to_string(), Value::Integer(1));
+            c.insert("max".to_string(), Value::Integer(1));
+            m.insert("count".to_string(), Value::Table(c));
             m.insert("price".to_string(), Value::Integer(0));
-            m.insert("unlimited".to_string(), Value::Boolean(false));
-            Value::Table(m)
-        }
-        "price_mods" => {
-            let mut m = TomlTable::new();
-            m.insert("tag".to_string(), Value::String(String::new()));
-            m.insert("multiplier".to_string(), Value::Float(1.0));
             Value::Table(m)
         }
         "objectives" => {
             let mut m = TomlTable::new();
-            m.insert("kind".to_string(), Value::String("kill".to_string()));
-            m.insert("target".to_string(), Value::String(String::new()));
+            m.insert("type".to_string(), Value::String("Kill".to_string()));
+            m.insert("mob".to_string(), Value::String(String::new()));
             m.insert("count".to_string(), Value::Integer(1));
-            m.insert("description".to_string(), Value::String(String::new()));
             Value::Table(m)
         }
         "rewards.items" => {
             let mut m = TomlTable::new();
-            m.insert("item".to_string(), Value::String(String::new()));
+            m.insert("item_template_id".to_string(), Value::String(String::new()));
             m.insert("count".to_string(), Value::Integer(1));
             Value::Table(m)
         }
         "rewards.faction" => {
             let mut m = TomlTable::new();
-            m.insert("faction".to_string(), Value::String(String::new()));
+            m.insert("faction_id".to_string(), Value::String(String::new()));
             m.insert("amount".to_string(), Value::Integer(1));
             Value::Table(m)
         }
         "ranks" => {
             let mut m = TomlTable::new();
             m.insert("name".to_string(), Value::String(String::new()));
-            m.insert("rep_required".to_string(), Value::Integer(0));
+            m.insert("threshold".to_string(), Value::Integer(0));
             Value::Table(m)
         }
         "portals" => {
@@ -1333,13 +1344,14 @@ pub fn apply_array_add(toml_str: &str, array_path: &str) -> Result<String, Strin
         }
         "content.mobs" => {
             let mut m = TomlTable::new();
-            m.insert("mob".to_string(), Value::String(String::new()));
+            m.insert("template_id".to_string(), Value::String(String::new()));
             m.insert("count".to_string(), Value::Integer(1));
+            m.insert("respawn_secs".to_string(), Value::Integer(300));
             Value::Table(m)
         }
         "content.items" => {
             let mut m = TomlTable::new();
-            m.insert("item".to_string(), Value::String(String::new()));
+            m.insert("template_id".to_string(), Value::String(String::new()));
             m.insert("count".to_string(), Value::Integer(1));
             Value::Table(m)
         }
@@ -1351,9 +1363,9 @@ pub fn apply_array_add(toml_str: &str, array_path: &str) -> Result<String, Strin
         }
         "bonuses" => {
             let mut m = TomlTable::new();
-            m.insert("pieces_required".to_string(), Value::Integer(2));
-            m.insert("stat".to_string(), Value::String("strength".to_string()));
-            m.insert("amount".to_string(), Value::Integer(1));
+            m.insert("min_pieces".to_string(), Value::Integer(2));
+            m.insert("conditions".to_string(), Value::Array(Vec::new()));
+            m.insert("effects".to_string(), Value::Array(Vec::new()));
             Value::Table(m)
         }
         _ => {
@@ -1424,65 +1436,6 @@ pub fn apply_array_move(
     if i1 < arr.len() && i2 < arr.len() {
         arr.swap(i1, i2);
     }
-    toml::to_string_pretty(&root).map_err(|e| format!("Failed to serialize TOML: {e}"))
-}
-
-/// Updates all fields of a spawn entry in an area template.
-#[allow(clippy::too_many_arguments)]
-pub fn apply_spawn_update(
-    toml_str: &str,
-    spawn_index: usize,
-    label: &str,
-    room: &str,
-    description: &str,
-    allowed_classes: &[String],
-    allowed_races: &[String],
-    allowed_alignments: &[String],
-) -> Result<String, String> {
-    let mut root: Value =
-        toml::from_str(toml_str).map_err(|e| format!("Failed to parse TOML: {e}"))?;
-
-    let spawns = root
-        .get_mut("spawns")
-        .and_then(|v| v.as_array_mut())
-        .ok_or_else(|| "No 'spawns' array found".to_string())?;
-
-    if spawn_index >= spawns.len() {
-        return Err(format!(
-            "Spawn index {spawn_index} out of bounds (len: {})",
-            spawns.len()
-        ));
-    }
-
-    let spawn_table = spawns[spawn_index]
-        .as_table_mut()
-        .ok_or_else(|| format!("Spawn entry at index {spawn_index} is not a table"))?;
-
-    spawn_table.insert("label".to_string(), Value::String(label.to_string()));
-    spawn_table.insert("room".to_string(), Value::String(room.to_string()));
-    spawn_table.insert(
-        "description".to_string(),
-        Value::String(description.to_string()),
-    );
-
-    let classes_vec: Vec<Value> = allowed_classes
-        .iter()
-        .map(|s| Value::String(s.clone()))
-        .collect();
-    spawn_table.insert("allowed_classes".to_string(), Value::Array(classes_vec));
-
-    let races_vec: Vec<Value> = allowed_races
-        .iter()
-        .map(|s| Value::String(s.clone()))
-        .collect();
-    spawn_table.insert("allowed_races".to_string(), Value::Array(races_vec));
-
-    let aligns_vec: Vec<Value> = allowed_alignments
-        .iter()
-        .map(|s| Value::String(s.clone()))
-        .collect();
-    spawn_table.insert("allowed_alignments".to_string(), Value::Array(aligns_vec));
-
     toml::to_string_pretty(&root).map_err(|e| format!("Failed to serialize TOML: {e}"))
 }
 
@@ -1789,7 +1742,10 @@ fn coerce_value_by_existing_or_name(
         || leaf == "reset_secs"
         || leaf == "price"
         || leaf == "rep_required"
+        || leaf == "threshold"
         || leaf == "pieces_required"
+        || leaf == "min_pieces"
+        || leaf == "respawn_secs"
         || leaf == "min_count"
         || leaf == "max_count"
     {
@@ -1798,7 +1754,18 @@ fn coerce_value_by_existing_or_name(
         }
     }
 
-    if leaf == "weight" || leaf == "speed" || leaf == "capacity_weight" || leaf == "multiplier" {
+    if leaf == "weight" {
+        if !val_str.contains('.') {
+            if let Ok(n) = val_str.parse::<i64>() {
+                return Value::Integer(n);
+            }
+        }
+        if let Ok(f) = val_str.parse::<f64>() {
+            return Value::Float(f);
+        }
+    }
+
+    if leaf == "speed" || leaf == "capacity_weight" || leaf == "multiplier" {
         if let Ok(f) = val_str.parse::<f64>() {
             return Value::Float(f);
         }
@@ -1826,11 +1793,14 @@ fn coerce_value_by_existing_or_name(
     }
 
     // Try parsing as JSON/TOML array or table literal if formatted as such
-    if (val_str.starts_with('[') && val_str.ends_with(']'))
-        || (val_str.starts_with('{') && val_str.ends_with('}'))
+    let trimmed = val_str.trim();
+    if (trimmed.starts_with('[') && trimmed.ends_with(']'))
+        || (trimmed.starts_with('{') && trimmed.ends_with('}'))
     {
-        if let Ok(parsed) = toml::from_str::<Value>(val_str) {
-            return parsed;
+        if let Ok(mut table) = toml::from_str::<toml::Table>(&format!("val = {trimmed}")) {
+            if let Some(parsed) = table.remove("val") {
+                return parsed;
+            }
         }
     }
 
@@ -2016,49 +1986,6 @@ description = "A peaceful valley."
         assert_eq!(
             format_spawn_restrictions(&sub),
             "class: mage | race: elf | align: lawful_good"
-        );
-    }
-
-    #[test]
-    fn test_apply_spawn_update() {
-        let toml_str = r#"
-id = "starting_vale"
-name = "The Starting Vale"
-description = "A peaceful valley."
-
-[[spawns]]
-room = "town_square"
-label = "Village Square"
-description = "Initial description."
-allowed_classes = []
-allowed_races = []
-allowed_alignments = []
-"#;
-        let updated = apply_spawn_update(
-            toml_str,
-            0,
-            "Temple of Light",
-            "temple_of_light",
-            "A serene temple.",
-            &["mage".to_string(), "cleric".to_string()],
-            &["elf".to_string()],
-            &["lawful_good".to_string()],
-        )
-        .unwrap();
-
-        let area: AreaTemplate = toml::from_str(&updated).expect("must parse AreaTemplate");
-        assert_eq!(area.spawns.len(), 1);
-        assert_eq!(area.spawns[0].label, "Temple of Light");
-        assert_eq!(area.spawns[0].room, "temple_of_light");
-        assert_eq!(area.spawns[0].description, "A serene temple.");
-        assert_eq!(
-            area.spawns[0].allowed_classes,
-            vec!["mage".to_string(), "cleric".to_string()]
-        );
-        assert_eq!(area.spawns[0].allowed_races, vec!["elf".to_string()]);
-        assert_eq!(
-            area.spawns[0].allowed_alignments,
-            vec!["lawful_good".to_string()]
         );
     }
 

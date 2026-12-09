@@ -6,6 +6,7 @@ use ratatui::{
 };
 use std::time::Instant;
 
+use crate::components::{ContextMenu, ContextMenuAction};
 use crate::network::{ConnectionStatus, OnlinePlayerInfo, SpadeTelemetry};
 use crate::screens::{Screen, ScreenAction};
 
@@ -327,6 +328,7 @@ pub struct LiveDashboardScreen {
     pub last_player_click: Option<(usize, Instant)>,
     pub player_sort_column: usize,
     pub player_sort_ascending: bool,
+    pub context_menu: Option<ContextMenu>,
 }
 
 impl LiveDashboardScreen {
@@ -371,7 +373,15 @@ impl LiveDashboardScreen {
             last_player_click: None,
             player_sort_column: 0,
             player_sort_ascending: true,
+            context_menu: None,
         }
+    }
+
+    pub(super) fn selected_player(&self) -> Option<OnlinePlayerInfo> {
+        let idx = self.table_state.selected()?;
+        self.telemetry
+            .as_ref()
+            .and_then(|t| t.players.get(idx).cloned())
     }
 
     pub fn add_log(&mut self, log: String) {
@@ -524,6 +534,7 @@ impl Screen for LiveDashboardScreen {
             || self.character_inspector.is_open
             || self.character_inspector.advance_dialog_open
             || self.character_inspector.force_cmd_dialog_open
+            || self.context_menu.is_some()
     }
 
     fn take_action(&mut self) -> ScreenAction {

@@ -99,6 +99,7 @@ impl EntityInspectorScreen {
                     let valid_types = [
                         "weapon",
                         "armor",
+                        "consumable",
                         "potion",
                         "scroll",
                         "food",
@@ -132,33 +133,17 @@ impl EntityInspectorScreen {
                         errors.push(format!("quality: invalid quality '{}'", item.quality));
                     }
                     if let Some(ref w) = item.weapon {
-                        let valid_hands = [
-                            "one_hand",
-                            "two_hand",
-                            "one_or_two_hand",
-                            "onehand",
-                            "twohand",
-                            "one_hand_or_two_hand",
-                        ];
                         if !w.hands.is_empty()
-                            && !valid_hands.contains(&w.hands.to_lowercase().as_str())
+                            && !oxide_core::components::item::WeaponHands::all()
+                                .iter()
+                                .any(|h| h.as_str() == w.hands.to_lowercase())
                         {
                             errors.push(format!("weapon.hands: invalid hands mode '{}'", w.hands));
                         }
-                        let valid_dmg = [
-                            "slashing",
-                            "piercing",
-                            "bludgeoning",
-                            "fire",
-                            "cold",
-                            "lightning",
-                            "acid",
-                            "poison",
-                            "holy",
-                            "shadow",
-                            "arcane",
-                        ];
-                        if !w.damage_type.is_empty() && !valid_dmg.contains(&w.damage_type.as_str())
+                        if !w.damage_type.is_empty()
+                            && !oxide_core::components::combat::DamageType::all()
+                                .iter()
+                                .any(|d| d.as_str() == w.damage_type.to_lowercase())
                         {
                             errors.push(format!(
                                 "weapon.damage_type: invalid damage type '{}'",
@@ -167,11 +152,11 @@ impl EntityInspectorScreen {
                         }
                     }
                     if let Some(ref eq) = item.equipment {
-                        let valid_slots = [
-                            "head", "neck", "torso", "back", "arms", "hands", "finger", "legs",
-                            "feet", "shield", "weapon", "ranged", "ammo", "wrist", "waist",
-                        ];
-                        if !eq.slot.is_empty() && !valid_slots.contains(&eq.slot.as_str()) {
+                        if !eq.slot.is_empty()
+                            && !oxide_core::components::item::EquipmentSlot::all()
+                                .iter()
+                                .any(|s| s.as_str() == eq.slot.to_lowercase())
+                        {
                             errors.push(format!("equipment.slot: invalid slot '{}'", eq.slot));
                         }
                     }
@@ -225,6 +210,15 @@ impl EntityInspectorScreen {
             try_parse_category(&category, content).unwrap_or(Ok(()))
         });
         if self.raw_editor.error.is_none() {
+            if let Err(err) = self.validate_toml(&self.raw_editor.to_string_content()) {
+                self.raw_editor.error = Some(raw_editor::RawEditorError {
+                    line: 0,
+                    col: 0,
+                    message: err,
+                    is_syntax: false,
+                });
+                return;
+            }
             let sem_errors = self.validate_entity();
             if let Some(err) = sem_errors.first() {
                 self.raw_editor.error = Some(raw_editor::RawEditorError {
@@ -239,7 +233,7 @@ impl EntityInspectorScreen {
 
     pub fn validate_toml(&self, toml_str: &str) -> Result<(), String> {
         match category_type_label(&self.category) {
-            Some(label) => try_parse_category(&self.category, toml_str)
+            Some(label) => try_parse_category_versioned(&self.category, toml_str)
                 .ok_or_else(|| format!("unknown category: {}", self.category))
                 .and_then(|r| r.map_err(|e| format!("invalid {label}: {e}"))),
             None if matches!(self.category.as_str(), "motd" | "banner") => Ok(()),
@@ -257,6 +251,7 @@ impl EntityInspectorScreen {
                 vec![
                     "weapon",
                     "armor",
+                    "consumable",
                     "potion",
                     "scroll",
                     "food",
@@ -327,6 +322,17 @@ impl EntityInspectorScreen {
                     .map(|k| k.as_str().to_string())
                     .collect(),
             ),
+            "kind"
+                if clean == "consumable.kind"
+                    || (self.category == "items" && clean.ends_with("consumable.kind")) =>
+            {
+                Some(
+                    oxide_core::components::item::ConsumableKind::all()
+                        .iter()
+                        .map(|k| k.as_str().to_string())
+                        .collect(),
+                )
+            }
             "trigger" => Some(vec![
                 "on_spawn".to_string(),
                 "on_tick".to_string(),
@@ -355,8 +361,21 @@ impl EntityInspectorScreen {
                 "equipped".to_string(),
                 "held".to_string(),
             ]),
-            "type" if clean == "type" || clean.ends_with(".type") => {
+            "type"
+                if self.category == "affixes" && (clean == "type" || clean.ends_with(".type")) =>
+            {
                 Some(vec!["prefix".to_string(), "suffix".to_string()])
+            }
+            "type"
+                if self.category == "quests" && (clean == "type" || clean.ends_with(".type")) =>
+            {
+                Some(vec![
+                    "Kill".to_string(),
+                    "Gather".to_string(),
+                    "Deliver".to_string(),
+                    "Explore".to_string(),
+                    "Talk".to_string(),
+                ])
             }
             "quality_min" => Some(
                 vec!["common", "uncommon", "rare", "epic", "legendary"]
@@ -481,6 +500,69 @@ pub(super) fn try_parse_category(
     Some(parsed)
 }
 
+/// Version-aware category validation for TOML strings.
+pub(super) fn try_parse_category_versioned(
+    category: &str,
+    content: &str,
+) -> Option<Result<(), String>> {
+    use oxide_core::content_version::parse_versioned_toml;
+
+    let parsed: Result<(), String> = match category {
+        "items" => parse_versioned_toml::<oxide_core::templates::ItemTemplate>(category, content)
+            .map(|_| ()),
+        "mobs" => parse_versioned_toml::<oxide_core::templates::MobTemplate>(category, content)
+            .map(|_| ()),
+        "races" => parse_versioned_toml::<oxide_core::templates::RaceTemplate>(category, content)
+            .map(|_| ()),
+        "classes" => {
+            parse_versioned_toml::<oxide_core::templates::ClassTemplate>(category, content)
+                .map(|_| ())
+        }
+        "skills" => parse_versioned_toml::<oxide_core::SkillDef>(category, content).map(|_| ()),
+        "stances" => {
+            parse_versioned_toml::<oxide_core::templates::StanceDef>(category, content).map(|_| ())
+        }
+        "sets" => {
+            parse_versioned_toml::<oxide_core::templates::SetDef>(category, content).map(|_| ())
+        }
+        "affixes" => {
+            parse_versioned_toml::<oxide_core::templates::AffixDef>(category, content).map(|_| ())
+        }
+        "passives" => {
+            parse_versioned_toml::<oxide_core::templates::PassiveDef>(category, content).map(|_| ())
+        }
+        "quests" => {
+            parse_versioned_toml::<oxide_core::templates::QuestDef>(category, content).map(|_| ())
+        }
+        "recipes" => {
+            parse_versioned_toml::<oxide_core::templates::RecipeDef>(category, content).map(|_| ())
+        }
+        "factions" => {
+            parse_versioned_toml::<oxide_core::templates::FactionDef>(category, content).map(|_| ())
+        }
+        "areas" => parse_versioned_toml::<oxide_core::templates::AreaTemplate>(category, content)
+            .map(|_| ()),
+        "rooms" => parse_versioned_toml::<oxide_core::templates::RoomTemplate>(category, content)
+            .map(|_| ()),
+        "shops" => parse_versioned_toml::<oxide_core::templates::ShopTemplate>(category, content)
+            .map(|_| ()),
+        "deities" => {
+            parse_versioned_toml::<oxide_core::templates::DeityTemplate>(category, content)
+                .map(|_| ())
+        }
+        "socials" => parse_versioned_toml::<
+            std::collections::HashMap<String, oxide_core::templates::SocialDef>,
+        >(category, content)
+        .map(|_| ()),
+        "weather" => {
+            parse_versioned_toml::<oxide_core::templates::WeatherConfig>(category, content)
+                .map(|_| ())
+        }
+        _ => return None,
+    };
+    Some(parsed)
+}
+
 /// Human label for a category's template type, used in validation messages.
 pub(super) fn category_type_label(category: &str) -> Option<&'static str> {
     match category {
@@ -512,77 +594,72 @@ pub(super) fn try_deserialize_and_update(
     content: &str,
     registry: &mut TemplateRegistry,
 ) -> Result<(), String> {
+    use oxide_core::content_version::parse_versioned_toml;
+
     match category {
         "items" => {
-            let val = toml::from_str::<oxide_core::templates::ItemTemplate>(content)
-                .map_err(|e| e.to_string())?;
+            let val =
+                parse_versioned_toml::<oxide_core::templates::ItemTemplate>(category, content)?;
             registry.items.insert(template_id.to_string(), val);
         }
         "mobs" => {
-            let val = toml::from_str::<oxide_core::templates::MobTemplate>(content)
-                .map_err(|e| e.to_string())?;
+            let val =
+                parse_versioned_toml::<oxide_core::templates::MobTemplate>(category, content)?;
             registry.mobs.insert(template_id.to_string(), val);
         }
         "races" => {
-            let val = toml::from_str::<oxide_core::templates::RaceTemplate>(content)
-                .map_err(|e| e.to_string())?;
+            let val =
+                parse_versioned_toml::<oxide_core::templates::RaceTemplate>(category, content)?;
             registry.races.insert(template_id.to_string(), val);
         }
         "classes" => {
-            let val = toml::from_str::<oxide_core::templates::ClassTemplate>(content)
-                .map_err(|e| e.to_string())?;
+            let val =
+                parse_versioned_toml::<oxide_core::templates::ClassTemplate>(category, content)?;
             registry.classes.insert(template_id.to_string(), val);
         }
         "skills" => {
-            let val = toml::from_str::<oxide_core::SkillDef>(content).map_err(|e| e.to_string())?;
+            let val = parse_versioned_toml::<oxide_core::SkillDef>(category, content)?;
             registry.skills.insert(template_id.to_string(), val);
         }
         "stances" => {
-            let val = toml::from_str::<oxide_core::templates::StanceDef>(content)
-                .map_err(|e| e.to_string())?;
+            let val = parse_versioned_toml::<oxide_core::templates::StanceDef>(category, content)?;
             registry.stances.insert(template_id.to_string(), val);
         }
         "sets" => {
-            let val = toml::from_str::<oxide_core::templates::SetDef>(content)
-                .map_err(|e| e.to_string())?;
+            let val = parse_versioned_toml::<oxide_core::templates::SetDef>(category, content)?;
             registry.sets.insert(template_id.to_string(), val);
         }
         "affixes" => {
-            let val = toml::from_str::<oxide_core::templates::AffixDef>(content)
-                .map_err(|e| e.to_string())?;
+            let val = parse_versioned_toml::<oxide_core::templates::AffixDef>(category, content)?;
             registry.affixes.insert(template_id.to_string(), val);
         }
         "passives" => {
-            let val = toml::from_str::<oxide_core::templates::PassiveDef>(content)
-                .map_err(|e| e.to_string())?;
+            let val = parse_versioned_toml::<oxide_core::templates::PassiveDef>(category, content)?;
             registry.passives.insert(template_id.to_string(), val);
         }
         "quests" => {
-            let val = toml::from_str::<oxide_core::templates::QuestDef>(content)
-                .map_err(|e| e.to_string())?;
+            let val = parse_versioned_toml::<oxide_core::templates::QuestDef>(category, content)?;
             registry.quests.insert(template_id.to_string(), val);
         }
         "recipes" => {
-            let val = toml::from_str::<oxide_core::templates::RecipeDef>(content)
-                .map_err(|e| e.to_string())?;
+            let val = parse_versioned_toml::<oxide_core::templates::RecipeDef>(category, content)?;
             registry.recipes.insert(template_id.to_string(), val);
         }
         "factions" => {
-            let val = toml::from_str::<oxide_core::templates::FactionDef>(content)
-                .map_err(|e| e.to_string())?;
+            let val = parse_versioned_toml::<oxide_core::templates::FactionDef>(category, content)?;
             registry.factions.insert(template_id.to_string(), val);
         }
         "areas" => {
-            let mut val = toml::from_str::<oxide_core::templates::AreaTemplate>(content)
-                .map_err(|e| e.to_string())?;
+            let mut val =
+                parse_versioned_toml::<oxide_core::templates::AreaTemplate>(category, content)?;
             if let Some(existing) = registry.areas.get(template_id) {
                 val.rooms = existing.rooms.clone();
             }
             registry.areas.insert(template_id.to_string(), val);
         }
         "rooms" => {
-            let val = toml::from_str::<oxide_core::templates::RoomTemplate>(content)
-                .map_err(|e| e.to_string())?;
+            let val =
+                parse_versioned_toml::<oxide_core::templates::RoomTemplate>(category, content)?;
             let area_key = registry.areas.iter().find_map(|(aid, a)| {
                 if a.rooms.contains_key(template_id) {
                     Some(aid.clone())
@@ -599,13 +676,13 @@ pub(super) fn try_deserialize_and_update(
             }
         }
         "shops" => {
-            let val = toml::from_str::<oxide_core::templates::ShopTemplate>(content)
-                .map_err(|e| e.to_string())?;
+            let val =
+                parse_versioned_toml::<oxide_core::templates::ShopTemplate>(category, content)?;
             registry.shops.insert(template_id.to_string(), val);
         }
         "deities" => {
-            let val = toml::from_str::<oxide_core::templates::DeityTemplate>(content)
-                .map_err(|e| e.to_string())?;
+            let val =
+                parse_versioned_toml::<oxide_core::templates::DeityTemplate>(category, content)?;
             registry.deities.insert(template_id.to_string(), val);
         }
         _ => return Err(format!("unsupported category for update: {category}")),

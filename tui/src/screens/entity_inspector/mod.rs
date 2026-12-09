@@ -11,7 +11,9 @@ use ratatui::{
 use unicode_width::UnicodeWidthStr;
 
 use super::Screen;
-use crate::components::{CommandAction, Dialog, RecordModal, ScrollState, Table};
+use crate::components::{
+    CatalogContext, CommandAction, Dialog, RecordModal, ScrollState, Table, Tabs, TabsStyle,
+};
 use crate::content::FileMap;
 
 mod config_assets;
@@ -20,7 +22,6 @@ mod input;
 mod persistence;
 pub mod raw_editor;
 mod render;
-mod spawn_modal;
 mod validation;
 
 #[cfg(test)]
@@ -67,49 +68,7 @@ pub(super) enum EditMode {
         selected: std::collections::HashSet<String>,
         original: String,
     },
-    SpawnDetail(Box<SpawnDetailModalState>),
-    #[cfg_attr(not(test), allow(dead_code))]
     RecordModal(Box<RecordModalState>),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum SpawnModalField {
-    Label,
-    Room,
-    Description,
-    AllowedClasses,
-    AllowedRaces,
-    AllowedAlignments,
-    CancelBtn,
-    SaveBtn,
-}
-
-#[derive(Debug, Clone)]
-pub struct SpawnDetailModalState {
-    pub spawn_index: usize,
-    pub label: String,
-    pub label_cursor: usize,
-    pub room: String,
-    pub room_cursor: usize,
-    pub description: String,
-    pub desc_cursor: usize,
-    pub desc_scroll: usize,
-    pub allowed_classes: std::collections::BTreeSet<String>,
-    pub class_options: Vec<String>,
-    pub class_cursor: usize,
-    pub allowed_races: std::collections::BTreeSet<String>,
-    pub race_options: Vec<String>,
-    pub race_cursor: usize,
-    pub allowed_alignments: std::collections::BTreeSet<String>,
-    pub alignment_options: Vec<String>,
-    pub alignment_cursor: usize,
-    pub focused_field: SpawnModalField,
-    pub field_rects: std::collections::HashMap<SpawnModalField, Rect>,
-    pub class_chip_rects: Vec<Rect>,
-    pub race_chip_rects: Vec<Rect>,
-    pub alignment_chip_rects: Vec<Rect>,
-    pub cancel_btn_rect: Option<Rect>,
-    pub save_btn_rect: Option<Rect>,
 }
 
 pub struct EntityInspectorScreen {
@@ -137,8 +96,8 @@ pub struct EntityInspectorScreen {
     pub view_mode: ViewMode,
     pub raw_editor: RawTomlEditor,
     pub pending_action: super::ScreenAction,
-    pub form_btn_rect: Option<Rect>,
-    pub raw_btn_rect: Option<Rect>,
+    pub mode_tabs: Tabs<ViewMode>,
+    pub mode_tabs_rect: Option<Rect>,
 }
 
 impl EntityInspectorScreen {
@@ -174,8 +133,12 @@ impl EntityInspectorScreen {
             view_mode: ViewMode::Structured,
             raw_editor: RawTomlEditor::new(),
             pending_action: super::ScreenAction::None,
-            form_btn_rect: None,
-            raw_btn_rect: None,
+            mode_tabs: Tabs::new(
+                vec!["Form".into(), "Raw TOML (Ctrl+E)".into()],
+                vec![ViewMode::Structured, ViewMode::RawToml],
+            )
+            .with_variant(TabsStyle::Chips),
+            mode_tabs_rect: None,
         };
         screen.load_table();
         if is_raw_content_category(&screen.category) {
@@ -194,6 +157,19 @@ impl EntityInspectorScreen {
         }
         screen.original_path = screen.resolve_save_path().ok();
         screen
+    }
+
+    /// Replace the raw editor contents for singleton config/text assets
+    /// (`socials`, `weather`, `motd`, `banner`) without reading local disk.
+    pub fn set_raw_content(&mut self, content: &str) {
+        let mode = if matches!(self.category.as_str(), "motd" | "banner") {
+            raw_editor::Mode::Text
+        } else {
+            raw_editor::Mode::Toml
+        };
+        self.raw_editor = RawTomlEditor::for_mode(mode);
+        self.raw_editor.set_content(content);
+        self.view_mode = ViewMode::RawToml;
     }
 
     fn load_table(&mut self) {
@@ -266,7 +242,7 @@ impl EntityInspectorScreen {
             | EditMode::Multiline { row, .. }
             | EditMode::Dropdown { row, .. }
             | EditMode::MultiSelect { row, .. } => Some(*row),
-            EditMode::Idle | EditMode::SpawnDetail(_) | EditMode::RecordModal(_) => None,
+            EditMode::Idle | EditMode::RecordModal(_) => None,
         };
         self.table.editing_cell = if is_inline_editing {
             editing_row.map(|r| (r, 1))
@@ -571,12 +547,8 @@ impl EntityInspectorScreen {
     }
 
     pub(crate) fn commit_edit(&mut self) {
-        if matches!(self.edit_mode, EditMode::SpawnDetail(_)) {
-            self.save_spawn_modal();
-            return;
-        }
         let (row, value_opt) = match &self.edit_mode {
-            EditMode::Idle | EditMode::SpawnDetail(_) | EditMode::RecordModal(_) => return,
+            EditMode::Idle | EditMode::RecordModal(_) => return,
             EditMode::Text { row, .. } | EditMode::Number { row, .. } => {
                 (*row, Some(self.table.rows[*row][1].clone()))
             }
@@ -681,164 +653,86 @@ impl EntityInspectorScreen {
         }
     }
 
-    pub(crate) fn open_spawn_detail_modal(&mut self, spawn_index: usize) {
-        let (label, room, description, allowed_classes, allowed_races, allowed_alignments) =
-            if let Some(area) = self.registry.areas.get(&self.template_id) {
-                if let Some(spawn) = area.spawns.get(spawn_index) {
-                    (
-                        spawn.label.clone(),
-                        spawn.room.clone(),
-                        spawn.description.clone(),
-                        spawn
-                            .allowed_classes
-                            .iter()
-                            .cloned()
-                            .collect::<std::collections::BTreeSet<_>>(),
-                        spawn
-                            .allowed_races
-                            .iter()
-                            .cloned()
-                            .collect::<std::collections::BTreeSet<_>>(),
-                        spawn
-                            .allowed_alignments
-                            .iter()
-                            .cloned()
-                            .collect::<std::collections::BTreeSet<_>>(),
-                    )
-                } else {
-                    Default::default()
-                }
-            } else if let Ok(toml_str) = self.serialize_registry_data() {
-                if let Ok(val) = toml_str.parse::<toml::Value>() {
-                    if let Some(spawns) = val.get("spawns").and_then(|v| v.as_array()) {
-                        if let Some(toml::Value::Table(tbl)) = spawns.get(spawn_index) {
-                            let label = tbl
-                                .get("label")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or("")
-                                .to_string();
-                            let room = tbl
-                                .get("room")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or("")
-                                .to_string();
-                            let description = tbl
-                                .get("description")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or("")
-                                .to_string();
-                            let classes = tbl
-                                .get("allowed_classes")
-                                .and_then(|v| v.as_array())
-                                .map(|arr| {
-                                    arr.iter()
-                                        .filter_map(|x| x.as_str().map(|s| s.to_string()))
-                                        .collect()
-                                })
-                                .unwrap_or_default();
-                            let races = tbl
-                                .get("allowed_races")
-                                .and_then(|v| v.as_array())
-                                .map(|arr| {
-                                    arr.iter()
-                                        .filter_map(|x| x.as_str().map(|s| s.to_string()))
-                                        .collect()
-                                })
-                                .unwrap_or_default();
-                            let aligns = tbl
-                                .get("allowed_alignments")
-                                .and_then(|v| v.as_array())
-                                .map(|arr| {
-                                    arr.iter()
-                                        .filter_map(|x| x.as_str().map(|s| s.to_string()))
-                                        .collect()
-                                })
-                                .unwrap_or_default();
-                            (label, room, description, classes, races, aligns)
-                        } else {
-                            Default::default()
-                        }
-                    } else {
-                        Default::default()
-                    }
-                } else {
-                    Default::default()
-                }
-            } else {
-                Default::default()
+    pub fn open_record_modal(
+        &mut self,
+        array_path: &str,
+        record_index: usize,
+        initial_field: Option<&str>,
+    ) {
+        let current_toml = match self.serialize_registry_data() {
+            Ok(s) => s,
+            Err(_) => return,
+        };
+        let root: toml::Value = match toml::from_str(&current_toml) {
+            Ok(v) => v,
+            Err(_) => return,
+        };
+        let parts = dynamic_form::parse_path_segments(array_path);
+        let mut curr = &root;
+        for part in parts {
+            curr = match part {
+                dynamic_form::Segment::Key(k) => match curr.get(&k) {
+                    Some(v) => v,
+                    None => return,
+                },
+                dynamic_form::Segment::Index(i) => match curr.get(i) {
+                    Some(v) => v,
+                    None => return,
+                },
             };
+        }
+        let arr = match curr.as_array() {
+            Some(a) => a,
+            None => return,
+        };
+        let record = match arr.get(record_index).and_then(|v| v.as_table()) {
+            Some(t) => t,
+            None => return,
+        };
 
-        let mut class_options: Vec<String> = self.registry.classes.keys().cloned().collect();
-        class_options.sort();
-        let mut race_options: Vec<String> = self.registry.races.keys().cloned().collect();
-        race_options.sort();
-        let alignment_options: Vec<String> = oxide_core::components::Alignment::ALL
+        let mut classes: Vec<String> = self.registry.classes.keys().cloned().collect();
+        classes.sort();
+        let mut races: Vec<String> = self.registry.races.keys().cloned().collect();
+        races.sort();
+        let alignments: Vec<String> = oxide_core::components::Alignment::ALL
             .iter()
             .map(|s| s.to_string())
             .collect();
+        let mut rooms = Vec::new();
+        for area in self.registry.areas.values() {
+            for room_id in area.rooms.keys() {
+                rooms.push(format!("{}:{}", area.id, room_id));
+            }
+        }
+        rooms.sort();
+        let mut items: Vec<String> = self.registry.items.keys().cloned().collect();
+        items.sort();
 
-        let label_cursor = label.chars().count();
-        let room_cursor = room.chars().count();
-        let desc_cursor = description.chars().count();
+        let catalog = CatalogContext {
+            classes,
+            races,
+            alignments,
+            rooms,
+            items,
+        };
 
-        self.edit_mode = EditMode::SpawnDetail(Box::new(SpawnDetailModalState {
-            spawn_index,
-            label,
-            label_cursor,
-            room,
-            room_cursor,
-            description,
-            desc_cursor,
-            desc_scroll: 0,
-            allowed_classes,
-            class_options,
-            class_cursor: 0,
-            allowed_races,
-            race_options,
-            race_cursor: 0,
-            allowed_alignments,
-            alignment_options,
-            alignment_cursor: 0,
-            focused_field: SpawnModalField::Label,
-            field_rects: std::collections::HashMap::new(),
-            class_chip_rects: Vec::new(),
-            race_chip_rects: Vec::new(),
-            alignment_chip_rects: Vec::new(),
-            cancel_btn_rect: None,
-            save_btn_rect: None,
+        let title = format!(
+            "Edit {}: #{}",
+            dynamic_form::humanize_key(array_path),
+            record_index
+        );
+        let mut modal = RecordModal::from_toml_table(title, record, &catalog);
+        if let Some(target) = initial_field {
+            if let Some(pos) = modal.fields.iter().position(|f| f.key == target) {
+                modal.focused_index = pos;
+            }
+        }
+
+        self.edit_mode = EditMode::RecordModal(Box::new(RecordModalState {
+            array_path: array_path.to_string(),
+            record_index,
+            modal,
         }));
-    }
-
-    pub(crate) fn update_spawn_entry(
-        &mut self,
-        state: &SpawnDetailModalState,
-    ) -> Result<(), String> {
-        let current_toml = self.serialize_registry_data().map_err(|e| e.to_string())?;
-        let classes: Vec<String> = state.allowed_classes.iter().cloned().collect();
-        let races: Vec<String> = state.allowed_races.iter().cloned().collect();
-        let alignments: Vec<String> = state.allowed_alignments.iter().cloned().collect();
-
-        let updated_toml = dynamic_form::apply_spawn_update(
-            &current_toml,
-            state.spawn_index,
-            &state.label,
-            &state.room,
-            &state.description,
-            &classes,
-            &races,
-            &alignments,
-        )?;
-
-        try_deserialize_and_update(
-            &self.category,
-            &self.template_id,
-            &updated_toml,
-            &mut self.registry,
-        )?;
-
-        self.dirty = true;
-        self.load_table();
-        Ok(())
     }
 
     pub(crate) fn update_record_entry(
@@ -869,8 +763,30 @@ impl EntityInspectorScreen {
         std::mem::replace(&mut self.pending_action, super::ScreenAction::None)
     }
 
-    pub(super) fn is_editing(&self) -> bool {
-        !matches!(self.edit_mode, EditMode::Idle)
+    pub fn is_editing(&self) -> bool {
+        !matches!(self.edit_mode, EditMode::Idle) || self.view_mode == ViewMode::RawToml
+    }
+
+    pub(crate) fn is_modal_edit(&self) -> bool {
+        Screen::modal_overlay_active(self)
+    }
+
+    pub(crate) fn handle_tab_backtab(&self, is_back: bool) -> bool {
+        if self.view_mode != ViewMode::Structured {
+            return false;
+        }
+        if let Some(row) = self.table.selected {
+            if let Some(dynamic_form::RowMeta::SubTableRow { columns, .. }) =
+                self.row_metadata.get(row)
+            {
+                if is_back {
+                    return self.active_sub_col > 0;
+                } else {
+                    return self.active_sub_col + 1 < columns.len();
+                }
+            }
+        }
+        false
     }
 }
 
@@ -891,8 +807,15 @@ impl Screen for EntityInspectorScreen {
         self.delete_dialog.is_some()
             || matches!(
                 self.edit_mode,
-                EditMode::SpawnDetail(_) | EditMode::RecordModal(_)
+                EditMode::Multiline { .. }
+                    | EditMode::Dropdown { .. }
+                    | EditMode::MultiSelect { .. }
+                    | EditMode::RecordModal(_)
             )
+    }
+
+    fn is_editing(&self) -> bool {
+        EntityInspectorScreen::is_editing(self)
     }
 
     fn unsaved_count(&self) -> usize {

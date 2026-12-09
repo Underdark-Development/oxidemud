@@ -115,6 +115,20 @@ pub fn load_registry_from_memory(files: &[(String, String)]) -> ContentLoad {
 
         let first = parts[0];
         let file_name = parts.last().unwrap_or(&"");
+        if norm_path == "motd.txt" {
+            file_map
+                .entry("motd".to_string())
+                .or_default()
+                .insert("motd".to_string(), PathBuf::from(rel_path));
+            continue;
+        }
+        if norm_path == "banner.txt" {
+            file_map
+                .entry("banner".to_string())
+                .or_default()
+                .insert("banner".to_string(), PathBuf::from(rel_path));
+            continue;
+        }
         if !file_name.ends_with(".toml") {
             continue;
         }

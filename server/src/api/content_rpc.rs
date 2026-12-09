@@ -390,7 +390,12 @@ fn collect_content_files(
 
         if ft.is_dir() {
             collect_content_files(&path, base, depth + 1, include_content, results)?;
-        } else if ft.is_file() && (name_str.ends_with(".toml") || name_str.ends_with(".rhai")) {
+        } else if ft.is_file()
+            && (name_str.ends_with(".toml")
+                || name_str.ends_with(".rhai")
+                || name_str == "motd.txt"
+                || name_str == "banner.txt")
+        {
             let rel = path
                 .strip_prefix(base)
                 .map(|p| p.to_string_lossy().replace('\\', "/"))

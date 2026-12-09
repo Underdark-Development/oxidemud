@@ -938,29 +938,36 @@ fn test_area_spawns_sub_table_columns_and_multiselect() {
         panic!("expected SubTableRow at sub_row_idx");
     }
 
-    // Press Enter on spawn row -> should open SpawnDetail modal!
+    // Press Enter on spawn row -> should open RecordModal!
     inspector.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     assert!(inspector.is_editing());
 
     match &mut inspector.edit_mode {
-        EditMode::SpawnDetail(state) => {
-            assert_eq!(state.label, "Village Square");
-            assert_eq!(state.room, "town_square");
-            assert!(state.allowed_classes.contains("mage"));
-            assert!(!state.allowed_classes.contains("warrior"));
-            assert!(state.class_options.contains(&"mage".to_string()));
-            assert!(state.class_options.contains(&"warrior".to_string()));
-
-            // Focus AllowedClasses and cursor on warrior
-            state.focused_field = SpawnModalField::AllowedClasses;
-            state.class_cursor = state
-                .class_options
+        EditMode::RecordModal(state) => {
+            let ac_idx = state
+                .modal
+                .fields
                 .iter()
-                .position(|c| c == "warrior")
-                .unwrap();
+                .position(|f| f.key == "allowed_classes")
+                .expect("allowed_classes field");
+            match &mut state.modal.fields[ac_idx].value {
+                crate::components::RecordFieldValue::MultiSelect {
+                    options,
+                    selected,
+                    cursor,
+                } => {
+                    assert!(selected.contains("mage"));
+                    assert!(!selected.contains("warrior"));
+                    assert!(options.contains(&"mage".to_string()));
+                    assert!(options.contains(&"warrior".to_string()));
+                    *cursor = options.iter().position(|c| c == "warrior").unwrap();
+                }
+                other => panic!("expected MultiSelect for allowed_classes, got {other:?}"),
+            }
+            state.modal.focused_index = ac_idx;
         }
         other => panic!(
-            "expected SpawnDetail mode, got discriminant {:?}",
+            "expected RecordModal mode, got discriminant {:?}",
             std::mem::discriminant(other)
         ),
     }
@@ -968,9 +975,10 @@ fn test_area_spawns_sub_table_columns_and_multiselect() {
     // Toggle warrior on with Space
     inspector.handle_key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
 
-    // Switch to Save button and press Enter
-    if let EditMode::SpawnDetail(ref mut state) = inspector.edit_mode {
-        state.focused_field = SpawnModalField::SaveBtn;
+    // Switch to Save button (button index 1) and press Enter
+    if let EditMode::RecordModal(ref mut state) = inspector.edit_mode {
+        state.modal.focused_index = state.modal.fields.len();
+        state.modal.modal.selected_button = 1;
     }
     inspector.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     assert!(!inspector.is_editing());
@@ -1051,8 +1059,8 @@ fn test_spawn_modal_render_and_dropdown_event_options() {
     assert!(cond_opts.contains(&"equipped".to_string()));
 
     // Open modal
-    inspector.open_spawn_detail_modal(0);
-    assert!(matches!(inspector.edit_mode, EditMode::SpawnDetail(_)));
+    inspector.open_record_modal("spawns", 0, Some("label"));
+    assert!(matches!(inspector.edit_mode, EditMode::RecordModal(_)));
 
     let mut buf = Buffer::empty(Rect::new(0, 0, 80, 30));
     inspector.render(Rect::new(0, 0, 80, 30), &mut buf, None);
@@ -1226,12 +1234,12 @@ fn test_mode_button_chips_and_mouse_click() {
     let mut buf = Buffer::empty(area);
     inspector.render(area, &mut buf, None);
 
-    let raw_rect = inspector
-        .raw_btn_rect
-        .expect("raw_btn_rect should be computed");
-    let form_rect = inspector
-        .form_btn_rect
-        .expect("form_btn_rect should be computed");
+    let tabs_area = inspector
+        .mode_tabs_rect
+        .expect("mode_tabs_rect should be computed");
+    let tab_rects = inspector.mode_tabs.tab_rects(tabs_area);
+    let form_rect = tab_rects[0];
+    let raw_rect = tab_rects[1];
 
     // Click on raw button
     inspector.handle_mouse(
