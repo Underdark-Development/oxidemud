@@ -42,7 +42,7 @@ impl BadgeKind {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Badge {
     pub text: &'static str,
     pub kind: BadgeKind,

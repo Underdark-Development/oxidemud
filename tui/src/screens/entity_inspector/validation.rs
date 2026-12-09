@@ -398,11 +398,37 @@ impl EntityInspectorScreen {
                 opts.sort();
                 Some(opts)
             }
-            "skill" | "skills" => {
+            "skill" | "skills" | "auto_skills" | "skill_pool" => {
                 let mut opts: Vec<String> = self.registry.skills.keys().cloned().collect();
                 opts.sort();
                 Some(opts)
             }
+            "prerequisites" => {
+                let mut opts: Vec<String> = self.registry.quests.keys().cloned().collect();
+                opts.sort();
+                Some(opts)
+            }
+            "buy_types" => Some(
+                vec![
+                    "weapon",
+                    "armor",
+                    "consumable",
+                    "potion",
+                    "scroll",
+                    "food",
+                    "drink",
+                    "container",
+                    "key",
+                    "quest",
+                    "misc",
+                    "treasure",
+                    "light",
+                    "wand",
+                ]
+                .into_iter()
+                .map(String::from)
+                .collect(),
+            ),
             "trainer_types" => Some(
                 oxide_core::components::SkillType::all()
                     .iter()
@@ -450,7 +476,7 @@ impl EntityInspectorScreen {
                 opts.sort();
                 Some(opts)
             }
-            "item" => {
+            "item" | "starting_items" => {
                 let mut opts: Vec<String> = self.registry.items.keys().cloned().collect();
                 opts.sort();
                 Some(opts)

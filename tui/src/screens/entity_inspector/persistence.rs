@@ -797,46 +797,27 @@ impl EntityInspectorScreen {
     pub fn get_first_script(&self) -> Option<(String, PathBuf)> {
         for meta in &self.row_metadata {
             match meta {
-                dynamic_form::RowMeta::SubTableRow {
+                dynamic_form::RowMeta::ObjectArrayItem {
                     array_field,
                     index,
-                    columns,
-                    values,
+                    script_val: Some(val),
                     ..
-                } => {
-                    let is_primitive =
-                        columns.len() == 1 && columns.first().map(|c| c.as_str()) == Some("value");
-                    if is_primitive {
-                        let fp = format!("{array_field}[{index}]");
-                        let val = values.first().map(|s| s.as_str()).unwrap_or("");
-                        if (dynamic_form::is_script_field_name(array_field)
-                            || val.ends_with(".rhai"))
+                } if !val.is_empty() => {
+                    return Some((
+                        format!("{array_field}[{index}].script"),
+                        self.resolve_script_path(val),
+                    ));
+                }
+                dynamic_form::RowMeta::PrimitiveArray { field, values } => {
+                    for (index, val) in values.iter().enumerate() {
+                        if (dynamic_form::is_script_field_name(field) || val.ends_with(".rhai"))
                             && !val.is_empty()
                         {
-                            return Some((fp, self.resolve_script_path(val)));
+                            return Some((
+                                format!("{field}[{index}]"),
+                                self.resolve_script_path(val),
+                            ));
                         }
-                    } else {
-                        for (c_idx, col) in columns.iter().enumerate() {
-                            let fp = format!("{array_field}[{index}].{col}");
-                            let val = values.get(c_idx).map(|s| s.as_str()).unwrap_or("");
-                            if (dynamic_form::is_script_field_name(col) || val.ends_with(".rhai"))
-                                && !val.is_empty()
-                            {
-                                return Some((fp, self.resolve_script_path(val)));
-                            }
-                        }
-                    }
-                }
-                dynamic_form::RowMeta::ArrayPrimitiveRow {
-                    array_field,
-                    index,
-                    value,
-                } => {
-                    let fp = format!("{array_field}[{index}]");
-                    if (dynamic_form::is_script_field_name(array_field) || value.ends_with(".rhai"))
-                        && !value.is_empty()
-                    {
-                        return Some((fp, self.resolve_script_path(value)));
                     }
                 }
                 dynamic_form::RowMeta::Scalar { field, value }

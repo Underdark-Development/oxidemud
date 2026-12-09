@@ -145,7 +145,9 @@ impl EntityInspectorScreen {
         self.table.update_scroll(content_lines);
 
         self.table.hovered = match self.edit_mode {
-            EditMode::Dropdown { .. } | EditMode::RecordModal(_) => None,
+            EditMode::Dropdown { .. } | EditMode::TagModal { .. } | EditMode::RecordModal(_) => {
+                None
+            }
             _ => mouse_pos.and_then(|(col, row)| {
                 let table_top = area.y + 2;
                 if row >= table_top
@@ -196,7 +198,10 @@ impl EntityInspectorScreen {
             EditMode::MultiSelect { row, selection, .. } => {
                 self.render_multiselect(area, buf, *row, *selection, mouse_pos);
             }
-            EditMode::Idle | EditMode::Multiline { .. } | EditMode::RecordModal(_) => {
+            EditMode::Idle
+            | EditMode::Multiline { .. }
+            | EditMode::TagModal { .. }
+            | EditMode::RecordModal(_) => {
                 self.dropdown_hovered = None;
             }
         }
@@ -212,6 +217,8 @@ impl EntityInspectorScreen {
             dialog.render(viewport, buf, mouse_pos);
         } else if let EditMode::RecordModal(ref mut state) = self.edit_mode {
             state.modal.render(viewport, buf, mouse_pos);
+        } else if let EditMode::TagModal { ref mut modal, .. } = self.edit_mode {
+            modal.render(viewport, buf, mouse_pos);
         } else if let EditMode::Multiline { ref mut modal, .. } = self.edit_mode {
             modal.render(viewport, buf, mouse_pos);
         }
@@ -234,46 +241,19 @@ impl EntityInspectorScreen {
             return;
         }
 
-        let (cell_x, c_cursor, max_x) =
-            if let Some(dynamic_form::RowMeta::SubTableRow { col_widths, .. }) =
-                self.row_metadata.get(row)
-            {
-                let offset = dynamic_form::sub_table_cell_x(
-                    col_widths,
-                    self.active_sub_col,
-                    dynamic_form::TABLE_INDENT,
-                ) as u16;
-                let w = col_widths.get(self.active_sub_col).copied().unwrap_or(16) as u16;
-                let value = self
-                    .table
-                    .rows
-                    .get(row)
-                    .and_then(|r| r.get(1))
-                    .map(|s| s.as_str())
-                    .unwrap_or("");
-                (
-                    area.x + offset,
-                    cursor.min(value.len()),
-                    area.x + offset + w,
-                )
-            } else {
-                let base_x = self.table.col_x(1, area) + 1;
-                let w = self.table.col_width(1, area);
-                let value = self
-                    .table
-                    .rows
-                    .get(row)
-                    .and_then(|r| r.get(1))
-                    .map(|s| s.as_str())
-                    .unwrap_or("");
-                (
-                    base_x,
-                    cursor.min(value.len()),
-                    base_x + w.saturating_sub(1),
-                )
-            };
+        let base_x = self.table.col_x(1, area) + 1;
+        let w = self.table.col_width(1, area);
+        let value = self
+            .table
+            .rows
+            .get(row)
+            .and_then(|r| r.get(1))
+            .map(|s| s.as_str())
+            .unwrap_or("");
+        let c_cursor = cursor.min(value.len());
+        let max_x = base_x + w.saturating_sub(1);
 
-        let x = cell_x + c_cursor as u16;
+        let x = base_x + c_cursor as u16;
 
         if x >= max_x || x >= area.x + area.width {
             return;
@@ -321,18 +301,7 @@ impl EntityInspectorScreen {
             box_y = row_y.saturating_sub(box_height);
         }
 
-        let cell_x = if let Some(dynamic_form::RowMeta::SubTableRow { col_widths, .. }) =
-            self.row_metadata.get(row)
-        {
-            area.x
-                + dynamic_form::sub_table_cell_x(
-                    col_widths,
-                    self.active_sub_col,
-                    dynamic_form::TABLE_INDENT,
-                ) as u16
-        } else {
-            self.table.col_x(1, area) + 1
-        };
+        let cell_x = self.table.col_x(1, area) + 1;
 
         let mut box_x = cell_x;
         if box_x + max_width > area.x + area.width {
@@ -417,18 +386,7 @@ impl EntityInspectorScreen {
             box_y = row_y.saturating_sub(box_height);
         }
 
-        let cell_x = if let Some(dynamic_form::RowMeta::SubTableRow { col_widths, .. }) =
-            self.row_metadata.get(row)
-        {
-            area.x
-                + dynamic_form::sub_table_cell_x(
-                    col_widths,
-                    self.active_sub_col,
-                    dynamic_form::TABLE_INDENT,
-                ) as u16
-        } else {
-            self.table.col_x(1, area) + 1
-        };
+        let cell_x = self.table.col_x(1, area) + 1;
 
         let mut box_x = cell_x;
         if box_x + max_width > area.x + area.width {
@@ -487,14 +445,11 @@ impl EntityInspectorScreen {
 }
 
 fn row_matches_error_field(meta: &dynamic_form::RowMeta, err_field: &str) -> bool {
-    if meta.is_decoration() || matches!(meta, dynamic_form::RowMeta::SectionHeader { .. }) {
+    if matches!(meta, dynamic_form::RowMeta::SectionHeader { .. }) {
         return false;
     }
     match meta {
-        dynamic_form::RowMeta::SubTableRow {
-            array_field, index, ..
-        }
-        | dynamic_form::RowMeta::ArrayPrimitiveRow {
+        dynamic_form::RowMeta::ObjectArrayItem {
             array_field, index, ..
         } => {
             let singular = crate::screens::entity_inspector::singularize(array_field);
@@ -506,6 +461,11 @@ fn row_matches_error_field(meta: &dynamic_form::RowMeta, err_field: &str) -> boo
                 || err_field.starts_with(&dot_plural)
                 || err_field == exact_sing
                 || err_field.starts_with(&dot_sing)
+        }
+        dynamic_form::RowMeta::PrimitiveArray { field, .. } => {
+            err_field == field
+                || err_field.starts_with(&format!("{field}["))
+                || err_field.ends_with(&format!(".{field}"))
         }
         dynamic_form::RowMeta::ArrayHeader { field, .. } => err_field == field,
         dynamic_form::RowMeta::Scalar { field, .. } => {
@@ -520,6 +480,6 @@ fn row_matches_error_field(meta: &dynamic_form::RowMeta, err_field: &str) -> boo
                 || field.ends_with(&format!(".{err_field}"))
                 || err_field.ends_with(&format!(".{field}"))
         }
-        _ => false,
+        dynamic_form::RowMeta::SectionHeader { .. } => false,
     }
 }

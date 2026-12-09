@@ -18,7 +18,7 @@ use crate::components::modal::{Modal, ModalKeyAction};
 use crate::components::{Button, InputFilter, ScrollState, TextInput};
 use crate::theme::{self, ButtonVariant};
 
-/// Catalog options supplied to populate multi-select fields (e.g. classes, races).
+/// Catalog options supplied to populate multi-select and dropdown fields.
 #[derive(Debug, Clone, Default)]
 pub struct CatalogContext {
     pub classes: Vec<String>,
@@ -26,6 +26,9 @@ pub struct CatalogContext {
     pub alignments: Vec<String>,
     pub rooms: Vec<String>,
     pub items: Vec<String>,
+    pub mobs: Vec<String>,
+    pub skills: Vec<String>,
+    pub factions: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -33,6 +36,10 @@ pub enum RecordFieldValue {
     Text(TextInput),
     Number(TextInput),
     Bool(bool),
+    Select {
+        options: Vec<String>,
+        selected: usize,
+    },
     MultiSelect {
         options: Vec<String>,
         selected: HashSet<String>,
@@ -131,9 +138,47 @@ impl RecordModal {
         }
     }
 
+    /// Construct a RecordModal dedicated to editing a single freeform tag/string list.
+    pub fn for_tag_list(
+        title: impl Into<String>,
+        key: impl Into<String>,
+        label: impl Into<String>,
+        tags: Vec<String>,
+    ) -> Self {
+        let field = RecordField::new(
+            key,
+            label,
+            RecordFieldValue::TagList {
+                tags,
+                selected: 0,
+                input: TextInput::new().with_placeholder("new entry..."),
+                adding: false,
+            },
+        );
+        Self::from_fields(
+            title,
+            vec![field],
+            vec![
+                Button::new("Cancel", ButtonVariant::Neutral),
+                Button::new("Save", ButtonVariant::Default),
+            ],
+        )
+    }
+
     /// Constructs a RecordModal by dynamically introspecting any TOML table.
     pub fn from_toml_table(
         title: impl Into<String>,
+        table: &toml::map::Map<String, Value>,
+        catalog: &CatalogContext,
+    ) -> Self {
+        Self::from_toml_table_for_array(title, "", table, catalog)
+    }
+
+    /// Constructs a RecordModal by introspecting a TOML record in the context of `array_path`,
+    /// populating enum and catalog `Select` fields automatically where options are known.
+    pub fn from_toml_table_for_array(
+        title: impl Into<String>,
+        array_path: &str,
         table: &toml::map::Map<String, Value>,
         catalog: &CatalogContext,
     ) -> Self {
@@ -142,7 +187,21 @@ impl RecordModal {
         for (key, val) in table {
             let label = humanize_key(key);
             match val {
-                Value::String(s) => fields.push(RecordField::text(key, label, s)),
+                Value::String(s) => {
+                    if let Some(opts) = select_options_for_field(array_path, key, s, catalog) {
+                        let sel = opts.iter().position(|o| o == s).unwrap_or(0);
+                        fields.push(RecordField::new(
+                            key,
+                            label,
+                            RecordFieldValue::Select {
+                                options: opts,
+                                selected: sel,
+                            },
+                        ));
+                    } else {
+                        fields.push(RecordField::text(key, label, s));
+                    }
+                }
                 Value::Integer(i) => fields.push(RecordField::number(key, label, i.to_string())),
                 Value::Float(f) => fields.push(RecordField::number(key, label, f.to_string())),
                 Value::Boolean(b) => {
@@ -263,9 +322,10 @@ impl RecordModal {
 
     fn field_height(&self, field: &RecordField, inner_w: u16) -> u16 {
         match &field.value {
-            RecordFieldValue::Text(_) | RecordFieldValue::Number(_) | RecordFieldValue::Bool(_) => {
-                2
-            }
+            RecordFieldValue::Text(_)
+            | RecordFieldValue::Number(_)
+            | RecordFieldValue::Bool(_)
+            | RecordFieldValue::Select { .. } => 2,
             RecordFieldValue::MultiSelect { options, .. } => {
                 let mut rows = 1u16;
                 let mut x = 2u16;
@@ -302,6 +362,7 @@ impl RecordModal {
     pub fn render(&mut self, area: Rect, buf: &mut Buffer, mouse_pos: Option<(u16, u16)>) {
         let approx_h = (self.fields.len() as u16 * 2 + 8).clamp(14, 30);
         let desired_w = 76u16;
+        self.modal.buttons_focused = self.focused_index >= self.fields.len();
 
         let layout = self
             .modal
@@ -427,6 +488,34 @@ impl RecordModal {
                         };
                         let label = format!(" [{symbol}] {text} ");
                         buf.set_string(input_x, sy, &label, chip_style);
+                    }
+                }
+                RecordFieldValue::Select { options, selected } => {
+                    if let Some(sy) = to_screen_y(vy) {
+                        let current = options
+                            .get(*selected)
+                            .map(|s| s.as_str())
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or("(unset)");
+                        let style = if is_focused {
+                            theme::selected_row()
+                        } else if current == "(unset)" {
+                            Style::default().fg(theme::FG_MUTED).bg(theme::PANEL)
+                        } else {
+                            Style::default().fg(theme::FG).bg(theme::PANEL)
+                        };
+                        let label = format!(" {current}  ▾ ");
+                        buf.set_stringn(input_x, sy, &label, input_w as usize, style);
+                        let label_w = label.chars().count() as u16;
+                        if is_focused && input_w > label_w + 14 {
+                            buf.set_stringn(
+                                input_x + label_w + 2,
+                                sy,
+                                "←/→/Space: cycle",
+                                input_w.saturating_sub(label_w + 2) as usize,
+                                Style::default().fg(theme::FG_MUTED),
+                            );
+                        }
                     }
                 }
                 RecordFieldValue::MultiSelect {
@@ -668,6 +757,11 @@ impl RecordModal {
                 if let Some(field) = self.fields.get_mut(self.focused_index) {
                     match &mut field.value {
                         RecordFieldValue::Bool(b) => *b = !*b,
+                        RecordFieldValue::Select { options, selected } => {
+                            if !options.is_empty() {
+                                *selected = (*selected + 1) % options.len();
+                            }
+                        }
                         RecordFieldValue::MultiSelect {
                             options,
                             selected,
@@ -701,6 +795,11 @@ impl RecordModal {
                         RecordFieldValue::Text(input) | RecordFieldValue::Number(input) => {
                             input.handle_key(key);
                         }
+                        RecordFieldValue::Select { options, selected } => {
+                            if !options.is_empty() {
+                                *selected = (*selected + options.len() - 1) % options.len();
+                            }
+                        }
                         RecordFieldValue::MultiSelect { cursor, .. } => {
                             *cursor = cursor.saturating_sub(1);
                         }
@@ -722,6 +821,9 @@ impl RecordModal {
                         RecordFieldValue::Text(input) | RecordFieldValue::Number(input) => {
                             input.handle_key(key);
                         }
+                        RecordFieldValue::Select { options, selected } if !options.is_empty() => {
+                            *selected = (*selected + 1) % options.len();
+                        }
                         RecordFieldValue::MultiSelect {
                             options, cursor, ..
                         } if *cursor + 1 < options.len() => {
@@ -742,6 +844,25 @@ impl RecordModal {
                     match &mut field.value {
                         RecordFieldValue::Text(input) | RecordFieldValue::Number(input) => {
                             input.handle_key(key);
+                        }
+                        RecordFieldValue::Select { options, selected } => {
+                            if let KeyCode::Char(c) = key.code {
+                                if !key
+                                    .modifiers
+                                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+                                    && !options.is_empty()
+                                {
+                                    let lc = c.to_ascii_lowercase();
+                                    let n = options.len();
+                                    for step in 1..=n {
+                                        let idx = (*selected + step) % n;
+                                        if options[idx].to_ascii_lowercase().starts_with(lc) {
+                                            *selected = idx;
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
                         }
                         RecordFieldValue::TagList {
                             tags,
@@ -855,8 +976,12 @@ impl RecordModal {
             if col >= rect.x && col < rect.x + rect.width && (row == rect.y || row == rect.y + 1) {
                 self.focused_index = f_idx;
                 if let Some(field) = self.fields.get_mut(f_idx) {
-                    if let RecordFieldValue::Bool(b) = &mut field.value {
-                        *b = !*b;
+                    match &mut field.value {
+                        RecordFieldValue::Bool(b) => *b = !*b,
+                        RecordFieldValue::Select { options, selected } if !options.is_empty() => {
+                            *selected = (*selected + 1) % options.len();
+                        }
+                        _ => {}
                     }
                 }
                 return None;
@@ -881,6 +1006,65 @@ fn humanize_key(key: &str) -> String {
     parts.join(" ")
 }
 
+fn select_options_for_field(
+    array_path: &str,
+    key: &str,
+    current: &str,
+    catalog: &CatalogContext,
+) -> Option<Vec<String>> {
+    let clean = key.trim();
+    let arr = array_path.trim();
+    let mut opts = match clean {
+        "event" => vec![
+            "on_hit",
+            "on_equip",
+            "on_unequip",
+            "on_use",
+            "on_tick",
+            "on_kill",
+            "on_death",
+            "on_damage",
+            "on_spawn",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect(),
+        "target" => vec!["target", "self", "room", "attacker"]
+            .into_iter()
+            .map(String::from)
+            .collect(),
+        "slot" => oxide_core::components::item::EquipmentSlot::all()
+            .iter()
+            .map(|s| s.as_str().to_string())
+            .collect(),
+        "type" if arr == "objectives" => vec!["Kill", "Gather", "Deliver", "Explore", "Talk"]
+            .into_iter()
+            .map(String::from)
+            .collect(),
+        "room" | "dest" if !catalog.rooms.is_empty() => catalog.rooms.clone(),
+        "item" | "item_template_id" if !catalog.items.is_empty() => catalog.items.clone(),
+        "mob" | "npc" if !catalog.mobs.is_empty() => catalog.mobs.clone(),
+        "faction_id" if !catalog.factions.is_empty() => catalog.factions.clone(),
+        "id" if arr == "skills" && !catalog.skills.is_empty() => catalog.skills.clone(),
+        "template_id" if arr == "content.mobs" && !catalog.mobs.is_empty() => catalog.mobs.clone(),
+        "template_id"
+            if matches!(arr, "content.items" | "equipment" | "materials")
+                && !catalog.items.is_empty() =>
+        {
+            catalog.items.clone()
+        }
+        _ => return None,
+    };
+
+    if opts.is_empty() {
+        return None;
+    }
+    if !current.is_empty() && !opts.iter().any(|o| o == current) {
+        opts.insert(0, current.to_string());
+    }
+    Some(opts)
+}
+
 fn field_value_to_toml(val: &RecordFieldValue) -> Value {
     match val {
         RecordFieldValue::Text(input) => Value::String(input.text.clone()),
@@ -895,6 +1079,9 @@ fn field_value_to_toml(val: &RecordFieldValue) -> Value {
             }
         }
         RecordFieldValue::Bool(b) => Value::Boolean(*b),
+        RecordFieldValue::Select { options, selected } => {
+            Value::String(options.get(*selected).cloned().unwrap_or_default())
+        }
         RecordFieldValue::MultiSelect { selected, .. } => {
             let mut sorted: Vec<Value> =
                 selected.iter().map(|s| Value::String(s.clone())).collect();
@@ -987,6 +1174,50 @@ mod tests {
         assert_eq!(
             table2.get("tags"),
             Some(&Value::Array(vec![Value::String("aggressive".to_string())]))
+        );
+    }
+
+    #[test]
+    fn select_field_cycles_and_exports_string() {
+        let mut map = toml::map::Map::new();
+        map.insert("event".to_string(), Value::String("on_hit".to_string()));
+        map.insert("slot".to_string(), Value::String("main_hand".to_string()));
+        let catalog = CatalogContext {
+            mobs: vec!["goblin".to_string()],
+            skills: vec!["bash".to_string()],
+            factions: vec!["town_guard".to_string()],
+            ..Default::default()
+        };
+        let mut modal =
+            RecordModal::from_toml_table_for_array("Edit Trigger", "triggers", &map, &catalog);
+        assert!(matches!(
+            modal.fields[0].value,
+            RecordFieldValue::Select { .. }
+        ));
+        modal.handle_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
+        let exported = modal.to_toml_table();
+        assert_eq!(
+            exported.get("event"),
+            Some(&Value::String("on_equip".to_string()))
+        );
+    }
+
+    #[test]
+    fn for_tag_list_creates_single_tag_field() {
+        let mut modal =
+            RecordModal::for_tag_list("Edit Flags", "flags", "Flags", vec!["indoors".to_string()]);
+        modal.handle_key(KeyEvent::new(KeyCode::Char('+'), KeyModifiers::NONE));
+        for ch in "safe".chars() {
+            modal.handle_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+        }
+        modal.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        let exported = modal.to_toml_table();
+        assert_eq!(
+            exported.get("flags"),
+            Some(&Value::Array(vec![
+                Value::String("indoors".to_string()),
+                Value::String("safe".to_string()),
+            ]))
         );
     }
 }

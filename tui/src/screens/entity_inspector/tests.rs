@@ -524,7 +524,7 @@ fn test_dynamic_form_update_registry() {
 }
 
 #[test]
-fn test_sub_table_rendering_and_navigation() {
+fn test_object_array_summary_navigation_and_collapsible_header() {
     let room = RoomTemplate {
         id: "portal_room".to_string(),
         area: "starting_vale".to_string(),
@@ -549,7 +549,6 @@ fn test_sub_table_rendering_and_navigation() {
 
     let mut inspector = make_test_inspector(vec![room], "portal_room");
 
-    // Find portals header row
     let header_row_idx = inspector
         .row_metadata
         .iter()
@@ -558,88 +557,58 @@ fn test_sub_table_rendering_and_navigation() {
         )
         .expect("portals header row should exist");
 
-    // The following rows are TableTopBorder, SubTableHeader, TableHeaderSep, SubTableRow [0], TableBottomBorder
     assert!(matches!(
         inspector.row_metadata.get(header_row_idx),
-        Some(dynamic_form::RowMeta::ArrayHeader { count: 1, .. })
+        Some(dynamic_form::RowMeta::ArrayHeader {
+            count: 1,
+            collapsed: false,
+            ..
+        })
     ));
     assert!(matches!(
         inspector.row_metadata.get(header_row_idx + 1),
-        Some(dynamic_form::RowMeta::TableTopBorder { .. })
-    ));
-    assert!(matches!(
-        inspector.row_metadata.get(header_row_idx + 2),
-        Some(dynamic_form::RowMeta::SubTableHeader { .. })
-    ));
-    assert!(matches!(
-        inspector.row_metadata.get(header_row_idx + 3),
-        Some(dynamic_form::RowMeta::TableHeaderSep { .. })
-    ));
-    assert!(matches!(
-        inspector.row_metadata.get(header_row_idx + 4),
-        Some(dynamic_form::RowMeta::SubTableRow { index: 0, .. })
-    ));
-    assert!(matches!(
-        inspector.row_metadata.get(header_row_idx + 5),
-        Some(dynamic_form::RowMeta::TableBottomBorder { .. })
+        Some(dynamic_form::RowMeta::ObjectArrayItem {
+            index: 0,
+            ref summary,
+            ..
+        }) if summary == "mirror → other_area:gate"
     ));
 
-    // Test navigation skipping decoration rows (TopBorder, SubTableHeader, TableHeaderSep)
+    // Down from header lands directly on ObjectArrayItem #1
     inspector.table.selected = Some(header_row_idx);
-    let down_event = KeyEvent::new(KeyCode::Down, KeyModifiers::NONE);
-    inspector.handle_key(down_event);
+    inspector.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    assert_eq!(inspector.table.selected, Some(header_row_idx + 1));
 
-    // Should have skipped all decoration rows directly to SubTableRow!
-    assert_eq!(inspector.table.selected, Some(header_row_idx + 4));
+    // Enter on ObjectArrayItem opens RecordModal
+    inspector.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert!(matches!(inspector.edit_mode, EditMode::RecordModal(_)));
+    inspector.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    assert!(matches!(inspector.edit_mode, EditMode::Idle));
 
-    // Test 2D cell navigation on SubTableRow
-    assert_eq!(inspector.active_sub_col, 0);
+    // Enter on ArrayHeader collapses the array; Right re-expands it
+    inspector.table.selected = Some(header_row_idx);
+    inspector.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert!(matches!(
+        inspector.row_metadata.get(header_row_idx),
+        Some(dynamic_form::RowMeta::ArrayHeader {
+            collapsed: true,
+            ..
+        })
+    ));
+    assert!(!matches!(
+        inspector.row_metadata.get(header_row_idx + 1),
+        Some(dynamic_form::RowMeta::ObjectArrayItem { .. })
+    ));
 
-    let right_event = KeyEvent::new(KeyCode::Right, KeyModifiers::NONE);
-    inspector.handle_key(right_event);
-    assert_eq!(inspector.active_sub_col, 1);
-
-    let left_event = KeyEvent::new(KeyCode::Left, KeyModifiers::NONE);
-    inspector.handle_key(left_event);
-    assert_eq!(inspector.active_sub_col, 0);
-
-    // Test cell editing
-    // Move to column for 'keyword'
-    if let Some(dynamic_form::RowMeta::SubTableRow { columns, .. }) =
-        inspector.row_metadata.get(header_row_idx + 4).cloned()
-    {
-        let kw_col = columns.iter().position(|c| c == "keyword").unwrap();
-        inspector.active_sub_col = kw_col;
-
-        // Start edit via Enter
-        let enter_event = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
-        inspector.handle_key(enter_event);
-        assert!(inspector.is_editing());
-
-        // Type a new character 's'
-        let char_event = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE);
-        inspector.handle_key(char_event);
-
-        // Commit edit via Enter
-        let commit_event = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
-        inspector.handle_key(commit_event);
-        assert!(!inspector.is_editing());
-        assert!(inspector.dirty);
-
-        let room_after = inspector
-            .registry
-            .areas
-            .get("starting_vale")
-            .unwrap()
-            .rooms
-            .get("portal_room")
-            .unwrap();
-        assert_eq!(room_after.portals[0].keyword, "mirrors");
-    }
+    inspector.handle_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
+    assert!(matches!(
+        inspector.row_metadata.get(header_row_idx + 1),
+        Some(dynamic_form::RowMeta::ObjectArrayItem { index: 0, .. })
+    ));
 }
 
 #[test]
-fn test_sub_table_add_and_remove() {
+fn test_object_array_add_opens_record_modal_and_cancel_rolls_back() {
     let room = RoomTemplate {
         id: "portal_room".to_string(),
         area: "starting_vale".to_string(),
@@ -663,8 +632,6 @@ fn test_sub_table_add_and_remove() {
     };
 
     let mut inspector = make_test_inspector(vec![room], "portal_room");
-
-    // Add entry via 'a'
     let header_row_idx = inspector
         .row_metadata
         .iter()
@@ -673,11 +640,16 @@ fn test_sub_table_add_and_remove() {
         )
         .expect("portals header row should exist");
 
+    // Pressing 'a' appends and immediately opens RecordModal
     inspector.table.selected = Some(header_row_idx);
-    let add_event = KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE);
-    inspector.handle_key(add_event);
+    inspector.handle_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
+    assert!(matches!(inspector.edit_mode, EditMode::RecordModal(_)));
 
-    let room_after = inspector
+    // Cancelling with Esc rolls back the uncommitted blank entry and restores dirty == false
+    inspector.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    assert!(matches!(inspector.edit_mode, EditMode::Idle));
+    assert!(!inspector.dirty);
+    let room_after_cancel = inspector
         .registry
         .areas
         .get("starting_vale")
@@ -685,19 +657,39 @@ fn test_sub_table_add_and_remove() {
         .rooms
         .get("portal_room")
         .unwrap();
-    assert_eq!(room_after.portals.len(), 2);
+    assert_eq!(room_after_cancel.portals.len(), 1);
 
-    // Remove the second entry via Delete key on that row
-    let sub_row_1 = inspector
-        .table
-        .rows
+    // Pressing 'a' again and confirming with Ctrl+Enter keeps the new entry
+    inspector.handle_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
+    inspector.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL));
+    assert!(inspector.dirty);
+    let room_after_save = inspector
+        .registry
+        .areas
+        .get("starting_vale")
+        .unwrap()
+        .rooms
+        .get("portal_room")
+        .unwrap();
+    assert_eq!(room_after_save.portals.len(), 2);
+
+    // Delete key removes the second entry
+    let item_1_row = inspector
+        .row_metadata
         .iter()
-        .position(|r| r[0].trim() == "[1]")
+        .position(|m| {
+            matches!(
+                m,
+                dynamic_form::RowMeta::ObjectArrayItem {
+                    array_field,
+                    index: 1,
+                    ..
+                } if array_field == "portals"
+            )
+        })
         .expect("second portal row should exist");
-    inspector.table.selected = Some(sub_row_1);
-
-    let del_event = KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE);
-    inspector.handle_key(del_event);
+    inspector.table.selected = Some(item_1_row);
+    inspector.handle_key(KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE));
 
     let room_final = inspector
         .registry
@@ -711,7 +703,7 @@ fn test_sub_table_add_and_remove() {
 }
 
 #[test]
-fn test_primitive_array_table_rendering_and_editing() {
+fn test_primitive_array_chip_rendering_and_tag_modal_editing() {
     let room = RoomTemplate {
         id: "flag_room".to_string(),
         area: "starting_vale".to_string(),
@@ -731,68 +723,40 @@ fn test_primitive_array_table_rendering_and_editing() {
 
     let mut inspector = make_test_inspector(vec![room], "flag_room");
 
-    // Find flags header row
-    let header_row_idx = inspector
+    let flags_row_idx = inspector
         .row_metadata
         .iter()
         .position(
-            |m| matches!(m, dynamic_form::RowMeta::ArrayHeader { field, .. } if field == "flags"),
+            |m| matches!(m, dynamic_form::RowMeta::PrimitiveArray { field, .. } if field == "flags"),
         )
-        .expect("flags header row should exist");
+        .expect("flags PrimitiveArray row should exist");
 
-    // Array has 2 items -> framed table rows
-    assert!(matches!(
-        inspector.row_metadata.get(header_row_idx),
-        Some(dynamic_form::RowMeta::ArrayHeader { count: 2, .. })
-    ));
-    assert!(matches!(
-        inspector.row_metadata.get(header_row_idx + 1),
-        Some(dynamic_form::RowMeta::TableTopBorder { .. })
-    ));
-    assert!(matches!(
-        inspector.row_metadata.get(header_row_idx + 2),
-        Some(dynamic_form::RowMeta::SubTableHeader { .. })
-    ));
-    assert!(matches!(
-        inspector.row_metadata.get(header_row_idx + 3),
-        Some(dynamic_form::RowMeta::TableHeaderSep { .. })
-    ));
-    assert!(matches!(
-        inspector.row_metadata.get(header_row_idx + 4),
-        Some(dynamic_form::RowMeta::SubTableRow {
-            index: 0,
-            ref columns,
-            ref values,
-            ..
-        }) if columns == &["value"] && values == &["indoors"]
-    ));
-    assert!(matches!(
-        inspector.row_metadata.get(header_row_idx + 5),
-        Some(dynamic_form::RowMeta::SubTableRow {
-            index: 1,
-            ref columns,
-            ref values,
-            ..
-        }) if columns == &["value"] && values == &["peaceful"]
-    ));
-    assert!(matches!(
-        inspector.row_metadata.get(header_row_idx + 6),
-        Some(dynamic_form::RowMeta::TableBottomBorder { .. })
-    ));
+    // Inline chip line renders [indoors] [peaceful]
+    let chips_text: String = inspector
+        .table
+        .custom_col1
+        .get(&flags_row_idx)
+        .expect("flags row should have chip widget")
+        .spans
+        .iter()
+        .map(|s| s.content.as_ref())
+        .collect();
+    assert!(chips_text.contains("[indoors]"));
+    assert!(chips_text.contains("[peaceful]"));
 
-    // Test editing a primitive array entry
-    inspector.table.selected = Some(header_row_idx + 4);
-    inspector.active_sub_col = 0;
-
-    // Start edit via Enter
+    // Enter opens TagModal for freeform primitive arrays
+    inspector.table.selected = Some(flags_row_idx);
     inspector.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    assert!(inspector.is_editing());
+    assert!(matches!(inspector.edit_mode, EditMode::TagModal { .. }));
+    assert!(inspector.modal_overlay_active());
 
-    // Append 'X'
-    inspector.handle_key(KeyEvent::new(KeyCode::Char('X'), KeyModifiers::NONE));
-
-    // Commit edit
+    // Add a new tag "safe" and commit with Ctrl+Enter
+    inspector.handle_key(KeyEvent::new(KeyCode::Char('+'), KeyModifiers::NONE));
+    for ch in "safe".chars() {
+        inspector.handle_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+    }
     inspector.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    inspector.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL));
     assert!(!inspector.is_editing());
     assert!(inspector.dirty);
 
@@ -804,7 +768,14 @@ fn test_primitive_array_table_rendering_and_editing() {
         .rooms
         .get("flag_room")
         .unwrap();
-    assert_eq!(room_after.flags[0], "indoorsX");
+    assert_eq!(
+        room_after.flags,
+        vec![
+            "indoors".to_string(),
+            "peaceful".to_string(),
+            "safe".to_string(),
+        ]
+    );
 }
 
 #[test]
@@ -828,7 +799,6 @@ fn test_inline_edit_cell_styling_and_cursor() {
 
     let mut inspector = make_test_inspector(vec![room], "style_room");
 
-    // 1. Scalar row edit: edit 'name'
     let name_row = inspector
         .row_metadata
         .iter()
@@ -849,37 +819,10 @@ fn test_inline_edit_cell_styling_and_cursor() {
     assert!(!inspector.is_editing());
     inspector.rebuild_custom_lines();
     assert_eq!(inspector.table.editing_cell, None);
-
-    // 2. SubTableRow edit: edit flags[0]
-    let flag_row = inspector
-        .table
-        .rows
-        .iter()
-        .position(|r| r[0].trim() == "[0]")
-        .expect("flag row 0 should exist");
-
-    inspector.table.selected = Some(flag_row);
-    inspector.active_sub_col = 0;
-
-    // Enter edit mode
-    inspector.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    assert!(inspector.is_editing());
-    inspector.rebuild_custom_lines();
-
-    // The sub_table_row custom line for flag_row should be present in custom_full_row
-    let custom_line = inspector.table.custom_full_row.get(&flag_row).unwrap();
-    // In the custom line, the span for "indoors" should have theme::edit_cell() style (bg is BG / Black)
-    let cell_span = custom_line
-        .spans
-        .iter()
-        .find(|s| s.content.contains("indoors"))
-        .expect("span containing indoors should exist");
-    assert_eq!(cell_span.style.bg, Some(theme::BG));
-    assert_eq!(cell_span.style.fg, Some(theme::FG));
 }
 
 #[test]
-fn test_area_spawns_sub_table_columns_and_multiselect() {
+fn test_area_spawns_record_modal_multiselect_and_summary() {
     let mut registry = TemplateRegistry::default();
     let class_mage: oxide_core::templates::ClassTemplate =
         toml::from_str("id = 'mage'\nname = 'Mage'\ndescription = ''\n").unwrap();
@@ -922,30 +865,28 @@ fn test_area_spawns_sub_table_columns_and_multiselect() {
         false,
     );
 
-    // Find spawns sub_table row
-    let sub_row_idx = inspector
-        .table
-        .rows
+    let spawn_row_idx = inspector
+        .row_metadata
         .iter()
-        .position(|r| r[0].trim() == "[0]")
-        .expect("spawn row 0 should exist");
+        .position(|m| {
+            matches!(
+                m,
+                dynamic_form::RowMeta::ObjectArrayItem {
+                    array_field,
+                    index: 0,
+                    ..
+                } if array_field == "spawns"
+            )
+        })
+        .expect("spawn item 0 should exist");
 
-    // Verify columns on SubTableRow
-    if let Some(dynamic_form::RowMeta::SubTableRow {
-        columns, values, ..
-    }) = inspector.row_metadata.get(sub_row_idx)
+    if let Some(dynamic_form::RowMeta::ObjectArrayItem { summary, .. }) =
+        inspector.row_metadata.get(spawn_row_idx)
     {
-        assert!(columns.contains(&"room".to_string()));
-        assert!(columns.contains(&"label".to_string()));
-        assert!(columns.contains(&"restrictions".to_string()));
-
-        let restr_col = columns.iter().position(|c| c == "restrictions").unwrap();
-        assert_eq!(values[restr_col], "class: mage");
-
-        inspector.table.selected = Some(sub_row_idx);
-    } else {
-        panic!("expected SubTableRow at sub_row_idx");
+        assert!(summary.contains("Village Square"));
+        assert!(summary.contains("class: mage"));
     }
+    inspector.table.selected = Some(spawn_row_idx);
 
     // Press Enter on spawn row -> should open RecordModal!
     inspector.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
@@ -993,7 +934,6 @@ fn test_area_spawns_sub_table_columns_and_multiselect() {
     assert!(!inspector.is_editing());
     assert!(inspector.dirty);
 
-    // Verify that registry now has both mage and warrior in allowed_classes
     let area_after = inspector.registry.areas.get("vale").unwrap();
     assert_eq!(area_after.spawns.len(), 1);
     assert!(area_after.spawns[0]
@@ -1003,9 +943,8 @@ fn test_area_spawns_sub_table_columns_and_multiselect() {
         .allowed_classes
         .contains(&"warrior".to_string()));
 
-    // Verify the sub-table row in the table now displays updated restrictions
-    let sub_row_after = &inspector.table.rows[sub_row_idx];
-    assert!(sub_row_after[1].contains("mage") && sub_row_after[1].contains("warrior"));
+    let updated_row = &inspector.table.rows[spawn_row_idx];
+    assert!(updated_row[1].contains("mage") && updated_row[1].contains("warrior"));
 }
 
 #[test]

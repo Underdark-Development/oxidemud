@@ -10,9 +10,6 @@ use crate::components::table::{Badge, BadgeKind, RowBadges};
 use crate::components::Table;
 use crate::theme;
 
-pub const TABLE_INDENT: usize = 2;
-pub const INDEX_COL_WIDTH: usize = 3;
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RowMeta {
     SectionHeader {
@@ -26,43 +23,22 @@ pub enum RowMeta {
         field: String,
         value: String,
     },
+    PrimitiveArray {
+        field: String,
+        values: Vec<String>,
+    },
     ArrayHeader {
         field: String,
         count: usize,
+        collapsed: bool,
     },
-    TableTopBorder {
-        array_field: String,
-        col_widths: Vec<usize>,
-        actions_width: usize,
-    },
-    SubTableHeader {
-        array_field: String,
-        columns: Vec<String>,
-        col_widths: Vec<usize>,
-        actions_width: usize,
-    },
-    TableHeaderSep {
-        array_field: String,
-        col_widths: Vec<usize>,
-        actions_width: usize,
-    },
-    SubTableRow {
+    ObjectArrayItem {
         array_field: String,
         index: usize,
-        columns: Vec<String>,
-        col_widths: Vec<usize>,
-        values: Vec<String>,
-        actions_width: usize,
-    },
-    TableBottomBorder {
-        array_field: String,
-        col_widths: Vec<usize>,
-        actions_width: usize,
-    },
-    ArrayPrimitiveRow {
-        array_field: String,
-        index: usize,
-        value: String,
+        summary: String,
+        has_script: bool,
+        script_val: Option<String>,
+        badges: Vec<Badge>,
     },
 }
 
@@ -71,33 +47,24 @@ impl RowMeta {
         match self {
             RowMeta::SectionHeader { id, .. } => id,
             RowMeta::Scalar { field, .. } => field,
+            RowMeta::PrimitiveArray { field, .. } => field,
             RowMeta::ArrayHeader { field, .. } => field,
-            RowMeta::TableTopBorder { array_field, .. } => array_field,
-            RowMeta::SubTableHeader { array_field, .. } => array_field,
-            RowMeta::TableHeaderSep { array_field, .. } => array_field,
-            RowMeta::SubTableRow { array_field, .. } => array_field,
-            RowMeta::TableBottomBorder { array_field, .. } => array_field,
-            RowMeta::ArrayPrimitiveRow { array_field, .. } => array_field,
+            RowMeta::ObjectArrayItem { array_field, .. } => array_field,
         }
     }
 
     pub fn is_decoration(&self) -> bool {
-        matches!(
-            self,
-            RowMeta::TableTopBorder { .. }
-                | RowMeta::SubTableHeader { .. }
-                | RowMeta::TableHeaderSep { .. }
-                | RowMeta::TableBottomBorder { .. }
-        )
+        false
     }
 }
 
-/// View options controlling section collapsing, empty optional field visibility, and filtering.
+/// View options controlling section collapsing, array collapsing, empty optional field visibility, and filtering.
 #[derive(Debug, Clone)]
 pub struct FormViewOptions<'a> {
     pub show_empty_fields: bool,
     pub collapsed_sections: &'a HashSet<String>,
     pub expanded_empty_sections: &'a HashSet<String>,
+    pub collapsed_arrays: &'a HashSet<String>,
     pub filter: &'a str,
 }
 
@@ -109,6 +76,7 @@ impl<'a> FormViewOptions<'a> {
             show_empty_fields: true,
             collapsed_sections: &EMPTY_SET,
             expanded_empty_sections: &EMPTY_SET,
+            collapsed_arrays: &EMPTY_SET,
             filter: "",
         }
     }
@@ -428,17 +396,14 @@ pub fn populate_dynamic_table_with_options(
         let field_path = first.meta.field_name().to_string();
         let is_filled = match &first.meta {
             RowMeta::Scalar { value, .. } => !value.trim().is_empty(),
+            RowMeta::PrimitiveArray { values, .. } => !values.is_empty(),
             RowMeta::ArrayHeader { count, .. } => *count > 0,
             _ => true,
         };
         let mut group = vec![first];
         while let Some(next) = iter.peek() {
-            let belongs = !matches!(
-                next.meta,
-                RowMeta::Scalar { .. }
-                    | RowMeta::ArrayHeader { .. }
-                    | RowMeta::SectionHeader { .. }
-            ) && next.meta.field_name() == field_path;
+            let belongs = matches!(next.meta, RowMeta::ObjectArrayItem { .. })
+                && next.meta.field_name() == field_path;
             if belongs {
                 if let Some(item_row) = iter.next() {
                     group.push(item_row);
@@ -523,9 +488,18 @@ pub fn populate_dynamic_table_with_options(
         }
 
         for mut item in visible_items {
+            let array_collapsed =
+                filter_lower.is_empty() && options.collapsed_arrays.contains(&item.field_path);
+
             if let Some(first) = item.rows.first_mut() {
                 let label = humanize_field_label(&item.field_path, sec_id);
-                if let RowMeta::ArrayHeader { count, .. } = &first.meta {
+                if let RowMeta::ArrayHeader {
+                    count,
+                    ref mut collapsed,
+                    ..
+                } = &mut first.meta
+                {
+                    *collapsed = array_collapsed || *count == 0;
                     let count_str = if *count == 1 {
                         " (1 item)".to_string()
                     } else {
@@ -537,7 +511,10 @@ pub fn populate_dynamic_table_with_options(
                 first.display_field = label;
             }
 
-            for row in item.rows {
+            for (pos_in_item, row) in item.rows.into_iter().enumerate() {
+                if array_collapsed && pos_in_item > 0 {
+                    continue;
+                }
                 let row_idx = table.rows.len();
                 table.add_row(vec![row.display_field, row.display_value]);
 
@@ -627,27 +604,26 @@ pub fn format_val_compact(val: &Value) -> String {
     }
 }
 
-pub fn known_table_array_columns(array_field: &str) -> Option<&'static [&'static str]> {
-    let clean = array_field.trim();
-    match clean {
-        "spawns" => Some(&["label", "room", "restrictions"]),
-        "triggers" => Some(&["event", "chance", "script", "cast", "target"]),
-        "portals" => Some(&["keyword", "dest", "description"]),
-        "skills" => Some(&["id", "level"]),
-        "scripts" => Some(&["event", "script"]),
-        "equipment" => Some(&["slot", "template_id"]),
-        "materials" => Some(&["template_id", "quantity"]),
-        "loot.entries" => Some(&["item", "chance", "count"]),
-        "inventory" => Some(&["item", "count", "price"]),
-        "objectives" => Some(&["type", "mob", "item", "npc", "room", "count"]),
-        "rewards.items" => Some(&["item_template_id", "count"]),
-        "rewards.faction" => Some(&["faction_id", "amount"]),
-        "ranks" => Some(&["name", "threshold"]),
-        "bonuses" => Some(&["min_pieces", "conditions", "effects"]),
-        "content.mobs" => Some(&["template_id", "count", "respawn_secs"]),
-        "content.items" => Some(&["template_id", "count"]),
-        _ => None,
-    }
+pub fn is_known_object_array(field_path: &str) -> bool {
+    matches!(
+        field_path.trim(),
+        "skills"
+            | "scripts"
+            | "triggers"
+            | "spawns"
+            | "materials"
+            | "inventory"
+            | "objectives"
+            | "rewards.items"
+            | "rewards.faction"
+            | "ranks"
+            | "bonuses"
+            | "content.mobs"
+            | "content.items"
+            | "portals"
+            | "equipment"
+            | "loot.entries"
+    )
 }
 
 pub fn format_spawn_restrictions(sub: &toml::map::Map<String, Value>) -> String {
@@ -689,80 +665,168 @@ pub fn format_spawn_restrictions(sub: &toml::map::Map<String, Value>) -> String 
     }
 }
 
-pub fn column_width_clamp(col: &str, content_w: usize) -> usize {
-    let clean = col.trim();
-    match clean {
-        "chance" | "count" | "level" | "amount" | "pieces_required" | "price" | "min" | "max"
-        | "quality_scaling" | "success_chance" | "rep_required" | "multiplier" => {
-            content_w.clamp(6, 12)
-        }
-        "event" | "kind" | "slot" | "target" | "tag" | "keyword" | "stat" | "condition"
-        | "trigger" | "cast" => content_w.clamp(8, 18),
-        "item" | "template_id" | "dest" | "id" | "name" | "room" | "label" | "faction" => {
-            content_w.clamp(8, 22)
-        }
-        "script" | "description" | "restrictions" | "affects_display" | "effect_script" => {
-            content_w.clamp(16, 34)
-        }
-        _ => content_w.clamp(6, 22),
-    }
-}
-
-pub fn sort_table_columns_for_field(columns: &mut [String], array_field: &str) {
-    if let Some(known) = known_table_array_columns(array_field) {
-        columns.sort_by_key(|c| {
-            known
-                .iter()
-                .position(|&k| k == c.as_str())
-                .unwrap_or(usize::MAX)
-        });
-    } else {
-        sort_table_columns(columns);
-    }
-}
-
-pub fn sort_table_columns(columns: &mut [String]) {
-    fn col_priority(col: &str) -> usize {
-        match col {
-            "id" | "name" | "mob" | "item" | "template_id" | "room" | "destination" => 0,
-            "label" => 1,
-            "kind" | "type" | "tag" | "trigger" | "event" | "hook" | "slot" => 2,
-            "count" | "min_count" | "max_count" | "chance" | "level" | "price" | "amount"
-            | "quantity" | "multiplier" | "reset_secs" | "rep_required" | "pieces_required" => 3,
-            "description" | "script" | "keyword" | "unlimited" | "cast" => 4,
-            "target" => 5,
-            "allowed_classes" | "allowed_races" | "allowed_alignments" => 6,
-            _ => 7,
-        }
-    }
-    columns.sort_by(|a, b| col_priority(a).cmp(&col_priority(b)).then_with(|| a.cmp(b)));
-}
-
-pub fn format_sub_table_header(columns: &[String], col_widths: &[usize]) -> String {
-    let mut parts = Vec::new();
-    for (col, &w) in columns.iter().zip(col_widths.iter()) {
-        parts.push(format!("{:<width$}", col, width = w));
-    }
-    parts.join(" │ ")
-}
-
-pub fn format_sub_table_row(values: &[String], col_widths: &[usize]) -> String {
-    let mut parts = Vec::new();
-    for (val, &w) in values.iter().zip(col_widths.iter()) {
-        let char_count = val.chars().count();
-        let display = if char_count > w {
-            let truncated: String = val.chars().take(w.saturating_sub(1)).collect();
-            format!("{truncated}…")
+/// Formats an object-array element into a concise, scannable one-line summary.
+pub fn format_object_array_summary(array_field: &str, elem: &Value) -> String {
+    let Value::Table(sub) = elem else {
+        let s = format_val_compact(elem);
+        return if s.is_empty() {
+            "(empty)".to_string()
         } else {
-            val.clone()
+            s
         };
-        parts.push(format!("{:<width$}", display, width = w));
+    };
+
+    let get_str = |k: &str| {
+        sub.get(k)
+            .map(format_val_compact)
+            .unwrap_or_default()
+            .trim()
+            .to_string()
+    };
+    let non_empty = |s: String, fallback: &str| {
+        if s.is_empty() {
+            fallback.to_string()
+        } else {
+            s
+        }
+    };
+
+    match array_field.trim() {
+        "spawns" => {
+            let label = non_empty(get_str("label"), "(unlabeled)");
+            let room = non_empty(get_str("room"), "(no room)");
+            let restr = format_spawn_restrictions(sub);
+            format!("{label} · {room} · {restr}")
+        }
+        "triggers" => {
+            let ev = non_empty(get_str("event"), "event?");
+            let chance = get_str("chance");
+            let script = get_str("script");
+            let cast = get_str("cast");
+            let action = if !script.is_empty() {
+                script
+            } else if !cast.is_empty() {
+                format!("cast:{cast}")
+            } else {
+                "(no action)".to_string()
+            };
+            if chance.is_empty() {
+                format!("{ev} · {action}")
+            } else {
+                format!("{ev} · {chance}% · {action}")
+            }
+        }
+        "portals" => {
+            let kw = non_empty(get_str("keyword"), "(keyword?)");
+            let dest = non_empty(get_str("dest"), "(no dest)");
+            format!("{kw} → {dest}")
+        }
+        "loot.entries" => {
+            let item = non_empty(get_str("item"), "(item?)");
+            let count = non_empty(get_str("count"), "1");
+            let chance = non_empty(get_str("chance"), "100");
+            format!("{item} × {count} · {chance}%")
+        }
+        "inventory" => {
+            let item = non_empty(get_str("item"), "(item?)");
+            let count = non_empty(get_str("count"), "1");
+            let price = get_str("price");
+            if price.is_empty() {
+                format!("{item} × {count}")
+            } else {
+                format!("{item} × {count} · {price}g")
+            }
+        }
+        "objectives" => {
+            let kind = non_empty(get_str("type"), "Kill");
+            let target = ["mob", "item", "npc", "room"]
+                .iter()
+                .map(|k| get_str(k))
+                .find(|v| !v.is_empty())
+                .unwrap_or_else(|| "(target?)".to_string());
+            let count = get_str("count");
+            if count.is_empty() {
+                format!("{kind} · {target}")
+            } else {
+                format!("{kind} · {target} × {count}")
+            }
+        }
+        "equipment" => {
+            let slot = non_empty(get_str("slot"), "(slot?)");
+            let tpl = non_empty(get_str("template_id"), "(item?)");
+            format!("{slot} → {tpl}")
+        }
+        "skills" => {
+            let id = non_empty(get_str("id"), "(skill?)");
+            let lvl = non_empty(get_str("level"), "1");
+            format!("{id} (Lv {lvl})")
+        }
+        "scripts" => {
+            let ev = non_empty(get_str("event"), "(event?)");
+            let scr = non_empty(get_str("script"), "(no script)");
+            format!("{ev} → {scr}")
+        }
+        "materials" => {
+            let tpl = non_empty(get_str("template_id"), "(item?)");
+            let qty = non_empty(get_str("quantity"), "1");
+            format!("{tpl} × {qty}")
+        }
+        "rewards.items" => {
+            let tpl = non_empty(get_str("item_template_id"), "(item?)");
+            let cnt = non_empty(get_str("count"), "1");
+            format!("{tpl} × {cnt}")
+        }
+        "content.items" => {
+            let tpl = non_empty(get_str("template_id"), "(item?)");
+            let cnt = non_empty(get_str("count"), "1");
+            format!("{tpl} × {cnt}")
+        }
+        "content.mobs" => {
+            let tpl = non_empty(get_str("template_id"), "(mob?)");
+            let cnt = non_empty(get_str("count"), "1");
+            let resp = get_str("respawn_secs");
+            if resp.is_empty() {
+                format!("{tpl} × {cnt}")
+            } else {
+                format!("{tpl} × {cnt} ({resp}s)")
+            }
+        }
+        "rewards.faction" => {
+            let fac = non_empty(get_str("faction_id"), "(faction?)");
+            let amt = non_empty(get_str("amount"), "0");
+            format!("{fac} ({amt})")
+        }
+        "ranks" => {
+            let name = non_empty(get_str("name"), "(rank?)");
+            let thr = non_empty(get_str("threshold"), "0");
+            format!("{name} ({thr})")
+        }
+        _ => {
+            let parts: Vec<String> = sub
+                .iter()
+                .take(3)
+                .map(|(k, v)| format!("{k}: {}", format_val_compact(v)))
+                .collect();
+            if parts.is_empty() {
+                "(empty entry)".to_string()
+            } else {
+                parts.join(" · ")
+            }
+        }
     }
-    parts.join(" │ ")
 }
 
-pub fn build_array_header_line(field: &str, count: usize, is_selected: bool) -> Line<'static> {
-    let arrow = if count > 0 { "▼ " } else { "▶ " };
+pub fn build_array_header_line(
+    field: &str,
+    count: usize,
+    collapsed: bool,
+    is_selected: bool,
+) -> Line<'static> {
+    let arrow = if collapsed || count == 0 {
+        "▶ "
+    } else {
+        "▼ "
+    };
     let indicator = if is_selected { "▸ " } else { "  " };
     let ind_style = if is_selected {
         Style::default()
@@ -797,202 +861,51 @@ pub fn build_array_header_line(field: &str, count: usize, is_selected: bool) -> 
     ])
 }
 
-pub fn build_sub_table_top_border(
-    col_widths: &[usize],
-    actions_w: usize,
-    indent: usize,
-) -> Line<'static> {
-    let border_style = Style::default().fg(theme::BORDER);
-    let mut s = String::with_capacity(64);
-    s.push_str(&" ".repeat(indent));
-    s.push('╭');
-    s.push_str(&"─".repeat(INDEX_COL_WIDTH + 2));
-    for &w in col_widths {
-        s.push('┬');
-        s.push_str(&"─".repeat(w + 2));
-    }
-    s.push('┬');
-    s.push_str(&"─".repeat(actions_w + 2));
-    s.push('╮');
-    Line::from(vec![Span::styled(s, border_style)])
-}
-
-pub fn build_sub_table_header_line(
-    columns: &[String],
-    col_widths: &[usize],
-    actions_w: usize,
-    indent: usize,
-) -> Line<'static> {
-    let border_style = Style::default().fg(theme::BORDER).bg(theme::SURFACE);
-    let header_style = Style::default()
-        .fg(theme::PRIMARY)
-        .bg(theme::SURFACE)
-        .add_modifier(Modifier::BOLD);
-
-    let mut spans = Vec::new();
-    spans.push(Span::raw(" ".repeat(indent)));
-    spans.push(Span::styled("│", border_style));
-    spans.push(Span::styled(
-        format!(" {:^width$} ", "#", width = INDEX_COL_WIDTH),
-        header_style,
-    ));
-    for (col, &w) in columns.iter().zip(col_widths.iter()) {
-        spans.push(Span::styled("│", border_style));
-        spans.push(Span::styled(
-            format!(" {:<width$} ", col, width = w),
-            header_style,
-        ));
-    }
-    spans.push(Span::styled("│", border_style));
-    spans.push(Span::styled(
-        format!(" {:<width$} ", "actions", width = actions_w),
-        header_style,
-    ));
-    spans.push(Span::styled("│", border_style));
-    Line::from(spans)
-}
-
-pub fn build_sub_table_header_sep(
-    col_widths: &[usize],
-    actions_w: usize,
-    indent: usize,
-) -> Line<'static> {
-    let border_style = Style::default().fg(theme::BORDER);
-    let mut s = String::with_capacity(64);
-    s.push_str(&" ".repeat(indent));
-    s.push('├');
-    s.push_str(&"─".repeat(INDEX_COL_WIDTH + 2));
-    for &w in col_widths {
-        s.push('┼');
-        s.push_str(&"─".repeat(w + 2));
-    }
-    s.push('┼');
-    s.push_str(&"─".repeat(actions_w + 2));
-    s.push('┤');
-    Line::from(vec![Span::styled(s, border_style)])
-}
-
-#[allow(clippy::too_many_arguments)]
-pub fn build_sub_table_row_line(
+pub fn build_object_array_item_line(
     index: usize,
-    values: &[String],
-    col_widths: &[usize],
-    actions_w: usize,
-    active_col: Option<usize>,
-    indent: usize,
-    is_editing: bool,
+    summary: &str,
+    total_width: usize,
+    actions_reserved_w: usize,
+    is_selected: bool,
     is_hovered: bool,
 ) -> Line<'static> {
-    let border_style = Style::default().fg(theme::BORDER);
-    let mut spans = Vec::new();
-    let is_selected = active_col.is_some();
-    if is_selected {
-        spans.push(Span::styled(
-            "▸ ",
-            Style::default()
-                .fg(theme::PRIMARY)
-                .add_modifier(Modifier::BOLD),
-        ));
+    let prefix = format!("  #{:<2} ", index + 1);
+    let prefix_w = UnicodeWidthStr::width(prefix.as_str());
+    let avail_summary = total_width
+        .saturating_sub(prefix_w)
+        .saturating_sub(actions_reserved_w + 2);
+    let truncated: String = if UnicodeWidthStr::width(summary) > avail_summary {
+        let take_n = avail_summary.saturating_sub(1);
+        let head: String = summary.chars().take(take_n).collect();
+        format!("{head}…")
     } else {
-        spans.push(Span::raw(" ".repeat(indent)));
-    }
-    spans.push(Span::styled("│", border_style));
-
-    let idx_style = if is_selected || is_hovered {
-        Style::default().fg(theme::FG_MUTED).bg(theme::HOVER)
-    } else {
-        Style::default().fg(theme::FG_MUTED)
+        summary.to_string()
     };
-    spans.push(Span::styled(
-        format!(" {:>width$} ", index, width = INDEX_COL_WIDTH),
-        idx_style,
-    ));
 
-    for (c_idx, (val, &w)) in values.iter().zip(col_widths.iter()).enumerate() {
-        spans.push(Span::styled("│", border_style));
-        let char_count = val.chars().count();
-        let display = if char_count > w {
-            let truncated: String = val.chars().take(w.saturating_sub(1)).collect();
-            format!("{truncated}…")
-        } else {
-            val.clone()
-        };
-        let text = format!(" {:<width$} ", display, width = w);
-        let cell_style = if active_col == Some(c_idx) {
-            if is_editing {
-                theme::edit_cell()
-            } else {
-                theme::selected_row()
-            }
-        } else if is_selected || is_hovered {
-            Style::default().fg(theme::FG).bg(theme::HOVER)
-        } else {
-            Style::default().fg(theme::FG)
-        };
-        spans.push(Span::styled(text, cell_style));
-    }
+    let pad_w = total_width
+        .saturating_sub(prefix_w + UnicodeWidthStr::width(truncated.as_str()))
+        .saturating_sub(actions_reserved_w + 1);
 
-    spans.push(Span::styled("│", border_style));
-    let actions_style = if is_selected || is_hovered {
-        Style::default().bg(theme::HOVER)
+    let (idx_style, text_style) = if is_selected {
+        (theme::selected_row(), theme::selected_row())
+    } else if is_hovered {
+        (
+            Style::default().fg(theme::PRIMARY).bg(theme::HOVER),
+            Style::default().fg(theme::FG).bg(theme::HOVER),
+        )
     } else {
-        Style::default()
+        (
+            Style::default().fg(theme::FG_MUTED),
+            Style::default().fg(theme::FG),
+        )
     };
-    spans.push(Span::styled(" ".repeat(actions_w + 2), actions_style));
-    spans.push(Span::styled("│", border_style));
-    Line::from(spans)
-}
 
-pub fn build_sub_table_bottom_border(
-    col_widths: &[usize],
-    actions_w: usize,
-    indent: usize,
-) -> Line<'static> {
-    let border_style = Style::default().fg(theme::BORDER);
-    let mut s = String::with_capacity(64);
-    s.push_str(&" ".repeat(indent));
-    s.push('╰');
-    s.push_str(&"─".repeat(INDEX_COL_WIDTH + 2));
-    for &w in col_widths {
-        s.push('┴');
-        s.push_str(&"─".repeat(w + 2));
-    }
-    s.push('┴');
-    s.push_str(&"─".repeat(actions_w + 2));
-    s.push('╯');
-    Line::from(vec![Span::styled(s, border_style)])
-}
-
-pub fn sub_table_cell_x(col_widths: &[usize], target_col: usize, indent: usize) -> usize {
-    let mut x = indent + 1 + (INDEX_COL_WIDTH + 2) + 1 + 1;
-    for &w in &col_widths[..target_col.min(col_widths.len())] {
-        x += w + 2 + 1;
-    }
-    x
-}
-
-pub fn sub_table_actions_x(col_widths: &[usize], indent: usize) -> usize {
-    let mut x = indent + 1 + (INDEX_COL_WIDTH + 2) + 1;
-    for &w in col_widths {
-        x += w + 2 + 1;
-    }
-    x + 1
-}
-
-pub fn sub_table_find_col_at_x(col_widths: &[usize], rel_x: usize, indent: usize) -> usize {
-    let col0_start = indent + 1 + (INDEX_COL_WIDTH + 2) + 1;
-    if rel_x < col0_start {
-        return 0;
-    }
-    let mut curr = col0_start;
-    for (i, &w) in col_widths.iter().enumerate() {
-        let next = curr + w + 2 + 1;
-        if rel_x < next {
-            return i;
-        }
-        curr = next;
-    }
-    col_widths.len().saturating_sub(1)
+    let pad = " ".repeat(pad_w + actions_reserved_w + 1);
+    Line::from(vec![
+        Span::styled(prefix, idx_style),
+        Span::styled(truncated, text_style),
+        Span::styled(pad, text_style),
+    ])
 }
 
 fn flatten_table_recursive(rows: &mut Vec<FlattenedRow>, prefix: &str, map: &TomlTable) {
@@ -1089,6 +1002,25 @@ fn flatten_table_recursive(rows: &mut Vec<FlattenedRow>, prefix: &str, map: &Tom
             Value::Array(arr) => {
                 let total = arr.len();
                 let prio = sort_priority(&field_path);
+                let is_object_array =
+                    arr.iter().any(|elem| elem.is_table()) || is_known_object_array(&field_path);
+
+                if !is_object_array {
+                    let values: Vec<String> = arr.iter().map(format_val_compact).collect();
+                    let display_val = values.join(", ");
+                    rows.push(FlattenedRow {
+                        display_field: field_path.clone(),
+                        display_value: display_val,
+                        badges: Vec::new(),
+                        custom_badge_x: None,
+                        meta: RowMeta::PrimitiveArray {
+                            field: field_path.clone(),
+                            values,
+                        },
+                        sort_key: (prio, field_path, 0),
+                    });
+                    continue;
+                }
 
                 let mut header_badges = vec![Badge {
                     text: "+",
@@ -1119,279 +1051,71 @@ fn flatten_table_recursive(rows: &mut Vec<FlattenedRow>, prefix: &str, map: &Tom
                     meta: RowMeta::ArrayHeader {
                         field: field_path.clone(),
                         count: total,
+                        collapsed: total == 0,
                     },
                     sort_key: (prio, field_path.clone(), 0),
                 });
 
-                if total > 0 {
-                    let is_spawns = field_path == "spawns";
-                    let is_table_array = arr.iter().any(|elem| elem.is_table());
-                    let (columns, col_widths) = if is_spawns {
-                        let cols = vec![
-                            "label".to_string(),
-                            "room".to_string(),
-                            "restrictions".to_string(),
-                        ];
-                        let mut max_label = "Label".len();
-                        let mut max_room = "Room".len();
-                        let mut max_restr = "Restrictions".len();
-                        for elem in arr {
-                            if let Value::Table(sub) = elem {
-                                let l = sub.get("label").and_then(|v| v.as_str()).unwrap_or("");
-                                let r = sub.get("room").and_then(|v| v.as_str()).unwrap_or("");
-                                let re = format_spawn_restrictions(sub);
-                                max_label = max_label.max(l.chars().count());
-                                max_room = max_room.max(r.chars().count());
-                                max_restr = max_restr.max(re.chars().count());
-                            }
-                        }
-                        let widths = vec![
-                            max_label.clamp(8, 22),
-                            max_room.clamp(8, 20),
-                            max_restr.clamp(14, 32),
-                        ];
-                        (cols, widths)
-                    } else if is_table_array {
-                        let mut cols: Vec<String> = Vec::new();
-                        for elem in arr {
-                            if let Value::Table(sub) = elem {
-                                for k in sub.keys() {
-                                    if !cols.contains(k) {
-                                        cols.push(k.clone());
-                                    }
-                                }
-                            }
-                        }
-                        if let Some(known) = known_table_array_columns(&field_path) {
-                            for &k in known {
-                                if !cols.iter().any(|c| c == k) {
-                                    cols.push(k.to_string());
-                                }
-                            }
-                        }
-                        sort_table_columns_for_field(&mut cols, &field_path);
-
-                        let mut widths: Vec<usize> = Vec::new();
-                        for col in &cols {
-                            let mut max_w = col.len();
-                            for elem in arr {
-                                if let Value::Table(sub) = elem {
-                                    if let Some(v) = sub.get(col) {
-                                        let s = format_val_compact(v);
-                                        max_w = max_w.max(s.chars().count());
-                                    }
-                                }
-                            }
-                            widths.push(column_width_clamp(col, max_w));
-                        }
-                        (cols, widths)
-                    } else {
-                        let mut max_w = "value".len();
-                        for elem in arr {
-                            let s = format_val_compact(elem);
-                            max_w = max_w.max(s.chars().count());
-                        }
-                        (vec!["value".to_string()], vec![max_w.clamp(16, 40)])
-                    };
-
-                    let has_script_col = arr.iter().enumerate().any(|(i, elem)| {
-                        if let Value::Table(sub) = elem {
-                            sub.iter().any(|(k, v)| {
-                                is_script_field(
-                                    &format!("{field_path}[{i}].{k}"),
-                                    &format_val_compact(v),
-                                )
-                            })
-                        } else {
-                            is_script_field(
-                                &format!("{field_path}[{i}]"),
-                                &format_val_compact(elem),
-                            )
-                        }
-                    });
-                    let actions_width = if is_table_array && has_script_col {
-                        22
-                    } else if is_spawns || is_table_array || has_script_col {
-                        16
-                    } else {
-                        12
-                    };
-
-                    // Add top border
-                    rows.push(FlattenedRow {
-                        display_field: String::new(),
-                        display_value: String::new(),
-                        badges: Vec::new(),
-                        custom_badge_x: None,
-                        meta: RowMeta::TableTopBorder {
-                            array_field: field_path.clone(),
-                            col_widths: col_widths.clone(),
-                            actions_width,
-                        },
-                        sort_key: (prio, field_path.clone(), 1),
-                    });
-
-                    // Add sub-table header
-                    let header_display = format_sub_table_header(&columns, &col_widths);
-                    rows.push(FlattenedRow {
-                        display_field: String::new(),
-                        display_value: header_display,
-                        badges: Vec::new(),
-                        custom_badge_x: None,
-                        meta: RowMeta::SubTableHeader {
-                            array_field: field_path.clone(),
-                            columns: columns.clone(),
-                            col_widths: col_widths.clone(),
-                            actions_width,
-                        },
-                        sort_key: (prio, field_path.clone(), 2),
-                    });
-
-                    // Add header separator
-                    rows.push(FlattenedRow {
-                        display_field: String::new(),
-                        display_value: String::new(),
-                        badges: Vec::new(),
-                        custom_badge_x: None,
-                        meta: RowMeta::TableHeaderSep {
-                            array_field: field_path.clone(),
-                            col_widths: col_widths.clone(),
-                            actions_width,
-                        },
-                        sort_key: (prio, field_path.clone(), 3),
-                    });
-
-                    // Add sub-table data rows
-                    let actions_badge_x = sub_table_actions_x(&col_widths, TABLE_INDENT) as u16;
-                    for (i, elem) in arr.iter().enumerate() {
-                        let values = if is_spawns {
-                            if let Value::Table(sub) = elem {
-                                vec![
-                                    sub.get("label")
-                                        .and_then(|v| v.as_str())
-                                        .unwrap_or("")
-                                        .to_string(),
-                                    sub.get("room")
-                                        .and_then(|v| v.as_str())
-                                        .unwrap_or("")
-                                        .to_string(),
-                                    format_spawn_restrictions(sub),
-                                ]
+                for (i, elem) in arr.iter().enumerate() {
+                    let summary = format_object_array_summary(&field_path, elem);
+                    let mut script_val: Option<String> = None;
+                    let has_script = if let Value::Table(sub) = elem {
+                        sub.iter().any(|(k, v)| {
+                            let fp = format!("{field_path}[{i}].{k}");
+                            let val_s = format_val_compact(v);
+                            if is_script_field(&fp, &val_s) {
+                                script_val = Some(val_s);
+                                true
                             } else {
-                                vec![String::new(), String::new(), String::new()]
+                                false
                             }
-                        } else if is_table_array {
-                            let mut row_vals = Vec::new();
-                            for col in &columns {
-                                let val_str = if let Value::Table(sub) = elem {
-                                    sub.get(col).map(format_val_compact).unwrap_or_default()
-                                } else {
-                                    String::new()
-                                };
-                                row_vals.push(val_str);
-                            }
-                            row_vals
-                        } else {
-                            vec![format_val_compact(elem)]
-                        };
+                        })
+                    } else {
+                        false
+                    };
 
-                        let mut item_badges = Vec::new();
-                        if is_spawns {
-                            if i > 0 {
-                                item_badges.push(Badge {
-                                    text: "▲",
-                                    kind: BadgeKind::MoveUp,
-                                });
-                            }
-                            if i + 1 < total {
-                                item_badges.push(Badge {
-                                    text: "▼",
-                                    kind: BadgeKind::MoveDown,
-                                });
-                            }
-                            item_badges.push(Badge {
-                                text: "✕",
-                                kind: BadgeKind::Remove,
-                            });
-                            item_badges.push(Badge {
-                                text: "✎",
-                                kind: BadgeKind::Edit,
-                            });
-                        } else if is_table_array {
-                            for (c_idx, col) in columns.iter().enumerate() {
-                                if is_script_field(
-                                    &format!("{field_path}[{i}].{col}"),
-                                    &values[c_idx],
-                                ) {
-                                    item_badges.push(Badge {
-                                        text: "Script",
-                                        kind: BadgeKind::OpenScript,
-                                    });
-                                    break;
-                                }
-                            }
-                        } else if is_script_field(&format!("{field_path}[{i}]"), &values[0]) {
-                            item_badges.push(Badge {
-                                text: "Script",
-                                kind: BadgeKind::OpenScript,
-                            });
-                        }
-
-                        if !is_spawns {
-                            if i > 0 {
-                                item_badges.push(Badge {
-                                    text: "▲",
-                                    kind: BadgeKind::MoveUp,
-                                });
-                            }
-                            if i + 1 < total {
-                                item_badges.push(Badge {
-                                    text: "▼",
-                                    kind: BadgeKind::MoveDown,
-                                });
-                            }
-                            item_badges.push(Badge {
-                                text: "✕",
-                                kind: BadgeKind::Remove,
-                            });
-                            if is_table_array {
-                                item_badges.push(Badge {
-                                    text: "✎",
-                                    kind: BadgeKind::Edit,
-                                });
-                            }
-                        }
-
-                        let row_display = format_sub_table_row(&values, &col_widths);
-                        rows.push(FlattenedRow {
-                            display_field: format!("  [{i}]"),
-                            display_value: row_display,
-                            badges: item_badges,
-                            custom_badge_x: Some(actions_badge_x),
-                            meta: RowMeta::SubTableRow {
-                                array_field: field_path.clone(),
-                                index: i,
-                                columns: columns.clone(),
-                                col_widths: col_widths.clone(),
-                                values,
-                                actions_width,
-                            },
-                            sort_key: (prio, field_path.clone(), 4 + i),
+                    let mut item_badges = Vec::new();
+                    if has_script {
+                        item_badges.push(Badge {
+                            text: "Script",
+                            kind: BadgeKind::OpenScript,
                         });
                     }
+                    if i > 0 {
+                        item_badges.push(Badge {
+                            text: "▲",
+                            kind: BadgeKind::MoveUp,
+                        });
+                    }
+                    if i + 1 < total {
+                        item_badges.push(Badge {
+                            text: "▼",
+                            kind: BadgeKind::MoveDown,
+                        });
+                    }
+                    item_badges.push(Badge {
+                        text: "✎",
+                        kind: BadgeKind::Edit,
+                    });
+                    item_badges.push(Badge {
+                        text: "✕",
+                        kind: BadgeKind::Remove,
+                    });
 
-                    // Add bottom border
                     rows.push(FlattenedRow {
-                        display_field: String::new(),
-                        display_value: String::new(),
-                        badges: Vec::new(),
+                        display_field: format!("  #{i}"),
+                        display_value: summary.clone(),
+                        badges: item_badges.clone(),
                         custom_badge_x: None,
-                        meta: RowMeta::TableBottomBorder {
+                        meta: RowMeta::ObjectArrayItem {
                             array_field: field_path.clone(),
-                            col_widths: col_widths.clone(),
-                            actions_width,
+                            index: i,
+                            summary,
+                            has_script,
+                            script_val,
+                            badges: item_badges,
                         },
-                        sort_key: (prio, field_path.clone(), 4 + total),
+                        sort_key: (prio, field_path.clone(), 1 + i),
                     });
                 }
             }
@@ -1561,37 +1285,10 @@ fn inject_missing_fields(rows: &mut Vec<FlattenedRow>, category: &str) {
                     kind: BadgeKind::OpenScript,
                 });
             }
-            let is_arr = field == "allowed_classes"
-                || field == "allowed_races"
-                || field == "allowed_alignments"
-                || field == "trainer_types"
-                || field == "patrol_route"
-                || field == "wander_rooms"
-                || field == "aggro_race"
-                || field == "languages"
-                || field == "skills"
-                || field == "scripts"
-                || field == "triggers"
-                || field == "prerequisites"
-                || field == "auto_skills"
-                || field == "skill_pool"
-                || field == "starting_items"
-                || field == "racial_abilities"
-                || field == "exclude_weather"
-                || field == "flags"
-                || field == "spawns"
-                || field == "materials"
-                || field == "inventory"
-                || field == "objectives"
-                || field == "rewards.items"
-                || field == "rewards.faction"
-                || field == "ranks"
-                || field == "bonuses"
-                || field == "content.mobs"
-                || field == "content.items"
-                || field == "portals";
+            let is_obj_arr = is_known_object_array(field);
+            let is_prim_arr = !is_obj_arr && is_array_field_name(field);
 
-            if is_arr {
+            if is_obj_arr {
                 badges.push(Badge {
                     text: "+",
                     kind: BadgeKind::AddEntry,
@@ -1599,15 +1296,21 @@ fn inject_missing_fields(rows: &mut Vec<FlattenedRow>, category: &str) {
             }
 
             let prio = sort_priority(field);
-            let display_val = if is_arr {
+            let display_val = if is_obj_arr {
                 "(array, 0 items)".to_string()
             } else {
                 String::new()
             };
-            let meta = if is_arr {
+            let meta = if is_obj_arr {
                 RowMeta::ArrayHeader {
                     field: field.to_string(),
                     count: 0,
+                    collapsed: true,
+                }
+            } else if is_prim_arr {
+                RowMeta::PrimitiveArray {
+                    field: field.to_string(),
+                    values: Vec::new(),
                 }
             } else {
                 RowMeta::Scalar {
@@ -1615,7 +1318,7 @@ fn inject_missing_fields(rows: &mut Vec<FlattenedRow>, category: &str) {
                     value: String::new(),
                 }
             };
-            let custom_badge_x = if is_arr {
+            let custom_badge_x = if is_obj_arr {
                 let count_str = " (0 items)";
                 let header_text_len = 2 + 2 + field.chars().count() + count_str.chars().count();
                 Some(header_text_len as u16 + 2)
@@ -1661,6 +1364,20 @@ fn sort_priority(field: &str) -> usize {
     } else {
         40
     }
+}
+
+/// Replaces a primitive array at `field_path` with explicit string values.
+pub fn apply_primitive_array_update(
+    toml_str: &str,
+    field_path: &str,
+    values: &[String],
+) -> Result<String, String> {
+    let mut root: Value =
+        toml::from_str(toml_str).map_err(|e| format!("Corrupt TOML structure: {e}"))?;
+    let parts = parse_path_segments(field_path);
+    let arr = get_or_create_array_mut(&mut root, &parts)?;
+    *arr = values.iter().map(|s| Value::String(s.clone())).collect();
+    toml::to_string_pretty(&root).map_err(|e| format!("Failed to serialize TOML: {e}"))
 }
 
 /// Sets a string value at a dotted/indexed path in a `toml::Value`.
@@ -2336,68 +2053,6 @@ description = "A peaceful valley."
     }
 
     #[test]
-    fn test_build_sub_table_row_line_interior_only_highlight() {
-        let values = vec!["Village Square".to_string(), "town_square".to_string()];
-        let col_widths = vec![14, 12];
-        let actions_w = 16;
-
-        // 1. Hovered row
-        let line_hover = build_sub_table_row_line(
-            0,
-            &values,
-            &col_widths,
-            actions_w,
-            None,
-            TABLE_INDENT,
-            false,
-            true,
-        );
-
-        // First span: outer indent
-        assert_eq!(line_hover.spans[0].style.bg, None);
-        // Second span: left border │
-        assert_eq!(line_hover.spans[1].content, "│");
-        assert_eq!(line_hover.spans[1].style.bg, None);
-        // Third span: index # cell -> interior, so MUST be highlighted!
-        assert_eq!(line_hover.spans[2].style.bg, Some(theme::HOVER));
-        // Fourth span: column separator │
-        assert_eq!(line_hover.spans[3].content, "│");
-        assert_eq!(line_hover.spans[3].style.bg, None);
-        // Fifth span: data cell 0 -> interior, so MUST be highlighted!
-        assert_eq!(line_hover.spans[4].style.bg, Some(theme::HOVER));
-        // Sixth span: column separator │
-        assert_eq!(line_hover.spans[5].content, "│");
-        assert_eq!(line_hover.spans[5].style.bg, None);
-        // Seventh span: data cell 1 -> interior, so MUST be highlighted!
-        assert_eq!(line_hover.spans[6].style.bg, Some(theme::HOVER));
-        // Eighth span: actions separator │
-        assert_eq!(line_hover.spans[7].content, "│");
-        assert_eq!(line_hover.spans[7].style.bg, None);
-        // Ninth span: actions padding -> interior, so MUST be highlighted!
-        assert_eq!(line_hover.spans[8].style.bg, Some(theme::HOVER));
-        // Tenth span: right border │
-        assert_eq!(line_hover.spans[9].content, "│");
-        assert_eq!(line_hover.spans[9].style.bg, None);
-
-        // 2. Idle (unhovered, unselected) row
-        let line_idle = build_sub_table_row_line(
-            0,
-            &values,
-            &col_widths,
-            actions_w,
-            None,
-            TABLE_INDENT,
-            false,
-            false,
-        );
-        // Interior spans must not have highlight when idle
-        assert_eq!(line_idle.spans[2].style.bg, None);
-        assert_eq!(line_idle.spans[4].style.bg, None);
-        assert_eq!(line_idle.spans[6].style.bg, None);
-        assert_eq!(line_idle.spans[8].style.bg, None);
-    }
-
-    #[test]
     fn test_format_spawn_restrictions() {
         let mut sub = toml::map::Map::new();
         assert_eq!(format_spawn_restrictions(&sub), "(all classes/races)");
@@ -2425,51 +2080,32 @@ description = "A peaceful valley."
     }
 
     #[test]
-    fn test_triggers_table_canonical_columns_and_exact_keys() {
-        let mut cols = vec![
-            "target".to_string(),
-            "chance".to_string(),
-            "event".to_string(),
-            "script".to_string(),
-        ];
-        sort_table_columns_for_field(&mut cols, "triggers");
+    fn test_object_array_summaries() {
+        let spawn: Value = toml::from_str(
+            r#"
+label = "Town Gate"
+room = "gate"
+allowed_classes = ["warrior"]
+"#,
+        )
+        .unwrap();
         assert_eq!(
-            cols,
-            vec![
-                "event".to_string(),
-                "chance".to_string(),
-                "script".to_string(),
-                "target".to_string(),
-            ]
+            format_object_array_summary("spawns", &spawn),
+            "Town Gate · gate · class: warrior"
         );
 
-        let widths = vec![8, 6, 25, 8];
-        let header = format_sub_table_header(&cols, &widths);
-        // Must use exact lowercase TOML keys, not title case!
-        assert!(header.contains("event"));
-        assert!(header.contains("chance"));
-        assert!(header.contains("script"));
-        assert!(header.contains("target"));
-        assert!(!header.contains("Event"));
-        assert!(!header.contains("Chance"));
-    }
+        let portal: Value = toml::from_str("keyword = 'mirror'\ndest = 'vale:sanctum'").unwrap();
+        assert_eq!(
+            format_object_array_summary("portals", &portal),
+            "mirror → vale:sanctum"
+        );
 
-    #[test]
-    fn test_column_width_clamp_semantics() {
-        // Numeric/percentages clamp between 6 and 12
-        assert_eq!(column_width_clamp("chance", 2), 6);
-        assert_eq!(column_width_clamp("chance", 20), 12);
-
-        // Scripts / paths clamp between 16 and 34 to fit real paths without early truncation
-        let long_script = "scripts/items/poison_proc.rhai".len();
-        assert_eq!(column_width_clamp("script", long_script), long_script);
-        assert_eq!(column_width_clamp("script", 5), 16);
-        assert_eq!(column_width_clamp("script", 50), 34);
-
-        // Event identifiers clamp between 8 and 18
-        assert_eq!(column_width_clamp("event", 6), 8);
-        assert_eq!(column_width_clamp("event", 12), 12);
-        assert_eq!(column_width_clamp("event", 30), 18);
+        let loot: Value =
+            toml::from_str("item = 'potion'\nchance = 40\n[count]\nmin = 1\nmax = 3").unwrap();
+        assert_eq!(
+            format_object_array_summary("loot.entries", &loot),
+            "potion × 1-3 · 40%"
+        );
     }
 
     #[test]

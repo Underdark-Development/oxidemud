@@ -39,6 +39,8 @@ pub struct RecordModalState {
     pub array_path: String,
     pub record_index: usize,
     pub modal: RecordModal,
+    pub is_new_entry: bool,
+    pub prev_dirty: bool,
 }
 
 pub(super) enum EditMode {
@@ -71,6 +73,10 @@ pub(super) enum EditMode {
         selected: std::collections::HashSet<String>,
         original: String,
     },
+    TagModal {
+        field: String,
+        modal: Box<RecordModal>,
+    },
     RecordModal(Box<RecordModalState>),
 }
 
@@ -95,7 +101,6 @@ pub struct EntityInspectorScreen {
     /// Original file path at construction time, used to detect file relocation.
     pub(super) original_path: Option<PathBuf>,
     pub row_metadata: Vec<dynamic_form::RowMeta>,
-    pub active_sub_col: usize,
     pub view_mode: ViewMode,
     pub raw_editor: RawTomlEditor,
     pub pending_action: super::ScreenAction,
@@ -104,6 +109,7 @@ pub struct EntityInspectorScreen {
     pub show_empty_fields: bool,
     pub collapsed_sections: HashSet<String>,
     pub expanded_empty_sections: HashSet<String>,
+    pub collapsed_arrays: HashSet<String>,
     pub show_empty_chip_rect: Option<Rect>,
     pub last_table_width: u16,
 }
@@ -137,7 +143,6 @@ impl EntityInspectorScreen {
             dropdown_scroll: 0,
             original_path: None,
             row_metadata: Vec::new(),
-            active_sub_col: 0,
             view_mode: ViewMode::Structured,
             raw_editor: RawTomlEditor::new(),
             pending_action: super::ScreenAction::None,
@@ -150,6 +155,7 @@ impl EntityInspectorScreen {
             show_empty_fields: false,
             collapsed_sections: HashSet::new(),
             expanded_empty_sections: HashSet::new(),
+            collapsed_arrays: HashSet::new(),
             show_empty_chip_rect: None,
             last_table_width: 60,
         };
@@ -199,6 +205,7 @@ impl EntityInspectorScreen {
                             show_empty_fields: self.show_empty_fields,
                             collapsed_sections: &self.collapsed_sections,
                             expanded_empty_sections: &self.expanded_empty_sections,
+                            collapsed_arrays: &self.collapsed_arrays,
                             filter: "",
                         };
                         self.row_metadata = dynamic_form::populate_dynamic_table_with_options(
@@ -250,7 +257,6 @@ impl EntityInspectorScreen {
             .map(|s| s.min(table.rows.len().saturating_sub(1)))
             .or(Some(0));
         self.table = table;
-        self.skip_decoration_rows_forward();
         if prev_selected.is_none() {
             // Land initial selection on the first actual field rather than a SectionHeader
             for _ in 0..self.table.rows.len() {
@@ -260,14 +266,12 @@ impl EntityInspectorScreen {
                         Some(dynamic_form::RowMeta::SectionHeader { .. })
                     ) {
                         self.table.select_next();
-                        self.skip_decoration_rows_forward();
                         continue;
                     }
                 }
                 break;
             }
         }
-        self.clamp_active_sub_col();
         self.rebuild_custom_lines();
     }
 
@@ -285,7 +289,7 @@ impl EntityInspectorScreen {
             | EditMode::Multiline { row, .. }
             | EditMode::Dropdown { row, .. }
             | EditMode::MultiSelect { row, .. } => Some(*row),
-            EditMode::Idle | EditMode::RecordModal(_) => None,
+            EditMode::Idle | EditMode::TagModal { .. } | EditMode::RecordModal(_) => None,
         };
         self.table.editing_cell = if is_inline_editing {
             editing_row.map(|r| (r, 1))
@@ -325,7 +329,14 @@ impl EntityInspectorScreen {
                         self.table.custom_col1.insert(row_idx, widget_line);
                     }
                 }
-                dynamic_form::RowMeta::ArrayHeader { count, .. } => {
+                dynamic_form::RowMeta::PrimitiveArray { field, values } => {
+                    let is_selected = selected_row == Some(row_idx);
+                    let line = self.build_primitive_array_line(field, values, is_selected);
+                    self.table.custom_col1.insert(row_idx, line);
+                }
+                dynamic_form::RowMeta::ArrayHeader {
+                    count, collapsed, ..
+                } => {
                     let is_selected = selected_row == Some(row_idx);
                     let label = self
                         .table
@@ -333,162 +344,108 @@ impl EntityInspectorScreen {
                         .get(row_idx)
                         .map(|r| r[0].as_str())
                         .unwrap_or(meta.field_name());
-                    let line = dynamic_form::build_array_header_line(label, *count, is_selected);
-                    self.table.custom_full_row.insert(row_idx, line);
-                }
-                dynamic_form::RowMeta::TableTopBorder {
-                    col_widths,
-                    actions_width,
-                    ..
-                } => {
-                    let line = dynamic_form::build_sub_table_top_border(
-                        col_widths,
-                        *actions_width,
-                        dynamic_form::TABLE_INDENT,
+                    let line = dynamic_form::build_array_header_line(
+                        label,
+                        *count,
+                        *collapsed,
+                        is_selected,
                     );
                     self.table.custom_full_row.insert(row_idx, line);
                 }
-                dynamic_form::RowMeta::SubTableHeader {
-                    columns,
-                    col_widths,
-                    actions_width,
-                    ..
-                } => {
-                    let line = dynamic_form::build_sub_table_header_line(
-                        columns,
-                        col_widths,
-                        *actions_width,
-                        dynamic_form::TABLE_INDENT,
-                    );
-                    self.table.custom_full_row.insert(row_idx, line);
-                }
-                dynamic_form::RowMeta::TableHeaderSep {
-                    col_widths,
-                    actions_width,
-                    ..
-                } => {
-                    let line = dynamic_form::build_sub_table_header_sep(
-                        col_widths,
-                        *actions_width,
-                        dynamic_form::TABLE_INDENT,
-                    );
-                    self.table.custom_full_row.insert(row_idx, line);
-                }
-                dynamic_form::RowMeta::SubTableRow {
+                dynamic_form::RowMeta::ObjectArrayItem {
                     index,
-                    col_widths,
-                    values,
-                    actions_width,
+                    summary,
+                    badges,
                     ..
                 } => {
                     let is_selected = selected_row == Some(row_idx);
-                    let display_values: Vec<String> = if editing_row == Some(row_idx) {
-                        values
-                            .iter()
-                            .enumerate()
-                            .map(|(i, v)| {
-                                if i == self.active_sub_col {
-                                    self.table
-                                        .rows
-                                        .get(row_idx)
-                                        .map(|r| r[1].clone())
-                                        .unwrap_or_else(|| v.clone())
-                                } else {
-                                    v.clone()
-                                }
-                            })
-                            .collect()
-                    } else {
-                        values.clone()
-                    };
-
-                    let is_cell_editing =
-                        is_selected && is_inline_editing && editing_row == Some(row_idx);
-                    let active_col = if is_selected {
-                        Some(self.active_sub_col)
-                    } else {
-                        None
-                    };
                     let is_hovered = self.table.hovered == Some(row_idx);
-                    let line = dynamic_form::build_sub_table_row_line(
+                    let table_w = self.last_table_width.max(40) as usize;
+                    let actions_w: usize = badges
+                        .iter()
+                        .map(|b| UnicodeWidthStr::width(b.text) + 2)
+                        .sum::<usize>()
+                        + badges.len().saturating_sub(1);
+                    let right_x = table_w.saturating_sub(actions_w + 1).max(20) as u16;
+                    self.table.set_row_badges(
+                        row_idx,
+                        crate::components::RowBadges::at_x(right_x, 1, badges.clone()),
+                    );
+                    let line = dynamic_form::build_object_array_item_line(
                         *index,
-                        &display_values,
-                        col_widths,
-                        *actions_width,
-                        active_col,
-                        dynamic_form::TABLE_INDENT,
-                        is_cell_editing,
+                        summary,
+                        table_w,
+                        actions_w,
+                        is_selected,
                         is_hovered,
                     );
                     self.table.custom_full_row.insert(row_idx, line);
                 }
-                dynamic_form::RowMeta::TableBottomBorder {
-                    col_widths,
-                    actions_width,
-                    ..
-                } => {
-                    let line = dynamic_form::build_sub_table_bottom_border(
-                        col_widths,
-                        *actions_width,
-                        dynamic_form::TABLE_INDENT,
-                    );
-                    self.table.custom_full_row.insert(row_idx, line);
-                }
-                _ => {}
             }
         }
     }
 
-    fn clamp_active_sub_col(&mut self) {
-        if let Some(sel) = self.table.selected {
-            if let Some(dynamic_form::RowMeta::SubTableRow { columns, .. }) =
-                self.row_metadata.get(sel)
-            {
-                if !columns.is_empty() && self.active_sub_col >= columns.len() {
-                    self.active_sub_col = columns.len().saturating_sub(1);
-                }
-            }
-        }
-    }
+    fn build_primitive_array_line(
+        &self,
+        field: &str,
+        values: &[String],
+        is_selected: bool,
+    ) -> Line<'static> {
+        let has_picker = self.get_dropdown_options(field).is_some();
+        let cue = if has_picker { "  ▾" } else { "  ✎" };
+        let muted_style = if is_selected {
+            crate::theme::selected_row()
+        } else {
+            Style::default().fg(crate::theme::FG_MUTED)
+        };
+        let accent_style = if is_selected {
+            crate::theme::selected_row()
+        } else {
+            Style::default()
+                .fg(crate::theme::PRIMARY)
+                .add_modifier(Modifier::BOLD)
+        };
+        let chip_style = if is_selected {
+            crate::theme::selected_row()
+        } else {
+            Style::default()
+                .fg(crate::theme::PRIMARY)
+                .bg(crate::theme::SURFACE)
+        };
 
-    fn skip_decoration_rows_forward(&mut self) {
-        for _ in 0..self.table.rows.len() {
-            if let Some(sel) = self.table.selected {
-                if let Some(meta) = self.row_metadata.get(sel) {
-                    if meta.is_decoration() {
-                        self.table.select_next();
-                        continue;
-                    }
-                }
-            }
-            break;
+        if values.is_empty() {
+            return Line::from(vec![
+                Span::raw(" "),
+                Span::styled("(none)", muted_style),
+                Span::styled(cue, accent_style),
+            ]);
         }
-    }
 
-    fn skip_decoration_rows_backward(&mut self) {
-        for _ in 0..self.table.rows.len() {
-            if let Some(sel) = self.table.selected {
-                if let Some(meta) = self.row_metadata.get(sel) {
-                    if meta.is_decoration() {
-                        self.table.select_prev();
-                        continue;
-                    }
-                }
+        let mut spans = vec![Span::raw(" ")];
+        let max_chips = 4usize;
+        for (i, v) in values.iter().take(max_chips).enumerate() {
+            if i > 0 {
+                spans.push(Span::raw(" "));
             }
-            break;
+            spans.push(Span::styled(format!("[{v}]"), chip_style));
         }
+        if values.len() > max_chips {
+            spans.push(Span::styled(
+                format!(" +{}", values.len() - max_chips),
+                muted_style,
+            ));
+        }
+        spans.push(Span::styled(cue, accent_style));
+        Line::from(spans)
     }
 
     fn get_array_info_at_row(&self, row: usize) -> Option<(String, usize)> {
         if let Some(meta) = self.row_metadata.get(row) {
             match meta {
-                dynamic_form::RowMeta::SubTableRow {
+                dynamic_form::RowMeta::ObjectArrayItem {
                     array_field, index, ..
                 } => return Some((array_field.clone(), *index)),
-                dynamic_form::RowMeta::ArrayPrimitiveRow {
-                    array_field, index, ..
-                } => return Some((array_field.clone(), *index)),
-                dynamic_form::RowMeta::ArrayHeader { field, count } => {
+                dynamic_form::RowMeta::ArrayHeader { field, count, .. } => {
                     return Some((field.clone(), *count));
                 }
                 _ => {}
@@ -499,7 +456,7 @@ impl EntityInspectorScreen {
 
     fn get_array_len(&self, prefix: &str) -> usize {
         for meta in &self.row_metadata {
-            if let dynamic_form::RowMeta::ArrayHeader { field, count } = meta {
+            if let dynamic_form::RowMeta::ArrayHeader { field, count, .. } = meta {
                 if field == prefix {
                     return *count;
                 }
@@ -754,8 +711,23 @@ impl EntityInspectorScreen {
     }
 
     pub(crate) fn commit_edit(&mut self) {
+        if let EditMode::TagModal { field, modal } = &self.edit_mode {
+            let field = field.clone();
+            let values: Vec<String> = modal
+                .fields
+                .first()
+                .and_then(|f| match &f.value {
+                    crate::components::RecordFieldValue::TagList { tags, .. } => Some(tags.clone()),
+                    _ => None,
+                })
+                .unwrap_or_default();
+            self.edit_mode = EditMode::Idle;
+            let _ = self.update_primitive_array(&field, &values);
+            return;
+        }
+
         let (row, value_opt) = match &self.edit_mode {
-            EditMode::Idle | EditMode::RecordModal(_) => return,
+            EditMode::Idle | EditMode::RecordModal(_) | EditMode::TagModal { .. } => return,
             EditMode::Text { row, .. } | EditMode::Number { row, .. } => {
                 (*row, Some(self.table.rows[*row][1].clone()))
             }
@@ -789,6 +761,13 @@ impl EntityInspectorScreen {
                         chosen.push(s.clone());
                     }
                 }
+                if let Some(dynamic_form::RowMeta::PrimitiveArray { field, .. }) =
+                    self.row_metadata.get(*row).cloned()
+                {
+                    self.edit_mode = EditMode::Idle;
+                    let _ = self.update_primitive_array(&field, &chosen);
+                    return;
+                }
                 let value = chosen.join(", ");
                 self.table.rows[*row][1] = value.clone();
                 (*row, Some(value))
@@ -810,27 +789,6 @@ impl EntityInspectorScreen {
 
         let field = if let Some(meta) = self.row_metadata.get(row) {
             match meta {
-                dynamic_form::RowMeta::SubTableRow {
-                    array_field,
-                    index,
-                    columns,
-                    ..
-                } => {
-                    let col = columns
-                        .get(self.active_sub_col)
-                        .cloned()
-                        .unwrap_or_default();
-                    if columns.len() == 1 && col == "value" {
-                        format!("{array_field}[{index}]")
-                    } else {
-                        format!("{array_field}[{index}].{col}")
-                    }
-                }
-                dynamic_form::RowMeta::ArrayPrimitiveRow {
-                    array_field, index, ..
-                } => {
-                    format!("{array_field}[{index}]")
-                }
                 dynamic_form::RowMeta::Scalar { field, .. } => field.clone(),
                 other => other.field_name().to_string(),
             }
@@ -843,22 +801,30 @@ impl EntityInspectorScreen {
                 if self.update_registry(&field, &value).is_ok() {
                     self.dirty = true;
                     self.load_table();
-                } else if let Some(dynamic_form::RowMeta::SubTableRow {
-                    col_widths, values, ..
-                }) = self.row_metadata.get(row)
-                {
-                    self.table.rows[row][1] =
-                        dynamic_form::format_sub_table_row(values, col_widths);
                 } else {
                     self.table.rows[row][1] = old_value;
                 }
-            } else if let Some(dynamic_form::RowMeta::SubTableRow {
-                col_widths, values, ..
-            }) = self.row_metadata.get(row)
-            {
-                self.table.rows[row][1] = dynamic_form::format_sub_table_row(values, col_widths);
             }
         }
+    }
+
+    pub(crate) fn update_primitive_array(
+        &mut self,
+        field_path: &str,
+        values: &[String],
+    ) -> Result<(), String> {
+        let current_toml = self.serialize_registry_data().map_err(|e| e.to_string())?;
+        let updated_toml =
+            dynamic_form::apply_primitive_array_update(&current_toml, field_path, values)?;
+        try_deserialize_and_update(
+            &self.category,
+            &self.template_id,
+            &updated_toml,
+            &mut self.registry,
+        )?;
+        self.dirty = true;
+        self.load_table();
+        Ok(())
     }
 
     pub fn open_record_modal(
@@ -866,6 +832,23 @@ impl EntityInspectorScreen {
         array_path: &str,
         record_index: usize,
         initial_field: Option<&str>,
+    ) {
+        self.open_record_modal_with_rollback(
+            array_path,
+            record_index,
+            initial_field,
+            false,
+            self.dirty,
+        );
+    }
+
+    pub fn open_record_modal_with_rollback(
+        &mut self,
+        array_path: &str,
+        record_index: usize,
+        initial_field: Option<&str>,
+        is_new_entry: bool,
+        prev_dirty: bool,
     ) {
         let current_toml = match self.serialize_registry_data() {
             Ok(s) => s,
@@ -915,6 +898,12 @@ impl EntityInspectorScreen {
         rooms.sort();
         let mut items: Vec<String> = self.registry.items.keys().cloned().collect();
         items.sort();
+        let mut mobs: Vec<String> = self.registry.mobs.keys().cloned().collect();
+        mobs.sort();
+        let mut skills: Vec<String> = self.registry.skills.keys().cloned().collect();
+        skills.sort();
+        let mut factions: Vec<String> = self.registry.factions.keys().cloned().collect();
+        factions.sort();
 
         let catalog = CatalogContext {
             classes,
@@ -922,14 +911,17 @@ impl EntityInspectorScreen {
             alignments,
             rooms,
             items,
+            mobs,
+            skills,
+            factions,
         };
 
         let title = format!(
             "Edit {}: #{}",
             dynamic_form::humanize_key(array_path),
-            record_index
+            record_index + 1
         );
-        let mut modal = RecordModal::from_toml_table(title, record, &catalog);
+        let mut modal = RecordModal::from_toml_table_for_array(title, array_path, record, &catalog);
         if let Some(target) = initial_field {
             if let Some(pos) = modal.fields.iter().position(|f| f.key == target) {
                 modal.focused_index = pos;
@@ -940,6 +932,8 @@ impl EntityInspectorScreen {
             array_path: array_path.to_string(),
             record_index,
             modal,
+            is_new_entry,
+            prev_dirty,
         }));
     }
 
@@ -978,24 +972,6 @@ impl EntityInspectorScreen {
     pub(crate) fn is_modal_edit(&self) -> bool {
         Screen::modal_overlay_active(self)
     }
-
-    pub(crate) fn handle_tab_backtab(&self, is_back: bool) -> bool {
-        if self.view_mode != ViewMode::Structured {
-            return false;
-        }
-        if let Some(row) = self.table.selected {
-            if let Some(dynamic_form::RowMeta::SubTableRow { columns, .. }) =
-                self.row_metadata.get(row)
-            {
-                if is_back {
-                    return self.active_sub_col > 0;
-                } else {
-                    return self.active_sub_col + 1 < columns.len();
-                }
-            }
-        }
-        false
-    }
 }
 
 impl Screen for EntityInspectorScreen {
@@ -1018,6 +994,7 @@ impl Screen for EntityInspectorScreen {
                 EditMode::Multiline { .. }
                     | EditMode::Dropdown { .. }
                     | EditMode::MultiSelect { .. }
+                    | EditMode::TagModal { .. }
                     | EditMode::RecordModal(_)
             )
     }

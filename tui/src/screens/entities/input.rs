@@ -346,13 +346,6 @@ impl EntitiesScreen {
         match (key.code, key.modifiers) {
             (KeyCode::BackTab, _) | (KeyCode::Tab, KeyModifiers::SHIFT) => match self.focus {
                 Focus::Detail => {
-                    if self
-                        .detail
-                        .as_ref()
-                        .is_some_and(|d| d.handle_tab_backtab(true))
-                    {
-                        return true;
-                    }
                     self.focus = Focus::Tree;
                     return true;
                 }
@@ -371,14 +364,6 @@ impl EntitiesScreen {
                     }
                 }
                 Focus::Detail => {
-                    if self
-                        .detail
-                        .as_ref()
-                        .is_some_and(|d| d.handle_tab_backtab(false))
-                    {
-                        self.handle_detail_key(key);
-                        return true;
-                    }
                     self.focus = Focus::Tree;
                     return true;
                 }
