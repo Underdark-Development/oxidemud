@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -7,6 +8,8 @@ use ratatui::{
     crossterm::event::KeyEvent,
     crossterm::event::MouseEvent,
     layout::{Constraint, Rect},
+    style::{Modifier, Style},
+    text::{Line, Span},
 };
 use unicode_width::UnicodeWidthStr;
 
@@ -98,6 +101,11 @@ pub struct EntityInspectorScreen {
     pub pending_action: super::ScreenAction,
     pub mode_tabs: Tabs<ViewMode>,
     pub mode_tabs_rect: Option<Rect>,
+    pub show_empty_fields: bool,
+    pub collapsed_sections: HashSet<String>,
+    pub expanded_empty_sections: HashSet<String>,
+    pub show_empty_chip_rect: Option<Rect>,
+    pub last_table_width: u16,
 }
 
 impl EntityInspectorScreen {
@@ -139,6 +147,11 @@ impl EntityInspectorScreen {
             )
             .with_variant(TabsStyle::Chips),
             mode_tabs_rect: None,
+            show_empty_fields: false,
+            collapsed_sections: HashSet::new(),
+            expanded_empty_sections: HashSet::new(),
+            show_empty_chip_rect: None,
+            last_table_width: 60,
         };
         screen.load_table();
         if is_raw_content_category(&screen.category) {
@@ -182,11 +195,18 @@ impl EntityInspectorScreen {
             match self.serialize_registry_data() {
                 Ok(toml_str) => match toml_str.parse::<toml::Value>() {
                     Ok(toml_val) => {
-                        self.row_metadata = dynamic_form::populate_dynamic_table(
+                        let opts = dynamic_form::FormViewOptions {
+                            show_empty_fields: self.show_empty_fields,
+                            collapsed_sections: &self.collapsed_sections,
+                            expanded_empty_sections: &self.expanded_empty_sections,
+                            filter: "",
+                        };
+                        self.row_metadata = dynamic_form::populate_dynamic_table_with_options(
                             &mut table,
                             &self.category,
                             &toml_val,
                             true,
+                            &opts,
                         );
                     }
                     Err(e) => {
@@ -207,11 +227,18 @@ impl EntityInspectorScreen {
         let max_field_len = table
             .rows
             .iter()
-            .map(|r| UnicodeWidthStr::width(r[0].as_str()))
+            .enumerate()
+            .filter(|(i, _)| {
+                !matches!(
+                    self.row_metadata.get(*i),
+                    Some(dynamic_form::RowMeta::SectionHeader { .. })
+                )
+            })
+            .map(|(_, r)| UnicodeWidthStr::width(r[0].as_str()))
             .max()
             .unwrap_or(20);
         // +1 for the leading cell space, +2 for the row-symbol prefix inside col 0.
-        let first_col_width = (max_field_len as u16 + 3).max(23);
+        let first_col_width = (max_field_len as u16 + 3).clamp(20, 32);
         table.column_widths = vec![Constraint::Length(first_col_width), Constraint::Fill(1)];
 
         if table.rows.is_empty() {
@@ -224,6 +251,22 @@ impl EntityInspectorScreen {
             .or(Some(0));
         self.table = table;
         self.skip_decoration_rows_forward();
+        if prev_selected.is_none() {
+            // Land initial selection on the first actual field rather than a SectionHeader
+            for _ in 0..self.table.rows.len() {
+                if let Some(sel) = self.table.selected {
+                    if matches!(
+                        self.row_metadata.get(sel),
+                        Some(dynamic_form::RowMeta::SectionHeader { .. })
+                    ) {
+                        self.table.select_next();
+                        self.skip_decoration_rows_forward();
+                        continue;
+                    }
+                }
+                break;
+            }
+        }
         self.clamp_active_sub_col();
         self.rebuild_custom_lines();
     }
@@ -252,9 +295,45 @@ impl EntityInspectorScreen {
 
         for (row_idx, meta) in self.row_metadata.iter().enumerate() {
             match meta {
-                dynamic_form::RowMeta::ArrayHeader { field, count } => {
+                dynamic_form::RowMeta::SectionHeader {
+                    title,
+                    total_fields,
+                    filled_fields,
+                    collapsed,
+                    ..
+                } => {
                     let is_selected = selected_row == Some(row_idx);
-                    let line = dynamic_form::build_array_header_line(field, *count, is_selected);
+                    let line = dynamic_form::build_section_header_line(
+                        title,
+                        *filled_fields,
+                        *total_fields,
+                        *collapsed,
+                        is_selected,
+                        self.last_table_width as usize,
+                    );
+                    self.table.custom_full_row.insert(row_idx, line);
+                }
+                dynamic_form::RowMeta::Scalar { field, value } => {
+                    let is_cell_editing = is_inline_editing && editing_row == Some(row_idx);
+                    if is_cell_editing {
+                        continue;
+                    }
+                    let is_selected = selected_row == Some(row_idx);
+                    if let Some(widget_line) =
+                        self.build_scalar_value_line(field, value, is_selected)
+                    {
+                        self.table.custom_col1.insert(row_idx, widget_line);
+                    }
+                }
+                dynamic_form::RowMeta::ArrayHeader { count, .. } => {
+                    let is_selected = selected_row == Some(row_idx);
+                    let label = self
+                        .table
+                        .rows
+                        .get(row_idx)
+                        .map(|r| r[0].as_str())
+                        .unwrap_or(meta.field_name());
+                    let line = dynamic_form::build_array_header_line(label, *count, is_selected);
                     self.table.custom_full_row.insert(row_idx, line);
                 }
                 dynamic_form::RowMeta::TableTopBorder {
@@ -433,20 +512,147 @@ impl EntityInspectorScreen {
         table.add_row(vec![field.to_string(), value.to_string()]);
     }
 
+    pub(super) fn is_multiline_field(clean_field: &str, value: &str) -> bool {
+        clean_field == "description"
+            || clean_field.ends_with(".description")
+            || clean_field.ends_with(".script")
+            || value.contains('\n')
+            || value.len() > 50
+    }
+
+    fn build_scalar_value_line(
+        &self,
+        field: &str,
+        value: &str,
+        is_selected: bool,
+    ) -> Option<Line<'static>> {
+        let trimmed = value.trim();
+        let base_fg = if is_selected {
+            crate::theme::BG
+        } else {
+            crate::theme::FG
+        };
+        let muted_style = if is_selected {
+            crate::theme::selected_row()
+        } else {
+            Style::default().fg(crate::theme::FG_MUTED)
+        };
+        let accent_style = if is_selected {
+            crate::theme::selected_row()
+        } else {
+            Style::default()
+                .fg(crate::theme::PRIMARY)
+                .add_modifier(Modifier::BOLD)
+        };
+
+        let lower = trimmed.to_lowercase();
+        if lower == "true" || lower == "false" {
+            let checked = lower == "true";
+            let (mark, mark_style, label_style) = if checked {
+                (
+                    "[✓] ",
+                    if is_selected {
+                        crate::theme::selected_row()
+                    } else {
+                        Style::default()
+                            .fg(crate::theme::POSITIVE)
+                            .add_modifier(Modifier::BOLD)
+                    },
+                    Style::default().fg(base_fg),
+                )
+            } else {
+                ("[ ] ", muted_style, muted_style)
+            };
+            return Some(Line::from(vec![
+                Span::raw(" "),
+                Span::styled(mark, mark_style),
+                Span::styled(lower, label_style),
+            ]));
+        }
+
+        // Script fields carry a trailing `[ Open Script ]` badge placed from rows[row][1],
+        // so leave empty script fields blank to keep the chip uncrowded.
+        if dynamic_form::is_script_field(field, value) {
+            return None;
+        }
+
+        if trimmed.is_empty() {
+            if self.get_dropdown_options(field).is_some() {
+                return Some(Line::from(vec![
+                    Span::raw(" "),
+                    Span::styled("(unset)", muted_style),
+                    Span::styled("  ▾", accent_style),
+                ]));
+            }
+            if Self::is_multiline_field(field, value) {
+                return Some(Line::from(vec![
+                    Span::raw(" "),
+                    Span::styled("(enter to edit)", muted_style),
+                    Span::styled("  ✎", accent_style),
+                ]));
+            }
+            return Some(Line::from(vec![
+                Span::raw(" "),
+                Span::styled("(unset)", muted_style),
+            ]));
+        }
+
+        if self.get_dropdown_options(field).is_some() {
+            return Some(Line::from(vec![
+                Span::raw(" "),
+                Span::styled(value.to_string(), Style::default().fg(base_fg)),
+                Span::styled("  ▾", accent_style),
+            ]));
+        }
+
+        if Self::is_multiline_field(field, value) {
+            let single_line = value.replace('\n', " ");
+            let excerpt: String = if single_line.chars().count() > 48 {
+                let head: String = single_line.chars().take(47).collect();
+                format!("{head}…")
+            } else {
+                single_line
+            };
+            return Some(Line::from(vec![
+                Span::raw(" "),
+                Span::styled(excerpt, Style::default().fg(base_fg)),
+                Span::styled("  ✎", accent_style),
+            ]));
+        }
+
+        None
+    }
+
+    pub(super) fn toggle_section(&mut self, id: &str, is_empty_section: bool) {
+        if is_empty_section && !self.show_empty_fields {
+            if self.expanded_empty_sections.contains(id) {
+                self.expanded_empty_sections.remove(id);
+                self.collapsed_sections.remove(id);
+            } else {
+                self.expanded_empty_sections.insert(id.to_string());
+                self.collapsed_sections.remove(id);
+            }
+        } else if self.collapsed_sections.contains(id) {
+            self.collapsed_sections.remove(id);
+        } else {
+            self.collapsed_sections.insert(id.to_string());
+        }
+        self.load_table();
+    }
+
     fn detect_field_kind(&self, row: usize) -> EditMode {
         let value = &self.table.rows[row][1];
-        let clean_field = self.table.rows[row][0].trim();
+        let clean_field = self
+            .row_metadata
+            .get(row)
+            .map(|m| m.field_name())
+            .unwrap_or_else(|| self.table.rows[row][0].trim());
 
         if value.starts_with("(array") {
             return EditMode::Idle;
         }
 
-        if clean_field == "description"
-            || clean_field.ends_with(".description")
-            || clean_field.ends_with(".script")
-            || value.contains('\n')
-            || value.len() > 50
-        {
+        if Self::is_multiline_field(clean_field, value) {
             let title = format!("Edit {}", dynamic_form::humanize_key(clean_field));
             return EditMode::Multiline {
                 row,
@@ -625,7 +831,8 @@ impl EntityInspectorScreen {
                 } => {
                     format!("{array_field}[{index}]")
                 }
-                _ => self.table.rows[row][0].trim().to_string(),
+                dynamic_form::RowMeta::Scalar { field, .. } => field.clone(),
+                other => other.field_name().to_string(),
             }
         } else {
             self.table.rows[row][0].trim().to_string()

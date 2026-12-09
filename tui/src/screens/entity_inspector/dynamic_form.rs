@@ -1,7 +1,10 @@
+use std::collections::{BTreeMap, HashSet};
+
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use toml::Table as TomlTable;
 use toml::Value;
+use unicode_width::UnicodeWidthStr;
 
 use crate::components::table::{Badge, BadgeKind, RowBadges};
 use crate::components::Table;
@@ -12,6 +15,13 @@ pub const INDEX_COL_WIDTH: usize = 3;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RowMeta {
+    SectionHeader {
+        id: String,
+        title: String,
+        total_fields: usize,
+        filled_fields: usize,
+        collapsed: bool,
+    },
     Scalar {
         field: String,
         value: String,
@@ -59,6 +69,7 @@ pub enum RowMeta {
 impl RowMeta {
     pub fn field_name(&self) -> &str {
         match self {
+            RowMeta::SectionHeader { id, .. } => id,
             RowMeta::Scalar { field, .. } => field,
             RowMeta::ArrayHeader { field, .. } => field,
             RowMeta::TableTopBorder { array_field, .. } => array_field,
@@ -81,12 +92,316 @@ impl RowMeta {
     }
 }
 
+/// View options controlling section collapsing, empty optional field visibility, and filtering.
+#[derive(Debug, Clone)]
+pub struct FormViewOptions<'a> {
+    pub show_empty_fields: bool,
+    pub collapsed_sections: &'a HashSet<String>,
+    pub expanded_empty_sections: &'a HashSet<String>,
+    pub filter: &'a str,
+}
+
+impl<'a> FormViewOptions<'a> {
+    pub fn show_all() -> FormViewOptions<'static> {
+        static EMPTY_SET: std::sync::LazyLock<HashSet<String>> =
+            std::sync::LazyLock::new(HashSet::new);
+        FormViewOptions {
+            show_empty_fields: true,
+            collapsed_sections: &EMPTY_SET,
+            expanded_empty_sections: &EMPTY_SET,
+            filter: "",
+        }
+    }
+}
+
+/// Maps any entity field path to `(section_id, section_title, section_order)`.
+pub fn section_for_field(category: &str, field_path: &str) -> (&'static str, &'static str, usize) {
+    let f = field_path.trim();
+    if matches!(f, "id" | "name" | "short_desc" | "description" | "area") {
+        return ("identity", "Identity", 0);
+    }
+    if f == "params" || f.starts_with("params.") {
+        return ("params", "Custom Params", 8);
+    }
+
+    match category {
+        "mobs" => {
+            if matches!(
+                f,
+                "level" | "hp" | "mp" | "armor" | "damage" | "damage_type" | "xp_value" | "gold"
+            ) {
+                ("combat", "Combat & Stats", 1)
+            } else if matches!(
+                f,
+                "race"
+                    | "faction"
+                    | "friendly"
+                    | "banker"
+                    | "shop"
+                    | "aggro_players"
+                    | "aggro_mobs"
+                    | "aggro_range"
+                    | "aggro_race"
+                    | "wander_area"
+                    | "wander_rooms"
+                    | "patrol_route"
+                    | "languages"
+                    | "trainer_types"
+            ) {
+                ("behavior", "Behavior & AI", 2)
+            } else if f == "skills" || f == "equipment" || f.starts_with("allowed_") {
+                ("abilities", "Abilities & Equipment", 3)
+            } else if f == "loot"
+                || f.starts_with("loot.")
+                || f == "scripts"
+                || f == "triggers"
+                || is_script_field_name(f)
+            {
+                ("loot_scripts", "Loot & Scripts", 4)
+            } else {
+                ("general", "Other Properties", 5)
+            }
+        }
+        "items" => {
+            if f == "consumable" || f.starts_with("consumable.") {
+                ("consumable", "Consumable", 2)
+            } else if f.starts_with("allowed_") {
+                ("restrictions", "Restrictions", 3)
+            } else if f == "triggers" || f == "scripts" || is_script_field_name(f) {
+                ("scripts", "Triggers & Scripts", 4)
+            } else if matches!(
+                f,
+                "item_type"
+                    | "subtype"
+                    | "level_requirement"
+                    | "weight"
+                    | "value"
+                    | "flags"
+                    | "wear_slot"
+                    | "charges"
+            ) || f.starts_with("weapon.")
+                || f.starts_with("armor.")
+                || f.starts_with("container.")
+                || f.starts_with("durability.")
+                || f.starts_with("requires_skill")
+            {
+                ("stats", "Stats & Value", 1)
+            } else {
+                ("general", "Other Properties", 5)
+            }
+        }
+        "rooms" => {
+            if f == "exits" || f.starts_with("exits.") {
+                ("exits", "Exits", 1)
+            } else if f == "portals" {
+                ("portals", "Portals", 2)
+            } else if matches!(
+                f,
+                "flags" | "allow_revive" | "no_weather" | "exclude_weather"
+            ) || f.starts_with("additional_weather")
+            {
+                ("environment", "Environment & Flags", 3)
+            } else if f == "content" || f.starts_with("content.") || is_script_field_name(f) {
+                ("content", "Content & Scripts", 4)
+            } else {
+                ("general", "Other Properties", 5)
+            }
+        }
+        "quests" => {
+            if matches!(
+                f,
+                "level_requirement"
+                    | "repeatable"
+                    | "auto_complete"
+                    | "giver_npc"
+                    | "turn_in_npc"
+                    | "prerequisites"
+            ) {
+                ("setup", "Setup & Prerequisites", 1)
+            } else if f == "objectives" {
+                ("objectives", "Objectives", 2)
+            } else if f == "rewards" || f.starts_with("rewards.") {
+                ("rewards", "Rewards", 3)
+            } else if f == "scripts" || f.starts_with("scripts.") || is_script_field_name(f) {
+                ("scripts", "Scripts", 4)
+            } else {
+                ("general", "Other Properties", 5)
+            }
+        }
+        "areas" => {
+            if f == "spawns" {
+                ("spawns", "Spawns", 2)
+            } else {
+                ("environment", "Environment & Reset", 1)
+            }
+        }
+        "classes" | "races" => {
+            if f.starts_with("allowed_")
+                || matches!(
+                    f,
+                    "racial_abilities" | "auto_skills" | "skill_pool" | "starting_items"
+                )
+            {
+                ("abilities", "Capabilities & Lists", 2)
+            } else {
+                ("attributes", "Attributes & Progression", 1)
+            }
+        }
+        "skills" => {
+            if f == "script" || is_script_field_name(f) {
+                ("scripts", "Scripts", 3)
+            } else if matches!(
+                f,
+                "must_train" | "use_while_fighting" | "use_while_sitting" | "trainer_types"
+            ) || f.starts_with("allowed_")
+            {
+                ("availability", "Availability", 2)
+            } else {
+                ("mechanics", "Mechanics & Cost", 1)
+            }
+        }
+        "shops" => {
+            if f == "inventory" {
+                ("inventory", "Inventory", 2)
+            } else {
+                ("pricing", "Pricing & Policy", 1)
+            }
+        }
+        "recipes" => {
+            if f == "script" || is_script_field_name(f) {
+                ("scripts", "Scripts", 3)
+            } else if f == "materials" || f == "result" || f.starts_with("result.") {
+                ("materials", "Materials & Output", 2)
+            } else {
+                ("crafting", "Crafting Requirements", 1)
+            }
+        }
+        _ => ("properties", "Properties", 1),
+    }
+}
+
+/// Core fields always shown in Form view even when unset.
+pub fn is_core_field(category: &str, field_path: &str) -> bool {
+    let f = field_path.trim();
+    if matches!(f, "id" | "name" | "description") {
+        return true;
+    }
+    match category {
+        "rooms" => f == "area",
+        "items" => f == "item_type",
+        "skills" => f == "skill_type",
+        "classes" => f == "hit_die",
+        "mobs" => f == "level",
+        "areas" => f == "spawns",
+        "quests" => f == "objectives",
+        "shops" => f == "inventory",
+        "recipes" => f == "materials",
+        _ => false,
+    }
+}
+
+/// Formats a canonical TOML field path into a clean display label,
+/// stripping redundant section prefixes where obvious.
+pub fn humanize_field_label(field_path: &str, section_id: &str) -> String {
+    let trimmed = field_path.trim();
+    let stripped = match section_id {
+        "consumable" => trimmed.strip_prefix("consumable.").unwrap_or(trimmed),
+        "exits" => trimmed.strip_prefix("exits.").unwrap_or(trimmed),
+        "scripts" => trimmed.strip_prefix("scripts.").unwrap_or(trimmed),
+        "rewards" => trimmed.strip_prefix("rewards.").unwrap_or(trimmed),
+        "content" => trimmed.strip_prefix("content.").unwrap_or(trimmed),
+        "loot_scripts" => trimmed.strip_prefix("loot.").unwrap_or(trimmed),
+        _ => trimmed,
+    };
+
+    match stripped {
+        "short_desc" => "Short Desc".to_string(),
+        "reset_interval.secs" => "Reset Interval (s)".to_string(),
+        "cooldown_secs" => "Cooldown (s)".to_string(),
+        "respawn_secs" => "Respawn (s)".to_string(),
+        "restock_secs" => "Restock (s)".to_string(),
+        "bab" => "Base Attack Bonus".to_string(),
+        "ac_bonus" => "AC Bonus".to_string(),
+        "ac_penalty" => "AC Penalty".to_string(),
+        "hp" => "HP".to_string(),
+        "mp" => "MP".to_string(),
+        "xp_value" => "XP Value".to_string(),
+        "id" => "ID".to_string(),
+        "giver_npc" => "Giver NPC".to_string(),
+        "turn_in_npc" => "Turn-In NPC".to_string(),
+        other => humanize_key(other),
+    }
+}
+
+pub fn build_section_header_line(
+    title: &str,
+    filled: usize,
+    total: usize,
+    collapsed: bool,
+    is_selected: bool,
+    width: usize,
+) -> Line<'static> {
+    let arrow = if collapsed { "▸" } else { "▾" };
+    let count_str = if filled == 0 {
+        if total == 1 {
+            "empty (1 field)".to_string()
+        } else {
+            format!("empty ({total} fields)")
+        }
+    } else {
+        format!("{filled}/{total}")
+    };
+
+    let prefix = format!(" {arrow} {title} ");
+    let suffix = format!(" {count_str} ");
+    let prefix_w = UnicodeWidthStr::width(prefix.as_str());
+    let suffix_w = UnicodeWidthStr::width(suffix.as_str());
+    let target_w = width.max(prefix_w + suffix_w + 4);
+    let dash_count = target_w.saturating_sub(prefix_w + suffix_w);
+    let rule = "─".repeat(dash_count);
+
+    let (title_style, rule_style, count_style) = if is_selected {
+        (
+            theme::selected_row(),
+            theme::selected_row(),
+            theme::selected_row(),
+        )
+    } else {
+        (
+            Style::default()
+                .fg(theme::PRIMARY)
+                .bg(theme::SURFACE)
+                .add_modifier(Modifier::BOLD),
+            Style::default().fg(theme::BORDER).bg(theme::SURFACE),
+            Style::default().fg(theme::FG_MUTED).bg(theme::SURFACE),
+        )
+    };
+
+    Line::from(vec![
+        Span::styled(prefix, title_style),
+        Span::styled(rule, rule_style),
+        Span::styled(suffix, count_style),
+    ])
+}
+
 /// Flattens an entity's TOML value into Table rows with badges and returns row metadata.
 pub fn populate_dynamic_table(
     table: &mut Table,
     category: &str,
     toml_val: &Value,
     all_known_fields: bool,
+) -> Vec<RowMeta> {
+    let opts = FormViewOptions::show_all();
+    populate_dynamic_table_with_options(table, category, toml_val, all_known_fields, &opts)
+}
+
+/// Flattens an entity's TOML value into sectioned Table rows using view/filter options.
+pub fn populate_dynamic_table_with_options(
+    table: &mut Table,
+    category: &str,
+    toml_val: &Value,
+    all_known_fields: bool,
+    options: &FormViewOptions<'_>,
 ) -> Vec<RowMeta> {
     let mut rows: Vec<FlattenedRow> = Vec::new();
 
@@ -98,26 +413,146 @@ pub fn populate_dynamic_table(
         inject_missing_fields(&mut rows, category);
     }
 
-    // Sort rows intuitively
+    // Sort rows intuitively before grouping array sub-rows under their headers
     rows.sort_by(|a, b| a.sort_key.cmp(&b.sort_key));
 
-    let mut row_metas = Vec::with_capacity(rows.len());
+    struct FormItem {
+        field_path: String,
+        is_filled: bool,
+        rows: Vec<FlattenedRow>,
+    }
 
-    // Convert flattened rows to Table rows and badges
-    for row in rows {
-        let row_idx = table.rows.len();
-        table.add_row(vec![row.display_field, row.display_value]);
-
-        if !row.badges.is_empty() {
-            let row_badges = if let Some(cx) = row.custom_badge_x {
-                RowBadges::at_x(cx, 1, row.badges)
+    let mut items: Vec<FormItem> = Vec::new();
+    let mut iter = rows.into_iter().peekable();
+    while let Some(first) = iter.next() {
+        let field_path = first.meta.field_name().to_string();
+        let is_filled = match &first.meta {
+            RowMeta::Scalar { value, .. } => !value.trim().is_empty(),
+            RowMeta::ArrayHeader { count, .. } => *count > 0,
+            _ => true,
+        };
+        let mut group = vec![first];
+        while let Some(next) = iter.peek() {
+            let belongs = !matches!(
+                next.meta,
+                RowMeta::Scalar { .. }
+                    | RowMeta::ArrayHeader { .. }
+                    | RowMeta::SectionHeader { .. }
+            ) && next.meta.field_name() == field_path;
+            if belongs {
+                if let Some(item_row) = iter.next() {
+                    group.push(item_row);
+                }
             } else {
-                RowBadges::new(1, 2, row.badges)
-            };
-            table.set_row_badges(row_idx, row_badges);
+                break;
+            }
+        }
+        items.push(FormItem {
+            field_path,
+            is_filled,
+            rows: group,
+        });
+    }
+
+    // Group items into ordered sections
+    type SectionKey = (usize, &'static str, &'static str);
+    let mut sections: BTreeMap<SectionKey, Vec<FormItem>> = BTreeMap::new();
+    for item in items {
+        let (sec_id, sec_title, sec_order) = section_for_field(category, &item.field_path);
+        sections
+            .entry((sec_order, sec_id, sec_title))
+            .or_default()
+            .push(item);
+    }
+
+    let filter_lower = options.filter.trim().to_lowercase();
+    let mut row_metas = Vec::new();
+
+    for ((_, sec_id, sec_title), sec_items) in sections {
+        let total_fields = sec_items.len();
+        let filled_fields = sec_items.iter().filter(|it| it.is_filled).count();
+
+        let visible_items: Vec<FormItem> = sec_items
+            .into_iter()
+            .filter(|item| {
+                if !filter_lower.is_empty() {
+                    let label = humanize_field_label(&item.field_path, sec_id).to_lowercase();
+                    let path_l = item.field_path.to_lowercase();
+                    let val_match = item
+                        .rows
+                        .iter()
+                        .any(|r| r.display_value.to_lowercase().contains(&filter_lower));
+                    label.contains(&filter_lower) || path_l.contains(&filter_lower) || val_match
+                } else {
+                    options.show_empty_fields
+                        || options.expanded_empty_sections.contains(sec_id)
+                        || item.is_filled
+                        || is_core_field(category, &item.field_path)
+                }
+            })
+            .collect();
+
+        if !filter_lower.is_empty() && visible_items.is_empty() {
+            continue;
         }
 
-        row_metas.push(row.meta);
+        let collapsed = if !filter_lower.is_empty() {
+            false
+        } else if options.collapsed_sections.contains(sec_id) {
+            true
+        } else {
+            !options.show_empty_fields
+                && filled_fields == 0
+                && !options.expanded_empty_sections.contains(sec_id)
+        };
+
+        table.add_row(vec![
+            sec_title.to_string(),
+            format!("{filled_fields}/{total_fields}"),
+        ]);
+        row_metas.push(RowMeta::SectionHeader {
+            id: sec_id.to_string(),
+            title: sec_title.to_string(),
+            total_fields,
+            filled_fields,
+            collapsed,
+        });
+
+        if collapsed {
+            continue;
+        }
+
+        for mut item in visible_items {
+            if let Some(first) = item.rows.first_mut() {
+                let label = humanize_field_label(&item.field_path, sec_id);
+                if let RowMeta::ArrayHeader { count, .. } = &first.meta {
+                    let count_str = if *count == 1 {
+                        " (1 item)".to_string()
+                    } else {
+                        format!(" ({count} items)")
+                    };
+                    let header_text_len = 2 + 2 + label.chars().count() + count_str.chars().count();
+                    first.custom_badge_x = Some(header_text_len as u16 + 2);
+                }
+                first.display_field = label;
+            }
+
+            for row in item.rows {
+                let row_idx = table.rows.len();
+                table.add_row(vec![row.display_field, row.display_value]);
+
+                if !row.badges.is_empty() {
+                    let row_badges = if let Some(cx) = row.custom_badge_x {
+                        RowBadges::at_x(cx, 1, row.badges)
+                    } else {
+                        RowBadges::new(1, 2, row.badges)
+                    };
+                    table.set_row_badges(row_idx, row_badges);
+                }
+
+                row_metas.push(row.meta);
+            }
+        }
     }
 
     row_metas

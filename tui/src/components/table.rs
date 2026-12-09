@@ -428,7 +428,8 @@ impl Table {
             if let Some(full_line) = self.custom_full_row.get(&idx) {
                 for x in area.x..area.x + area.width {
                     if let Some(cell) = buf.cell_mut((x, y)) {
-                        cell.reset();
+                        cell.set_char(' ');
+                        cell.set_style(theme::canvas_style());
                     }
                 }
                 buf.set_line(area.x, y, full_line, area.width);

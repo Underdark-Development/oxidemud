@@ -1,4 +1,5 @@
 use ratatui::{buffer::Buffer, layout::Rect, widgets::Widget};
+use unicode_width::UnicodeWidthStr;
 
 use super::*;
 use crate::components::dropdown::{
@@ -60,6 +61,28 @@ impl EntityInspectorScreen {
             self.mode_tabs_rect = None;
         }
 
+        self.show_empty_chip_rect = None;
+        if self.view_mode == ViewMode::Structured && !is_raw_content_category(&self.category) {
+            let chip_label = if self.show_empty_fields {
+                " Hide empty (o) "
+            } else {
+                " Show empty (o) "
+            };
+            let chip_w = UnicodeWidthStr::width(chip_label) as u16;
+            let right_limit = self
+                .mode_tabs_rect
+                .map(|r| r.x.saturating_sub(1))
+                .unwrap_or_else(|| (area.x + area.width).saturating_sub(1));
+            let info_end = area.x + (info.chars().count() as u16) + 2;
+            if right_limit >= info_end + chip_w {
+                let chip_x = right_limit - chip_w;
+                let chip_style =
+                    theme::chip_style(theme::ButtonVariant::Default, self.show_empty_fields);
+                buf.set_string(chip_x, area.y, chip_label, chip_style);
+                self.show_empty_chip_rect = Some(Rect::new(chip_x, area.y, chip_w, 1));
+            }
+        }
+
         let inner_area = Rect::new(
             area.x,
             area.y + 1,
@@ -77,21 +100,23 @@ impl EntityInspectorScreen {
         // 1. TOML Syntax / Schema Errors
         if let Some(ref toml_err) = self.raw_editor.error {
             let msg = toml_err.message.clone();
-            for (row_idx, row) in self.table.rows.iter().enumerate() {
+            for row_idx in 0..self.table.rows.len() {
                 if let Some(meta) = self.row_metadata.get(row_idx) {
-                    if meta.is_decoration() {
+                    if meta.is_decoration()
+                        || matches!(meta, dynamic_form::RowMeta::SectionHeader { .. })
+                    {
                         continue;
                     }
-                }
-                let f_name = row[0].trim();
-                if f_name.len() > 1 && msg.contains(f_name) {
-                    self.table.row_errors.insert(
-                        row_idx,
-                        crate::components::table::RowErrorInfo {
-                            message: msg.clone(),
-                            is_toml: true,
-                        },
-                    );
+                    let f_name = meta.field_name();
+                    if f_name.len() > 1 && msg.contains(f_name) {
+                        self.table.row_errors.insert(
+                            row_idx,
+                            crate::components::table::RowErrorInfo {
+                                message: msg.clone(),
+                                is_toml: true,
+                            },
+                        );
+                    }
                 }
             }
         }
@@ -100,21 +125,11 @@ impl EntityInspectorScreen {
         for err in &val_errors {
             if let Some(colon_pos) = err.find(':') {
                 let err_field = &err[..colon_pos];
-                for (row_idx, row) in self.table.rows.iter().enumerate() {
-                    if let Some(meta) = self.row_metadata.get(row_idx) {
-                        if meta.is_decoration() {
-                            continue;
-                        }
-                    }
-                    let field_name = row[0].trim();
-                    if field_name.is_empty() {
+                for row_idx in 0..self.table.rows.len() {
+                    let Some(meta) = self.row_metadata.get(row_idx) else {
                         continue;
-                    }
-                    let is_match = field_name == err_field
-                        || field_name.ends_with(err_field)
-                        || err_field.ends_with(field_name)
-                        || err_field.split('.').next_back() == Some(field_name);
-                    if is_match {
+                    };
+                    if row_matches_error_field(meta, err_field) {
                         self.table.row_errors.entry(row_idx).or_insert_with(|| {
                             crate::components::table::RowErrorInfo {
                                 message: err.clone(),
@@ -159,6 +174,7 @@ impl EntityInspectorScreen {
             area.width.saturating_sub(1),
             area.height.saturating_sub(2),
         );
+        self.last_table_width = table_area.width;
         self.rebuild_custom_lines();
         self.table.render_table(table_area, buf);
 
@@ -467,5 +483,43 @@ impl EntityInspectorScreen {
             let text = format!("{prefix}{check_mark}{}", options[idx]);
             buf.set_string(overlay.x + 2, y, &text, item_style);
         }
+    }
+}
+
+fn row_matches_error_field(meta: &dynamic_form::RowMeta, err_field: &str) -> bool {
+    if meta.is_decoration() || matches!(meta, dynamic_form::RowMeta::SectionHeader { .. }) {
+        return false;
+    }
+    match meta {
+        dynamic_form::RowMeta::SubTableRow {
+            array_field, index, ..
+        }
+        | dynamic_form::RowMeta::ArrayPrimitiveRow {
+            array_field, index, ..
+        } => {
+            let singular = crate::screens::entity_inspector::singularize(array_field);
+            let exact_plural = format!("{array_field}[{index}]");
+            let dot_plural = format!("{array_field}[{index}].");
+            let exact_sing = format!("{singular}[{index}]");
+            let dot_sing = format!("{singular}[{index}].");
+            err_field == exact_plural
+                || err_field.starts_with(&dot_plural)
+                || err_field == exact_sing
+                || err_field.starts_with(&dot_sing)
+        }
+        dynamic_form::RowMeta::ArrayHeader { field, .. } => err_field == field,
+        dynamic_form::RowMeta::Scalar { field, .. } => {
+            if field.is_empty() {
+                return false;
+            }
+            let exit_alias = err_field
+                .strip_prefix("exit.")
+                .map(|d| format!("exits.{d}"));
+            field == err_field
+                || exit_alias.as_deref() == Some(field.as_str())
+                || field.ends_with(&format!(".{err_field}"))
+                || err_field.ends_with(&format!(".{field}"))
+        }
+        _ => false,
     }
 }

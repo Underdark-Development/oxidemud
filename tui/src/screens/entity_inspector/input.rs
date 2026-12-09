@@ -54,6 +54,14 @@ impl EntityInspectorScreen {
         if meta.is_decoration() || matches!(meta, dynamic_form::RowMeta::ArrayHeader { .. }) {
             return;
         }
+        if let dynamic_form::RowMeta::SectionHeader {
+            id, filled_fields, ..
+        } = &meta
+        {
+            self.toggle_section(id, *filled_fields == 0);
+            self.table.selected = Some(row.min(self.table.rows.len().saturating_sub(1)));
+            return;
+        }
         if let dynamic_form::RowMeta::Scalar { field, value } = &meta {
             let lower = value.trim().to_lowercase();
             if lower == "true" || lower == "false" {
@@ -535,21 +543,47 @@ impl EntityInspectorScreen {
             }
             KeyCode::Left | KeyCode::Char('h') if !has_action_modifier(&key) => {
                 if let Some(row) = self.table.selected {
-                    if let Some(dynamic_form::RowMeta::SubTableRow { .. }) =
-                        self.row_metadata.get(row)
-                    {
-                        self.active_sub_col = self.active_sub_col.saturating_sub(1);
+                    match self.row_metadata.get(row).cloned() {
+                        Some(dynamic_form::RowMeta::SectionHeader {
+                            id,
+                            collapsed,
+                            filled_fields,
+                            ..
+                        }) => {
+                            if !collapsed {
+                                self.toggle_section(&id, filled_fields == 0);
+                                self.table.selected =
+                                    Some(row.min(self.table.rows.len().saturating_sub(1)));
+                            }
+                        }
+                        Some(dynamic_form::RowMeta::SubTableRow { .. }) => {
+                            self.active_sub_col = self.active_sub_col.saturating_sub(1);
+                        }
+                        _ => {}
                     }
                 }
             }
             KeyCode::Right | KeyCode::Char('l') if !has_action_modifier(&key) => {
                 if let Some(row) = self.table.selected {
-                    if let Some(dynamic_form::RowMeta::SubTableRow { columns, .. }) =
-                        self.row_metadata.get(row)
-                    {
-                        if self.active_sub_col + 1 < columns.len() {
+                    match self.row_metadata.get(row).cloned() {
+                        Some(dynamic_form::RowMeta::SectionHeader {
+                            id,
+                            collapsed,
+                            filled_fields,
+                            ..
+                        }) => {
+                            if collapsed {
+                                self.toggle_section(&id, filled_fields == 0);
+                                self.table.selected =
+                                    Some(row.min(self.table.rows.len().saturating_sub(1)));
+                            }
+                        }
+                        Some(dynamic_form::RowMeta::SubTableRow { columns, .. })
+                            if self.active_sub_col + 1 < columns.len() =>
+                        {
                             self.active_sub_col += 1;
                         }
+                        _ => {}
                     }
                 }
             }
@@ -620,19 +654,31 @@ impl EntityInspectorScreen {
             }
             KeyCode::Char(' ') if !has_action_modifier(&key) => {
                 if let Some(row) = self.table.selected {
-                    if let Some(dynamic_form::RowMeta::Scalar { field, value }) =
-                        self.row_metadata.get(row).cloned()
-                    {
-                        let lower = value.trim().to_lowercase();
-                        if lower == "true" || lower == "false" {
-                            let new_val = if lower == "true" { "false" } else { "true" };
-                            let _ = self.update_registry(&field, new_val);
-                            self.dirty = true;
-                            self.load_table();
-                            self.table.selected = Some(row);
+                    match self.row_metadata.get(row).cloned() {
+                        Some(dynamic_form::RowMeta::SectionHeader {
+                            id, filled_fields, ..
+                        }) => {
+                            self.toggle_section(&id, filled_fields == 0);
+                            self.table.selected =
+                                Some(row.min(self.table.rows.len().saturating_sub(1)));
                         }
+                        Some(dynamic_form::RowMeta::Scalar { field, value }) => {
+                            let lower = value.trim().to_lowercase();
+                            if lower == "true" || lower == "false" {
+                                let new_val = if lower == "true" { "false" } else { "true" };
+                                let _ = self.update_registry(&field, new_val);
+                                self.dirty = true;
+                                self.load_table();
+                                self.table.selected = Some(row);
+                            }
+                        }
+                        _ => {}
                     }
                 }
+            }
+            KeyCode::Char('o') if !has_action_modifier(&key) => {
+                self.show_empty_fields = !self.show_empty_fields;
+                self.load_table();
             }
             KeyCode::Char('+') | KeyCode::Char('=') | KeyCode::Char('a')
                 if !has_action_modifier(&key) =>
@@ -834,12 +880,19 @@ impl EntityInspectorScreen {
                                     {
                                         (format!("{array_field}[{index}]"), value.clone())
                                     } else {
+                                        let canonical = self
+                                            .row_metadata
+                                            .get(row)
+                                            .map(|m| m.field_name().to_string())
+                                            .unwrap_or_else(|| {
+                                                self.table
+                                                    .rows
+                                                    .get(row)
+                                                    .map(|r| r[0].trim().to_string())
+                                                    .unwrap_or_default()
+                                            });
                                         (
-                                            self.table
-                                                .rows
-                                                .get(row)
-                                                .map(|r| r[0].trim().to_string())
-                                                .unwrap_or_default(),
+                                            canonical,
                                             self.table
                                                 .rows
                                                 .get(row)
@@ -957,8 +1010,17 @@ impl EntityInspectorScreen {
                         return;
                     }
 
-                    if let Some(meta) = self.row_metadata.get(row) {
+                    if let Some(meta) = self.row_metadata.get(row).cloned() {
                         if meta.is_decoration() {
+                            return;
+                        }
+                        if let dynamic_form::RowMeta::SectionHeader {
+                            id, filled_fields, ..
+                        } = meta
+                        {
+                            self.toggle_section(&id, filled_fields == 0);
+                            self.table.selected =
+                                Some(row.min(self.table.rows.len().saturating_sub(1)));
                             return;
                         }
                     }
@@ -1407,6 +1469,16 @@ impl EntityInspectorScreen {
         }
 
         if matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left)) {
+            if let Some(rect) = self.show_empty_chip_rect {
+                if mouse.column >= rect.x
+                    && mouse.column < rect.x + rect.width
+                    && mouse.row == rect.y
+                {
+                    self.show_empty_fields = !self.show_empty_fields;
+                    self.load_table();
+                    return;
+                }
+            }
             if let Some(rect) = self.mode_tabs_rect {
                 if let Some(tab_idx) = self.mode_tabs.hit_test(rect, mouse.column, mouse.row) {
                     if let Some(&target_mode) = self.mode_tabs.data.get(tab_idx) {

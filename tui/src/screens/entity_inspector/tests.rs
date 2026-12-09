@@ -229,20 +229,25 @@ fn ctrl_c_does_not_insert_inline_char_but_bare_c_still_does() {
         params: HashMap::new(),
     };
     let mut inspector = make_test_inspector(vec![room1], "room1");
-    inspector.start_edit(0);
-    let original = inspector.table.rows[0][1].clone();
+    let id_row = inspector
+        .row_metadata
+        .iter()
+        .position(|m| matches!(m, dynamic_form::RowMeta::Scalar { field, .. } if field == "id"))
+        .expect("id row should exist");
+    inspector.start_edit(id_row);
+    let original = inspector.table.rows[id_row][1].clone();
 
     let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
     inspector.handle_key_inline(ctrl_c);
     assert_eq!(
-        inspector.table.rows[0][1], original,
+        inspector.table.rows[id_row][1], original,
         "Ctrl+C must not insert 'c' into the inline field"
     );
 
     let bare_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE);
     inspector.handle_key_inline(bare_c);
     assert!(
-        inspector.table.rows[0][1].ends_with('c'),
+        inspector.table.rows[id_row][1].ends_with('c'),
         "bare 'c' must still insert into the inline field"
     );
 }
@@ -259,7 +264,7 @@ fn test_dynamic_form_skill_shows_all_properties_and_open_script_badge() {
     skill.script = Some("spells/fireball.rhai".to_string());
     registry.skills.insert("fireball".to_string(), skill);
 
-    let inspector = EntityInspectorScreen::new(
+    let mut inspector = EntityInspectorScreen::new(
         registry,
         "skills".to_string(),
         "fireball".to_string(),
@@ -268,11 +273,15 @@ fn test_dynamic_form_skill_shows_all_properties_and_open_script_badge() {
         false,
     );
 
+    // By default, unset optional fields are hidden; pressing 'o' reveals all fields.
+    inspector.handle_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::NONE));
+    assert!(inspector.show_empty_fields);
+
     let field_names: Vec<String> = inspector
-        .table
-        .rows
+        .row_metadata
         .iter()
-        .map(|r| r[0].trim().to_string())
+        .filter(|m| !matches!(m, dynamic_form::RowMeta::SectionHeader { .. }))
+        .map(|m| m.field_name().to_string())
         .collect();
 
     // Must contain all properties including optional ones
@@ -297,10 +306,9 @@ fn test_dynamic_form_skill_shows_all_properties_and_open_script_badge() {
 
     // The script field row must have BadgeKind::OpenScript
     let script_row_idx = inspector
-        .table
-        .rows
+        .row_metadata
         .iter()
-        .position(|r| r[0].trim() == "script")
+        .position(|m| matches!(m, dynamic_form::RowMeta::Scalar { field, .. } if field == "script"))
         .expect("script row must exist");
     let badges = inspector
         .table
@@ -340,10 +348,9 @@ fn test_open_script_badge_click_emits_load_script_action() {
     );
 
     let script_row_idx = inspector
-        .table
-        .rows
+        .row_metadata
         .iter()
-        .position(|r| r[0].trim() == "script")
+        .position(|m| matches!(m, dynamic_form::RowMeta::Scalar { field, .. } if field == "script"))
         .unwrap();
 
     // Render table to populate badge render rects
@@ -544,10 +551,11 @@ fn test_sub_table_rendering_and_navigation() {
 
     // Find portals header row
     let header_row_idx = inspector
-        .table
-        .rows
+        .row_metadata
         .iter()
-        .position(|r| r[0].trim() == "portals")
+        .position(
+            |m| matches!(m, dynamic_form::RowMeta::ArrayHeader { field, .. } if field == "portals"),
+        )
         .expect("portals header row should exist");
 
     // The following rows are TableTopBorder, SubTableHeader, TableHeaderSep, SubTableRow [0], TableBottomBorder
@@ -658,10 +666,11 @@ fn test_sub_table_add_and_remove() {
 
     // Add entry via 'a'
     let header_row_idx = inspector
-        .table
-        .rows
+        .row_metadata
         .iter()
-        .position(|r| r[0].trim() == "portals")
+        .position(
+            |m| matches!(m, dynamic_form::RowMeta::ArrayHeader { field, .. } if field == "portals"),
+        )
         .expect("portals header row should exist");
 
     inspector.table.selected = Some(header_row_idx);
@@ -724,10 +733,11 @@ fn test_primitive_array_table_rendering_and_editing() {
 
     // Find flags header row
     let header_row_idx = inspector
-        .table
-        .rows
+        .row_metadata
         .iter()
-        .position(|r| r[0].trim() == "flags")
+        .position(
+            |m| matches!(m, dynamic_form::RowMeta::ArrayHeader { field, .. } if field == "flags"),
+        )
         .expect("flags header row should exist");
 
     // Array has 2 items -> framed table rows
@@ -820,10 +830,9 @@ fn test_inline_edit_cell_styling_and_cursor() {
 
     // 1. Scalar row edit: edit 'name'
     let name_row = inspector
-        .table
-        .rows
+        .row_metadata
         .iter()
-        .position(|r| r[0].trim() == "name")
+        .position(|m| matches!(m, dynamic_form::RowMeta::Scalar { field, .. } if field == "name"))
         .expect("name row should exist");
 
     inspector.table.selected = Some(name_row);
@@ -1112,10 +1121,11 @@ fn test_spacebar_toggles_boolean_scalar_row() {
 
     // Find allow_revive row
     let revive_row = inspector
-        .table
-        .rows
+        .row_metadata
         .iter()
-        .position(|r| r[0].contains("allow_revive"))
+        .position(
+            |m| matches!(m, dynamic_form::RowMeta::Scalar { field, .. } if field == "allow_revive"),
+        )
         .expect("allow_revive row must exist");
 
     inspector.table.selected = Some(revive_row);
@@ -1401,4 +1411,108 @@ fn test_wrap_text_and_cursor_visual_pos_utf8_safe() {
     let (r, c) = crate::components::text_editor_modal::cursor_to_visual(text, text.len(), 8);
     assert!(r >= 1);
     assert!(c <= 8);
+}
+
+#[test]
+fn test_sectioned_form_collapsing_empty_toggle_and_widgets() {
+    let mut room = RoomTemplate {
+        id: "sec_room".to_string(),
+        area: "starting_vale".to_string(),
+        name: "Section Room".to_string(),
+        description: String::new(),
+        exits: HashMap::new(),
+        portals: Vec::new(),
+        flags: Vec::new(),
+        content: Default::default(),
+        allow_revive: true,
+        no_weather: false,
+        exclude_weather: Vec::new(),
+        additional_weather: HashMap::new(),
+        script: None,
+        params: HashMap::new(),
+    };
+    room.exits.insert(
+        "north".to_string(),
+        ExitTemplate::Simple("room2".to_string()),
+    );
+
+    let mut inspector = make_test_inspector(vec![room], "sec_room");
+
+    // 1. Section headers exist and Identity starts expanded while empty optional fields (e.g. portals) are hidden/collapsed
+    let identity_idx = inspector
+        .row_metadata
+        .iter()
+        .position(|m| matches!(m, dynamic_form::RowMeta::SectionHeader { id, collapsed: false, .. } if id == "identity"))
+        .expect("Identity section must exist and start expanded");
+
+    // Initial selection skips SectionHeader and lands on first field (id)
+    assert_eq!(inspector.table.selected, Some(identity_idx + 1));
+
+    // Portals section has 0 filled fields -> auto-collapsed when show_empty_fields == false
+    assert!(inspector.row_metadata.iter().any(|m| matches!(
+        m,
+        dynamic_form::RowMeta::SectionHeader {
+            id,
+            collapsed: true,
+            filled_fields: 0,
+            ..
+        } if id == "portals"
+    )));
+    assert!(!inspector.row_metadata.iter().any(
+        |m| matches!(m, dynamic_form::RowMeta::ArrayHeader { field, .. } if field == "portals")
+    ));
+
+    // Press Enter on Identity SectionHeader collapses it
+    inspector.table.selected = Some(identity_idx);
+    inspector.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert!(inspector.row_metadata.iter().any(|m| matches!(
+        m,
+        dynamic_form::RowMeta::SectionHeader { id, collapsed: true, .. } if id == "identity"
+    )));
+    assert!(!inspector
+        .row_metadata
+        .iter()
+        .any(|m| matches!(m, dynamic_form::RowMeta::Scalar { field, .. } if field == "id")));
+
+    // Press Right re-expands Identity
+    inspector.handle_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
+    assert!(inspector
+        .row_metadata
+        .iter()
+        .any(|m| matches!(m, dynamic_form::RowMeta::Scalar { field, .. } if field == "id")));
+
+    // Humanized labels + boolean [✓] widget + exit section humanized prefix removal
+    let north_row = inspector
+        .row_metadata
+        .iter()
+        .position(
+            |m| matches!(m, dynamic_form::RowMeta::Scalar { field, .. } if field == "exits.north"),
+        )
+        .expect("exits.north row");
+    assert_eq!(inspector.table.rows[north_row][0], "North");
+
+    let revive_row = inspector
+        .row_metadata
+        .iter()
+        .position(
+            |m| matches!(m, dynamic_form::RowMeta::Scalar { field, .. } if field == "allow_revive"),
+        )
+        .expect("allow_revive row");
+    let widget_text: String = inspector
+        .table
+        .custom_col1
+        .get(&revive_row)
+        .expect("boolean row should have custom_col1 widget")
+        .spans
+        .iter()
+        .map(|s| s.content.as_ref())
+        .collect();
+    assert!(widget_text.contains("[✓] true"));
+
+    // Pressing 'o' reveals empty optional fields (such as exits.south & portals)
+    inspector.handle_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::NONE));
+    assert!(inspector.show_empty_fields);
+    assert!(inspector.row_metadata.iter().any(
+        |m| matches!(m, dynamic_form::RowMeta::Scalar { field, .. } if field == "exits.south")
+    ));
 }
