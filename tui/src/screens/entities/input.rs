@@ -178,9 +178,21 @@ impl EntitiesScreen {
             .as_ref()
             .is_some_and(|d| d.modal_overlay_active())
         {
+            let mut deleted_data = None;
             if let Some(ref mut detail) = self.detail {
                 detail.handle_key(key);
+                if detail.deleted {
+                    deleted_data = Some((
+                        detail.category.clone(),
+                        detail.template_id.clone(),
+                        detail.is_draft,
+                    ));
+                }
             }
+            if let Some((cat, id, is_draft)) = deleted_data {
+                self.apply_detail_deletion(&cat, &id, is_draft);
+            }
+            self.sync_detail_changes();
             return true;
         }
 
@@ -298,6 +310,7 @@ impl EntitiesScreen {
             .as_ref()
             .is_some_and(|d| d.modal_overlay_active())
         {
+            let mut deleted_data = None;
             if let Some(ref mut detail) = self.detail {
                 self.focus = Focus::Detail;
                 let detail_x = area.x + tree_width + 1;
@@ -308,7 +321,18 @@ impl EntitiesScreen {
                     area.height.saturating_sub(1),
                 );
                 detail.handle_mouse(mouse, detail_area);
+                if detail.deleted {
+                    deleted_data = Some((
+                        detail.category.clone(),
+                        detail.template_id.clone(),
+                        detail.is_draft,
+                    ));
+                }
             }
+            if let Some((cat, id, is_draft)) = deleted_data {
+                self.apply_detail_deletion(&cat, &id, is_draft);
+            }
+            self.sync_detail_changes();
             return;
         }
 
@@ -539,38 +563,84 @@ impl EntitiesScreen {
                     let toml_str = detail
                         .serialize_registry_data()
                         .map_err(|e| e.to_string())?;
-                    let new_id = detail.template_id.clone();
-                    let area_id = if cat == "rooms" {
+                    detail.validate_toml(&toml_str)?;
+                    let new_id = detail.get_internal_id().unwrap_or_else(|| old_id.clone());
+                    let area_id: String = if cat == "rooms" {
                         find_room_area(&self.registry, &old_id)
                             .or_else(|| find_room_area(&self.working_registry, &old_id))
                             .unwrap_or("")
+                            .to_string()
                     } else {
-                        ""
+                        String::new()
                     };
                     let old_lookup = if cat == "rooms" {
                         format!("{area_id}:{old_id}")
                     } else {
                         old_id.clone()
                     };
-                    let raw_path = if let Some(path) =
+                    let old_raw_path = if let Some(path) =
                         self.file_map.get(&cat).and_then(|m| m.get(&old_lookup))
                     {
                         path.to_string_lossy().to_string()
                     } else if let Ok(path) = detail.resolve_save_path() {
                         path.to_string_lossy().to_string()
                     } else {
-                        construct_fallback_path(&cat, &new_id, area_id)
+                        construct_fallback_path(&cat, &old_id, &area_id)
                     };
-                    let rel_path = clean_remote_path(&raw_path, &self.content_path);
+                    let old_rel_path = clean_remote_path(&old_raw_path, &self.content_path);
+                    let new_rel_path = if old_id != new_id {
+                        clean_remote_path(
+                            &construct_fallback_path(&cat, &new_id, &area_id),
+                            &self.content_path,
+                        )
+                    } else {
+                        old_rel_path.clone()
+                    };
 
-                    self.pending_action = crate::screens::ScreenAction::RpcCall {
+                    detail.apply_changes(&mut self.working_registry);
+                    if old_id != new_id {
+                        remove_from_registry(&mut self.working_registry, &cat, &old_id);
+                        remove_from_registry(&mut self.registry, &cat, &old_id);
+                        self.unsaved.remove(&(cat.clone(), old_id.clone()));
+                        self.draft_data.remove(&(cat.clone(), old_id.clone()));
+                        self.drafts_dirty = true;
+                        let new_lookup = if cat == "rooms" {
+                            format!("{area_id}:{new_id}")
+                        } else {
+                            new_id.clone()
+                        };
+                        if let Some(m) = self.file_map.get_mut(&cat) {
+                            m.remove(&old_lookup);
+                            m.insert(new_lookup, std::path::PathBuf::from(&new_rel_path));
+                        }
+                    }
+
+                    let write_call = crate::screens::ScreenAction::RpcCall {
                         method: "content.write".to_string(),
                         params: serde_json::json!({
-                            "path": rel_path,
+                            "path": new_rel_path,
                             "content": toml_str,
                         }),
-                        description: format!("save remote entity {cat}/{new_id}"),
+                        description: format!(
+                            "save remote entity {}",
+                            crate::content::display_ref(&cat, &new_id)
+                        ),
                     };
+
+                    if old_id != new_id && !is_draft && old_rel_path != new_rel_path {
+                        let delete_call = crate::screens::ScreenAction::RpcCall {
+                            method: "content.delete".to_string(),
+                            params: serde_json::json!({ "path": old_rel_path }),
+                            description: format!(
+                                "delete remote entity {}",
+                                crate::content::display_ref(&cat, &old_id)
+                            ),
+                        };
+                        self.pending_action =
+                            crate::screens::ScreenAction::RpcBatch(vec![write_call, delete_call]);
+                    } else {
+                        self.pending_action = write_call;
+                    }
                     return Ok(true);
                 }
 
@@ -608,7 +678,6 @@ impl EntitiesScreen {
                 if is_draft {
                     let d = self.detail.as_mut().ok_or("No entity selected")?;
                     d.is_draft = false;
-                    d.content_path = None;
                     self.draft_data.remove(&(cat.clone(), new_id.clone()));
                     self.drafts_dirty = true;
                     let area_id = if cat == "rooms" {
@@ -623,15 +692,11 @@ impl EntitiesScreen {
                     } else {
                         new_id.clone()
                     };
-                    if !self.file_map.contains_key(&cat)
-                        || !self.file_map[&cat].contains_key(&lookup_key)
-                    {
-                        if let Ok(path) = d.resolve_save_path() {
-                            self.file_map
-                                .entry(cat.clone())
-                                .or_default()
-                                .insert(lookup_key, path);
-                        }
+                    if let Ok(path) = d.resolve_save_path() {
+                        self.file_map
+                            .entry(cat.clone())
+                            .or_default()
+                            .insert(lookup_key, path);
                     }
                 }
                 self.unsaved.remove(&(cat, new_id));
@@ -651,7 +716,11 @@ impl EntitiesScreen {
                     Some(d) if !d.id.is_empty() => d,
                     _ => return Ok(false),
                 };
-                if self.detail.is_none() {
+                if self
+                    .detail
+                    .as_ref()
+                    .is_none_or(|d| d.category != data.category || d.template_id != data.id)
+                {
                     self.open_detail(data.category.clone(), data.id.clone());
                 }
                 if let Some(ref mut detail) = self.detail {

@@ -351,7 +351,14 @@ impl Table {
             };
 
             let row_style = if let Some(ref err) = err_info {
-                Style::default().fg(error_fg(err)).bg(theme::DANGER_BG)
+                if is_selected {
+                    Style::default()
+                        .fg(theme::BG)
+                        .bg(error_fg(err))
+                        .add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default().fg(error_fg(err)).bg(theme::DANGER_BG)
+                }
             } else if is_selected {
                 theme::selected_row()
             } else if is_hovered {
@@ -365,9 +372,13 @@ impl Table {
             };
 
             let symbol_style = if let Some(ref err) = err_info {
-                Style::default()
-                    .fg(error_fg(err))
-                    .add_modifier(Modifier::BOLD)
+                if is_selected {
+                    Style::default().fg(theme::BG).add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default()
+                        .fg(error_fg(err))
+                        .add_modifier(Modifier::BOLD)
+                }
             } else if is_selected {
                 Style::default().fg(theme::BG).add_modifier(Modifier::BOLD)
             } else if is_hovered {

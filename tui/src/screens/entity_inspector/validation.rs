@@ -237,7 +237,7 @@ impl EntityInspectorScreen {
         }
     }
 
-    pub(super) fn validate_toml(&self, toml_str: &str) -> Result<(), String> {
+    pub fn validate_toml(&self, toml_str: &str) -> Result<(), String> {
         match category_type_label(&self.category) {
             Some(label) => try_parse_category(&self.category, toml_str)
                 .ok_or_else(|| format!("unknown category: {}", self.category))

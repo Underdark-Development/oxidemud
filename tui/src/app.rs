@@ -65,6 +65,8 @@ pub struct App {
     pub command_palette_open: bool,
     pub command_palette: CommandPalette,
     pub quit_dialog: Option<crate::components::Dialog>,
+    pub pending_quit_after_saves: bool,
+    pub pending_save_rpcs: usize,
     pub notification_history: Vec<(String, String)>,
     pub notification_dialog: Option<crate::components::Dialog>,
     pub network_client: Option<crate::network::SpadeNetworkClient>,
@@ -178,6 +180,8 @@ impl App {
             command_palette_open: false,
             command_palette: CommandPalette::new(),
             quit_dialog: None,
+            pending_quit_after_saves: false,
+            pending_save_rpcs: 0,
             notification_history: Vec::new(),
             notification_dialog: None,
             rpc_resp_tx,
@@ -212,6 +216,35 @@ impl App {
 
     pub fn rpc(&self) -> Option<std::sync::Arc<oxide_ws_rpc::RpcClient>> {
         self.network_client.as_ref().and_then(|c| c.rpc())
+    }
+
+    /// Save all unsaved entities before quitting, aborting quit on error or waiting for RPC saves.
+    pub fn save_all_and_quit(&mut self) {
+        if self.mode == Mode::Online && self.rpc().is_none() {
+            self.pending_quit_after_saves = false;
+            self.set_status("⚠️ Save & Quit aborted: not connected to server RPC");
+            return;
+        }
+        let entities_idx = ScreenId::Entities.as_index();
+        match self.screens[entities_idx].handle_command_action(&CommandAction::SaveAllEntities) {
+            Ok(true) => {
+                self.propagate_registry();
+                self.handle_action();
+                if self.pending_save_rpcs == 0 {
+                    self.should_quit = true;
+                } else {
+                    self.pending_quit_after_saves = true;
+                    self.set_status("Saving entities before quitting...");
+                }
+            }
+            Ok(false) => {
+                self.should_quit = true;
+            }
+            Err(e) => {
+                self.pending_quit_after_saves = false;
+                self.set_status(format!("⚠️ Save & Quit aborted: {e}"));
+            }
+        }
     }
 
     pub fn confirm_quit(&mut self) {
@@ -402,32 +435,31 @@ impl App {
                 self.mode = mode;
                 self.set_status(format!("Switched execution mode to {:?}", mode));
                 if mode == Mode::Offline && old_mode != Mode::Offline {
+                    self.network_client = None;
                     self.reload_content();
-                } else if mode == Mode::Online
-                    && old_mode == Mode::Offline
-                    && self.connection_status() == ConnectionStatus::Connected
-                {
-                    let entities_screen = &mut self.screens[ScreenId::Entities.as_index()];
-                    if let Some(entities) = entities_screen
-                        .as_any_mut()
-                        .downcast_mut::<crate::screens::entities::EntitiesScreen>(
-                    ) {
-                        entities.set_online_status(true);
-                    }
-                    if let Some(rpc) = self.rpc() {
-                        let desc = "fetch remote content catalog".to_string();
-                        let tx = self.rpc_resp_tx.clone();
-                        let params = serde_json::json!({ "include_content": true });
-                        self.add_spade_log(
-                            "[RPC] Auto-fetching remote content (content.list)".to_string(),
-                        );
-                        tokio::spawn(async move {
-                            let res = rpc
-                                .call("content.list", params)
-                                .await
-                                .map_err(|e| e.to_string());
-                            let _ = tx.send((desc, res));
-                        });
+                } else if mode == Mode::Online && old_mode == Mode::Offline {
+                    if self.network_client.is_none() {
+                        let host = self.connection_host.clone();
+                        let port = self.connection_port;
+                        let url = self.connection_url.clone();
+                        let tls = self.connection_tls;
+                        let api_key = self.api_key.clone();
+                        self.network_client = Some(crate::network::SpadeNetworkClient::connect(
+                            url.as_deref(),
+                            &host,
+                            port,
+                            tls,
+                            api_key,
+                        ));
+                    } else if self.connection_status() == ConnectionStatus::Connected {
+                        let entities_screen = &mut self.screens[ScreenId::Entities.as_index()];
+                        if let Some(entities) = entities_screen
+                            .as_any_mut()
+                            .downcast_mut::<crate::screens::entities::EntitiesScreen>(
+                        ) {
+                            entities.set_online_status(true);
+                        }
+                        self.refresh_remote_content();
                     }
                 }
             }
@@ -537,6 +569,9 @@ impl App {
                     description,
                 } => {
                     if let Some(rpc) = self.rpc() {
+                        if description.starts_with("save remote entity ") {
+                            self.pending_save_rpcs = self.pending_save_rpcs.saturating_add(1);
+                        }
                         let desc = description.clone();
                         let tx = self.rpc_resp_tx.clone();
                         self.add_spade_log(format!("[RPC] Dispatching {description} ({method})"));
@@ -546,6 +581,7 @@ impl App {
                         });
                         self.set_status(format!("Sending {description}..."));
                     } else {
+                        self.pending_quit_after_saves = false;
                         self.add_spade_log(format!(
                             "[RPC ERROR] Cannot {description}: not connected to server RPC (edits kept in memory)"
                         ));
@@ -564,6 +600,10 @@ impl App {
                                 description,
                             } = action
                             {
+                                if description.starts_with("save remote entity ") {
+                                    self.pending_save_rpcs =
+                                        self.pending_save_rpcs.saturating_add(1);
+                                }
                                 let desc = description.clone();
                                 let tx = self.rpc_resp_tx.clone();
                                 let rpc = rpc.clone();
@@ -579,6 +619,7 @@ impl App {
                         }
                         self.set_status(format!("Saving {total} entities remotely..."));
                     } else {
+                        self.pending_quit_after_saves = false;
                         self.add_spade_log(
                             "[RPC ERROR] Cannot save entities: not connected to server RPC (edits kept in memory)".into(),
                         );
@@ -737,6 +778,7 @@ impl App {
                                 }
                             }
                         } else if let Some(target) = desc.strip_prefix("save remote entity ") {
+                            self.pending_save_rpcs = self.pending_save_rpcs.saturating_sub(1);
                             // Singleton config assets (motd, banner) collapse to
                             // `cat` only; recover cat == id from the plain form.
                             let (cat, id) = match target.split_once('/') {
@@ -751,6 +793,9 @@ impl App {
                                 entities.commit_saved_entity(&cat, &id);
                             }
                             self.propagate_registry();
+                            if self.pending_quit_after_saves && self.pending_save_rpcs == 0 {
+                                self.should_quit = true;
+                            }
                         } else if desc.starts_with("delete remote entity ") {
                             self.propagate_registry();
                         }
@@ -763,8 +808,19 @@ impl App {
                         }
                     }
                     Err(err) => {
+                        if desc.starts_with("save remote entity ") {
+                            self.pending_save_rpcs = self.pending_save_rpcs.saturating_sub(1);
+                            if self.pending_quit_after_saves {
+                                self.pending_quit_after_saves = false;
+                                self.set_status(format!(
+                                    "⚠️ Save & Quit aborted ({desc} failed): {err}"
+                                ));
+                            }
+                        }
                         self.add_spade_log(format!("[RPC ERROR] {desc} failed: {err}"));
-                        self.set_status(format!("{desc} failed: {err}"));
+                        if !self.pending_quit_after_saves {
+                            self.set_status(format!("{desc} failed: {err}"));
+                        }
                         if desc == "fetch remote content catalog" {
                             let entities_screen = &mut self.screens[ScreenId::Entities.as_index()];
                             if let Some(entities) = entities_screen
@@ -788,7 +844,11 @@ impl App {
                     dash.ping_ms = ping;
                 }
 
-                if let Some(telemetry) = client.poll_telemetry() {
+                let mut latest_telemetry = None;
+                while let Some(t) = client.poll_telemetry() {
+                    latest_telemetry = Some(t);
+                }
+                if let Some(telemetry) = latest_telemetry {
                     let screen = &mut self.screens[ScreenId::LiveDashboard.as_index()];
                     if let Some(dash) = screen.as_any_mut().downcast_mut::<LiveDashboardScreen>() {
                         dash.update_telemetry(telemetry, status, ping);
@@ -896,7 +956,8 @@ impl App {
                 crate::event::Event::Mouse(mouse) if self.prefs.mouse => {
                     self.mouse_pos = Some((mouse.column, mouse.row));
                     let size = terminal.size()?;
-                    let main_area = Rect::new(0, 2, size.width, size.height.saturating_sub(4));
+                    let main_area =
+                        crate::ui::main_content_area(Rect::new(0, 0, size.width, size.height));
 
                     // Route mouse to quit dialog if active
                     if let Some(ref mut dialog) = self.quit_dialog {
@@ -906,8 +967,7 @@ impl App {
                                 self.quit_dialog = None;
                             } else if btn == 1 {
                                 self.quit_dialog = None;
-                                self.handle_command_action(CommandAction::SaveEntity);
-                                self.should_quit = true;
+                                self.save_all_and_quit();
                             } else if btn == 2 {
                                 self.quit_dialog = None;
                                 self.should_quit = true;

@@ -321,43 +321,69 @@ impl EntityInspectorScreen {
             KeyCode::Char(c) => {
                 match state.focused_field {
                     SpawnModalField::Label => {
-                        let idx = state.label_cursor.min(state.label.len());
+                        let mut idx = state.label_cursor.min(state.label.len());
+                        while idx > 0 && !state.label.is_char_boundary(idx) {
+                            idx -= 1;
+                        }
                         state.label.insert(idx, c);
-                        state.label_cursor += 1;
+                        state.label_cursor = idx + c.len_utf8();
                     }
                     SpawnModalField::Room => {
-                        let idx = state.room_cursor.min(state.room.len());
+                        let mut idx = state.room_cursor.min(state.room.len());
+                        while idx > 0 && !state.room.is_char_boundary(idx) {
+                            idx -= 1;
+                        }
                         state.room.insert(idx, c);
-                        state.room_cursor += 1;
+                        state.room_cursor = idx + c.len_utf8();
                     }
                     SpawnModalField::Description => {
-                        let idx = state.desc_cursor.min(state.description.len());
+                        let mut idx = state.desc_cursor.min(state.description.len());
+                        while idx > 0 && !state.description.is_char_boundary(idx) {
+                            idx -= 1;
+                        }
                         state.description.insert(idx, c);
-                        state.desc_cursor += 1;
+                        state.desc_cursor = idx + c.len_utf8();
                     }
                     _ => {}
                 }
                 true
             }
             KeyCode::Backspace => {
+                fn prev_cb(s: &str, cur: usize) -> usize {
+                    let mut c = cur.min(s.len());
+                    while c > 0 && !s.is_char_boundary(c) {
+                        c -= 1;
+                    }
+                    if c == 0 {
+                        return 0;
+                    }
+                    c -= 1;
+                    while c > 0 && !s.is_char_boundary(c) {
+                        c -= 1;
+                    }
+                    c
+                }
                 match state.focused_field {
                     SpawnModalField::Label => {
                         if state.label_cursor > 0 && !state.label.is_empty() {
-                            state.label_cursor -= 1;
-                            state.label.remove(state.label_cursor);
+                            let prev = prev_cb(&state.label, state.label_cursor);
+                            state.label.remove(prev);
+                            state.label_cursor = prev;
                         }
                     }
                     SpawnModalField::Room => {
                         if state.room_cursor > 0 && !state.room.is_empty() {
-                            state.room_cursor -= 1;
-                            state.room.remove(state.room_cursor);
+                            let prev = prev_cb(&state.room, state.room_cursor);
+                            state.room.remove(prev);
+                            state.room_cursor = prev;
                         }
                     }
                     SpawnModalField::Description
                         if state.desc_cursor > 0 && !state.description.is_empty() =>
                     {
-                        state.desc_cursor -= 1;
-                        state.description.remove(state.desc_cursor);
+                        let prev = prev_cb(&state.description, state.desc_cursor);
+                        state.description.remove(prev);
+                        state.desc_cursor = prev;
                     }
                     _ => {}
                 }
@@ -827,9 +853,13 @@ pub(super) fn render_modal_text_field(
         }
     }
 
+    let mut cursor = cursor.min(value.len());
+    while cursor > 0 && !value.is_char_boundary(cursor) {
+        cursor -= 1;
+    }
     let max_chars = field_width.saturating_sub(2);
     let total_chars = value.chars().count();
-    let char_cursor = value[..cursor.min(value.len())].chars().count();
+    let char_cursor = value[..cursor].chars().count();
     let scroll_offset = if char_cursor >= max_chars {
         char_cursor + 1 - max_chars
     } else {

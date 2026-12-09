@@ -18,17 +18,12 @@ pub fn render_dropdown_box(buf: &mut Buffer, rect: Rect, border_style: Style) {
         .border_type(BorderType::Rounded)
         .border_style(border_style)
         .style(theme::canvas_style());
+    let inner = block.inner(rect);
     block.render(rect, buf);
-    for y in rect.y..rect.y + rect.height {
-        for x in rect.x..rect.x + rect.width {
+    for y in inner.y..inner.y + inner.height {
+        for x in inner.x..inner.x + inner.width {
             if let Some(cell) = buf.cell_mut((x, y)) {
-                if x > rect.x
-                    && x < rect.x + rect.width - 1
-                    && y > rect.y
-                    && y < rect.y + rect.height - 1
-                {
-                    cell.set_char(' ');
-                }
+                cell.set_char(' ');
                 cell.set_style(theme::canvas_style());
             }
         }

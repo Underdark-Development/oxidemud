@@ -1347,3 +1347,50 @@ fn test_validation_tooltip_does_not_appear_on_table_border() {
         );
     }
 }
+
+#[test]
+fn test_duplicate_rewrites_internal_id_and_raw_toml_serializes_active_mode() {
+    let mut inspector = make_test_inspector(
+        vec![RoomTemplate {
+            id: "town_square".into(),
+            area: "starting_vale".into(),
+            name: "Town Square".into(),
+            description: "Center of town".into(),
+            flags: vec![],
+            exits: HashMap::new(),
+            portals: vec![],
+            content: Default::default(),
+            allow_revive: false,
+            no_weather: false,
+            exclude_weather: Vec::new(),
+            additional_weather: HashMap::new(),
+            script: None,
+            params: HashMap::new(),
+        }],
+        "town_square",
+    );
+    inspector.duplicate_entity();
+    assert_eq!(inspector.template_id, "town_square_copy");
+    assert_eq!(
+        inspector.get_internal_id().as_deref(),
+        Some("town_square_copy")
+    );
+
+    inspector.toggle_view_mode();
+    assert_eq!(inspector.view_mode, ViewMode::RawToml);
+    inspector
+        .raw_editor
+        .set_content("id = \"custom_room\"\narea = \"starting_vale\"\nname = \"Custom\"");
+    let serialized = inspector.serialize_registry_data().unwrap();
+    assert!(serialized.contains("custom_room"));
+}
+
+#[test]
+fn test_wrap_text_and_cursor_visual_pos_utf8_safe() {
+    let text = "Héllo ✨ world\nSecond line 🌍";
+    let wrapped = wrap_text(text, 6);
+    assert!(!wrapped.is_empty());
+    let (r, c) = cursor_visual_pos(text, text.len(), 6);
+    assert!(r >= 1);
+    assert!(c < 6);
+}

@@ -769,23 +769,26 @@ fn draw_box(
         );
     }
 
-    let display_id = if room_id.len() > 14 {
-        &room_id[..14]
-    } else {
-        room_id
-    };
-    let pad = (14 - display_id.len()) / 2;
-    set_str_safe(buf, area, x + 1 + pad as i32, y + 1, display_id, text_style);
+    let display_id: String = room_id.chars().take(14).collect();
+    let pad = 14usize.saturating_sub(display_id.chars().count()) / 2;
+    set_str_safe(
+        buf,
+        area,
+        x + 1 + pad as i32,
+        y + 1,
+        &display_id,
+        text_style,
+    );
 
     if let Some(name) = room_name {
-        let display_name = if name.len() > 14 { &name[..14] } else { name };
-        let pad_name = (14 - display_name.len()) / 2;
+        let display_name: String = name.chars().take(14).collect();
+        let pad_name = 14usize.saturating_sub(display_name.chars().count()) / 2;
         set_str_safe(
             buf,
             area,
             x + 1 + pad_name as i32,
             y + 3,
-            display_name,
+            &display_name,
             text_style,
         );
     }
@@ -815,8 +818,9 @@ fn draw_dig_box(buf: &mut Buffer, area: Rect, x: i32, y: i32, dir_label: &str, i
     set_str_safe(buf, area, x, y + 4, "└╌╌╌╌╌╌╌╌╌╌╌╌╌╌┘", border_style);
 
     let display_str = format!("+ Dig {}", dir_label);
-    if display_str.len() <= 14 {
-        let pad = (14 - display_str.len()) / 2;
+    let char_count = display_str.chars().count();
+    if char_count <= 14 {
+        let pad = (14 - char_count) / 2;
         set_str_safe(
             buf,
             area,
@@ -826,8 +830,7 @@ fn draw_dig_box(buf: &mut Buffer, area: Rect, x: i32, y: i32, dir_label: &str, i
             text_style,
         );
     } else {
-        // Fallback truncation
-        let truncated = &display_str[..14];
-        set_str_safe(buf, area, x + 1, y + 2, truncated, text_style);
+        let truncated: String = display_str.chars().take(14).collect();
+        set_str_safe(buf, area, x + 1, y + 2, &truncated, text_style);
     }
 }

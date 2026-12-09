@@ -16,8 +16,23 @@ use ratatui::{
     widgets::{Block, BorderType, Borders, Clear, Widget},
 };
 
+use crate::components::button::is_safe_button_label;
 use crate::components::Button;
 use crate::theme::{self, ButtonState, DialogTone};
+
+/// Apply consistent dimming across the full backdrop behind an overlay/modal.
+pub fn dim_backdrop(buf: &mut Buffer, area: Rect) {
+    for y in area.y..area.y + area.height {
+        for x in area.x..area.x + area.width {
+            if let Some(cell) = buf.cell_mut((x, y)) {
+                cell.set_style(cell.style().add_modifier(Modifier::DIM));
+                if cell.fg == theme::FG {
+                    cell.set_fg(theme::FG_FAINT);
+                }
+            }
+        }
+    }
+}
 
 /// Geometry produced by rendering the modal shell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -148,7 +163,8 @@ impl Modal {
         let modal_area = self.compute_rect(area, desired_w, desired_h);
         self.modal_area = Some(modal_area);
 
-        // 1. Clear backdrop and dim underlying area
+        // 1. Dim surrounding backdrop and clear modal region
+        dim_backdrop(buf, area);
         Clear.render(modal_area, buf);
         for y in modal_area.y..modal_area.y + modal_area.height {
             for x in modal_area.x..modal_area.x + modal_area.width {
@@ -270,11 +286,7 @@ impl Modal {
 }
 
 fn is_safe_label(label: &str) -> bool {
-    let lower = label.to_lowercase();
-    lower.contains("cancel")
-        || lower.contains("no")
-        || lower.contains("dismiss")
-        || lower.contains("close")
+    is_safe_button_label(label)
 }
 
 #[cfg(test)]

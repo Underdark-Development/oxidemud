@@ -1,10 +1,21 @@
 use crate::app::App;
 use crate::theme;
 use ratatui::{
-    layout::{Constraint, Layout},
+    layout::{Constraint, Layout, Rect},
     style::Style,
     Frame,
 };
+use unicode_width::UnicodeWidthStr;
+
+/// Compute the main content viewport rect matching [`render`].
+pub fn main_content_area(area: Rect) -> Rect {
+    Rect::new(
+        area.x,
+        area.y.saturating_add(2),
+        area.width,
+        area.height.saturating_sub(4),
+    )
+}
 
 pub fn render(app: &mut App, frame: &mut Frame) {
     let area = frame.area();
@@ -52,18 +63,11 @@ pub fn render(app: &mut App, frame: &mut Frame) {
     let mouse_pos = if overlay_active { None } else { app.mouse_pos };
     app.active_screen_mut().render(content_area, buf, mouse_pos);
 
+    // --- Status bar (rendered BEFORE global overlays so overlays cover/dim it cleanly) ---
+    render_status_bar(app, buf, status_area);
+
     // --- Command Palette Overlay ---
     if app.command_palette_open {
-        for y in area.y..area.y + area.height {
-            for x in area.x..area.x + area.width {
-                if let Some(cell) = buf.cell_mut((x, y)) {
-                    cell.set_style(cell.style().add_modifier(ratatui::style::Modifier::DIM));
-                    if cell.fg == theme::FG {
-                        cell.set_fg(theme::FG_FAINT);
-                    }
-                }
-            }
-        }
         let mouse_pos = app.mouse_pos;
         app.command_palette.render(area, buf, mouse_pos);
     }
@@ -80,8 +84,13 @@ pub fn render(app: &mut App, frame: &mut Frame) {
 
     // --- Menu dropdown overlays (render last, on top of everything) ---
     app.menu_bar.render_dropdowns(buf, area);
+}
 
-    // --- Status bar ---
+fn render_status_bar(app: &App, buf: &mut ratatui::buffer::Buffer, status_area: Rect) {
+    if status_area.width == 0 || status_area.height == 0 {
+        return;
+    }
+
     let status_msg = app
         .status_message
         .as_ref()
@@ -121,7 +130,14 @@ pub fn render(app: &mut App, frame: &mut Frame) {
                         .network_client
                         .as_ref()
                         .and_then(|c| c.drop_reason())
-                        .map(|r| format!(" ({r})"))
+                        .map(|r| {
+                            let truncated: String = r.chars().take(36).collect();
+                            if r.chars().count() > 36 {
+                                format!(" ({truncated}…)")
+                            } else {
+                                format!(" ({truncated})")
+                            }
+                        })
                         .unwrap_or_default();
                     (
                         format!(" reconnecting ○ {target}{reason} "),
@@ -132,13 +148,15 @@ pub fn render(app: &mut App, frame: &mut Frame) {
             }
         }
     };
-    let badge_x = (status_area.x + status_area.width).saturating_sub(mode_badge.len() as u16 + 1);
+    let badge_w = (mode_badge.width() as u16).min(status_area.width);
+    let badge_x = (status_area.x + status_area.width).saturating_sub(badge_w + 1);
+    let badge_clipped: String = mode_badge.chars().take(badge_w as usize).collect();
 
     // Render right-aligned mode badge
     buf.set_string(
         badge_x,
         status_area.y,
-        &mode_badge,
+        &badge_clipped,
         Style::default()
             .fg(badge_fg)
             .bg(badge_bg)
@@ -166,7 +184,7 @@ pub fn render(app: &mut App, frame: &mut Frame) {
 
     if !parts.is_empty() {
         let left_text = format!(" {}", parts.join(" | "));
-        if status_area.x + (left_text.len() as u16) < badge_x {
+        if status_area.x + (left_text.width() as u16) < badge_x {
             buf.set_string(
                 status_area.x,
                 status_area.y,
@@ -177,23 +195,27 @@ pub fn render(app: &mut App, frame: &mut Frame) {
     }
 
     // Status line 1: reserved for messages (status updates, error alerts)
-    if let Some(msg) = status_msg {
-        let fg = if msg.starts_with('✓') {
-            theme::POSITIVE
-        } else if msg.starts_with("⚠️")
-            || msg.contains("ERROR")
-            || msg.contains("failed")
-            || msg.contains("Error")
-        {
-            theme::DANGER
-        } else {
-            theme::WARNING
-        };
-        buf.set_string(
-            status_area.x,
-            status_area.y + 1,
-            format!(" {msg}"),
-            Style::default().fg(fg).bg(theme::PANEL),
-        );
+    if status_area.height >= 2 {
+        if let Some(msg) = status_msg {
+            let fg = if msg.starts_with('✓') {
+                theme::POSITIVE
+            } else if msg.starts_with("⚠️")
+                || msg.contains("ERROR")
+                || msg.contains("failed")
+                || msg.contains("Error")
+            {
+                theme::DANGER
+            } else {
+                theme::WARNING
+            };
+            let max_msg_w = status_area.width.saturating_sub(2) as usize;
+            let trimmed: String = msg.chars().take(max_msg_w).collect();
+            buf.set_string(
+                status_area.x,
+                status_area.y + 1,
+                format!(" {trimmed}"),
+                Style::default().fg(fg).bg(theme::PANEL),
+            );
+        }
     }
 }

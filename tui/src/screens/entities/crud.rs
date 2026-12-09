@@ -19,6 +19,7 @@ impl EntitiesScreen {
             RemoteSyncState::Syncing
                 | RemoteSyncState::Synced { .. }
                 | RemoteSyncState::Disconnected { .. }
+                | RemoteSyncState::Error(_)
         )
     }
 
@@ -146,7 +147,7 @@ impl EntitiesScreen {
 
     /// Reverts unsaved changes on the currently selected or inspected entity,
     /// restoring it to the server/disk baseline (or removing it if it's an unsaved draft).
-    pub(super) fn revert_current_entity(&mut self) -> Result<bool, String> {
+    pub fn revert_current_entity(&mut self) -> Result<bool, String> {
         let (cat, id) = if let Some(ref detail) = self.detail {
             (detail.category.clone(), detail.template_id.clone())
         } else if let Some(data) = self.tree.selected_data() {
@@ -164,6 +165,7 @@ impl EntitiesScreen {
             self.remove_draft(&cat, &id);
             self.unsaved.remove(&(cat.clone(), id.clone()));
             remove_from_registry(&mut self.working_registry, &cat, &id);
+            remove_from_registry(&mut self.registry, &cat, &id);
             self.detail = None;
             self.focus = Focus::Tree;
             self.rebuild_tree();
@@ -198,11 +200,24 @@ impl EntitiesScreen {
     }
 
     pub fn commit_saved_entity(&mut self, cat: &str, id: &str) {
+        let mut prev_id = None;
         if let Some(ref mut detail) = self.detail {
             if detail.category == cat && detail.template_id == id {
+                let was_id = detail.template_id.clone();
                 detail.apply_changes(&mut self.working_registry);
                 detail.dirty = false;
+                detail.raw_editor.dirty = false;
+                detail.is_draft = false;
+                if was_id != detail.template_id {
+                    prev_id = Some(was_id);
+                }
             }
+        }
+        if let Some(old) = prev_id {
+            remove_from_registry(&mut self.working_registry, cat, &old);
+            remove_from_registry(&mut self.registry, cat, &old);
+            self.unsaved.remove(&(cat.to_string(), old.clone()));
+            self.remove_draft(cat, &old);
         }
         copy_entity_between_registries(&self.working_registry, &mut self.registry, cat, id);
         self.unsaved.remove(&(cat.to_string(), id.to_string()));
@@ -240,17 +255,18 @@ impl EntitiesScreen {
         let saved_drafts = std::mem::take(&mut self.draft_data);
         let preserved_unsaved = std::mem::take(&mut self.unsaved);
         let old_working = self.working_registry.clone();
-        let (mut registry, file_map) = content::load_templates(&self.content_path);
-        // Re-insert draft entities into the new registry
+        let (pristine_registry, file_map) = content::load_templates(&self.content_path);
+        let mut working = pristine_registry.clone();
+        // Re-insert draft entities into the working copy (keeping pristine self.registry clean)
         for ((cat, id), toml_str) in &saved_drafts {
-            insert_draft_into_registry(&mut registry, cat, id, toml_str);
+            insert_draft_into_registry(&mut working, cat, id, toml_str);
         }
         // Re-apply preserved unsaved modifications on top of the disk baseline
         for (cat, id) in &preserved_unsaved {
-            copy_entity_between_registries(&old_working, &mut registry, cat, id);
+            copy_entity_between_registries(&old_working, &mut working, cat, id);
         }
-        self.registry = registry.clone();
-        self.working_registry = registry;
+        self.registry = pristine_registry;
+        self.working_registry = working;
         self.file_map = file_map;
         self.draft_data = saved_drafts;
         self.unsaved = preserved_unsaved;
@@ -289,16 +305,31 @@ impl EntitiesScreen {
             if detail.dirty {
                 let old_id = detail.template_id.clone();
                 detail.apply_changes(&mut self.working_registry);
-                let renamed = detail.template_id != old_id;
+                let new_id = detail.template_id.clone();
+                let renamed = new_id != old_id;
+                let was_draft = detail.is_draft
+                    || self
+                        .draft_data
+                        .contains_key(&(detail.category.clone(), old_id.clone()));
                 if renamed {
                     self.unsaved
                         .remove(&(detail.category.clone(), old_id.clone()));
-                    self.draft_data.remove(&(detail.category.clone(), old_id));
-                    self.drafts_dirty = true;
+                    if self
+                        .draft_data
+                        .remove(&(detail.category.clone(), old_id.clone()))
+                        .is_some()
+                    {
+                        self.drafts_dirty = true;
+                    }
                 }
-                let inserted = self
-                    .unsaved
-                    .insert((detail.category.clone(), detail.template_id.clone()));
+                if was_draft {
+                    if let Ok(toml_str) = detail.serialize_registry_data() {
+                        self.draft_data
+                            .insert((detail.category.clone(), new_id.clone()), toml_str);
+                        self.drafts_dirty = true;
+                    }
+                }
+                let inserted = self.unsaved.insert((detail.category.clone(), new_id));
                 if inserted || renamed {
                     self.rebuild_tree();
                 }

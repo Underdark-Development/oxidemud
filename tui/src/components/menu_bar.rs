@@ -362,12 +362,15 @@ impl MenuBar {
                 .unwrap_or(0);
             max_w = max_w.max(label_w + shortcut_w);
         }
-        let w = (max_w + 6).clamp(18, 36);
-        let sub_x = parent_rect.x + parent_rect.width;
-        let sub_x = sub_x.min(area.x + area.width - w);
-        let item_y = parent_rect.y + 1 + item_idx as u16;
-        let h = items.len() as u16 + 2;
-        Rect::new(sub_x, item_y, w, h.min(area.height.saturating_sub(2)))
+        let w = (max_w + 6).clamp(18, 36).min(area.width.max(4));
+        let sub_x = parent_rect.x.saturating_add(parent_rect.width);
+        let sub_x = sub_x.min(area.x + area.width.saturating_sub(w));
+        let item_y = parent_rect
+            .y
+            .saturating_add(1)
+            .saturating_add(item_idx as u16);
+        let h = (items.len() as u16 + 2).min(area.height.saturating_sub(2));
+        Rect::new(sub_x, item_y, w, h)
     }
 
     fn render_dropdown(
@@ -388,8 +391,8 @@ impl MenuBar {
             }
 
             if item.is_separator() {
-                let sep_x = rect.x + 2;
-                let sep_end = rect.x + rect.width - 2;
+                let sep_x = rect.x.saturating_add(2);
+                let sep_end = rect.x + rect.width.saturating_sub(2);
                 for sx in sep_x..sep_end {
                     if let Some(cell) = buf.cell_mut((sx, y)) {
                         cell.set_char('─');
@@ -421,9 +424,9 @@ impl MenuBar {
             if item.has_submenu() {
                 let is_open = self.open_submenu.as_ref().is_some_and(|s| s.0 == i);
                 let arrow = if is_open { "▾" } else { "▸" };
-                buf.set_string(rect.x + rect.width - 3, y, arrow, item_style);
+                buf.set_string(rect.x + rect.width.saturating_sub(3), y, arrow, item_style);
             } else if let Some(ref shortcut) = item.shortcut {
-                let shortcut_x = rect.x + rect.width - 2 - shortcut.len() as u16;
+                let shortcut_x = rect.x + rect.width.saturating_sub(2 + shortcut.len() as u16);
                 if shortcut_x > label_end + 1 {
                     buf.set_string(shortcut_x, y, shortcut, item_style);
                 }
@@ -638,9 +641,9 @@ impl MenuBar {
             let dropdown_rect = self.dropdown_rect(full_area, menu_idx, &items);
 
             let in_dropdown_interior = x > dropdown_rect.x
-                && x < dropdown_rect.x + dropdown_rect.width - 1
+                && x < dropdown_rect.x + dropdown_rect.width.saturating_sub(1)
                 && y > dropdown_rect.y
-                && y < dropdown_rect.y + dropdown_rect.height - 1;
+                && y < dropdown_rect.y + dropdown_rect.height.saturating_sub(1);
 
             if in_dropdown_interior {
                 let row = (y - dropdown_rect.y - 1) as usize;
@@ -701,9 +704,9 @@ impl MenuBar {
                     let sub_rect = self.submenu_rect(full_area, dropdown_rect, sub_idx, &sub_items);
 
                     if x > sub_rect.x
-                        && x < sub_rect.x + sub_rect.width - 1
+                        && x < sub_rect.x + sub_rect.width.saturating_sub(1)
                         && y > sub_rect.y
-                        && y < sub_rect.y + sub_rect.height - 1
+                        && y < sub_rect.y + sub_rect.height.saturating_sub(1)
                     {
                         in_submenu_interior = true;
                         let row = (y - sub_rect.y - 1) as usize;

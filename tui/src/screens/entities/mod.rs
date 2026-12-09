@@ -162,6 +162,7 @@ impl Screen for EntitiesScreen {
 
     fn update_registry(&mut self, registry: &TemplateRegistry) {
         self.registry = registry.clone();
+        self.working_registry = registry.clone();
         self.rebuild_tree();
     }
 

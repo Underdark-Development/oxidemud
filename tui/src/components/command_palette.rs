@@ -372,6 +372,7 @@ impl CommandPalette {
         let y = area.y + (area.height.saturating_sub(height)) / 2;
         let palette_area = Rect::new(x, y, width, height);
 
+        crate::components::dim_backdrop(buf, area);
         Clear.render(palette_area, buf);
 
         let block = Block::default()

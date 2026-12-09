@@ -118,17 +118,49 @@ impl ScriptConsoleScreen {
         }
     }
 
+    fn clamp_char_boundary(s: &str, idx: usize) -> usize {
+        let mut c = idx.min(s.len());
+        while c > 0 && !s.is_char_boundary(c) {
+            c -= 1;
+        }
+        c
+    }
+
+    fn prev_char_boundary(s: &str, idx: usize) -> usize {
+        let mut c = Self::clamp_char_boundary(s, idx);
+        if c == 0 {
+            return 0;
+        }
+        c -= 1;
+        while c > 0 && !s.is_char_boundary(c) {
+            c -= 1;
+        }
+        c
+    }
+
+    fn next_char_boundary(s: &str, idx: usize) -> usize {
+        let mut c = Self::clamp_char_boundary(s, idx);
+        if c >= s.len() {
+            return s.len();
+        }
+        c += 1;
+        while c < s.len() && !s.is_char_boundary(c) {
+            c += 1;
+        }
+        c
+    }
+
     fn insert_char(&mut self, c: char) {
         let line = &mut self.lines[self.cursor_y];
-        self.cursor_x = self.cursor_x.min(line.len());
+        self.cursor_x = Self::clamp_char_boundary(line, self.cursor_x);
         line.insert(self.cursor_x, c);
-        self.cursor_x += 1;
+        self.cursor_x += c.len_utf8();
         self.ensure_cursor_visible();
     }
 
     fn insert_newline(&mut self) {
         let line = &mut self.lines[self.cursor_y];
-        self.cursor_x = self.cursor_x.min(line.len());
+        self.cursor_x = Self::clamp_char_boundary(line, self.cursor_x);
         let next_part = line.split_off(self.cursor_x);
         self.lines.insert(self.cursor_y + 1, next_part);
         self.cursor_y += 1;
@@ -139,11 +171,16 @@ impl ScriptConsoleScreen {
     fn delete_prev_char(&mut self) {
         if self.cursor_x > 0 {
             let line = &mut self.lines[self.cursor_y];
-            self.cursor_x = self.cursor_x.min(line.len());
-            line.remove(self.cursor_x - 1);
-            self.cursor_x -= 1;
-            self.ensure_cursor_visible();
-        } else if self.cursor_y > 0 {
+            let cur = Self::clamp_char_boundary(line, self.cursor_x);
+            if cur > 0 {
+                let prev = Self::prev_char_boundary(line, cur);
+                line.remove(prev);
+                self.cursor_x = prev;
+                self.ensure_cursor_visible();
+                return;
+            }
+        }
+        if self.cursor_y > 0 {
             let current_line = self.lines.remove(self.cursor_y);
             self.cursor_y -= 1;
             let prev_line = &mut self.lines[self.cursor_y];
@@ -155,7 +192,7 @@ impl ScriptConsoleScreen {
 
     fn delete_next_char(&mut self) {
         let line = &mut self.lines[self.cursor_y];
-        self.cursor_x = self.cursor_x.min(line.len());
+        self.cursor_x = Self::clamp_char_boundary(line, self.cursor_x);
         if self.cursor_x < line.len() {
             line.remove(self.cursor_x);
         } else if self.cursor_y + 1 < self.lines.len() {
@@ -167,7 +204,7 @@ impl ScriptConsoleScreen {
     fn move_cursor_up(&mut self) {
         if self.cursor_y > 0 {
             self.cursor_y -= 1;
-            self.cursor_x = self.cursor_x.min(self.lines[self.cursor_y].len());
+            self.cursor_x = Self::clamp_char_boundary(&self.lines[self.cursor_y], self.cursor_x);
             self.ensure_cursor_visible();
         }
     }
@@ -175,14 +212,14 @@ impl ScriptConsoleScreen {
     fn move_cursor_down(&mut self) {
         if self.cursor_y + 1 < self.lines.len() {
             self.cursor_y += 1;
-            self.cursor_x = self.cursor_x.min(self.lines[self.cursor_y].len());
+            self.cursor_x = Self::clamp_char_boundary(&self.lines[self.cursor_y], self.cursor_x);
             self.ensure_cursor_visible();
         }
     }
 
     fn move_cursor_left(&mut self) {
         if self.cursor_x > 0 {
-            self.cursor_x -= 1;
+            self.cursor_x = Self::prev_char_boundary(&self.lines[self.cursor_y], self.cursor_x);
             self.ensure_cursor_visible();
         } else if self.cursor_y > 0 {
             self.cursor_y -= 1;
@@ -192,9 +229,10 @@ impl ScriptConsoleScreen {
     }
 
     fn move_cursor_right(&mut self) {
-        let line_len = self.lines[self.cursor_y].len();
-        if self.cursor_x < line_len {
-            self.cursor_x += 1;
+        let line = &self.lines[self.cursor_y];
+        let cur = Self::clamp_char_boundary(line, self.cursor_x);
+        if cur < line.len() {
+            self.cursor_x = Self::next_char_boundary(line, cur);
             self.ensure_cursor_visible();
         } else if self.cursor_y + 1 < self.lines.len() {
             self.cursor_y += 1;

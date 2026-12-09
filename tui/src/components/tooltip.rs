@@ -34,28 +34,39 @@ impl TooltipPopup {
         };
 
         // Determine box width (max 60, min 25)
-        let msg_len = message.len() + 6;
-        let width = (msg_len as u16)
+        let max_line_chars = message
+            .lines()
+            .map(|l| l.chars().count())
+            .max()
+            .unwrap_or(0);
+        let width = ((max_line_chars + 6) as u16)
             .clamp(25, 60)
             .min(screen_area.width.saturating_sub(4));
 
-        // Estimate height based on wrapped text length
-        let inner_width = width.saturating_sub(4) as usize;
-        let lines_needed = message.len().checked_div(inner_width).unwrap_or(0) + 1;
+        // Estimate height based on explicit newlines + wrapped line lengths
+        let inner_width = (width.saturating_sub(4) as usize).max(1);
+        let lines_needed: usize = message
+            .split('\n')
+            .map(|l| (l.chars().count().max(1)).div_ceil(inner_width))
+            .sum::<usize>()
+            .max(1);
         let height = ((lines_needed + 2) as u16)
-            .clamp(3, 8)
+            .clamp(3, 12)
             .min(screen_area.height.saturating_sub(2));
 
         // Determine X position (aligned near anchor_x)
-        let mut x = anchor_x.saturating_add(2);
+        let mut x = anchor_x.saturating_add(2).max(screen_area.x);
         if x + width > screen_area.x + screen_area.width {
             x = screen_area.x + screen_area.width.saturating_sub(width);
         }
 
-        // Determine Y position (default below anchor_y, flip above if near bottom)
-        let mut y = anchor_y.saturating_add(1);
+        // Determine Y position (default below anchor_y, flip above if near bottom, clamped to top)
+        let mut y = anchor_y.saturating_add(1).max(screen_area.y);
         if y + height > screen_area.y + screen_area.height {
-            y = anchor_y.saturating_sub(height);
+            y = anchor_y.saturating_sub(height).max(screen_area.y);
+        }
+        if y + height > screen_area.y + screen_area.height {
+            y = screen_area.y + screen_area.height.saturating_sub(height);
         }
 
         let popup_area = Rect::new(x, y, width, height);

@@ -954,16 +954,21 @@ pub fn singularize(s: &str) -> String {
 }
 
 pub(super) fn wrap_text(text: &str, max_width: usize) -> Vec<String> {
+    let width = max_width.max(1);
     let mut lines = Vec::new();
-    for line in text.lines() {
+    for line in text.split('\n') {
         if line.is_empty() {
             lines.push(String::new());
             continue;
         }
         let mut remaining = line;
         while !remaining.is_empty() {
-            let chunk_width = max_width.min(remaining.len());
-            let (chunk, rest) = remaining.split_at(chunk_width);
+            let split_byte = remaining
+                .char_indices()
+                .nth(width)
+                .map(|(idx, _)| idx)
+                .unwrap_or(remaining.len());
+            let (chunk, rest) = remaining.split_at(split_byte);
             lines.push(chunk.to_string());
             remaining = rest;
         }
@@ -972,15 +977,20 @@ pub(super) fn wrap_text(text: &str, max_width: usize) -> Vec<String> {
 }
 
 pub(super) fn cursor_visual_pos(text: &str, cursor: usize, line_width: usize) -> (usize, usize) {
-    let prefix = &text[..cursor.min(text.len())];
+    let width = line_width.max(1);
+    let mut cur = cursor.min(text.len());
+    while cur > 0 && !text.is_char_boundary(cur) {
+        cur -= 1;
+    }
+    let prefix = &text[..cur];
     let lines_before = prefix.matches('\n').count();
-    let last_newline = prefix.rfind('\n');
-    let col = match last_newline {
-        Some(pos) => prefix.len() - pos - 1,
-        None => prefix.len(),
+    let tail = match prefix.rsplit_once('\n') {
+        Some((_, after)) => after,
+        None => prefix,
     };
-    let visual_row = lines_before + col / line_width;
-    let visual_col = col % line_width;
+    let col = tail.chars().count();
+    let visual_row = lines_before + col / width;
+    let visual_col = col % width;
     (visual_row, visual_col)
 }
 

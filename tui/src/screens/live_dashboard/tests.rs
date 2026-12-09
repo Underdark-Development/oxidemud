@@ -155,8 +155,15 @@ fn test_kick_action_emits_rpc_call() {
     assert_eq!(screen.kick_target.as_deref(), Some("Gimli"));
     assert!(screen.modal_overlay_active());
 
-    // Press Enter to confirm kick
+    // Press Enter with default safe focus (Cancel) does NOT kick
     assert!(screen.handle_key(make_key(KeyCode::Enter)));
+    assert!(!screen.kick_dialog_open);
+    assert!(matches!(screen.take_action(), ScreenAction::None));
+
+    // Re-open kick dialog and confirm explicitly with 'y'
+    assert!(screen.handle_key(make_key(KeyCode::Char('k'))));
+    assert!(screen.kick_dialog_open);
+    assert!(screen.handle_key(make_key(KeyCode::Char('y'))));
     assert!(!screen.kick_dialog_open);
 
     // Verify emitted ScreenAction
@@ -190,7 +197,15 @@ fn test_shutdown_action_emits_rpc_call() {
     screen.handle_key(make_key(KeyCode::Char('5')));
     assert_eq!(screen.shutdown_delay_input, "5");
 
-    // Press Enter to confirm
+    // Press Enter with default safe focus (Cancel) cancels without shutting down
+    assert!(screen.handle_key(make_key(KeyCode::Enter)));
+    assert!(!screen.shutdown_dialog_open);
+    assert!(matches!(screen.take_action(), ScreenAction::None));
+
+    // Re-open shutdown dialog, enter delay "5", move focus to Shutdown and press Enter
+    assert!(screen.handle_key(make_key(KeyCode::Char('s'))));
+    screen.handle_key(make_key(KeyCode::Char('5')));
+    screen.handle_key(make_key(KeyCode::Left));
     assert!(screen.handle_key(make_key(KeyCode::Enter)));
     assert!(!screen.shutdown_dialog_open);
 

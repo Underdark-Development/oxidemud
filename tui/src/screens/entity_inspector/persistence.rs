@@ -45,7 +45,7 @@ impl EntityInspectorScreen {
         if is_raw_content_category(&self.category) {
             return;
         }
-        if let Ok(toml_str) = self.serialize_registry_data() {
+        if let Ok(raw_toml) = self.serialize_registry_data() {
             let base_id = self.template_id.clone();
             let mut suffix_idx = 1;
             let mut new_id = format!("{}_copy", base_id);
@@ -53,6 +53,8 @@ impl EntityInspectorScreen {
                 new_id = format!("{}_copy_{}", base_id, suffix_idx);
                 suffix_idx += 1;
             }
+            let toml_str =
+                dynamic_form::apply_field_update(&raw_toml, "id", &new_id).unwrap_or(raw_toml);
             super::super::entities::insert_draft_into_registry(
                 &mut self.registry,
                 &self.category,
@@ -60,6 +62,10 @@ impl EntityInspectorScreen {
                 &toml_str,
             );
             self.template_id = new_id;
+            if self.view_mode == ViewMode::RawToml {
+                self.raw_editor.set_content(&toml_str);
+                self.validate_raw_editor();
+            }
             self.dirty = true;
             self.is_draft = true;
             self.load_table();
@@ -194,8 +200,50 @@ impl EntityInspectorScreen {
                 _ => {}
             }
             self.template_id = new_id.clone();
-            self.original_path = Some(new_path);
+            self.original_path = Some(new_path.clone());
         }
+
+        // Record the saved file path in file_map and clear draft/raw dirty flags so
+        // subsequent saves update the same path and keep clean state.
+        let area_for_lookup = if self.category == "rooms" {
+            self.registry
+                .areas
+                .iter()
+                .find_map(|(aid, a)| {
+                    a.rooms.get(&new_id).map(|r| {
+                        if !r.area.is_empty() {
+                            r.area.clone()
+                        } else {
+                            aid.clone()
+                        }
+                    })
+                })
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let new_lookup = if self.category == "rooms" {
+            format!("{area_for_lookup}:{new_id}")
+        } else {
+            new_id.clone()
+        };
+        if old_id != new_id {
+            let old_lookup = if self.category == "rooms" {
+                format!("{area_for_lookup}:{old_id}")
+            } else {
+                old_id
+            };
+            if let Some(m) = self.file_map.get_mut(&self.category) {
+                m.remove(&old_lookup);
+            }
+        }
+        self.file_map
+            .entry(self.category.clone())
+            .or_default()
+            .insert(new_lookup, new_path);
+        self.is_draft = false;
+        self.dirty = false;
+        self.raw_editor.dirty = false;
 
         Ok(())
     }
@@ -212,6 +260,9 @@ impl EntityInspectorScreen {
     }
 
     pub fn serialize_registry_data(&self) -> Result<String, Box<dyn std::error::Error>> {
+        if self.view_mode == ViewMode::RawToml || is_raw_content_category(&self.category) {
+            return Ok(self.raw_editor.to_string_content());
+        }
         let s = match self.category.as_str() {
             "items" => toml::to_string_pretty(
                 self.registry
@@ -413,7 +464,7 @@ impl EntityInspectorScreen {
         }
     }
 
-    pub(super) fn get_internal_id(&self) -> Option<String> {
+    pub fn get_internal_id(&self) -> Option<String> {
         match self.category.as_str() {
             "items" => self
                 .registry
@@ -543,12 +594,38 @@ impl EntityInspectorScreen {
             })?;
 
         if path.exists() {
-            let _ = std::fs::remove_file(path);
+            if self.category == "areas"
+                && path.file_name().and_then(|n| n.to_str()) == Some("area.toml")
+            {
+                if let Some(parent) = path.parent() {
+                    let _ = std::fs::remove_dir_all(parent);
+                }
+            } else {
+                let _ = std::fs::remove_file(path);
+            }
         }
         Ok(())
     }
 
     pub fn apply_changes(&mut self, registry: &mut TemplateRegistry) {
+        if self.view_mode == ViewMode::RawToml && !is_raw_content_category(&self.category) {
+            let raw = self.raw_editor.to_string_content();
+            let raw_id = toml::from_str::<toml::Value>(&raw)
+                .ok()
+                .and_then(|v| v.get("id").and_then(|s| s.as_str()).map(|s| s.to_string()));
+            let effective_id = raw_id.unwrap_or_else(|| self.template_id.clone());
+            if effective_id != self.template_id {
+                remove_from_registry(&mut self.registry, &self.category, &self.template_id);
+                remove_from_registry(registry, &self.category, &self.template_id);
+                self.template_id = effective_id;
+            }
+            let _ = try_deserialize_and_update(
+                &self.category,
+                &self.template_id,
+                &raw,
+                &mut self.registry,
+            );
+        }
         let old_id = self.template_id.clone();
         let new_id = self.get_internal_id().unwrap_or_else(|| old_id.clone());
 

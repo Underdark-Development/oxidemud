@@ -89,6 +89,11 @@ impl LiveDashboardScreen {
     }
 
     pub(super) fn submit_advance(&mut self, target_level: u8) {
+        if target_level == 0 {
+            self.log_stream.toast =
+                Some(("Advance level must be >= 1".to_string(), Instant::now()));
+            return;
+        }
         if let Some(ref p) = self.character_inspector.player {
             let name = p.name.clone();
             self.action = ScreenAction::RpcCall {
@@ -101,16 +106,22 @@ impl LiveDashboardScreen {
     }
 
     pub(super) fn submit_force_command(&mut self, command: &str) {
+        let trimmed = command.trim();
+        if trimmed.is_empty() {
+            self.log_stream.toast =
+                Some(("Force command cannot be empty".to_string(), Instant::now()));
+            return;
+        }
         if let Some(ref p) = self.character_inspector.player {
             let name = p.name.clone();
             self.action = ScreenAction::RpcCall {
                 method: "imm.force_command".into(),
                 params: serde_json::json!({
                     "player_name": name,
-                    "command": command,
+                    "command": trimmed,
                     "confirm": true,
                 }),
-                description: format!("Force command on {name}: {command}"),
+                description: format!("Force command on {name}: {trimmed}"),
             };
         }
         self.character_inspector.force_cmd_dialog_open = false;

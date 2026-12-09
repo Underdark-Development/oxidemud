@@ -84,12 +84,13 @@ impl Widget for &ScrollState {
         let (thumb_pos, thumb_height) = self.thumb(height);
 
         for y in 0..height {
-            let cell = &mut buf[(area.x, area.y + y as u16)];
-            cell.set_symbol(" ");
-            if y >= thumb_pos && y < thumb_pos + thumb_height {
-                cell.set_bg(theme::HOVER);
-            } else {
-                cell.set_bg(theme::PANEL);
+            if let Some(cell) = buf.cell_mut((area.x, area.y + y as u16)) {
+                cell.set_symbol(" ");
+                if y >= thumb_pos && y < thumb_pos + thumb_height {
+                    cell.set_bg(theme::HOVER);
+                } else {
+                    cell.set_bg(theme::PANEL);
+                }
             }
         }
     }

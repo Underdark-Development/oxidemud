@@ -7,8 +7,8 @@
 //! normal app flow and must not gain production responsibilities.
 
 use crate::components::{
-    Badge, BadgeKind, Button, ContextMenu, Dialog, Form, FormField, RowBadges, ScrollState, Table,
-    TooltipPopup, Tree, TreeNode,
+    Badge, BadgeKind, Button, ContextMenu, Dialog, InputFilter, RowBadges, ScrollState, Table,
+    TextInput, TooltipPopup, Tree, TreeNode,
 };
 use crate::screens::{has_action_modifier, Screen};
 use crate::theme::{self, ButtonState, ButtonVariant, DialogTone};
@@ -300,47 +300,45 @@ impl DesignPrototypeScreen {
     }
 
     fn render_form(&self, buf: &mut Buffer, area: Rect) {
-        Self::section(buf, area, "Form Fields");
-        let mut form = Form::new(vec![
-            FormField::new(
-                "Name".into(),
-                "Goblin".into(),
-                crate::components::FieldType::Text,
-            ),
-            FormField::new(
-                "Level".into(),
-                "12".into(),
-                crate::components::FieldType::Number,
-            ),
-            FormField::new(
-                "Alive".into(),
-                "true".into(),
-                crate::components::FieldType::Bool,
-            ),
-            FormField::new(
-                "Diet".into(),
-                "Omnivore".into(),
-                crate::components::FieldType::Choice(vec![
-                    "Herbivore".into(),
-                    "Carnivore".into(),
-                    "Omnivore".into(),
-                ]),
-            ),
-            FormField::new(
-                "HP Dice".into(),
-                "2d6".into(),
-                crate::components::FieldType::DiceNotation,
-            ),
-        ]);
-        form.set_error(4, "invalid dice notation".into());
-        form.focus = 0;
-        let sub = Rect::new(
-            area.x + 1,
-            area.y + 2,
-            area.width.saturating_sub(2),
-            form.fields.len() as u16 + 1,
+        Self::section(buf, area, "Text Inputs");
+        let label_style = Style::default().fg(theme::FG_BRIGHT);
+        let ph_style = Style::default().fg(theme::FG_MUTED).bg(theme::PANEL);
+
+        let mut name_input = TextInput::new().with_text("Goblin");
+        let mut level_input = TextInput::new()
+            .with_filter(InputFilter::Number)
+            .with_text("12");
+        let mut empty_input = TextInput::new().with_placeholder("search filter...");
+
+        let y0 = area.y + 2;
+        let box_x = area.x + 12;
+        let box_w = area.width.saturating_sub(14).max(4);
+        buf.set_string(area.x + 2, y0, "Name:", label_style);
+        name_input.render(
+            buf,
+            Rect::new(box_x, y0, box_w, 1),
+            true,
+            theme::edit_cell(),
+            ph_style,
         );
-        (&form).render(sub, buf);
+
+        buf.set_string(area.x + 2, y0 + 2, "Level:", label_style);
+        level_input.render(
+            buf,
+            Rect::new(box_x, y0 + 2, box_w, 1),
+            false,
+            Style::default().fg(theme::FG).bg(theme::PANEL),
+            ph_style,
+        );
+
+        buf.set_string(area.x + 2, y0 + 4, "Search:", label_style);
+        empty_input.render(
+            buf,
+            Rect::new(box_x, y0 + 4, box_w, 1),
+            false,
+            theme::edit_cell(),
+            ph_style,
+        );
     }
 
     // -----------------------------------------------------------------------

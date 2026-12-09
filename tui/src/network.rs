@@ -63,6 +63,7 @@ pub struct SpadeNetworkClient {
     client_log_rx: mpsc::UnboundedReceiver<String>,
     cmd_tx: mpsc::UnboundedSender<SpadeControlCommand>,
     shutdown_flag: Arc<AtomicBool>,
+    task_abort: tokio::task::AbortHandle,
     rpc: Arc<std::sync::RwLock<Option<Arc<oxide_ws_rpc::RpcClient>>>>,
 }
 
@@ -94,12 +95,22 @@ pub fn parse_host_port_from_url(url: &str) -> Option<(String, u16, bool)> {
         rest
     };
 
-    let parts: Vec<&str> = host_port.split(':').collect();
-    let host = parts.first()?.trim().to_string();
+    let (host, port_str) = if host_port.starts_with('[') {
+        let end_bracket = host_port.find(']')?;
+        let h = &host_port[..=end_bracket];
+        let tail = &host_port[end_bracket + 1..];
+        (h, tail.strip_prefix(':'))
+    } else if let Some((h, p)) = host_port.rsplit_once(':') {
+        (h, Some(p))
+    } else {
+        (host_port, None)
+    };
+
+    let host = host.trim().to_string();
     if host.is_empty() {
         return None;
     }
-    let port = if let Some(p_str) = parts.get(1) {
+    let port = if let Some(p_str) = port_str {
         p_str.trim().parse::<u16>().ok()?
     } else if tls {
         443
@@ -144,11 +155,12 @@ pub fn resolve_ws_url(
             // Check if rest contains a path
             if let Some(idx) = rest.find('/') {
                 let host_port = &rest[..idx];
-                let path = &rest[idx..];
-                if path == "/ws/spade" || path == "/ws/rpc" || path == "/ws/play" {
+                let path = rest[idx..].trim_end_matches('/');
+                if path.is_empty() || path == "/ws/spade" || path == "/ws/rpc" || path == "/ws/play"
+                {
                     return format!("{scheme}{host_port}{target_path}");
                 }
-                return format!("{scheme}{rest}");
+                return format!("{scheme}{host_port}{path}");
             } else {
                 return format!("{scheme}{rest}{target_path}");
             }
@@ -195,27 +207,30 @@ impl SpadeNetworkClient {
         let rpc_clone = rpc.clone();
         let client_log_tx_clone = client_log_tx.clone();
 
-        tokio::spawn(async move {
+        let task_handle = tokio::spawn(async move {
             let mut attempt: u64 = 0;
             loop {
                 if shutdown_clone.load(Ordering::Relaxed) {
                     break;
                 }
 
-                *status_clone.lock().unwrap() = ConnectionStatus::Connecting;
+                *status_clone.lock().unwrap_or_else(|e| e.into_inner()) =
+                    ConnectionStatus::Connecting;
                 let _ = client_log_tx_clone.send(format!("[NETWORK] Connecting to {url_str}..."));
-                *reason_clone.lock().unwrap() = None;
+                *reason_clone.lock().unwrap_or_else(|e| e.into_inner()) = None;
 
                 let mut request = match url_str.clone().into_client_request() {
                     Ok(req) => req,
                     Err(e) => {
                         let reason = format!("invalid WebSocket URL: {e}");
-                        *reason_clone.lock().unwrap() = Some(reason.clone());
+                        *reason_clone.lock().unwrap_or_else(|e| e.into_inner()) =
+                            Some(reason.clone());
                         let _ = client_log_tx_clone.send(format!(
                             "[NETWORK ERROR] Invalid WebSocket URL '{url_str}': {e}"
                         ));
-                        *status_clone.lock().unwrap() = ConnectionStatus::Disconnected;
-                        *rpc_clone.write().unwrap() = None;
+                        *status_clone.lock().unwrap_or_else(|e| e.into_inner()) =
+                            ConnectionStatus::Disconnected;
+                        *rpc_clone.write().unwrap_or_else(|e| e.into_inner()) = None;
                         tokio::time::sleep(Duration::from_secs(3)).await;
                         continue;
                     }
@@ -229,18 +244,19 @@ impl SpadeNetworkClient {
                     }
                 }
 
-                // Connect to JSON-RPC alongside telemetry stream
+                // Connect to JSON-RPC first; do not open /ws/spade telemetry if RPC failed.
                 let rpc_res =
                     oxide_ws_rpc::RpcClient::connect(&rpc_url_str, api_key.as_deref()).await;
                 let rpc_connected = match rpc_res {
                     Ok(rpc_client) => {
-                        *rpc_clone.write().unwrap() = Some(Arc::new(rpc_client));
+                        *rpc_clone.write().unwrap_or_else(|e| e.into_inner()) =
+                            Some(Arc::new(rpc_client));
                         let _ = client_log_tx_clone
                             .send(format!("[NETWORK] JSON-RPC connected: {rpc_url_str}"));
                         true
                     }
                     Err(e) => {
-                        *rpc_clone.write().unwrap() = None;
+                        *rpc_clone.write().unwrap_or_else(|e| e.into_inner()) = None;
                         let _ = client_log_tx_clone.send(format!(
                             "[NETWORK ERROR] JSON-RPC connection failed ({rpc_url_str}): {e}"
                         ));
@@ -248,143 +264,149 @@ impl SpadeNetworkClient {
                     }
                 };
 
-                let ws_res = connect_async(request).await;
-                match (rpc_connected, ws_res) {
-                    (true, Ok((ws_stream, _))) => {
-                        attempt = 0;
-                        *status_clone.lock().unwrap() = ConnectionStatus::Connected;
-                        *reason_clone.lock().unwrap() = None;
-                        let _ = client_log_tx_clone.send(format!(
-                            "[NETWORK] Telemetry stream connected: {url_str} (RPC and telemetry active)"
-                        ));
-                        let (mut write, mut read) = ws_stream.split();
-                        let mut last_ping_sent: Option<Instant> = None;
-                        let mut ping_interval = tokio::time::interval(Duration::from_secs(3));
-                        let drop_reason: &str;
+                if !rpc_connected {
+                    let reason = "RPC connection failed".to_string();
+                    *status_clone.lock().unwrap_or_else(|e| e.into_inner()) =
+                        ConnectionStatus::Disconnected;
+                    *reason_clone.lock().unwrap_or_else(|e| e.into_inner()) = Some(reason.clone());
+                    let _ = client_log_tx_clone.send(format!(
+                        "[NETWORK ERROR] Skipping telemetry connect for {url_str}: {reason}"
+                    ));
+                } else {
+                    let ws_res = connect_async(request).await;
+                    match ws_res {
+                        Ok((ws_stream, _)) => {
+                            attempt = 0;
+                            *status_clone.lock().unwrap_or_else(|e| e.into_inner()) =
+                                ConnectionStatus::Connected;
+                            *reason_clone.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                            let _ = client_log_tx_clone.send(format!(
+                                "[NETWORK] Telemetry stream connected: {url_str} (RPC and telemetry active)"
+                            ));
+                            let (mut write, mut read) = ws_stream.split();
+                            let mut last_ping_sent: Option<Instant> = None;
+                            let mut ping_interval = tokio::time::interval(Duration::from_secs(3));
+                            let drop_reason: &str;
 
-                        loop {
-                            tokio::select! {
-                                _ = ping_interval.tick() => {
-                                    // Verify JSON-RPC liveness
-                                    let rpc_alive = rpc_clone
-                                        .read()
-                                        .unwrap()
-                                        .as_ref()
-                                        .map(|c| c.is_connected())
-                                        .unwrap_or(false);
-                                    if !rpc_alive {
-                                        drop_reason = "RPC connection lost";
-                                        let _ = client_log_tx_clone.send(
-                                            "[NETWORK ERROR] JSON-RPC connection lost. Auto-reconnecting...".into(),
-                                        );
-                                        break;
-                                    }
-
-                                    // Detect hung/unresponsive telemetry connection
-                                    if let Some(sent) = last_ping_sent {
-                                        if sent.elapsed() > Duration::from_secs(6) {
-                                            drop_reason = "telemetry ping timeout";
+                            loop {
+                                tokio::select! {
+                                    _ = ping_interval.tick() => {
+                                        let rpc_alive = rpc_clone
+                                            .read()
+                                            .unwrap_or_else(|e| e.into_inner())
+                                            .as_ref()
+                                            .map(|c| c.is_connected())
+                                            .unwrap_or(false);
+                                        if !rpc_alive {
+                                            drop_reason = "RPC connection lost";
                                             let _ = client_log_tx_clone.send(
-                                                "[NETWORK ERROR] Telemetry ping timed out (>6s). Auto-reconnecting...".into(),
+                                                "[NETWORK ERROR] JSON-RPC connection lost. Auto-reconnecting...".into(),
                                             );
                                             break;
                                         }
-                                    }
 
-                                    let ping_cmd = serde_json::to_string(&SpadeControlCommand::Ping).unwrap_or_default();
-                                    last_ping_sent = Some(Instant::now());
-                                    if write.send(Message::Text(ping_cmd.into())).await.is_err() {
-                                        drop_reason = "telemetry send failed";
-                                        break;
-                                    }
-                                }
-                                Some(cmd) = cmd_rx.recv() => {
-                                    if let Ok(json_str) = serde_json::to_string(&cmd) {
-                                        if write.send(Message::Text(json_str.into())).await.is_err() {
-                                            drop_reason = "telemetry send failed";
-                                            break;
-                                        }
-                                    }
-                                }
-                                msg = read.next() => {
-                                    match msg {
-                                        Some(Ok(Message::Text(txt))) => {
-                                            if txt.trim() == "pong" {
-                                                if let Some(sent) = last_ping_sent.take() {
-                                                    let elapsed = sent.elapsed().as_millis() as u64;
-                                                    *ping_clone.lock().unwrap() = elapsed;
-                                                }
-                                                continue;
+                                        if let Some(sent) = last_ping_sent {
+                                            if sent.elapsed() > Duration::from_secs(6) {
+                                                drop_reason = "telemetry ping timeout";
+                                                let _ = client_log_tx_clone.send(
+                                                    "[NETWORK ERROR] Telemetry ping timed out (>6s). Auto-reconnecting...".into(),
+                                                );
+                                                break;
                                             }
-
-                                            if let Ok(telemetry) = serde_json::from_str::<SpadeTelemetry>(&txt) {
-                                                for log_line in &telemetry.logs {
-                                                    let _ = log_tx.send(log_line.clone());
-                                                }
-                                                let _ = telemetry_tx.send(telemetry);
-                                            } else if let Ok(val) = serde_json::from_str::<serde_json::Value>(&txt) {
-                                                if let Some(log_msg) = val.get("log").and_then(|l| l.as_str()) {
-                                                    let _ = log_tx.send(log_msg.to_string());
-                                                }
-                                            }
-                                        }
-                                        Some(Ok(Message::Ping(data))) => {
-                                            if write.send(Message::Pong(data)).await.is_err() {
+                                        } else {
+                                            let ping_cmd = serde_json::to_string(&SpadeControlCommand::Ping).unwrap_or_default();
+                                            last_ping_sent = Some(Instant::now());
+                                            if write.send(Message::Text(ping_cmd.into())).await.is_err() {
                                                 drop_reason = "telemetry send failed";
                                                 break;
                                             }
                                         }
-                                        Some(Ok(Message::Close(_))) => {
-                                            drop_reason = "closed by server";
-                                            break;
+                                    }
+                                    Some(cmd) = cmd_rx.recv() => {
+                                        if let Ok(json_str) = serde_json::to_string(&cmd) {
+                                            if write.send(Message::Text(json_str.into())).await.is_err() {
+                                                drop_reason = "telemetry send failed";
+                                                break;
+                                            }
                                         }
-                                        None => {
-                                            drop_reason = "telemetry stream ended";
-                                            break;
+                                    }
+                                    msg = read.next() => {
+                                        match msg {
+                                            Some(Ok(Message::Text(txt))) => {
+                                                if txt.trim() == "pong" {
+                                                    if let Some(sent) = last_ping_sent.take() {
+                                                        let elapsed = sent.elapsed().as_millis() as u64;
+                                                        *ping_clone.lock().unwrap_or_else(|e| e.into_inner()) = elapsed;
+                                                    }
+                                                    continue;
+                                                }
+
+                                                if let Ok(telemetry) = serde_json::from_str::<SpadeTelemetry>(&txt) {
+                                                    for log_line in &telemetry.logs {
+                                                        let _ = log_tx.send(log_line.clone());
+                                                    }
+                                                    let _ = telemetry_tx.send(telemetry);
+                                                } else if let Ok(val) = serde_json::from_str::<serde_json::Value>(&txt) {
+                                                    if let Some(log_msg) = val.get("log").and_then(|l| l.as_str()) {
+                                                        let _ = log_tx.send(log_msg.to_string());
+                                                    }
+                                                }
+                                            }
+                                            Some(Ok(Message::Ping(data))) => {
+                                                if write.send(Message::Pong(data)).await.is_err() {
+                                                    drop_reason = "telemetry send failed";
+                                                    break;
+                                                }
+                                            }
+                                            Some(Ok(Message::Close(_))) => {
+                                                drop_reason = "closed by server";
+                                                break;
+                                            }
+                                            None => {
+                                                drop_reason = "telemetry stream ended";
+                                                break;
+                                            }
+                                            Some(Err(e)) => {
+                                                drop_reason = "telemetry read error";
+                                                let _ = client_log_tx_clone.send(format!(
+                                                    "[NETWORK ERROR] Telemetry read error: {e}"
+                                                ));
+                                                break;
+                                            }
+                                            _ => {}
                                         }
-                                        Some(Err(e)) => {
-                                            drop_reason = "telemetry read error";
-                                            let _ = client_log_tx_clone.send(format!(
-                                                "[NETWORK ERROR] Telemetry read error: {e}"
-                                            ));
-                                            break;
-                                        }
-                                        _ => {}
                                     }
                                 }
                             }
-                        }
 
-                        *status_clone.lock().unwrap() = ConnectionStatus::Disconnected;
-                        *reason_clone.lock().unwrap() = Some(drop_reason.to_string());
-                        if let Some(rpc) = rpc_clone.write().unwrap().take() {
-                            rpc.close();
+                            *status_clone.lock().unwrap_or_else(|e| e.into_inner()) =
+                                ConnectionStatus::Disconnected;
+                            *reason_clone.lock().unwrap_or_else(|e| e.into_inner()) =
+                                Some(drop_reason.to_string());
+                            if let Some(rpc) =
+                                rpc_clone.write().unwrap_or_else(|e| e.into_inner()).take()
+                            {
+                                rpc.close();
+                            }
+                            let _ = client_log_tx_clone.send(format!(
+                                "[NETWORK] Connection lost to {url_str}: {drop_reason}. Auto-reconnecting..."
+                            ));
                         }
-                        let _ = client_log_tx_clone.send(format!(
-                            "[NETWORK] Connection lost to {url_str}: {drop_reason}. Auto-reconnecting..."
-                        ));
-                    }
-                    (_, Err(e)) => {
-                        let reason = format!("telemetry connection failed: {e}");
-                        *status_clone.lock().unwrap() = ConnectionStatus::Disconnected;
-                        *reason_clone.lock().unwrap() = Some(reason.clone());
-                        if let Some(rpc) = rpc_clone.write().unwrap().take() {
-                            rpc.close();
+                        Err(e) => {
+                            let reason = format!("telemetry connection failed: {e}");
+                            *status_clone.lock().unwrap_or_else(|e| e.into_inner()) =
+                                ConnectionStatus::Disconnected;
+                            *reason_clone.lock().unwrap_or_else(|e| e.into_inner()) =
+                                Some(reason.clone());
+                            if let Some(rpc) =
+                                rpc_clone.write().unwrap_or_else(|e| e.into_inner()).take()
+                            {
+                                rpc.close();
+                            }
+                            let _ = client_log_tx_clone.send(format!(
+                                "[NETWORK ERROR] Failed to establish connection to {url_str}: {reason}"
+                            ));
                         }
-                        let _ = client_log_tx_clone.send(format!(
-                            "[NETWORK ERROR] Failed to establish connection to {url_str}: {reason}"
-                        ));
-                    }
-                    (false, Ok(_)) => {
-                        let reason = "RPC connection failed".to_string();
-                        *status_clone.lock().unwrap() = ConnectionStatus::Disconnected;
-                        *reason_clone.lock().unwrap() = Some(reason.clone());
-                        if let Some(rpc) = rpc_clone.write().unwrap().take() {
-                            rpc.close();
-                        }
-                        let _ = client_log_tx_clone.send(format!(
-                            "[NETWORK ERROR] Failed to establish full connection to {url_str}: {reason}"
-                        ));
                     }
                 }
 
@@ -414,21 +436,25 @@ impl SpadeNetworkClient {
             client_log_rx,
             cmd_tx,
             shutdown_flag,
+            task_abort: task_handle.abort_handle(),
             rpc,
         }
     }
 
     pub fn status(&self) -> ConnectionStatus {
-        *self.status.lock().unwrap()
+        *self.status.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     pub fn ping_ms(&self) -> u64 {
-        *self.ping_ms.lock().unwrap()
+        *self.ping_ms.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Most recent disconnect/failure reason, if any.
     pub fn drop_reason(&self) -> Option<String> {
-        self.last_reason.lock().unwrap().clone()
+        self.last_reason
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     pub fn poll_telemetry(&mut self) -> Option<SpadeTelemetry> {
@@ -444,7 +470,7 @@ impl SpadeNetworkClient {
     }
 
     pub fn rpc(&self) -> Option<Arc<oxide_ws_rpc::RpcClient>> {
-        self.rpc.read().unwrap().clone()
+        self.rpc.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     pub fn send_command(&self, cmd: SpadeControlCommand) {
@@ -455,6 +481,10 @@ impl SpadeNetworkClient {
 impl Drop for SpadeNetworkClient {
     fn drop(&mut self) {
         self.shutdown_flag.store(true, Ordering::Relaxed);
+        self.task_abort.abort();
+        if let Some(rpc) = self.rpc.write().unwrap_or_else(|e| e.into_inner()).take() {
+            rpc.close();
+        }
     }
 }
 
@@ -561,6 +591,20 @@ mod tests {
         assert_eq!(
             parse_host_port_from_url("192.168.1.1:4000"),
             Some(("192.168.1.1".into(), 4000, false))
+        );
+        assert_eq!(
+            parse_host_port_from_url("ws://[::1]:8080/ws/spade/"),
+            Some(("[::1]".into(), 8080, false))
+        );
+        assert_eq!(
+            resolve_ws_url(
+                Some("ws://[::1]:8080/ws/spade/"),
+                "localhost",
+                4000,
+                false,
+                "/ws/rpc",
+            ),
+            "ws://[::1]:8080/ws/rpc"
         );
     }
 

@@ -7,6 +7,38 @@ use super::super::{has_action_modifier, ScreenAction};
 use super::*;
 use crate::components::{BadgeKind, CommandAction, Dialog};
 
+fn clamp_char_boundary(s: &str, idx: usize) -> usize {
+    let mut c = idx.min(s.len());
+    while c > 0 && !s.is_char_boundary(c) {
+        c -= 1;
+    }
+    c
+}
+
+fn prev_char_boundary(s: &str, idx: usize) -> usize {
+    let mut c = clamp_char_boundary(s, idx);
+    if c == 0 {
+        return 0;
+    }
+    c -= 1;
+    while c > 0 && !s.is_char_boundary(c) {
+        c -= 1;
+    }
+    c
+}
+
+fn next_char_boundary(s: &str, idx: usize) -> usize {
+    let mut c = clamp_char_boundary(s, idx);
+    if c >= s.len() {
+        return s.len();
+    }
+    c += 1;
+    while c < s.len() && !s.is_char_boundary(c) {
+        c += 1;
+    }
+    c
+}
+
 impl EntityInspectorScreen {
     pub(super) fn start_edit(&mut self, row: usize) {
         self.reset_cursor_blink();
@@ -245,11 +277,13 @@ impl EntityInspectorScreen {
             } => (*r, *c2),
             _ => return,
         };
-        self.table.rows[row][1].insert(cursor, c);
+        let s = &mut self.table.rows[row][1];
+        let cur = clamp_char_boundary(s, cursor);
+        s.insert(cur, c);
         match &mut self.edit_mode {
             EditMode::Text { cursor: c2, .. }
             | EditMode::Number { cursor: c2, .. }
-            | EditMode::Multiline { cursor: c2, .. } => *c2 += 1,
+            | EditMode::Multiline { cursor: c2, .. } => *c2 = cur + c.len_utf8(),
             _ => {}
         }
     }
@@ -268,8 +302,15 @@ impl EntityInspectorScreen {
             _ => return,
         };
         let s = &mut self.table.rows[row][1];
-        if cursor < s.len() {
-            s.remove(cursor);
+        let cur = clamp_char_boundary(s, cursor);
+        if cur < s.len() {
+            s.remove(cur);
+        }
+        match &mut self.edit_mode {
+            EditMode::Text { cursor: c2, .. }
+            | EditMode::Number { cursor: c2, .. }
+            | EditMode::Multiline { cursor: c2, .. } => *c2 = cur,
+            _ => {}
         }
     }
 
@@ -289,22 +330,30 @@ impl EntityInspectorScreen {
         if cursor == 0 {
             return;
         }
-        self.table.rows[row][1].remove(cursor - 1);
+        let prev = prev_char_boundary(&self.table.rows[row][1], cursor);
+        if prev < cursor {
+            self.table.rows[row][1].remove(prev);
+        }
         match &mut self.edit_mode {
             EditMode::Text { cursor: c2, .. }
             | EditMode::Number { cursor: c2, .. }
-            | EditMode::Multiline { cursor: c2, .. } => *c2 -= 1,
+            | EditMode::Multiline { cursor: c2, .. } => *c2 = prev,
             _ => {}
         }
     }
 
     pub(super) fn cursor_left(&mut self) {
+        let (row, cursor) = match &self.edit_mode {
+            EditMode::Text { row, cursor, .. }
+            | EditMode::Number { row, cursor, .. }
+            | EditMode::Multiline { row, cursor, .. } => (*row, *cursor),
+            _ => return,
+        };
+        let prev = prev_char_boundary(&self.table.rows[row][1], cursor);
         match &mut self.edit_mode {
-            EditMode::Text { cursor, .. }
-            | EditMode::Number { cursor, .. }
-            | EditMode::Multiline { cursor, .. } => {
-                *cursor = cursor.saturating_sub(1);
-            }
+            EditMode::Text { cursor: c2, .. }
+            | EditMode::Number { cursor: c2, .. }
+            | EditMode::Multiline { cursor: c2, .. } => *c2 = prev,
             _ => {}
         }
     }
@@ -322,14 +371,12 @@ impl EntityInspectorScreen {
             } => (*r, *c),
             _ => return,
         };
-        let len = self.table.rows[row][1].len();
-        if cursor < len {
-            match &mut self.edit_mode {
-                EditMode::Text { cursor: c2, .. }
-                | EditMode::Number { cursor: c2, .. }
-                | EditMode::Multiline { cursor: c2, .. } => *c2 += 1,
-                _ => {}
-            }
+        let next = next_char_boundary(&self.table.rows[row][1], cursor);
+        match &mut self.edit_mode {
+            EditMode::Text { cursor: c2, .. }
+            | EditMode::Number { cursor: c2, .. }
+            | EditMode::Multiline { cursor: c2, .. } => *c2 = next,
+            _ => {}
         }
     }
 
@@ -367,20 +414,8 @@ impl EntityInspectorScreen {
             | EditMode::Multiline { row, cursor, .. } => (*row, *cursor),
             _ => return,
         };
-        let s = &self.table.rows[row][1];
-        if cursor == 0 {
-            return;
-        }
-        let mut pos = cursor;
-        let bytes = s.as_bytes();
-        // Skip trailing whitespace
-        while pos > 0 && bytes[pos - 1] == b' ' {
-            pos -= 1;
-        }
-        // Skip word characters
-        while pos > 0 && bytes[pos - 1] != b' ' {
-            pos -= 1;
-        }
+        let pos =
+            crate::components::text_input::prev_word_boundary(&self.table.rows[row][1], cursor);
         match &mut self.edit_mode {
             EditMode::Text { cursor, .. }
             | EditMode::Number { cursor, .. }
@@ -396,21 +431,8 @@ impl EntityInspectorScreen {
             | EditMode::Multiline { row, cursor, .. } => (*row, *cursor),
             _ => return,
         };
-        let s = &self.table.rows[row][1];
-        let len = s.len();
-        if cursor >= len {
-            return;
-        }
-        let bytes = s.as_bytes();
-        let mut pos = cursor;
-        // Skip current word
-        while pos < len && bytes[pos] != b' ' {
-            pos += 1;
-        }
-        // Skip whitespace
-        while pos < len && bytes[pos] == b' ' {
-            pos += 1;
-        }
+        let pos =
+            crate::components::text_input::next_word_boundary(&self.table.rows[row][1], cursor);
         match &mut self.edit_mode {
             EditMode::Text { cursor, .. }
             | EditMode::Number { cursor, .. }
@@ -426,10 +448,11 @@ impl EntityInspectorScreen {
             | EditMode::Multiline { row, cursor, .. } => (*row, *cursor),
             _ => return,
         };
-        if cursor == 0 {
+        let cur = clamp_char_boundary(&self.table.rows[row][1], cursor);
+        if cur == 0 {
             return;
         }
-        self.table.rows[row][1].drain(..cursor);
+        self.table.rows[row][1].drain(..cur);
         match &mut self.edit_mode {
             EditMode::Text { cursor, .. }
             | EditMode::Number { cursor, .. }
@@ -446,10 +469,17 @@ impl EntityInspectorScreen {
             _ => return,
         };
         let s = &mut self.table.rows[row][1];
-        if cursor >= s.len() {
+        let cur = clamp_char_boundary(s, cursor);
+        if cur >= s.len() {
             return;
         }
-        s.truncate(cursor);
+        s.truncate(cur);
+        match &mut self.edit_mode {
+            EditMode::Text { cursor, .. }
+            | EditMode::Number { cursor, .. }
+            | EditMode::Multiline { cursor, .. } => *cursor = cur,
+            _ => {}
+        }
     }
 
     pub(super) fn delete_word_backward(&mut self) {
@@ -459,22 +489,12 @@ impl EntityInspectorScreen {
             | EditMode::Multiline { row, cursor, .. } => (*row, *cursor),
             _ => return,
         };
-        if cursor == 0 {
+        let cur = clamp_char_boundary(&self.table.rows[row][1], cursor);
+        if cur == 0 {
             return;
         }
-        let s = &self.table.rows[row][1].clone();
-        let bytes = s.as_bytes();
-        let mut pos = cursor;
-        // Skip trailing whitespace
-        while pos > 0 && bytes[pos - 1] == b' ' {
-            pos -= 1;
-        }
-        // Skip word characters
-        while pos > 0 && bytes[pos - 1] != b' ' {
-            pos -= 1;
-        }
-        let s = &mut self.table.rows[row][1];
-        s.drain(pos..cursor);
+        let pos = crate::components::text_input::prev_word_boundary(&self.table.rows[row][1], cur);
+        self.table.rows[row][1].drain(pos..cur);
         match &mut self.edit_mode {
             EditMode::Text { cursor, .. }
             | EditMode::Number { cursor, .. }
@@ -490,23 +510,19 @@ impl EntityInspectorScreen {
             | EditMode::Multiline { row, cursor, .. } => (*row, *cursor),
             _ => return,
         };
-        let s = &self.table.rows[row][1].clone();
-        let len = s.len();
-        if cursor >= len {
+        let cur = clamp_char_boundary(&self.table.rows[row][1], cursor);
+        let s = &self.table.rows[row][1];
+        if cur >= s.len() {
             return;
         }
-        let bytes = s.as_bytes();
-        let mut pos = cursor;
-        // Skip word characters
-        while pos < len && bytes[pos] != b' ' {
-            pos += 1;
+        let pos = crate::components::text_input::next_word_boundary(s, cur);
+        self.table.rows[row][1].drain(cur..pos);
+        match &mut self.edit_mode {
+            EditMode::Text { cursor, .. }
+            | EditMode::Number { cursor, .. }
+            | EditMode::Multiline { cursor, .. } => *cursor = cur,
+            _ => {}
         }
-        // Skip whitespace
-        while pos < len && bytes[pos] == b' ' {
-            pos += 1;
-        }
-        let s = &mut self.table.rows[row][1];
-        s.drain(cursor..pos);
     }
 
     pub(super) fn multiline_newline(&mut self) {
@@ -516,9 +532,11 @@ impl EntityInspectorScreen {
             } => (*r, *c),
             _ => return,
         };
-        self.table.rows[row][1].insert(cursor, '\n');
+        let s = &mut self.table.rows[row][1];
+        let cur = clamp_char_boundary(s, cursor);
+        s.insert(cur, '\n');
         if let EditMode::Multiline { cursor: c2, .. } = &mut self.edit_mode {
-            *c2 += 1
+            *c2 = cur + 1;
         }
     }
 
@@ -1316,6 +1334,7 @@ impl EntityInspectorScreen {
                     self.delete_dialog = None;
                 } else if btn == 1 {
                     // Confirm delete (convention: button[1] = destructive action)
+                    self.delete_dialog = None;
                     if let Err(e) = self.delete_from_disk() {
                         tracing::error!(
                             "failed to delete {}/{}: {e}",
@@ -1383,6 +1402,7 @@ impl EntityInspectorScreen {
                 if btn == 0 {
                     self.delete_dialog = None;
                 } else if btn == 1 {
+                    self.delete_dialog = None;
                     if let Err(e) = self.delete_from_disk() {
                         tracing::error!(
                             "failed to delete {}/{}: {e}",
@@ -1402,7 +1422,9 @@ impl EntityInspectorScreen {
                     && mouse.column < rect.x + rect.width
                     && mouse.row == rect.y
                 {
-                    self.view_mode = ViewMode::Structured;
+                    if self.view_mode != ViewMode::Structured {
+                        self.toggle_view_mode();
+                    }
                     return;
                 }
             }
@@ -1411,7 +1433,9 @@ impl EntityInspectorScreen {
                     && mouse.column < rect.x + rect.width
                     && mouse.row == rect.y
                 {
-                    self.view_mode = ViewMode::RawToml;
+                    if self.view_mode != ViewMode::RawToml {
+                        self.toggle_view_mode();
+                    }
                     return;
                 }
             }

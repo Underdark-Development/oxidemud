@@ -6,7 +6,10 @@ use ratatui::{
     widgets::{Block, BorderType, Borders, Clear, Widget},
 };
 
+use crate::components::button::is_safe_button_label;
+use crate::components::modal::dim_backdrop;
 use crate::components::Button;
+use crate::screens::has_action_modifier;
 use crate::theme::{self, ButtonState, ButtonVariant, DialogTone};
 
 /// Modal confirmation/informational dialog.
@@ -87,13 +90,23 @@ impl Dialog {
 
         let msg_lines = self.wrapped_lines.len() as u16;
         // Inner rows: pad, title, gap, message, gap, buttons, pad.
-        let inner_h = msg_lines + 6;
-        let width = inner_w + 2;
-        let height = inner_h + 2;
+        let max_w = area.width.saturating_sub(2).max(12);
+        let max_h = area.height.saturating_sub(2).max(8);
+        let width = (inner_w + 2).min(max_w);
+        let height = (msg_lines + 8).min(max_h);
+        if width < 10 || height < 6 {
+            return;
+        }
+        // Re-wrap if clamped narrower than desired inner width.
+        let clamped_inner_w = width.saturating_sub(2);
+        let wrap_cols = clamped_inner_w.saturating_sub(4).max(1) as usize;
+        self.wrapped_lines = word_wrap(&self.message, wrap_cols);
+
         let x = area.x + area.width.saturating_sub(width) / 2;
         let y = area.y + area.height.saturating_sub(height) / 2;
         let overlay = Rect::new(x, y, width, height);
 
+        dim_backdrop(buf, area);
         Clear.render(overlay, buf);
         let block = Block::default()
             .borders(Borders::ALL)
@@ -108,9 +121,12 @@ impl Dialog {
             .add_modifier(Modifier::BOLD);
         buf.set_string(inner.x + 1, inner.y + 1, &self.title, title_style);
 
+        let max_msg_lines = inner.height.saturating_sub(5) as usize;
         let msg_style = Style::default().fg(theme::FG);
-        for (i, line) in self.wrapped_lines.iter().enumerate() {
-            buf.set_string(inner.x + 1, inner.y + 3 + i as u16, line, msg_style);
+        for (i, line) in self.wrapped_lines.iter().take(max_msg_lines).enumerate() {
+            let max_chars = inner.width.saturating_sub(2) as usize;
+            let trimmed: String = line.chars().take(max_chars).collect();
+            buf.set_string(inner.x + 1, inner.y + 3 + i as u16, trimmed, msg_style);
         }
 
         // Right-aligned button row.
@@ -148,7 +164,7 @@ impl Dialog {
             }
             KeyCode::Enter | KeyCode::Char(' ') => Some(self.selected),
             KeyCode::Esc => Some(self.safe_index()),
-            KeyCode::Char(c) => self.accelerator_index(c),
+            KeyCode::Char(c) if !has_action_modifier(&key) => self.accelerator_index(c),
             _ => None,
         }
     }
@@ -191,7 +207,7 @@ impl Dialog {
 }
 
 fn is_safe_label(label: &str) -> bool {
-    matches!(label, "Cancel" | "No" | "Dismiss" | "Close")
+    is_safe_button_label(label)
 }
 
 /// Assign a visual role to a dialog button by position: the first button is a

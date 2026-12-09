@@ -153,6 +153,10 @@ impl RawTomlEditor {
         self.char_len(line)
     }
 
+    fn gutter_width(&self) -> usize {
+        GUTTER_WIDTH.max(self.lines.len().to_string().len() + 1)
+    }
+
     pub fn push_undo(&mut self) {
         if self.undo_stack.len() >= 50 {
             self.undo_stack.remove(0);
@@ -169,6 +173,9 @@ impl RawTomlEditor {
             self.lines = lines;
             self.cursor_line = cl;
             self.cursor_col = cc;
+            self.selection_start = None;
+            self.selection_end = None;
+            self.is_selecting = false;
             self.dirty = true;
             self.ensure_cursor_visible();
         }
@@ -181,6 +188,9 @@ impl RawTomlEditor {
             self.lines = lines;
             self.cursor_line = cl;
             self.cursor_col = cc;
+            self.selection_start = None;
+            self.selection_end = None;
+            self.is_selecting = false;
             self.dirty = true;
             self.ensure_cursor_visible();
         }
@@ -189,13 +199,24 @@ impl RawTomlEditor {
     pub fn get_selection_range(&self) -> Option<((usize, usize), (usize, usize))> {
         let start = self.selection_start?;
         let end = self.selection_end?;
-        if start == end {
+        if self.lines.is_empty() {
             return None;
         }
-        if start <= end {
-            Some((start, end))
+        let max_line = self.lines.len() - 1;
+        let clamp_pt = |(l, c): (usize, usize)| -> (usize, usize) {
+            let line = l.min(max_line);
+            let col = c.min(self.char_len(line));
+            (line, col)
+        };
+        let a = clamp_pt(start);
+        let b = clamp_pt(end);
+        if a == b {
+            return None;
+        }
+        if a <= b {
+            Some((a, b))
         } else {
-            Some((end, start))
+            Some((b, a))
         }
     }
 
@@ -383,6 +404,8 @@ impl RawTomlEditor {
             }
             KeyCode::Char(c) if !crate::screens::has_action_modifier(&key) => {
                 self.push_undo();
+                self.selection_start = None;
+                self.selection_end = None;
                 let byte = self.byte_offset(self.cursor_line, self.cursor_col);
                 self.lines[self.cursor_line].insert(byte, c);
                 self.cursor_col += 1;
@@ -390,6 +413,8 @@ impl RawTomlEditor {
                 true
             }
             KeyCode::Backspace => {
+                self.selection_start = None;
+                self.selection_end = None;
                 if self.cursor_col > 0 {
                     self.push_undo();
                     let byte = self.byte_offset(self.cursor_line, self.cursor_col - 1);
@@ -408,6 +433,8 @@ impl RawTomlEditor {
                 true
             }
             KeyCode::Delete => {
+                self.selection_start = None;
+                self.selection_end = None;
                 let line_len = self.char_len(self.cursor_line);
                 if self.cursor_col < line_len {
                     self.push_undo();
@@ -424,6 +451,8 @@ impl RawTomlEditor {
             }
             KeyCode::Enter => {
                 self.push_undo();
+                self.selection_start = None;
+                self.selection_end = None;
                 let byte = self.byte_offset(self.cursor_line, self.cursor_col);
                 let remainder = self.lines[self.cursor_line].split_off(byte);
                 self.cursor_line += 1;
@@ -465,13 +494,14 @@ impl RawTomlEditor {
             return false;
         }
 
+        let gw = self.gutter_width();
         match mouse.kind {
             MouseEventKind::Down(MouseButton::Left) => {
                 let rel_row = (mouse.row as usize).saturating_sub(area.y as usize);
                 let target_line = self.scroll + rel_row;
                 if target_line < self.lines.len() {
                     self.cursor_line = target_line;
-                    let text_start_x = area.x as usize + GUTTER_WIDTH + 1;
+                    let text_start_x = area.x as usize + gw + 1;
                     let rel_col = (mouse.column as usize).saturating_sub(text_start_x);
                     self.cursor_col = self.char_index_at_display_col(self.cursor_line, rel_col);
                     self.selection_start = Some((self.cursor_line, self.cursor_col));
@@ -486,7 +516,7 @@ impl RawTomlEditor {
                     let rel_row = (mouse.row as usize).saturating_sub(area.y as usize);
                     let target_line =
                         (self.scroll + rel_row).min(self.lines.len().saturating_sub(1));
-                    let text_start_x = area.x as usize + GUTTER_WIDTH + 1;
+                    let text_start_x = area.x as usize + gw + 1;
                     let rel_col = (mouse.column as usize).saturating_sub(text_start_x);
                     let target_col = self.char_index_at_display_col(target_line, rel_col);
                     self.selection_end = Some((target_line, target_col));
@@ -567,7 +597,8 @@ impl RawTomlEditor {
             return;
         }
 
-        let num_width: u16 = GUTTER_WIDTH as u16;
+        let gw = self.gutter_width();
+        let num_width: u16 = gw as u16;
         let editor_width = area.width.saturating_sub(num_width + 1);
 
         let visible_lines = (area.height as usize).saturating_sub(1); // reserve 1 row for status line
@@ -587,7 +618,8 @@ impl RawTomlEditor {
             let line_text = &self.lines[line_idx];
 
             // Render line number gutter
-            let num_str = format!("{:>3} │", line_idx + 1);
+            let digit_w = gw.saturating_sub(1);
+            let num_str = format!("{:>digit_w$} │", line_idx + 1);
             let num_style = if is_cur_line {
                 Style::default()
                     .fg(theme::WARNING)
@@ -711,7 +743,7 @@ impl RawTomlEditor {
                     crate::components::TooltipPopup::render(
                         buf,
                         area,
-                        area.x + GUTTER_WIDTH as u16,
+                        area.x + num_width,
                         err_y,
                         &err.message,
                         err.is_syntax,

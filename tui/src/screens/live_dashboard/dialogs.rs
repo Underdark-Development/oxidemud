@@ -336,7 +336,10 @@ pub(super) fn render_prompt_input(
         buf.set_string(value_x, row, "█", theme::prompt_style());
         return;
     }
-    let cursor = cursor.min(value.len());
+    let mut cursor = cursor.min(value.len());
+    while cursor > 0 && !value.is_char_boundary(cursor) {
+        cursor -= 1;
+    }
     let before = &value[..cursor];
     let after = &value[cursor..];
     let value_style = Style::default().fg(theme::FG).bg(theme::BG_DARK);
@@ -378,7 +381,14 @@ impl LiveDashboardScreen {
         );
 
         let row_y = inner.y + inner.height - 1;
-        render_dialog_buttons(buf, dialog_area, row_y, &KICK_BUTTONS, 1, mouse_pos);
+        render_dialog_buttons(
+            buf,
+            dialog_area,
+            row_y,
+            &KICK_BUTTONS,
+            self.kick_focus_idx,
+            mouse_pos,
+        );
     }
 
     pub(super) fn render_shutdown_dialog(
@@ -409,7 +419,14 @@ impl LiveDashboardScreen {
         );
 
         let row_y = inner.y + inner.height - 1;
-        render_dialog_buttons(buf, dialog_area, row_y, &SHUTDOWN_BUTTONS, 1, mouse_pos);
+        render_dialog_buttons(
+            buf,
+            dialog_area,
+            row_y,
+            &SHUTDOWN_BUTTONS,
+            self.shutdown_focus_idx,
+            mouse_pos,
+        );
     }
 
     pub(super) fn render_gecho_dialog(

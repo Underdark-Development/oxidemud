@@ -18,8 +18,7 @@ pub fn handle_key(app: &mut App, key: KeyEvent) {
                     app.quit_dialog = None;
                 } else if btn == 1 {
                     app.quit_dialog = None;
-                    app.handle_command_action(CommandAction::SaveEntity);
-                    app.should_quit = true;
+                    app.save_all_and_quit();
                 } else if btn == 2 {
                     app.quit_dialog = None;
                     app.should_quit = true;

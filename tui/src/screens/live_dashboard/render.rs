@@ -41,32 +41,7 @@ pub fn split_highlight(
     highlight_style: Style,
     spans: &mut Vec<Span<'static>>,
 ) {
-    let trimmed_q = query.trim();
-    if trimmed_q.is_empty() {
-        spans.push(Span::styled(text.to_string(), base_style));
-        return;
-    }
-    let text_lower = text.to_lowercase();
-    let q_lower = trimmed_q.to_lowercase();
-    let mut cursor = 0;
-    while let Some(rel_pos) = text_lower[cursor..].find(&q_lower) {
-        let match_start = cursor + rel_pos;
-        let match_end = match_start + q_lower.len();
-        if match_start > cursor {
-            spans.push(Span::styled(
-                text[cursor..match_start].to_string(),
-                base_style,
-            ));
-        }
-        spans.push(Span::styled(
-            text[match_start..match_end].to_string(),
-            highlight_style,
-        ));
-        cursor = match_end;
-    }
-    if cursor < text.len() {
-        spans.push(Span::styled(text[cursor..].to_string(), base_style));
-    }
+    crate::components::split_highlight_utf8(text, query, base_style, highlight_style, spans);
 }
 
 pub fn format_log_line(line: &str, filter_query: &str) -> Line<'static> {

@@ -220,7 +220,7 @@ impl<T> Widget for &Tree<T> {
         }
         let flat = self.flatten();
         let offset = self.scroll.offset;
-        let visible = self.scroll.visible_lines.max(1);
+        let visible = self.scroll.visible_lines.max(1).min(area.height as usize);
 
         for i in 0..visible {
             let idx = offset + i;
@@ -289,30 +289,19 @@ impl<T> Widget for &Tree<T> {
 
             if let Some(ref filter) = self.search_filter {
                 if !filter.is_empty() {
-                    let label_lower = node.label.to_lowercase();
-                    let filter_lower = filter.to_lowercase();
-                    if let Some(match_pos) = label_lower.find(&filter_lower) {
-                        let match_end = match_pos + filter_lower.len();
-                        let before = &node.label[..match_pos];
-                        let matched = &node.label[match_pos..match_end];
-                        let after = &node.label[match_end..];
-
-                        let highlight_style = Style::default().fg(theme::BG).bg(theme::WARNING);
-                        if !before.is_empty() {
-                            label_spans.push(Span::styled(before, label_style));
-                        }
-                        label_spans.push(Span::styled(matched, highlight_style));
-                        if !after.is_empty() {
-                            label_spans.push(Span::styled(after, label_style));
-                        }
-                    } else {
-                        label_spans.push(Span::styled(&node.label, label_style));
-                    }
+                    let highlight_style = Style::default().fg(theme::BG).bg(theme::WARNING);
+                    crate::components::log_stream::split_highlight_utf8(
+                        &node.label,
+                        filter,
+                        label_style,
+                        highlight_style,
+                        &mut label_spans,
+                    );
                 } else {
-                    label_spans.push(Span::styled(&node.label, label_style));
+                    label_spans.push(Span::styled(node.label.clone(), label_style));
                 }
             } else {
-                label_spans.push(Span::styled(&node.label, label_style));
+                label_spans.push(Span::styled(node.label.clone(), label_style));
             }
 
             let line = Line::from(label_spans);

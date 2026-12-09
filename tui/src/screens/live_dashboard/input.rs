@@ -355,10 +355,25 @@ impl LiveDashboardScreen {
                 KeyCode::Esc | KeyCode::Char('n') | KeyCode::Char('N') => {
                     self.kick_dialog_open = false;
                     self.kick_target = None;
+                    self.kick_focus_idx = 1;
                     return true;
                 }
-                KeyCode::Enter | KeyCode::Char('y') | KeyCode::Char('Y') => {
+                KeyCode::Char('y') | KeyCode::Char('Y') => {
                     self.submit_kick();
+                    return true;
+                }
+                KeyCode::Left | KeyCode::Right | KeyCode::Tab | KeyCode::BackTab => {
+                    self.kick_focus_idx = usize::from(self.kick_focus_idx == 0);
+                    return true;
+                }
+                KeyCode::Enter | KeyCode::Char(' ') => {
+                    if self.kick_focus_idx == 0 {
+                        self.submit_kick();
+                    } else {
+                        self.kick_dialog_open = false;
+                        self.kick_target = None;
+                        self.kick_focus_idx = 1;
+                    }
                     return true;
                 }
                 _ => return true,
@@ -367,14 +382,30 @@ impl LiveDashboardScreen {
 
         if self.shutdown_dialog_open {
             match key.code {
-                KeyCode::Esc => {
+                KeyCode::Esc | KeyCode::Char('n') | KeyCode::Char('N') => {
                     self.shutdown_dialog_open = false;
                     self.shutdown_delay_input.clear();
                     self.shutdown_cursor = 0;
+                    self.shutdown_focus_idx = 1;
+                    return true;
+                }
+                KeyCode::Char('y') | KeyCode::Char('Y') => {
+                    self.submit_shutdown();
+                    return true;
+                }
+                KeyCode::Left | KeyCode::Right | KeyCode::Tab | KeyCode::BackTab => {
+                    self.shutdown_focus_idx = usize::from(self.shutdown_focus_idx == 0);
                     return true;
                 }
                 KeyCode::Enter => {
-                    self.submit_shutdown();
+                    if self.shutdown_focus_idx == 0 {
+                        self.submit_shutdown();
+                    } else {
+                        self.shutdown_dialog_open = false;
+                        self.shutdown_delay_input.clear();
+                        self.shutdown_cursor = 0;
+                        self.shutdown_focus_idx = 1;
+                    }
                     return true;
                 }
                 _ => {
@@ -396,13 +427,13 @@ impl LiveDashboardScreen {
                     return true;
                 }
                 KeyCode::Enter => {
-                    let lvl = self
-                        .character_inspector
-                        .advance_input
-                        .trim()
-                        .parse::<u8>()
-                        .unwrap_or(1);
-                    self.submit_advance(lvl);
+                    match self.character_inspector.advance_input.trim().parse::<u8>() {
+                        Ok(lvl) if lvl >= 1 => self.submit_advance(lvl),
+                        _ => {
+                            self.log_stream.toast =
+                                Some(("Enter a valid level (1-255)".to_string(), Instant::now()));
+                        }
+                    }
                     return true;
                 }
                 _ => {
@@ -469,6 +500,7 @@ impl LiveDashboardScreen {
                 KeyCode::Char('k') | KeyCode::Char('K') if !has_action_modifier(&key) => {
                     if let Some(ref p) = self.character_inspector.player {
                         self.kick_target = Some(p.name.clone());
+                        self.kick_focus_idx = 1;
                         self.kick_dialog_open = true;
                     }
                     return true;
@@ -705,6 +737,7 @@ impl LiveDashboardScreen {
                     if let Some(sel) = self.table_state.selected() {
                         if let Some(p) = t.players.get(sel) {
                             self.kick_target = Some(p.name.clone());
+                            self.kick_focus_idx = 1;
                             self.kick_dialog_open = true;
                             return true;
                         }
@@ -713,6 +746,7 @@ impl LiveDashboardScreen {
                 true
             }
             KeyCode::Char('s') | KeyCode::Char('S') if !has_action_modifier(&key) => {
+                self.shutdown_focus_idx = 1;
                 self.shutdown_dialog_open = true;
                 self.shutdown_cursor = self.shutdown_delay_input.len();
                 true
@@ -971,13 +1005,15 @@ impl LiveDashboardScreen {
                         let rects = dialog_button_rects(r, row, &ADVANCE_BUTTONS);
                         if let Some(rect) = rects.first() {
                             if col >= rect.x && col < rect.x + rect.width {
-                                let lvl = self
-                                    .character_inspector
-                                    .advance_input
-                                    .trim()
-                                    .parse::<u8>()
-                                    .unwrap_or(1);
-                                self.submit_advance(lvl);
+                                match self.character_inspector.advance_input.trim().parse::<u8>() {
+                                    Ok(lvl) if lvl >= 1 => self.submit_advance(lvl),
+                                    _ => {
+                                        self.log_stream.toast = Some((
+                                            "Enter a valid level (1-255)".to_string(),
+                                            Instant::now(),
+                                        ));
+                                    }
+                                }
                             }
                         }
                         if let Some(rect) = rects.last() {
