@@ -104,6 +104,11 @@ pub trait Connection: Send {
         self.send_raw(&bytes);
     }
 
+    /// Transport protocol name reported in admin telemetry.
+    fn protocol_name(&self) -> &'static str {
+        "Telnet"
+    }
+
     /// Returns a clone of the output sender, if available.
     fn output_sender(&self) -> Option<mpsc::UnboundedSender<Vec<u8>>>;
 }
@@ -225,6 +230,10 @@ impl Connection for TelnetConnection {
         self.access_level = level;
     }
 
+    fn protocol_name(&self) -> &'static str {
+        "WebSocket"
+    }
+
     fn output_sender(&self) -> Option<mpsc::UnboundedSender<Vec<u8>>> {
         self.tx.clone()
     }
@@ -343,6 +352,10 @@ impl Connection for WsConnection {
 
     fn set_access_level(&mut self, level: AccessLevel) {
         self.access_level = level;
+    }
+
+    fn protocol_name(&self) -> &'static str {
+        "WebSocket"
     }
 
     fn output_sender(&self) -> Option<mpsc::UnboundedSender<Vec<u8>>> {

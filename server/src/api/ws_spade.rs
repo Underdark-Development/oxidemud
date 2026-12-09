@@ -65,6 +65,12 @@ pub(super) async fn ws_spade_handler(ws: WebSocketUpgrade) -> Response {
         }
 
         let mut interval = tokio::time::interval(std::time::Duration::from_secs(1));
+        let mut sys = sysinfo::System::new();
+        sys.refresh_memory();
+        let pid = sysinfo::get_current_pid().ok();
+        if let Some(p) = pid {
+            sys.refresh_process(p);
+        }
 
         loop {
             tokio::select! {
@@ -81,8 +87,16 @@ pub(super) async fn ws_spade_handler(ws: WebSocketUpgrade) -> Response {
                     }
                 }
                 _ = interval.tick() => {
-                    let total_mem = sysinfo::System::new_all().total_memory();
-                    let used_mem = sysinfo::System::new_all().used_memory();
+                    sys.refresh_memory();
+                    let total_mem = sys.total_memory();
+                    let used_mem = if let Some(p) = pid {
+                        sys.refresh_process(p);
+                        sys.process(p)
+                            .map(|proc_| proc_.memory())
+                            .unwrap_or_else(|| sys.used_memory())
+                    } else {
+                        sys.used_memory()
+                    };
 
 
 
@@ -116,6 +130,21 @@ pub(super) async fn ws_spade_handler(ws: WebSocketUpgrade) -> Response {
                                     .map(|(_, gt)| (format!("{}:00 {:?}", gt.hour, gt.period()), format!("{:?}", gt.season)))
                                     .unwrap_or_else(|| ("12:00 PM".into(), "Spring".into()));
 
+                                let weather_str = w
+                                    .query::<&oxide_core::WeatherState>()
+                                    .into_iter()
+                                    .find_map(|(_, ws)| {
+                                        if ws.is_clear() {
+                                            return None;
+                                        }
+                                        let base = ws.base.as_deref().unwrap_or("Clear");
+                                        Some(match ws.modifier.as_deref() {
+                                            Some(m) => format!("{base} ({m})"),
+                                            None => base.to_string(),
+                                        })
+                                    })
+                                    .unwrap_or_else(|| "Clear".to_string());
+
                                 let mut players = Vec::new();
                                 if let Some(reg_lock) = crate::get_registry() {
                                     if let Ok(reg) = reg_lock.try_lock() {
@@ -138,6 +167,7 @@ pub(super) async fn ws_spade_handler(ws: WebSocketUpgrade) -> Response {
                                                 "Unknown".to_string()
                                             };
                                             let idle_secs = oxide_core::player_idle_secs(&w, entity);
+                                            let protocol = reg.protocol(entity);
 
                                             players.push(serde_json::json!({
                                                 "name": name,
@@ -146,12 +176,12 @@ pub(super) async fn ws_spade_handler(ws: WebSocketUpgrade) -> Response {
                                                 "race": race_name,
                                                 "room": room_key,
                                                 "idle_secs": idle_secs,
-                                                "protocol": "Telnet"
+                                                "protocol": protocol
                                             }));
                                         }
                                     }
                                 }
-                                (rooms, mobs, items, dirty, gt_str, s_str, "Clear".to_string(), players)
+                                (rooms, mobs, items, dirty, gt_str, s_str, weather_str, players)
                             } else {
                                 (0, 0, 0, 0, "12:00 PM".into(), "Spring".into(), "Clear".into(), Vec::new())
                             }

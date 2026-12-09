@@ -1269,6 +1269,14 @@ impl LiveDashboardScreen {
             }
 
             if self.view_mode == DashboardView::Dashboard {
+                if in_rect(self.offline_connect_btn_rect) {
+                    let host = self.connect_dialog.host.clone();
+                    let port = self.connect_dialog.port.parse().unwrap_or(8080);
+                    let tls = self.connect_dialog.tls;
+                    let api_key = self.connect_dialog.api_key.clone();
+                    self.open_connect_dialog(&host, port, tls, Some(&api_key));
+                    return;
+                }
                 if in_rect(self.players_rect) {
                     self.focused_pane = DashboardPane::Players;
                     let header_row = self.players_rect.y + 1;
@@ -1300,7 +1308,7 @@ impl LiveDashboardScreen {
                     } else if row >= min_data_row && row < max_data_row {
                         let rel_y = row - min_data_row;
                         if let Some(ref t) = self.telemetry {
-                            let sel_idx = rel_y as usize;
+                            let sel_idx = rel_y as usize + self.table_state.offset();
                             if sel_idx < t.players.len() {
                                 self.table_state.select(Some(sel_idx));
                                 if let Some((prev_idx, prev_time)) = self.last_player_click {

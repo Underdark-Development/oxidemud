@@ -1,6 +1,3 @@
-use std::fs;
-use std::time::Instant;
-
 use ratatui::{
     buffer::Buffer,
     crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind},
@@ -10,14 +7,12 @@ use ratatui::{
     widgets::{Block, BorderType, Borders, List, ListItem, Paragraph, Widget},
 };
 
+use crate::components::{split_highlight_utf8, LogStream};
 use crate::screens::{has_action_modifier, Screen, ScreenAction};
 use crate::theme;
 
 pub struct SpadeLogsScreen {
-    pub logs: Vec<String>,
-    pub scroll_offset: usize,
-    pub paused: bool,
-    pub toast: Option<(String, Instant)>,
+    pub stream: LogStream,
     pub pause_chip_rect: Rect,
     pub clear_chip_rect: Rect,
     pub export_chip_rect: Rect,
@@ -34,10 +29,7 @@ impl Default for SpadeLogsScreen {
 impl SpadeLogsScreen {
     pub fn new() -> Self {
         SpadeLogsScreen {
-            logs: Vec::new(),
-            scroll_offset: 0,
-            paused: false,
-            toast: None,
+            stream: LogStream::new(5000),
             pause_chip_rect: Rect::default(),
             clear_chip_rect: Rect::default(),
             export_chip_rect: Rect::default(),
@@ -61,72 +53,60 @@ impl SpadeLogsScreen {
             format!("[{timestamp}] [INFO] {log}")
         };
 
-        self.logs.push(formatted);
-        if self.logs.len() > 5000 {
-            self.logs.remove(0);
-        }
-        if !self.paused && self.scroll_offset == 0 {
-            self.scroll_offset = 0;
-        }
+        self.stream.push(formatted);
     }
 
     pub fn clear(&mut self) {
-        self.logs.clear();
-        self.scroll_offset = 0;
-        self.toast = Some(("Logs cleared".to_string(), Instant::now()));
+        self.stream.clear();
     }
 
     pub fn export_logs(&mut self) {
-        if self.logs.is_empty() {
-            self.toast = Some(("No logs to export".to_string(), Instant::now()));
-            return;
-        }
+        self.stream.export_to_file("spade-client-logs");
+    }
 
-        let total_secs = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
-        let filename = format!("spade-client-logs-{total_secs}.log");
-        let content = self.logs.join("\n");
-
-        match fs::write(&filename, content) {
-            Ok(_) => {
-                self.toast = Some((
-                    format!("Exported {} lines to {}", self.logs.len(), filename),
-                    Instant::now(),
-                ));
-            }
-            Err(e) => {
-                self.toast = Some((format!("Export failed: {e}"), Instant::now()));
-            }
+    fn filtered_logs(&self) -> Vec<&String> {
+        let q = self.stream.filter_query();
+        if q.is_empty() {
+            self.stream.logs.iter().collect()
+        } else {
+            let lower_q = q.to_lowercase();
+            self.stream
+                .logs
+                .iter()
+                .filter(|line| line.to_lowercase().contains(&lower_q))
+                .collect()
         }
     }
 
     fn scroll_up(&mut self, amount: usize) {
-        self.paused = true;
-        self.scroll_offset = self.scroll_offset.saturating_add(amount);
+        let max_scroll = self.filtered_logs().len().saturating_sub(1);
+        self.stream.scroll_up(amount, max_scroll);
     }
 
     fn scroll_down(&mut self, amount: usize) {
-        self.scroll_offset = self.scroll_offset.saturating_sub(amount);
-        if self.scroll_offset == 0 {
-            self.paused = false;
-        }
+        self.stream.scroll_down(amount);
     }
 }
 
-fn format_client_log_line(line: &str) -> Line<'static> {
+fn format_client_log_line(line: &str, filter_query: &str) -> Line<'static> {
     let mut spans = Vec::new();
+    let highlight_style = Style::default()
+        .bg(theme::PRIMARY)
+        .fg(theme::BG)
+        .add_modifier(Modifier::BOLD);
 
     let mut rest = line;
     // 1. Extract first bracket [HH:MM:SS]
     if rest.starts_with('[') {
         if let Some(end) = rest.find(']') {
             let ts = &rest[..=end];
-            spans.push(Span::styled(
-                ts.to_string(),
+            split_highlight_utf8(
+                ts,
+                filter_query,
                 Style::default().fg(theme::FG_MUTED),
-            ));
+                highlight_style,
+                &mut spans,
+            );
             spans.push(Span::raw(" "));
             rest = rest[end + 1..].trim_start();
         }
@@ -159,16 +139,19 @@ fn format_client_log_line(line: &str) -> Line<'static> {
                     .add_modifier(Modifier::BOLD)
             };
 
-            spans.push(Span::styled(tag.to_string(), style));
+            split_highlight_utf8(tag, filter_query, style, highlight_style, &mut spans);
             spans.push(Span::raw(" "));
             rest = rest[end + 1..].trim_start();
         }
     }
 
-    spans.push(Span::styled(
-        rest.to_string(),
+    split_highlight_utf8(
+        rest,
+        filter_query,
         Style::default().fg(theme::FG),
-    ));
+        highlight_style,
+        &mut spans,
+    );
 
     Line::from(spans)
 }
@@ -180,13 +163,47 @@ impl Screen for SpadeLogsScreen {
 
     fn reload(&mut self) {}
 
+    fn is_editing(&self) -> bool {
+        self.stream.filter_active
+    }
+
     fn handle_key(&mut self, key: KeyEvent) -> bool {
+        if self.stream.filter_active {
+            match key.code {
+                KeyCode::Esc => {
+                    self.stream.filter_input.clear();
+                    self.stream.filter_active = false;
+                    self.stream.scroll_offset = 0;
+                    return true;
+                }
+                KeyCode::Enter => {
+                    self.stream.filter_active = false;
+                    self.stream.scroll_offset = 0;
+                    return true;
+                }
+                _ => {
+                    self.stream.filter_input.handle_key(key);
+                    self.stream.scroll_offset = 0;
+                    return true;
+                }
+            }
+        }
+
         if key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('e') {
             self.export_logs();
             return true;
         }
 
         match key.code {
+            KeyCode::Char('/') if !has_action_modifier(&key) => {
+                self.stream.filter_active = true;
+                true
+            }
+            KeyCode::Esc if !self.stream.filter_query().is_empty() => {
+                self.stream.filter_input.clear();
+                self.stream.scroll_offset = 0;
+                true
+            }
             KeyCode::Up | KeyCode::Char('k') if !has_action_modifier(&key) => {
                 self.scroll_up(1);
                 true
@@ -204,19 +221,17 @@ impl Screen for SpadeLogsScreen {
                 true
             }
             KeyCode::Home => {
-                self.scroll_up(self.logs.len());
+                let total = self.filtered_logs().len();
+                self.scroll_up(total);
                 true
             }
             KeyCode::End => {
-                self.scroll_offset = 0;
-                self.paused = false;
+                self.stream.scroll_offset = 0;
+                self.stream.paused = false;
                 true
             }
             KeyCode::Char(' ') if !has_action_modifier(&key) => {
-                self.paused = !self.paused;
-                if !self.paused {
-                    self.scroll_offset = 0;
-                }
+                self.stream.toggle_pause();
                 true
             }
             KeyCode::Char('c') | KeyCode::Char('C') if !has_action_modifier(&key) => {
@@ -245,10 +260,7 @@ impl Screen for SpadeLogsScreen {
                     && row >= p.y
                     && row < p.y + p.height
                 {
-                    self.paused = !self.paused;
-                    if !self.paused {
-                        self.scroll_offset = 0;
-                    }
+                    self.stream.toggle_pause();
                     return;
                 }
 
@@ -293,8 +305,13 @@ impl Screen for SpadeLogsScreen {
         self.logs_rect = chunks[1];
 
         // 1. Header block
-        let total = self.logs.len();
-        let header_title = format!(" SPADE CLIENT LOGS ({total}) ");
+        let total = self.filtered_logs().len();
+        let raw_total = self.stream.logs.len();
+        let header_title = if total == raw_total {
+            format!(" SPADE CLIENT LOGS ({total}) ")
+        } else {
+            format!(" SPADE CLIENT LOGS ({total}/{raw_total}) ")
+        };
         let header_block = Block::default()
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
@@ -313,12 +330,12 @@ impl Screen for SpadeLogsScreen {
         let chip_y = header_inner.y;
 
         // Status indicator
-        let status_text = if self.paused {
+        let status_text = if self.stream.paused {
             " ● PAUSED "
         } else {
             " ● LIVE STREAM "
         };
-        let status_color = if self.paused {
+        let status_color = if self.stream.paused {
             theme::WARNING
         } else {
             theme::POSITIVE
@@ -331,10 +348,10 @@ impl Screen for SpadeLogsScreen {
                 .fg(status_color)
                 .add_modifier(Modifier::BOLD),
         );
-        curr_x += status_text.len() as u16 + 2;
+        curr_x += status_text.chars().count() as u16 + 2;
 
         // Pause / Resume Chip
-        let pause_label = if self.paused {
+        let pause_label = if self.stream.paused {
             " [ Resume ] "
         } else {
             " [ Pause ] "
@@ -387,10 +404,25 @@ impl Screen for SpadeLogsScreen {
         buf.set_string(curr_x, chip_y, export_label, export_style);
         self.export_chip_rect = Rect::new(curr_x, chip_y, export_w, 1);
 
-        // Toast message on the right of header
-        if let Some((ref msg, t)) = self.toast {
+        // Toast message or filter prompt on the right of header
+        if self.stream.filter_active || !self.stream.filter_query().is_empty() {
+            let q_preview = format!(" Filter: {} ", self.stream.filter_input.text);
+            let qw = q_preview.chars().count() as u16;
+            if header_inner.x + header_inner.width > curr_x + export_w + qw + 2 {
+                let qx = header_inner.x + header_inner.width - qw;
+                buf.set_string(
+                    qx,
+                    chip_y,
+                    &q_preview,
+                    Style::default()
+                        .fg(theme::PRIMARY)
+                        .bg(theme::SURFACE)
+                        .add_modifier(Modifier::BOLD),
+                );
+            }
+        } else if let Some((ref msg, t)) = self.stream.toast {
             if t.elapsed().as_secs() < 4 {
-                let msg_w = msg.len() as u16;
+                let msg_w = msg.chars().count() as u16;
                 let toast_x = header_inner.x + header_inner.width.saturating_sub(msg_w);
                 buf.set_string(
                     toast_x,
@@ -413,27 +445,31 @@ impl Screen for SpadeLogsScreen {
 
         let visible_h = log_inner.height as usize;
         let max_scroll = total.saturating_sub(visible_h);
-        self.scroll_offset = self.scroll_offset.min(max_scroll);
+        self.stream.scroll_offset = self.stream.scroll_offset.min(max_scroll);
 
-        let slice: &[String] = if total == 0 {
-            &[]
-        } else if self.scroll_offset == 0 {
-            let start = total.saturating_sub(visible_h);
-            &self.logs[start..total]
+        let start;
+        let end;
+        if total == 0 {
+            start = 0;
+            end = 0;
+        } else if self.stream.scroll_offset == 0 {
+            end = total;
+            start = total.saturating_sub(visible_h);
         } else {
-            let end = total - self.scroll_offset;
-            let start = end.saturating_sub(visible_h);
-            &self.logs[start..end]
-        };
+            end = total - self.stream.scroll_offset;
+            start = end.saturating_sub(visible_h);
+        }
 
-        let items: Vec<ListItem> = slice
+        let filter_q = self.stream.filter_query().to_string();
+        let filtered = self.filtered_logs();
+        let items: Vec<ListItem> = filtered[start..end]
             .iter()
-            .map(|l| ListItem::new(format_client_log_line(l)))
+            .map(|l| ListItem::new(format_client_log_line(l, &filter_q)))
             .collect();
         Widget::render(List::new(items), log_inner, buf);
 
         // 3. Footer Bar
-        let footer_text = " [F1-F6] Switch Screens • [↑↓/PgUp/PgDn] Scroll • [Space] Pause • [C] Clear • [Ctrl+E] Export ";
+        let footer_text = " [F1-F5] Switch Screens • [F6] Back • [↑↓/PgUp/PgDn] Scroll • [/] Filter • [Space] Pause • [C] Clear • [Ctrl+E] Export ";
         Paragraph::new(footer_text)
             .style(Style::default().bg(theme::BG_DARK).fg(theme::FG_BRIGHT))
             .render(chunks[2], buf);
@@ -461,14 +497,18 @@ mod tests {
         let mut screen = SpadeLogsScreen::new();
         screen.add_log("one".to_string());
         screen.add_log("two".to_string());
-        assert_eq!(screen.logs.len(), 2);
+        assert_eq!(screen.stream.logs.len(), 2);
 
         let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
         assert!(!screen.handle_key(ctrl_c));
-        assert_eq!(screen.logs.len(), 2, "Ctrl+C must not clear logs");
+        assert_eq!(screen.stream.logs.len(), 2, "Ctrl+C must not clear logs");
 
         let bare_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE);
         assert!(screen.handle_key(bare_c));
-        assert_eq!(screen.logs.len(), 0, "bare 'c' must still clear logs");
+        assert_eq!(
+            screen.stream.logs.len(),
+            0,
+            "bare 'c' must still clear logs"
+        );
     }
 }

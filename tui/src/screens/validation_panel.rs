@@ -1,3 +1,7 @@
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use oxide_core::content::ContentLoadError;
 use oxide_core::templates::TemplateRegistry;
 use ratatui::{
     buffer::Buffer,
@@ -12,10 +16,14 @@ use crate::components::{ScrollState, Table};
 use crate::theme;
 
 pub struct ValidationPanelScreen {
+    content_path: Option<PathBuf>,
+    is_online: bool,
     registry: TemplateRegistry,
+    load_errors: Vec<ContentLoadError>,
     table: Table,
     scrollbar: ScrollState,
     error_count: usize,
+    last_click: Option<(Instant, usize)>,
     pending_action: ScreenAction,
     sort_column: usize,
     sort_ascending: bool,
@@ -25,26 +33,30 @@ fn classify_error_kind(msg: &str, field: &str) -> &'static str {
     let msg_lower = msg.to_lowercase();
     let field_lower = field.to_lowercase();
     if msg_lower.contains("does not exist")
+        || msg_lower.contains("unknown")
         || msg_lower.contains("referential")
+        || msg_lower.contains("dangling")
         || field_lower.contains("exit")
         || field_lower.contains("destination")
     {
         "Reference"
+    } else if msg_lower.contains("syntax")
+        || msg_lower.contains("parse")
+        || msg_lower.contains("toml")
+    {
+        "Syntax"
     } else if msg_lower.contains("enum")
         || msg_lower.contains("invalid option")
+        || msg_lower.contains("invalid ")
         || field_lower.contains("hands")
         || field_lower.contains("slot")
         || field_lower.contains("quality")
         || field_lower.contains("item_type")
+        || field_lower.contains("damage_type")
     {
         "Enum"
-    } else if msg_lower.contains("schema")
-        || msg_lower.contains("type")
-        || msg_lower.contains("expected")
-    {
+    } else if msg_lower.contains("schema") || msg_lower.contains("expected") {
         "Schema"
-    } else if msg_lower.contains("syntax") || msg_lower.contains("parse") {
-        "Syntax"
     } else {
         "Validation"
     }
@@ -52,8 +64,19 @@ fn classify_error_kind(msg: &str, field: &str) -> &'static str {
 
 impl ValidationPanelScreen {
     pub fn new(registry: TemplateRegistry) -> Self {
+        Self::new_inner(None, registry)
+    }
+
+    pub fn with_content_path(content_path: PathBuf, registry: TemplateRegistry) -> Self {
+        Self::new_inner(Some(content_path), registry)
+    }
+
+    fn new_inner(content_path: Option<PathBuf>, registry: TemplateRegistry) -> Self {
         let mut screen = ValidationPanelScreen {
+            content_path,
+            is_online: false,
             registry,
+            load_errors: Vec::new(),
             table: Table::new(vec![
                 "Category".into(),
                 "Entity ID".into(),
@@ -63,6 +86,7 @@ impl ValidationPanelScreen {
             ]),
             scrollbar: ScrollState::new(),
             error_count: 0,
+            last_click: None,
             pending_action: ScreenAction::None,
             sort_column: 0,
             sort_ascending: true,
@@ -72,8 +96,19 @@ impl ValidationPanelScreen {
     }
 
     fn run_validation(&mut self) {
+        if !self.is_online {
+            if let Some(ref cp) = self.content_path {
+                if cp.exists() {
+                    let report = oxide_core::content::load_registry_report(cp);
+                    self.load_errors = report.errors;
+                }
+            }
+        } else {
+            self.load_errors.clear();
+        }
+
         let errors = self.registry.validate();
-        self.error_count = errors.len();
+        self.error_count = errors.len() + self.load_errors.len();
 
         let mut headers = vec![
             "Category".to_string(),
@@ -88,23 +123,62 @@ impl ValidationPanelScreen {
 
         let mut row_data: Vec<[String; 5]> = Vec::new();
 
+        for load_err in &self.load_errors {
+            let entity_id = load_err
+                .path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("file")
+                .to_string();
+            let field = load_err.path.to_string_lossy().to_string();
+            row_data.push([
+                load_err.category.clone(),
+                entity_id,
+                "Syntax".to_string(),
+                field,
+                load_err.message.clone(),
+            ]);
+        }
+
         for err in &errors {
-            let category = match err.template_type {
-                "room" | "area" => "rooms".to_string(),
-                "mob" => "mobs".to_string(),
-                "item" => "items".to_string(),
-                "quest" => "quests".to_string(),
-                "recipe" => "recipes".to_string(),
-                "faction" => "factions".to_string(),
-                "race" => "races".to_string(),
-                "class" => "classes".to_string(),
-                other => format!("{}s", other),
-            };
+            let (category, entity_id) =
+                if err.template_type == "area" && err.field.starts_with("rooms.") {
+                    let room_id = err.field.split('.').nth(1).unwrap_or("");
+                    if room_id.is_empty() {
+                        ("rooms".to_string(), err.template_id.clone())
+                    } else {
+                        (
+                            "rooms".to_string(),
+                            format!("{}:{}", err.template_id, room_id),
+                        )
+                    }
+                } else {
+                    let cat = match err.template_type {
+                        "area" => "areas".to_string(),
+                        "room" => "rooms".to_string(),
+                        "mob" => "mobs".to_string(),
+                        "item" => "items".to_string(),
+                        "quest" => "quests".to_string(),
+                        "recipe" => "recipes".to_string(),
+                        "faction" => "factions".to_string(),
+                        "race" => "races".to_string(),
+                        "class" => "classes".to_string(),
+                        "deity" => "deities".to_string(),
+                        "affix" => "affixes".to_string(),
+                        "passive" => "passives".to_string(),
+                        "stance" => "stances".to_string(),
+                        "set" => "sets".to_string(),
+                        "shop" => "shops".to_string(),
+                        "skill" => "skills".to_string(),
+                        other => format!("{}s", other),
+                    };
+                    (cat, err.template_id.clone())
+                };
             let kind = classify_error_kind(&err.message, &err.field).to_string();
 
             row_data.push([
                 category,
-                err.template_id.clone(),
+                entity_id,
                 kind,
                 err.field.clone(),
                 err.message.clone(),
@@ -169,7 +243,7 @@ impl ValidationPanelScreen {
             table.add_row(row.to_vec());
         }
 
-        if errors.is_empty() {
+        if self.error_count == 0 {
             table.add_row(vec![
                 "✓".into(),
                 "All good".into(),
@@ -189,19 +263,9 @@ impl ValidationPanelScreen {
         if let Some(idx) = self.table.selected {
             if idx < self.table.rows.len() {
                 let row = &self.table.rows[idx];
-                let category = &row[0];
-                let mut target_id = row[1].clone();
-                let field = &row[3];
-
-                // Handle nested room field prefix (e.g. rooms.north_gate.exits)
-                if field.starts_with("rooms.") {
-                    let parts: Vec<&str> = field.split('.').collect();
-                    if parts.len() >= 2 {
-                        target_id = parts[1].to_string();
-                    }
-                }
-
-                self.pending_action = ScreenAction::Inspect(category.clone(), target_id);
+                let category = row[0].clone();
+                let target_id = row[1].clone();
+                self.pending_action = ScreenAction::Inspect(category, target_id);
             }
         }
     }
@@ -224,6 +288,14 @@ impl Screen for ValidationPanelScreen {
 
     fn reload(&mut self) {
         self.run_validation();
+    }
+
+    fn set_online(&mut self, online: bool) {
+        self.is_online = online;
+    }
+
+    fn validation_error_count(&self) -> usize {
+        self.error_count
     }
 
     fn update_registry(&mut self, registry: &TemplateRegistry) {
@@ -270,8 +342,16 @@ impl Screen for ValidationPanelScreen {
                 } else if mouse.row >= table_top && mouse.row < table_top + content_lines as u16 {
                     let clicked_row = (mouse.row - table_top) as usize + self.table.scroll.offset;
                     if clicked_row < self.table.rows.len() {
+                        let now = Instant::now();
+                        let is_double_click = self.last_click.is_some_and(|(t, last_row)| {
+                            last_row == clicked_row
+                                && now.duration_since(t) < Duration::from_millis(400)
+                        });
                         self.table.selected = Some(clicked_row);
-                        self.inspect_selected_error();
+                        self.last_click = Some((now, clicked_row));
+                        if is_double_click {
+                            self.inspect_selected_error();
+                        }
                     }
                 }
             }
@@ -293,13 +373,14 @@ impl Screen for ValidationPanelScreen {
             " validation passed — no errors ".to_string()
         } else {
             format!(
-                " {} error(s) found  │  Click any header to sort, click error to edit ",
+                " {} error(s) found  │  Click header to sort, Enter/double-click error to edit ",
                 self.error_count
             )
         };
         buf.set_string(area.x, area.y, &status, Style::default().fg(color));
 
-        let content_lines = area.height.saturating_sub(2) as usize;
+        let table_height = area.height.saturating_sub(1);
+        let content_lines = table_height.saturating_sub(1) as usize;
         self.table.update_scroll(content_lines);
         self.scrollbar = ScrollState {
             offset: self.table.scroll.offset,
@@ -311,16 +392,43 @@ impl Screen for ValidationPanelScreen {
             area.x,
             area.y + 1,
             area.width.saturating_sub(1),
-            area.height.saturating_sub(2),
+            table_height,
         );
         self.table.render_table(table_area, buf);
 
-        let scrollbar_area = Rect::new(
-            area.x + area.width - 1,
-            area.y + 1,
-            1,
-            area.height.saturating_sub(2),
-        );
+        let scrollbar_area = Rect::new(area.x + area.width - 1, area.y + 1, 1, table_height);
         self.scrollbar.render(scrollbar_area, buf);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_validation_classification_and_deity_jump() {
+        assert_eq!(
+            classify_error_kind("references unknown mob: goblin", "spawns"),
+            "Reference"
+        );
+        assert_eq!(
+            classify_error_kind("unexpected TOML syntax", "file"),
+            "Syntax"
+        );
+        assert_eq!(
+            classify_error_kind("invalid hands mode 'three'", "weapon.hands"),
+            "Enum"
+        );
+
+        let mut reg = TemplateRegistry::default();
+        let mut class_tpl: oxide_core::templates::ClassTemplate =
+            toml::from_str("id = 'cleric'\nname = 'Cleric'\ndescription = ''\n").unwrap();
+        class_tpl.deity_policy =
+            oxide_core::templates::DeityPolicy::Subset(vec!["missing_deity".to_string()]);
+        reg.classes.insert("cleric".to_string(), class_tpl);
+
+        let panel = ValidationPanelScreen::new(reg);
+        assert_eq!(panel.validation_error_count(), 1);
+        assert_eq!(panel.table.rows[0][2], "Reference");
     }
 }

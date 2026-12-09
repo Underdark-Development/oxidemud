@@ -47,6 +47,49 @@ impl ScriptEngine {
         Ok(ast)
     }
 
+    fn build_capturing_engine() -> (Engine, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        let mut engine = Engine::new();
+        bindings::register_all(&mut engine);
+        let output = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let out_print = std::sync::Arc::clone(&output);
+        engine.on_print(move |s| {
+            let mut buf = out_print.lock().unwrap_or_else(|e| e.into_inner());
+            buf.push(s.to_string());
+        });
+        let out_debug = std::sync::Arc::clone(&output);
+        engine.on_debug(move |s, source, pos| {
+            let line = match source {
+                Some(src) => format!("[DEBUG {src}:{pos}] {s}"),
+                None => format!("[DEBUG {pos}] {s}"),
+            };
+            let mut buf = out_debug.lock().unwrap_or_else(|e| e.into_inner());
+            buf.push(line);
+        });
+        (engine, output)
+    }
+
+    pub fn eval_capturing_output(
+        &self,
+        script: &str,
+    ) -> (Result<Option<String>, String>, Vec<String>) {
+        let (engine, output) = Self::build_capturing_engine();
+        let processed = strip_tests(script);
+        let result = match engine.eval::<rhai::Dynamic>(&processed) {
+            Ok(val) if val.is_unit() => Ok(None),
+            Ok(val) => Ok(Some(val.to_string())),
+            Err(e) => Err(e.to_string()),
+        };
+        let captured = output.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        (result, captured)
+    }
+
+    pub fn run_tests_capturing_output(&self, script: &str) -> (Vec<TestResult>, Vec<String>) {
+        let (engine, output) = Self::build_capturing_engine();
+        let results = Self::run_tests_on_engine(&engine, script);
+        let captured = output.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        (results, captured)
+    }
+
     pub fn eval(&self, script: &str) -> Result<(), Box<dyn std::error::Error>> {
         let processed = strip_tests(script);
         self.engine.run(&processed)?;
@@ -68,13 +111,17 @@ impl ScriptEngine {
     }
 
     pub fn run_tests(&self, script: &str) -> Vec<TestResult> {
+        Self::run_tests_on_engine(&self.engine, script)
+    }
+
+    fn run_tests_on_engine(engine: &Engine, script: &str) -> Vec<TestResult> {
         let mut results = Vec::new();
         let blocks = parse_test_blocks(script);
 
         if !blocks.is_empty() {
             for (idx, block) in blocks.iter().enumerate() {
                 let test_script = construct_test_script(script, &blocks, idx);
-                match self.engine.run(&test_script) {
+                match engine.run(&test_script) {
                     Ok(_) => results.push(TestResult {
                         name: block.name.clone(),
                         success: true,
@@ -91,7 +138,7 @@ impl ScriptEngine {
             // Fallback: run test_* functions if any
             let test_fns = find_test_functions(script);
             if !test_fns.is_empty() {
-                match self.engine.compile(script) {
+                match engine.compile(script) {
                     Ok(ast) => {
                         for test_name in test_fns {
                             crate::context::clear_captured_messages();
@@ -185,7 +232,7 @@ impl ScriptEngine {
                             scope.push("message", "open sesame".to_string());
                             scope.push("hit_ctx", init_hit_ctx);
 
-                            match self.engine.call_fn::<()>(&mut scope, &ast, &test_name, ()) {
+                            match engine.call_fn::<()>(&mut scope, &ast, &test_name, ()) {
                                 Ok(_) => results.push(TestResult {
                                     name: test_name,
                                     success: true,

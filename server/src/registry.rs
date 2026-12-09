@@ -7,12 +7,14 @@ use oxide_core::{Entity, World};
 /// Maps player entities to their output channel senders for room broadcasts.
 pub struct ConnectionRegistry {
     map: HashMap<Entity, mpsc::UnboundedSender<Vec<u8>>>,
+    protocols: HashMap<Entity, &'static str>,
 }
 
 impl ConnectionRegistry {
     pub fn new() -> Self {
         ConnectionRegistry {
             map: HashMap::new(),
+            protocols: HashMap::new(),
         }
     }
 
@@ -20,8 +22,17 @@ impl ConnectionRegistry {
         self.map.insert(entity, tx);
     }
 
+    pub fn set_protocol(&mut self, entity: Entity, protocol: &'static str) {
+        self.protocols.insert(entity, protocol);
+    }
+
+    pub fn protocol(&self, entity: Entity) -> &'static str {
+        self.protocols.get(&entity).copied().unwrap_or("Telnet")
+    }
+
     pub fn unregister(&mut self, entity: Entity) {
         self.map.remove(&entity);
+        self.protocols.remove(&entity);
     }
 
     pub fn is_connected(&self, entity: Entity) -> bool {

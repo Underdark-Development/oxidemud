@@ -769,78 +769,116 @@ impl LiveDashboardScreen {
         );
         curr_y += 1;
 
-        // HP Gauge
-        let (hp_cur, hp_max) = self
-            .character_inspector
-            .health
-            .map(|v| (v.current, v.max))
-            .unwrap_or((100, 100));
-        let hp_ratio = if hp_max > 0 {
-            (hp_cur as f64 / hp_max as f64).clamp(0.0, 1.0)
+        if let Some(ref err) = self.character_inspector.error {
+            let max_chars = (avail_w as usize).max(1);
+            let err_disp: String = format!("Error: {err}").chars().take(max_chars).collect();
+            buf.set_string(
+                inner_x,
+                curr_y,
+                &err_disp,
+                Style::default().fg(theme::DANGER),
+            );
+            curr_y += 4;
+        } else if self.character_inspector.loading && self.character_inspector.health.is_none() {
+            buf.set_string(
+                inner_x,
+                curr_y,
+                "Loading character stats...",
+                Style::default().fg(theme::FG_MUTED),
+            );
+            curr_y += 4;
         } else {
-            0.0
-        };
-        let hp_color = if hp_ratio > 0.5 {
-            theme::POSITIVE
-        } else if hp_ratio > 0.25 {
-            theme::WARNING
-        } else {
-            theme::DANGER
-        };
-        let hp_gauge = Gauge::default()
-            .block(Block::default())
-            .gauge_style(Style::default().fg(hp_color).bg(theme::PANEL))
-            .ratio(hp_ratio)
-            .label(format!(
-                "HP: {hp_cur}/{hp_max} ({}%)",
-                (hp_ratio * 100.0) as u32
-            ));
-        hp_gauge.render(Rect::new(inner_x, curr_y, avail_w, 1), buf);
-        curr_y += 1;
+            // HP Gauge
+            if let Some(v) = self.character_inspector.health {
+                let hp_ratio = if v.max > 0 {
+                    (v.current as f64 / v.max as f64).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let hp_color = if hp_ratio > 0.5 {
+                    theme::POSITIVE
+                } else if hp_ratio > 0.25 {
+                    theme::WARNING
+                } else {
+                    theme::DANGER
+                };
+                Gauge::default()
+                    .block(Block::default())
+                    .gauge_style(Style::default().fg(hp_color).bg(theme::PANEL))
+                    .ratio(hp_ratio)
+                    .label(format!(
+                        "HP: {}/{} ({}%)",
+                        v.current,
+                        v.max,
+                        (hp_ratio * 100.0) as u32
+                    ))
+                    .render(Rect::new(inner_x, curr_y, avail_w, 1), buf);
+            } else {
+                buf.set_string(
+                    inner_x,
+                    curr_y,
+                    "HP: —",
+                    Style::default().fg(theme::FG_MUTED),
+                );
+            }
+            curr_y += 1;
 
-        // Mana Gauge
-        let (mp_cur, mp_max) = self
-            .character_inspector
-            .mana
-            .map(|v| (v.current, v.max))
-            .unwrap_or((50, 50));
-        let mp_ratio = if mp_max > 0 {
-            (mp_cur as f64 / mp_max as f64).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        let mp_gauge = Gauge::default()
-            .block(Block::default())
-            .gauge_style(Style::default().fg(theme::PRIMARY).bg(theme::PANEL))
-            .ratio(mp_ratio)
-            .label(format!(
-                "MP: {mp_cur}/{mp_max} ({}%)",
-                (mp_ratio * 100.0) as u32
-            ));
-        mp_gauge.render(Rect::new(inner_x, curr_y, avail_w, 1), buf);
-        curr_y += 1;
+            // Mana Gauge
+            if let Some(v) = self.character_inspector.mana {
+                let mp_ratio = if v.max > 0 {
+                    (v.current as f64 / v.max as f64).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                Gauge::default()
+                    .block(Block::default())
+                    .gauge_style(Style::default().fg(theme::PRIMARY).bg(theme::PANEL))
+                    .ratio(mp_ratio)
+                    .label(format!(
+                        "MP: {}/{} ({}%)",
+                        v.current,
+                        v.max,
+                        (mp_ratio * 100.0) as u32
+                    ))
+                    .render(Rect::new(inner_x, curr_y, avail_w, 1), buf);
+            } else {
+                buf.set_string(
+                    inner_x,
+                    curr_y,
+                    "MP: —",
+                    Style::default().fg(theme::FG_MUTED),
+                );
+            }
+            curr_y += 1;
 
-        // Stamina Gauge
-        let (sp_cur, sp_max) = self
-            .character_inspector
-            .stamina
-            .map(|v| (v.current, v.max))
-            .unwrap_or((100, 100));
-        let sp_ratio = if sp_max > 0 {
-            (sp_cur as f64 / sp_max as f64).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        let sp_gauge = Gauge::default()
-            .block(Block::default())
-            .gauge_style(Style::default().fg(theme::WARNING).bg(theme::PANEL))
-            .ratio(sp_ratio)
-            .label(format!(
-                "SP: {sp_cur}/{sp_max} ({}%)",
-                (sp_ratio * 100.0) as u32
-            ));
-        sp_gauge.render(Rect::new(inner_x, curr_y, avail_w, 1), buf);
-        curr_y += 2;
+            // Stamina Gauge
+            if let Some(v) = self.character_inspector.stamina {
+                let sp_ratio = if v.max > 0 {
+                    (v.current as f64 / v.max as f64).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                Gauge::default()
+                    .block(Block::default())
+                    .gauge_style(Style::default().fg(theme::WARNING).bg(theme::PANEL))
+                    .ratio(sp_ratio)
+                    .label(format!(
+                        "SP: {}/{} ({}%)",
+                        v.current,
+                        v.max,
+                        (sp_ratio * 100.0) as u32
+                    ))
+                    .render(Rect::new(inner_x, curr_y, avail_w, 1), buf);
+            } else {
+                buf.set_string(
+                    inner_x,
+                    curr_y,
+                    "SP: —",
+                    Style::default().fg(theme::FG_MUTED),
+                );
+            }
+            curr_y += 2;
+        }
 
         // 3. Attributes Section
         buf.set_string(
@@ -853,18 +891,6 @@ impl LiveDashboardScreen {
         );
         curr_y += 1;
 
-        let attrs = self
-            .character_inspector
-            .attributes
-            .unwrap_or(CharacterAttributes {
-                strength: 10,
-                dexterity: 10,
-                constitution: 10,
-                intelligence: 10,
-                wisdom: 10,
-                charisma: 10,
-            });
-
         let attr_lbl = Style::default().fg(theme::FG_MUTED);
         let attr_val = Style::default()
             .fg(theme::PRIMARY)
@@ -873,48 +899,58 @@ impl LiveDashboardScreen {
         let col1_x = inner_x;
         let col2_x = inner_x + avail_w / 2;
 
-        buf.set_string(col1_x, curr_y, "STR: ", attr_lbl);
-        buf.set_string(
-            col1_x + 5,
-            curr_y,
-            format!("{:<3}", attrs.strength),
-            attr_val,
-        );
-        buf.set_string(col2_x, curr_y, "INT: ", attr_lbl);
-        buf.set_string(
-            col2_x + 5,
-            curr_y,
-            format!("{:<3}", attrs.intelligence),
-            attr_val,
-        );
-        curr_y += 1;
+        if let Some(attrs) = self.character_inspector.attributes {
+            buf.set_string(col1_x, curr_y, "STR: ", attr_lbl);
+            buf.set_string(
+                col1_x + 5,
+                curr_y,
+                format!("{:<3}", attrs.strength),
+                attr_val,
+            );
+            buf.set_string(col2_x, curr_y, "INT: ", attr_lbl);
+            buf.set_string(
+                col2_x + 5,
+                curr_y,
+                format!("{:<3}", attrs.intelligence),
+                attr_val,
+            );
+            curr_y += 1;
 
-        buf.set_string(col1_x, curr_y, "DEX: ", attr_lbl);
-        buf.set_string(
-            col1_x + 5,
-            curr_y,
-            format!("{:<3}", attrs.dexterity),
-            attr_val,
-        );
-        buf.set_string(col2_x, curr_y, "WIS: ", attr_lbl);
-        buf.set_string(col2_x + 5, curr_y, format!("{:<3}", attrs.wisdom), attr_val);
-        curr_y += 1;
+            buf.set_string(col1_x, curr_y, "DEX: ", attr_lbl);
+            buf.set_string(
+                col1_x + 5,
+                curr_y,
+                format!("{:<3}", attrs.dexterity),
+                attr_val,
+            );
+            buf.set_string(col2_x, curr_y, "WIS: ", attr_lbl);
+            buf.set_string(col2_x + 5, curr_y, format!("{:<3}", attrs.wisdom), attr_val);
+            curr_y += 1;
 
-        buf.set_string(col1_x, curr_y, "CON: ", attr_lbl);
-        buf.set_string(
-            col1_x + 5,
-            curr_y,
-            format!("{:<3}", attrs.constitution),
-            attr_val,
-        );
-        buf.set_string(col2_x, curr_y, "CHA: ", attr_lbl);
-        buf.set_string(
-            col2_x + 5,
-            curr_y,
-            format!("{:<3}", attrs.charisma),
-            attr_val,
-        );
-        curr_y += 2;
+            buf.set_string(col1_x, curr_y, "CON: ", attr_lbl);
+            buf.set_string(
+                col1_x + 5,
+                curr_y,
+                format!("{:<3}", attrs.constitution),
+                attr_val,
+            );
+            buf.set_string(col2_x, curr_y, "CHA: ", attr_lbl);
+            buf.set_string(
+                col2_x + 5,
+                curr_y,
+                format!("{:<3}", attrs.charisma),
+                attr_val,
+            );
+            curr_y += 2;
+        } else {
+            buf.set_string(
+                inner_x,
+                curr_y,
+                "STR: —   INT: —   DEX: —   WIS: —   CON: —   CHA: —",
+                attr_lbl,
+            );
+            curr_y += 4;
+        }
 
         // 4. Immortal Actions Chips
         buf.set_string(

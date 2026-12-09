@@ -27,6 +27,7 @@ struct GridCell {
 
 pub struct RoomGridScreen {
     content_path: PathBuf,
+    is_online: bool,
     registry: TemplateRegistry,
     file_map: FileMap,
     active_room: Option<(String, String)>, // (area_id, room_id)
@@ -41,6 +42,7 @@ impl RoomGridScreen {
     pub fn new(content_path: PathBuf, registry: TemplateRegistry, file_map: FileMap) -> Self {
         let mut screen = RoomGridScreen {
             content_path,
+            is_online: false,
             registry,
             file_map,
             active_room: None,
@@ -130,6 +132,10 @@ impl RoomGridScreen {
                     || (dir_name == "south" && ex_lower == "s")
                     || (dir_name == "east" && ex_lower == "e")
                     || (dir_name == "west" && ex_lower == "w")
+                    || (dir_name == "northeast" && ex_lower == "ne")
+                    || (dir_name == "northwest" && ex_lower == "nw")
+                    || (dir_name == "southeast" && ex_lower == "se")
+                    || (dir_name == "southwest" && ex_lower == "sw")
                     || (dir_name == "up" && ex_lower == "u")
                     || (dir_name == "down" && ex_lower == "d")
                 {
@@ -228,8 +234,9 @@ impl RoomGridScreen {
 
     fn dispatch_context_action(&mut self, action: &str) {
         if let Some(rest) = action.strip_prefix("inspect:") {
-            if let Some((_area_id, room_id)) = rest.split_once(':') {
-                self.action = ScreenAction::Inspect("rooms".to_string(), room_id.to_string());
+            if let Some((area_id, room_id)) = rest.split_once(':') {
+                self.action =
+                    ScreenAction::Inspect("rooms".to_string(), format!("{area_id}:{room_id}"));
             }
         } else if let Some(rest) = action.strip_prefix("center:") {
             if let Some((area_id, room_id)) = rest.split_once(':') {
@@ -261,7 +268,15 @@ impl Screen for RoomGridScreen {
         self.rebuild_graph();
     }
 
+    fn set_online(&mut self, online: bool) {
+        self.is_online = online;
+    }
+
     fn reload(&mut self) {
+        if self.is_online {
+            self.rebuild_graph();
+            return;
+        }
         let (registry, file_map) = crate::content::load_templates(&self.content_path);
         self.registry = registry;
         self.file_map = file_map;
@@ -299,8 +314,10 @@ impl Screen for RoomGridScreen {
                         let _ =
                             self.handle_command_action(&CommandAction::DigRoom(cell.dir.clone()));
                     } else if let Some(ref selected) = self.selected_room {
-                        self.action =
-                            ScreenAction::Inspect("rooms".to_string(), selected.1.clone());
+                        self.action = ScreenAction::Inspect(
+                            "rooms".to_string(),
+                            format!("{}:{}", selected.0, selected.1),
+                        );
                     }
                 }
                 true
@@ -388,23 +405,35 @@ impl Screen for RoomGridScreen {
                 let rx_b = center_x + dx * 20 - 8;
                 let ry_b = center_y + dy * 7 - 2;
 
+                let conn_style = if cell.dest.as_ref().is_some_and(|(ta, tr)| {
+                    self.registry
+                        .areas
+                        .get(ta)
+                        .and_then(|a| a.rooms.get(tr))
+                        .is_none()
+                }) {
+                    Style::default().fg(theme::DANGER)
+                } else {
+                    line_style
+                };
+
                 if dx == 0 && dy == -1 {
                     // North
                     if has_reverse {
-                        set_char_safe(buf, map_area, rx_a + 8, ry_a - 1, '│', line_style);
-                        set_char_safe(buf, map_area, rx_a + 8, ry_a - 2, '│', line_style);
+                        set_char_safe(buf, map_area, rx_a + 8, ry_a - 1, '│', conn_style);
+                        set_char_safe(buf, map_area, rx_a + 8, ry_a - 2, '│', conn_style);
                     } else {
-                        set_char_safe(buf, map_area, rx_a + 8, ry_a - 1, '^', line_style);
-                        set_char_safe(buf, map_area, rx_a + 8, ry_a - 2, '│', line_style);
+                        set_char_safe(buf, map_area, rx_a + 8, ry_a - 1, '│', conn_style);
+                        set_char_safe(buf, map_area, rx_a + 8, ry_a - 2, '^', conn_style);
                     }
                 } else if dx == 0 && dy == 1 {
                     // South
                     if has_reverse {
-                        set_char_safe(buf, map_area, rx_a + 8, ry_a + 5, '│', line_style);
-                        set_char_safe(buf, map_area, rx_a + 8, ry_a + 6, '│', line_style);
+                        set_char_safe(buf, map_area, rx_a + 8, ry_a + 5, '│', conn_style);
+                        set_char_safe(buf, map_area, rx_a + 8, ry_a + 6, '│', conn_style);
                     } else {
-                        set_char_safe(buf, map_area, rx_a + 8, ry_a + 5, '│', line_style);
-                        set_char_safe(buf, map_area, rx_a + 8, ry_a + 6, 'v', line_style);
+                        set_char_safe(buf, map_area, rx_a + 8, ry_a + 5, '│', conn_style);
+                        set_char_safe(buf, map_area, rx_a + 8, ry_a + 6, 'v', conn_style);
                     }
                 } else if dx == 1 && dy == 0 {
                     // East
@@ -413,7 +442,7 @@ impl Screen for RoomGridScreen {
                     } else {
                         "───>"
                     };
-                    set_str_safe(buf, map_area, rx_a + 16, ry_a + 2, label, line_style);
+                    set_str_safe(buf, map_area, rx_a + 16, ry_a + 2, label, conn_style);
                 } else if dx == -1 && dy == 0 {
                     // West
                     let label = if has_reverse {
@@ -421,31 +450,31 @@ impl Screen for RoomGridScreen {
                     } else {
                         "<───"
                     };
-                    set_str_safe(buf, map_area, rx_b + 16, ry_b + 2, label, line_style);
+                    set_str_safe(buf, map_area, rx_b + 16, ry_b + 2, label, conn_style);
                 } else if dx == 1 && dy == -1 {
                     // Northeast
-                    set_char_safe(buf, map_area, rx_a + 16, ry_a, '/', line_style);
-                    set_char_safe(buf, map_area, rx_a + 17, ry_a - 1, '/', line_style);
-                    set_char_safe(buf, map_area, rx_a + 18, ry_a - 2, '/', line_style);
-                    set_char_safe(buf, map_area, rx_a + 19, ry_a - 3, '/', line_style);
+                    set_char_safe(buf, map_area, rx_a + 16, ry_a, '/', conn_style);
+                    set_char_safe(buf, map_area, rx_a + 17, ry_a - 1, '/', conn_style);
+                    set_char_safe(buf, map_area, rx_a + 18, ry_a - 2, '/', conn_style);
+                    set_char_safe(buf, map_area, rx_a + 19, ry_a - 3, '/', conn_style);
                 } else if dx == -1 && dy == -1 {
                     // Northwest
-                    set_char_safe(buf, map_area, rx_a - 1, ry_a, '\\', line_style);
-                    set_char_safe(buf, map_area, rx_a - 2, ry_a - 1, '\\', line_style);
-                    set_char_safe(buf, map_area, rx_a - 3, ry_a - 2, '\\', line_style);
-                    set_char_safe(buf, map_area, rx_a - 4, ry_a - 3, '\\', line_style);
+                    set_char_safe(buf, map_area, rx_a - 1, ry_a, '\\', conn_style);
+                    set_char_safe(buf, map_area, rx_a - 2, ry_a - 1, '\\', conn_style);
+                    set_char_safe(buf, map_area, rx_a - 3, ry_a - 2, '\\', conn_style);
+                    set_char_safe(buf, map_area, rx_a - 4, ry_a - 3, '\\', conn_style);
                 } else if dx == 1 && dy == 1 {
                     // Southeast
-                    set_char_safe(buf, map_area, rx_a + 16, ry_a + 4, '\\', line_style);
-                    set_char_safe(buf, map_area, rx_a + 17, ry_a + 5, '\\', line_style);
-                    set_char_safe(buf, map_area, rx_a + 18, ry_a + 6, '\\', line_style);
-                    set_char_safe(buf, map_area, rx_a + 19, ry_a + 7, '\\', line_style);
+                    set_char_safe(buf, map_area, rx_a + 16, ry_a + 4, '\\', conn_style);
+                    set_char_safe(buf, map_area, rx_a + 17, ry_a + 5, '\\', conn_style);
+                    set_char_safe(buf, map_area, rx_a + 18, ry_a + 6, '\\', conn_style);
+                    set_char_safe(buf, map_area, rx_a + 19, ry_a + 7, '\\', conn_style);
                 } else if dx == -1 && dy == 1 {
                     // Southwest
-                    set_char_safe(buf, map_area, rx_a - 1, ry_a + 4, '/', line_style);
-                    set_char_safe(buf, map_area, rx_a - 2, ry_a + 5, '/', line_style);
-                    set_char_safe(buf, map_area, rx_a - 3, ry_a + 6, '/', line_style);
-                    set_char_safe(buf, map_area, rx_a - 4, ry_a + 7, '/', line_style);
+                    set_char_safe(buf, map_area, rx_a - 1, ry_a + 4, '/', conn_style);
+                    set_char_safe(buf, map_area, rx_a - 2, ry_a + 5, '/', conn_style);
+                    set_char_safe(buf, map_area, rx_a - 3, ry_a + 6, '/', conn_style);
+                    set_char_safe(buf, map_area, rx_a - 4, ry_a + 7, '/', conn_style);
                 }
             }
         }
@@ -467,6 +496,7 @@ impl Screen for RoomGridScreen {
                     .get(&dest.0)
                     .and_then(|a| a.rooms.get(&dest.1))
                     .map(|r| r.name.as_str());
+                let is_broken = !is_active && room_name.is_none();
                 draw_box(
                     buf,
                     map_area,
@@ -474,7 +504,7 @@ impl Screen for RoomGridScreen {
                     &dest.1,
                     &cell.label,
                     room_name,
-                    (is_active, is_selected),
+                    (is_active, is_selected, is_broken),
                 );
             }
         }
@@ -526,8 +556,10 @@ impl Screen for RoomGridScreen {
                             let _ = self
                                 .handle_command_action(&CommandAction::DigRoom(cell.dir.clone()));
                         } else if let Some(ref dest) = cell.dest {
-                            self.action =
-                                ScreenAction::Inspect("rooms".to_string(), dest.1.clone());
+                            self.action = ScreenAction::Inspect(
+                                "rooms".to_string(),
+                                format!("{}:{}", dest.0, dest.1),
+                            );
                         }
                     }
                 }
@@ -681,8 +713,8 @@ impl Screen for RoomGridScreen {
                     .join("rooms")
                     .join(format!("{new_room_id}.toml"));
 
-                // Update parent room exits in registry and save to disk
-                {
+                // Update parent room exits in registry
+                let parent_toml = {
                     let area = self
                         .registry
                         .areas
@@ -697,18 +729,20 @@ impl Screen for RoomGridScreen {
                         oxide_core::ExitTemplate::Simple(new_room_id.clone()),
                     );
 
-                    let parent_toml = toml::to_string_pretty(parent_room)
-                        .map_err(|e| format!("failed to serialize parent room: {e}"))?;
+                    toml::to_string_pretty(parent_room)
+                        .map_err(|e| format!("failed to serialize parent room: {e}"))?
+                };
+                if !self.is_online {
                     if let Some(parent_dir) = parent_path.parent() {
                         fs::create_dir_all(parent_dir)
                             .map_err(|e| format!("cannot create parent dir: {e}"))?;
                     }
-                    fs::write(&parent_path, parent_toml)
+                    fs::write(&parent_path, &parent_toml)
                         .map_err(|e| format!("failed to write parent room: {e}"))?;
                 }
 
-                // Create new room in registry and save to disk
-                {
+                // Create new room in registry
+                let new_toml = {
                     let rev = reverse_dir(dir);
                     let mut exits = HashMap::new();
                     exits.insert(rev, oxide_core::ExitTemplate::Simple(parent_id.clone()));
@@ -732,12 +766,14 @@ impl Screen for RoomGridScreen {
 
                     let new_toml = toml::to_string_pretty(&new_room)
                         .map_err(|e| format!("failed to serialize new room: {e}"))?;
-                    if let Some(new_dir) = new_room_path.parent() {
-                        fs::create_dir_all(new_dir)
-                            .map_err(|e| format!("cannot create new room dir: {e}"))?;
+                    if !self.is_online {
+                        if let Some(new_dir) = new_room_path.parent() {
+                            fs::create_dir_all(new_dir)
+                                .map_err(|e| format!("cannot create new room dir: {e}"))?;
+                        }
+                        fs::write(&new_room_path, &new_toml)
+                            .map_err(|e| format!("failed to write new room: {e}"))?;
                     }
-                    fs::write(&new_room_path, new_toml)
-                        .map_err(|e| format!("failed to write new room: {e}"))?;
 
                     // Insert into registry
                     let area = self
@@ -746,6 +782,45 @@ impl Screen for RoomGridScreen {
                         .get_mut(&area_id)
                         .ok_or_else(|| format!("area '{area_id}' not found"))?;
                     area.rooms.insert(new_room_id.clone(), new_room);
+                    new_toml
+                };
+
+                if self.is_online {
+                    let parent_rel = crate::screens::entities::clean_remote_path(
+                        &parent_path.to_string_lossy(),
+                        &self.content_path,
+                    );
+                    let new_rel = crate::screens::entities::clean_remote_path(
+                        &new_room_path.to_string_lossy(),
+                        &self.content_path,
+                    );
+                    self.file_map
+                        .entry("rooms".to_string())
+                        .or_default()
+                        .insert(format!("{area_id}:{new_room_id}"), PathBuf::from(&new_rel));
+                    self.action = ScreenAction::RpcBatch(vec![
+                        ScreenAction::RpcCall {
+                            method: "content.write".to_string(),
+                            params: serde_json::json!({
+                                "path": parent_rel,
+                                "content": parent_toml,
+                            }),
+                            description: format!("save remote entity rooms/{parent_id}"),
+                        },
+                        ScreenAction::RpcCall {
+                            method: "content.write".to_string(),
+                            params: serde_json::json!({
+                                "path": new_rel,
+                                "content": new_toml,
+                            }),
+                            description: format!("save remote entity rooms/{new_room_id}"),
+                        },
+                        ScreenAction::RpcCall {
+                            method: "content.list".to_string(),
+                            params: serde_json::json!({ "include_content": true }),
+                            description: "fetch remote content catalog".to_string(),
+                        },
+                    ]);
                 }
 
                 self.selected_room = Some((area_id.clone(), new_room_id.clone()));
@@ -806,11 +881,15 @@ fn draw_box(
     room_id: &str,
     label: &str,
     room_name: Option<&str>,
-    flags: (bool, bool), // (is_active, is_selected)
+    flags: (bool, bool, bool), // (is_active, is_selected, is_broken)
 ) {
     let (x, y) = pos;
-    let (is_active, is_selected) = flags;
-    let border_style = if is_active {
+    let (is_active, is_selected, is_broken) = flags;
+    let border_style = if is_broken {
+        Style::default()
+            .fg(theme::DANGER)
+            .add_modifier(Modifier::BOLD)
+    } else if is_active {
         Style::default()
             .fg(theme::POSITIVE)
             .add_modifier(Modifier::BOLD)
@@ -822,7 +901,9 @@ fn draw_box(
         Style::default().fg(theme::FG_MUTED)
     };
 
-    let text_style = if is_active || is_selected {
+    let text_style = if is_broken {
+        Style::default().fg(theme::DANGER)
+    } else if is_active || is_selected {
         Style::default().fg(theme::FG).add_modifier(Modifier::BOLD)
     } else {
         Style::default().fg(theme::FG_BRIGHT)
@@ -858,7 +939,12 @@ fn draw_box(
         text_style,
     );
 
-    if let Some(name) = room_name {
+    let name_to_draw = if is_broken {
+        Some("! broken exit")
+    } else {
+        room_name
+    };
+    if let Some(name) = name_to_draw {
         let display_name: String = name.chars().take(14).collect();
         let pad_name = 14usize.saturating_sub(display_name.chars().count()) / 2;
         set_str_safe(

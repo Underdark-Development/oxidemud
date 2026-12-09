@@ -448,215 +448,224 @@ impl LiveDashboardScreen {
             .style(theme::text())
             .render(chunks[0], buf);
 
-        // 2. Middle Row: Adaptive Split (Horizontal on wide, Vertical on narrow)
-        let (sys_area, player_area) = if is_small {
-            let small_chunks = Layout::default()
+        // 2. Middle Row: Offline Connect card OR Adaptive System + Players panes
+        if self.status == ConnectionStatus::Disconnected && self.telemetry.is_none() {
+            self.metrics_rect = Rect::default();
+            self.players_rect = Rect::default();
+            self.render_offline_connect_card(chunks[1], buf, mouse_pos);
+        } else {
+            self.offline_connect_btn_rect = Rect::default();
+            let (sys_area, player_area) = if is_small {
+                let small_chunks = Layout::default()
+                    .direction(Direction::Vertical)
+                    .constraints([Constraint::Length(9), Constraint::Min(6)])
+                    .split(chunks[1]);
+                (small_chunks[0], small_chunks[1])
+            } else {
+                let wide_chunks = Layout::default()
+                    .direction(Direction::Horizontal)
+                    .constraints([Constraint::Percentage(40), Constraint::Percentage(60)])
+                    .split(chunks[1]);
+                (wide_chunks[0], wide_chunks[1])
+            };
+
+            self.metrics_rect = sys_area;
+            self.players_rect = player_area;
+
+            // --- Left/Top: System & Database Health Pane ---
+            let sys_block =
+                pane_block("System Health", self.focused_pane == DashboardPane::Metrics);
+            sys_block.render(sys_area, buf);
+
+            let inner_sys = Layout::default()
                 .direction(Direction::Vertical)
-                .constraints([Constraint::Length(9), Constraint::Min(6)])
-                .split(chunks[1]);
-            (small_chunks[0], small_chunks[1])
-        } else {
-            let wide_chunks = Layout::default()
-                .direction(Direction::Horizontal)
-                .constraints([Constraint::Percentage(40), Constraint::Percentage(60)])
-                .split(chunks[1]);
-            (wide_chunks[0], wide_chunks[1])
-        };
+                .margin(1)
+                .constraints([
+                    Constraint::Length(2), // Memory Gauge
+                    Constraint::Length(2), // Players Gauge
+                    Constraint::Length(2), // Sparkline Tick Drift
+                    Constraint::Min(3),    // Stats Summary
+                ])
+                .split(sys_area);
 
-        self.metrics_rect = sys_area;
-        self.players_rect = player_area;
+            // Memory Gauge
+            let mem_used = self
+                .telemetry
+                .as_ref()
+                .map(|t| t.memory_used_bytes)
+                .unwrap_or(0);
+            let mem_total = self
+                .telemetry
+                .as_ref()
+                .map(|t| t.total_memory_bytes)
+                .unwrap_or(0);
+            let mem_ratio = if mem_total > 0 {
+                (mem_used as f64 / mem_total as f64).min(1.0)
+            } else {
+                0.0
+            };
+            let mem_used_mb = mem_used as f64 / (1024.0 * 1024.0);
+            let mem_total_gb = mem_total as f64 / (1024.0 * 1024.0 * 1024.0);
+            let mem_color = if mem_ratio > 0.85 {
+                theme::DANGER
+            } else if mem_ratio > 0.60 {
+                theme::WARNING
+            } else {
+                theme::PRIMARY
+            };
+            let mem_label = if mem_total > 0 {
+                format!(
+                    "{:.1} MB / {:.1} GB ({:.1}%)",
+                    mem_used_mb,
+                    mem_total_gb,
+                    mem_ratio * 100.0
+                )
+            } else {
+                "-".to_string()
+            };
 
-        // --- Left/Top: System & Database Health Pane ---
-        let sys_block = pane_block("System Health", self.focused_pane == DashboardPane::Metrics);
-        sys_block.render(sys_area, buf);
+            Gauge::default()
+                .block(Block::default().title("Memory Usage"))
+                .gauge_style(Style::default().fg(mem_color).bg(theme::PANEL))
+                .ratio(mem_ratio)
+                .label(mem_label)
+                .render(inner_sys[0], buf);
 
-        let inner_sys = Layout::default()
-            .direction(Direction::Vertical)
-            .margin(1)
-            .constraints([
-                Constraint::Length(2), // Memory Gauge
-                Constraint::Length(2), // Players Gauge
-                Constraint::Length(2), // Sparkline Tick Drift
-                Constraint::Min(3),    // Stats Summary
-            ])
-            .split(sys_area);
+            // Players Gauge
+            let players_count = self
+                .telemetry
+                .as_ref()
+                .map(|t| t.players.len())
+                .unwrap_or(0);
+            let players_ratio = (players_count as f64 / 50.0).min(1.0);
+            let players_label = format!("{} / 50 Active", players_count);
+            Gauge::default()
+                .block(Block::default().title("Active Players"))
+                .gauge_style(Style::default().fg(theme::POSITIVE).bg(theme::PANEL))
+                .ratio(players_ratio)
+                .label(players_label)
+                .render(inner_sys[1], buf);
 
-        // Memory Gauge
-        let mem_used = self
-            .telemetry
-            .as_ref()
-            .map(|t| t.memory_used_bytes)
-            .unwrap_or(0);
-        let mem_total = self
-            .telemetry
-            .as_ref()
-            .map(|t| t.total_memory_bytes)
-            .unwrap_or(0);
-        let mem_ratio = if mem_total > 0 {
-            (mem_used as f64 / mem_total as f64).min(1.0)
-        } else {
-            0.0
-        };
-        let mem_used_mb = mem_used as f64 / (1024.0 * 1024.0);
-        let mem_total_gb = mem_total as f64 / (1024.0 * 1024.0 * 1024.0);
-        let mem_color = if mem_ratio > 0.85 {
-            theme::DANGER
-        } else if mem_ratio > 0.60 {
-            theme::WARNING
-        } else {
-            theme::PRIMARY
-        };
-        let mem_label = if mem_total > 0 {
-            format!(
-                "{:.1} MB / {:.1} GB ({:.1}%)",
-                mem_used_mb,
-                mem_total_gb,
-                mem_ratio * 100.0
-            )
-        } else {
-            "-".to_string()
-        };
+            // Tick Drift Sparkline
+            let last_drift = self.drift_history.last().copied().unwrap_or(0) as f64 / 10.0;
+            let drift_color = if last_drift > 50.0 {
+                theme::DANGER
+            } else if last_drift > 15.0 {
+                theme::WARNING
+            } else {
+                theme::POSITIVE
+            };
+            let drift_title = format!("Tick Drift: {:.1}ms", last_drift);
+            Sparkline::default()
+                .block(Block::default().title(drift_title))
+                .data(&self.drift_history)
+                .style(Style::default().fg(drift_color))
+                .render(inner_sys[2], buf);
 
-        Gauge::default()
-            .block(Block::default().title("Memory Usage"))
-            .gauge_style(Style::default().fg(mem_color).bg(theme::PANEL))
-            .ratio(mem_ratio)
-            .label(mem_label)
-            .render(inner_sys[0], buf);
+            // Stats summary
+            let rooms = self.telemetry.as_ref().map(|t| t.room_count).unwrap_or(0);
+            let mobs = self.telemetry.as_ref().map(|t| t.mob_count).unwrap_or(0);
+            let items = self.telemetry.as_ref().map(|t| t.item_count).unwrap_or(0);
+            let dirty = self
+                .telemetry
+                .as_ref()
+                .map(|t| t.dirty_entities)
+                .unwrap_or(0);
+            let rhai_timers = self.telemetry.as_ref().map(|t| t.rhai_timers).unwrap_or(0);
+            let game_time = self
+                .telemetry
+                .as_ref()
+                .map(|t| t.game_time.as_str())
+                .unwrap_or("N/A");
+            let season = self
+                .telemetry
+                .as_ref()
+                .map(|t| t.season.as_str())
+                .unwrap_or("N/A");
+            let weather = self
+                .telemetry
+                .as_ref()
+                .map(|t| t.weather.as_str())
+                .unwrap_or("N/A");
 
-        // Players Gauge
-        let players_count = self
-            .telemetry
-            .as_ref()
-            .map(|t| t.players.len())
-            .unwrap_or(0);
-        let players_ratio = (players_count as f64 / 50.0).min(1.0);
-        let players_label = format!("{} / 50 Active", players_count);
-        Gauge::default()
-            .block(Block::default().title("Active Players"))
-            .gauge_style(Style::default().fg(theme::POSITIVE).bg(theme::PANEL))
-            .ratio(players_ratio)
-            .label(players_label)
-            .render(inner_sys[1], buf);
-
-        // Tick Drift Sparkline
-        let last_drift = self.drift_history.last().copied().unwrap_or(0) as f64 / 10.0;
-        let drift_color = if last_drift > 50.0 {
-            theme::DANGER
-        } else if last_drift > 15.0 {
-            theme::WARNING
-        } else {
-            theme::POSITIVE
-        };
-        let drift_title = format!("Tick Drift: {:.1}ms", last_drift);
-        Sparkline::default()
-            .block(Block::default().title(drift_title))
-            .data(&self.drift_history)
-            .style(Style::default().fg(drift_color))
-            .render(inner_sys[2], buf);
-
-        // Stats summary
-        let rooms = self.telemetry.as_ref().map(|t| t.room_count).unwrap_or(0);
-        let mobs = self.telemetry.as_ref().map(|t| t.mob_count).unwrap_or(0);
-        let items = self.telemetry.as_ref().map(|t| t.item_count).unwrap_or(0);
-        let dirty = self
-            .telemetry
-            .as_ref()
-            .map(|t| t.dirty_entities)
-            .unwrap_or(0);
-        let rhai_timers = self.telemetry.as_ref().map(|t| t.rhai_timers).unwrap_or(0);
-        let game_time = self
-            .telemetry
-            .as_ref()
-            .map(|t| t.game_time.as_str())
-            .unwrap_or("N/A");
-        let season = self
-            .telemetry
-            .as_ref()
-            .map(|t| t.season.as_str())
-            .unwrap_or("N/A");
-        let weather = self
-            .telemetry
-            .as_ref()
-            .map(|t| t.weather.as_str())
-            .unwrap_or("N/A");
-
-        let stats_text = format!(
-            "SQLite WAL : {} KB (Queue: {} dirty)\n\
+            let stats_text = format!(
+                "SQLite WAL : {} KB (Queue: {} dirty)\n\
              Entities   : {} Rooms, {} Mobs, {} Items\n\
              Clock/Env  : {} ({}, {})\n\
              Rhai Timers: {} active scripts",
-            wal_kb, dirty, rooms, mobs, items, game_time, season, weather, rhai_timers
-        );
-        Paragraph::new(stats_text)
-            .style(theme::text())
-            .render(inner_sys[3], buf);
+                wal_kb, dirty, rooms, mobs, items, game_time, season, weather, rhai_timers
+            );
+            Paragraph::new(stats_text)
+                .style(theme::text())
+                .render(inner_sys[3], buf);
 
-        // --- Right/Bottom: Online Players Table Pane ---
-        let player_title = format!("Online Players ({})", players_count);
-        let player_block = pane_block(&player_title, self.focused_pane == DashboardPane::Players);
+            // --- Right/Bottom: Online Players Table Pane ---
+            let player_title = format!("Online Players ({})", players_count);
+            let player_block =
+                pane_block(&player_title, self.focused_pane == DashboardPane::Players);
 
-        let rows: Vec<Row> = if let Some(ref t) = self.telemetry {
-            t.players
-                .iter()
-                .map(|p| {
-                    Row::new(vec![
-                        p.name.clone(),
-                        p.level.to_string(),
-                        p.class.clone(),
-                        p.room.clone(),
-                        format!("{}s", p.idle_secs),
-                        p.protocol.clone(),
-                    ])
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
-
-        let mut headers = vec![
-            "Player".to_string(),
-            "Lvl".to_string(),
-            "Class".to_string(),
-            "Room".to_string(),
-            "Idle".to_string(),
-            "Proto".to_string(),
-        ];
-        if self.player_sort_column < headers.len() {
-            headers[self.player_sort_column].push_str(if self.player_sort_ascending {
-                " ▲"
+            let rows: Vec<Row> = if let Some(ref t) = self.telemetry {
+                t.players
+                    .iter()
+                    .map(|p| {
+                        Row::new(vec![
+                            p.name.clone(),
+                            p.level.to_string(),
+                            p.class.clone(),
+                            p.room.clone(),
+                            format!("{}s", p.idle_secs),
+                            p.protocol.clone(),
+                        ])
+                    })
+                    .collect()
             } else {
-                " ▼"
-            });
-        }
+                Vec::new()
+            };
 
-        let table = Table::new(
-            rows,
-            [
-                Constraint::Percentage(20),
-                Constraint::Percentage(10),
-                Constraint::Percentage(20),
-                Constraint::Percentage(25),
-                Constraint::Percentage(10),
-                Constraint::Percentage(15),
-            ],
-        )
-        .header(
-            Row::new(headers).style(
-                theme::text()
-                    .fg(theme::WARNING)
+            let mut headers = vec![
+                "Player".to_string(),
+                "Lvl".to_string(),
+                "Class".to_string(),
+                "Room".to_string(),
+                "Idle".to_string(),
+                "Proto".to_string(),
+            ];
+            if self.player_sort_column < headers.len() {
+                headers[self.player_sort_column].push_str(if self.player_sort_ascending {
+                    " ▲"
+                } else {
+                    " ▼"
+                });
+            }
+
+            let table = Table::new(
+                rows,
+                [
+                    Constraint::Percentage(20),
+                    Constraint::Percentage(10),
+                    Constraint::Percentage(20),
+                    Constraint::Percentage(25),
+                    Constraint::Percentage(10),
+                    Constraint::Percentage(15),
+                ],
+            )
+            .header(
+                Row::new(headers).style(
+                    theme::text()
+                        .fg(theme::WARNING)
+                        .add_modifier(Modifier::BOLD),
+                ),
+            )
+            .block(player_block)
+            .row_highlight_style(
+                Style::default()
+                    .bg(theme::SURFACE)
+                    .fg(theme::PRIMARY)
                     .add_modifier(Modifier::BOLD),
-            ),
-        )
-        .block(player_block)
-        .row_highlight_style(
-            Style::default()
-                .bg(theme::SURFACE)
-                .fg(theme::PRIMARY)
-                .add_modifier(Modifier::BOLD),
-        );
+            );
 
-        StatefulWidget::render(table, player_area, buf, &mut self.table_state);
+            StatefulWidget::render(table, player_area, buf, &mut self.table_state);
+        }
 
         // --- 3. Bottom Panel: Event Log Feed ---
         let log_block = pane_block("Server Logs", self.focused_pane == DashboardPane::Logs);
@@ -734,6 +743,67 @@ impl LiveDashboardScreen {
         Paragraph::new(footer_text)
             .style(Style::default().bg(theme::BG_DARK).fg(theme::FG_BRIGHT))
             .render(chunks[3], buf);
+    }
+
+    fn render_offline_connect_card(
+        &mut self,
+        area: Rect,
+        buf: &mut Buffer,
+        mouse_pos: Option<(u16, u16)>,
+    ) {
+        self.offline_connect_btn_rect = Rect::default();
+        if area.width < 20 || area.height < 6 {
+            return;
+        }
+        let card_w = 54u16.min(area.width.saturating_sub(2));
+        let card_h = 8u16.min(area.height);
+        let card = Rect::new(
+            area.x + (area.width.saturating_sub(card_w)) / 2,
+            area.y + (area.height.saturating_sub(card_h)) / 2,
+            card_w,
+            card_h,
+        );
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .title(" Live Dashboard — Offline ")
+            .title_style(
+                Style::default()
+                    .fg(theme::PRIMARY)
+                    .add_modifier(Modifier::BOLD),
+            )
+            .border_style(theme::border_accent())
+            .style(theme::canvas_style());
+        let inner = block.inner(card);
+        Widget::render(block, card, buf);
+
+        if inner.height < 4 || inner.width < 12 {
+            return;
+        }
+
+        let target_msg = format!("Target server: {}", self.connect_input);
+        let msg_w = target_msg.chars().count() as u16;
+        let msg_x = inner.x + (inner.width.saturating_sub(msg_w)) / 2;
+        buf.set_string(msg_x, inner.y + 1, &target_msg, theme::text_muted());
+
+        let btn = Button::new("Connect to Server (C)", ButtonVariant::Default);
+        let btn_x = inner.x + (inner.width.saturating_sub(btn.width())) / 2;
+        let btn_y = inner.y + 3;
+        let hovered =
+            mouse_pos.is_some_and(|(c, r)| r == btn_y && c >= btn_x && c < btn_x + btn.width());
+        let state = if hovered {
+            ButtonState::Active
+        } else {
+            ButtonState::Inactive
+        };
+        self.offline_connect_btn_rect = btn.render(buf, btn_x, btn_y, state);
+
+        if inner.height >= 6 {
+            let hint = "Press [C] to configure or File → Connect";
+            let hw = hint.chars().count() as u16;
+            let hx = inner.x + (inner.width.saturating_sub(hw)) / 2;
+            buf.set_string(hx, inner.y + 5, hint, theme::text_muted());
+        }
     }
 
     pub(super) fn render_full_log(

@@ -9,8 +9,10 @@ use ratatui::{
     text::Line,
 };
 
-use crate::screens::{Screen, ScreenAction};
+use crate::components::CommandAction;
+use crate::screens::{has_action_modifier, Screen, ScreenAction};
 use crate::theme;
+use unicode_width::UnicodeWidthStr;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Focus {
@@ -24,6 +26,8 @@ pub struct ScriptConsoleScreen {
     cursor_y: usize,
     editor_scroll_y: usize,
     editor_scroll_x: usize,
+    last_editor_w: usize,
+    last_editor_h: usize,
     console_logs: Vec<String>,
     console_scroll: usize,
     focus: Focus,
@@ -31,6 +35,9 @@ pub struct ScriptConsoleScreen {
     /// Path to the `.rhai` file currently being edited, if any. Enables
     /// save-to-disk from the console.
     current_file: Option<PathBuf>,
+    content_path: PathBuf,
+    is_online: bool,
+    dirty: bool,
 }
 
 impl Default for ScriptConsoleScreen {
@@ -41,6 +48,10 @@ impl Default for ScriptConsoleScreen {
 
 impl ScriptConsoleScreen {
     pub fn new() -> Self {
+        Self::with_content_path(PathBuf::from("content"))
+    }
+
+    pub fn with_content_path(content_path: PathBuf) -> Self {
         let mut screen = ScriptConsoleScreen {
             lines: vec![
                 "// Press F9 to run this script or its test block".to_string(),
@@ -56,6 +67,8 @@ impl ScriptConsoleScreen {
             cursor_y: 0,
             editor_scroll_y: 0,
             editor_scroll_x: 0,
+            last_editor_w: 80,
+            last_editor_h: 20,
             console_logs: vec![
                 "Welcome to the Rhai Script Console.".to_string(),
                 "Type your script above. Press Tab to switch panes, F9 to run.".to_string(),
@@ -64,6 +77,9 @@ impl ScriptConsoleScreen {
             focus: Focus::Editor,
             action: ScreenAction::None,
             current_file: None,
+            content_path,
+            is_online: false,
+            dirty: false,
         };
         screen.ensure_cursor_visible();
         screen
@@ -83,8 +99,11 @@ impl ScriptConsoleScreen {
 
         let engine = oxide_scripting::ScriptEngine::default();
 
-        // Check if there are any test functions
-        let results = engine.run_tests(&code);
+        // Check if there are any test functions / //#test blocks
+        let (results, test_prints) = engine.run_tests_capturing_output(&code);
+        for line in test_prints {
+            self.log_output(line);
+        }
         if !results.is_empty() {
             self.log_output(format!("Found {} test functions:", results.len()));
             let mut failed = 0;
@@ -106,10 +125,22 @@ impl ScriptConsoleScreen {
                 self.log_output(format!("{} tests failed.", failed));
             }
         } else {
-            // No tests, just eval
-            match engine.eval(&code) {
-                Ok(_) => {
-                    self.log_output("Execution completed successfully with no output.".to_string());
+            // No tests, evaluate and capture stdout/debug output
+            let (res, prints) = engine.eval_capturing_output(&code);
+            let had_prints = !prints.is_empty();
+            for line in prints {
+                self.log_output(line);
+            }
+            match res {
+                Ok(Some(val)) => {
+                    self.log_output(format!("=> {val}"));
+                }
+                Ok(None) => {
+                    if !had_prints {
+                        self.log_output(
+                            "Execution completed successfully with no output.".to_string(),
+                        );
+                    }
                 }
                 Err(e) => {
                     self.log_output(format!("Error: {}", e));
@@ -155,6 +186,7 @@ impl ScriptConsoleScreen {
         self.cursor_x = Self::clamp_char_boundary(line, self.cursor_x);
         line.insert(self.cursor_x, c);
         self.cursor_x += c.len_utf8();
+        self.dirty = true;
         self.ensure_cursor_visible();
     }
 
@@ -165,6 +197,7 @@ impl ScriptConsoleScreen {
         self.lines.insert(self.cursor_y + 1, next_part);
         self.cursor_y += 1;
         self.cursor_x = 0;
+        self.dirty = true;
         self.ensure_cursor_visible();
     }
 
@@ -176,6 +209,7 @@ impl ScriptConsoleScreen {
                 let prev = Self::prev_char_boundary(line, cur);
                 line.remove(prev);
                 self.cursor_x = prev;
+                self.dirty = true;
                 self.ensure_cursor_visible();
                 return;
             }
@@ -186,6 +220,7 @@ impl ScriptConsoleScreen {
             let prev_line = &mut self.lines[self.cursor_y];
             self.cursor_x = prev_line.len();
             prev_line.push_str(&current_line);
+            self.dirty = true;
             self.ensure_cursor_visible();
         }
     }
@@ -195,9 +230,11 @@ impl ScriptConsoleScreen {
         self.cursor_x = Self::clamp_char_boundary(line, self.cursor_x);
         if self.cursor_x < line.len() {
             line.remove(self.cursor_x);
+            self.dirty = true;
         } else if self.cursor_y + 1 < self.lines.len() {
             let next_line = self.lines.remove(self.cursor_y + 1);
             self.lines[self.cursor_y].push_str(&next_line);
+            self.dirty = true;
         }
     }
 
@@ -241,16 +278,93 @@ impl ScriptConsoleScreen {
         }
     }
 
+    fn cursor_char_col(&self) -> usize {
+        let line = &self.lines[self.cursor_y];
+        let safe_x = Self::clamp_char_boundary(line, self.cursor_x);
+        line[..safe_x].width()
+    }
+
     fn ensure_cursor_visible(&mut self) {
         if self.cursor_y < self.editor_scroll_y {
             self.editor_scroll_y = self.cursor_y;
         }
+        let h = self.last_editor_h.max(1);
+        if self.cursor_y >= self.editor_scroll_y + h {
+            self.editor_scroll_y = self.cursor_y - h + 1;
+        }
+        let col = self.cursor_char_col();
+        let w = self.last_editor_w.max(1);
+        if col < self.editor_scroll_x {
+            self.editor_scroll_x = col;
+        } else if col >= self.editor_scroll_x + w {
+            self.editor_scroll_x = col - w + 1;
+        }
+    }
+
+    fn save_script_result(&mut self) -> Result<(), String> {
+        let path = self.current_file.clone().ok_or_else(|| {
+            "No file loaded — cannot save. Open a .rhai script first.".to_string()
+        })?;
+        let content = self.lines.join("\n");
+        let name = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        if self.is_online {
+            let rel_path = crate::screens::entities::clean_remote_path(
+                &path.to_string_lossy(),
+                &self.content_path,
+            );
+            self.action = ScreenAction::RpcCall {
+                method: "content.write".to_string(),
+                params: serde_json::json!({
+                    "path": rel_path,
+                    "content": content,
+                }),
+                description: format!("save remote script {name}"),
+            };
+            self.dirty = false;
+            self.log_output(format!("--- Saved remote script {name} ---"));
+            return Ok(());
+        }
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("Failed to create directories: {e}"))?;
+        }
+        fs::write(&path, &content).map_err(|e| format!("Save failed: {e}"))?;
+        self.dirty = false;
+        self.log_output(format!("--- Saved script {name} ---"));
+        Ok(())
     }
 }
 
 impl Screen for ScriptConsoleScreen {
     fn name(&self) -> &str {
-        "Script Console"
+        if self.dirty {
+            "Script Console *"
+        } else {
+            "Script Console"
+        }
+    }
+
+    fn unsaved_count(&self) -> usize {
+        usize::from(self.dirty)
+    }
+
+    fn is_editing(&self) -> bool {
+        self.focus == Focus::Editor
+    }
+
+    fn set_online(&mut self, online: bool) {
+        self.is_online = online;
+    }
+
+    fn handle_command_action(&mut self, action: &CommandAction) -> Result<bool, String> {
+        if matches!(action, CommandAction::SaveEntity) {
+            self.save_script_result()?;
+            return Ok(true);
+        }
+        Ok(false)
     }
 
     fn handle_key(&mut self, key: KeyEvent) -> bool {
@@ -260,11 +374,7 @@ impl Screen for ScriptConsoleScreen {
                     self.focus = Focus::Console;
                     true
                 }
-                KeyCode::Char(c)
-                    if !key.modifiers.contains(KeyModifiers::CONTROL)
-                        && !key.modifiers.contains(KeyModifiers::ALT)
-                        && !key.modifiers.contains(KeyModifiers::SUPER) =>
-                {
+                KeyCode::Char(c) if !has_action_modifier(&key) => {
                     self.insert_char(c);
                     true
                 }
@@ -278,6 +388,16 @@ impl Screen for ScriptConsoleScreen {
                 }
                 KeyCode::Delete => {
                     self.delete_next_char();
+                    true
+                }
+                KeyCode::Home => {
+                    self.cursor_x = 0;
+                    self.ensure_cursor_visible();
+                    true
+                }
+                KeyCode::End => {
+                    self.cursor_x = self.lines[self.cursor_y].len();
+                    self.ensure_cursor_visible();
                     true
                 }
                 KeyCode::Up => {
@@ -296,11 +416,27 @@ impl Screen for ScriptConsoleScreen {
                     self.move_cursor_right();
                     true
                 }
+                KeyCode::PageUp => {
+                    let step = self.last_editor_h.max(1);
+                    self.cursor_y = self.cursor_y.saturating_sub(step);
+                    self.cursor_x =
+                        Self::clamp_char_boundary(&self.lines[self.cursor_y], self.cursor_x);
+                    self.ensure_cursor_visible();
+                    true
+                }
+                KeyCode::PageDown => {
+                    let step = self.last_editor_h.max(1);
+                    self.cursor_y = (self.cursor_y + step).min(self.lines.len().saturating_sub(1));
+                    self.cursor_x =
+                        Self::clamp_char_boundary(&self.lines[self.cursor_y], self.cursor_x);
+                    self.ensure_cursor_visible();
+                    true
+                }
                 KeyCode::F(9) => {
                     self.run_script();
                     true
                 }
-                KeyCode::Char('w') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                KeyCode::Char('s' | 'w') if key.modifiers == KeyModifiers::CONTROL => {
                     self.save_script_file();
                     true
                 }
@@ -323,11 +459,19 @@ impl Screen for ScriptConsoleScreen {
                     }
                     true
                 }
+                KeyCode::Home => {
+                    self.console_scroll = 0;
+                    true
+                }
+                KeyCode::End => {
+                    self.console_scroll = self.console_logs.len().saturating_sub(1);
+                    true
+                }
                 KeyCode::F(9) => {
                     self.run_script();
                     true
                 }
-                KeyCode::Char('w') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                KeyCode::Char('s' | 'w') if key.modifiers == KeyModifiers::CONTROL => {
                     self.save_script_file();
                     true
                 }
@@ -338,10 +482,10 @@ impl Screen for ScriptConsoleScreen {
 
     fn render(&mut self, area: Rect, buf: &mut Buffer, _mouse_pos: Option<(u16, u16)>) {
         let instr =
-            " [Tab] Switch pane  [F9] Run script  [Ctrl+W] Save .rhai  [Arrows] Move cursor / scroll ";
+            " [Tab] Switch pane  [F9] Run script  [Ctrl+S] Save .rhai  [Home/End/Arrows] Move & scroll ";
         let instr_style = Style::default().fg(theme::FG_MUTED).bg(theme::PANEL);
         set_str_safe(buf, area, area.x as i32, area.y as i32, instr, instr_style);
-        for x in (area.x + instr.len() as u16)..area.x + area.width {
+        for x in (area.x + instr.chars().count() as u16)..area.x + area.width {
             set_char_safe(buf, area, x as i32, area.y as i32, ' ', instr_style);
         }
 
@@ -362,7 +506,19 @@ impl Screen for ScriptConsoleScreen {
         } else {
             Style::default().fg(theme::HOVER)
         };
-        draw_border(buf, top_area, " Script Editor ", editor_border_style);
+        let editor_title = if let Some(ref f) = self.current_file {
+            let fname = f
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "script.rhai".into());
+            let star = if self.dirty { " *" } else { "" };
+            format!(" Script Editor: {fname}{star} ")
+        } else if self.dirty {
+            " Script Editor * ".to_string()
+        } else {
+            " Script Editor ".to_string()
+        };
+        draw_border(buf, top_area, &editor_title, editor_border_style);
 
         let editor_inner = Rect::new(
             top_area.x + 1,
@@ -371,11 +527,12 @@ impl Screen for ScriptConsoleScreen {
             top_area.height.saturating_sub(2),
         );
 
-        // Adjust scroll view vertically
+        // Adjust scroll view vertically & horizontally
         let visible_height = editor_inner.height as usize;
-        if self.cursor_y >= self.editor_scroll_y + visible_height {
-            self.editor_scroll_y = self.cursor_y - visible_height + 1;
-        }
+        let visible_code_width = editor_inner.width.saturating_sub(6) as usize;
+        self.last_editor_h = visible_height.max(1);
+        self.last_editor_w = visible_code_width.max(1);
+        self.ensure_cursor_visible();
 
         // Draw editor lines
         for i in 0..visible_height {
@@ -397,8 +554,14 @@ impl Screen for ScriptConsoleScreen {
                 num_style,
             );
 
-            // Highlight line
-            let line = highlight_line(line_str);
+            // Slice line horizontally by column/char scroll
+            let byte_start = line_str
+                .char_indices()
+                .nth(self.editor_scroll_x)
+                .map(|(b, _)| b)
+                .unwrap_or(line_str.len());
+            let sliced = &line_str[byte_start..];
+            let line = highlight_line(sliced);
             buf.set_line(
                 editor_inner.x + 6,
                 editor_inner.y + i as u16,
@@ -409,8 +572,8 @@ impl Screen for ScriptConsoleScreen {
 
         // Draw visual cursor block
         if editor_focused {
-            let cx =
-                editor_inner.x as i32 + 6 + (self.cursor_x as i32 - self.editor_scroll_x as i32);
+            let col_w = self.cursor_char_col();
+            let cx = editor_inner.x as i32 + 6 + (col_w as i32 - self.editor_scroll_x as i32);
             let cy = editor_inner.y as i32 + (self.cursor_y as i32 - self.editor_scroll_y as i32);
             if cx >= editor_inner.x as i32 + 6
                 && cx < (editor_inner.x + editor_inner.width) as i32
@@ -472,12 +635,49 @@ impl Screen for ScriptConsoleScreen {
         let v_layout = Layout::vertical([Constraint::Percentage(70), Constraint::Percentage(30)]);
         let [top_area, bottom_area] = v_layout.areas(main_area);
 
-        if mouse.kind == MouseEventKind::Down(MouseButton::Left) {
-            if mouse.row >= top_area.y && mouse.row < top_area.y + top_area.height {
-                self.focus = Focus::Editor;
-            } else if mouse.row >= bottom_area.y && mouse.row < bottom_area.y + bottom_area.height {
-                self.focus = Focus::Console;
+        match mouse.kind {
+            MouseEventKind::ScrollUp => {
+                if mouse.row >= bottom_area.y {
+                    self.console_scroll = self.console_scroll.saturating_sub(3);
+                } else {
+                    self.editor_scroll_y = self.editor_scroll_y.saturating_sub(3);
+                }
             }
+            MouseEventKind::ScrollDown => {
+                if mouse.row >= bottom_area.y {
+                    let max = self.console_logs.len().saturating_sub(1);
+                    self.console_scroll = (self.console_scroll + 3).min(max);
+                } else {
+                    let max = self.lines.len().saturating_sub(1);
+                    self.editor_scroll_y = (self.editor_scroll_y + 3).min(max);
+                }
+            }
+            MouseEventKind::Down(MouseButton::Left) => {
+                if mouse.row >= top_area.y && mouse.row < top_area.y + top_area.height {
+                    self.focus = Focus::Editor;
+                    let editor_inner_y = top_area.y + 1;
+                    let editor_code_x = top_area.x + 1 + 6;
+                    if mouse.row >= editor_inner_y {
+                        let clicked_line = self.editor_scroll_y
+                            + mouse.row.saturating_sub(editor_inner_y) as usize;
+                        self.cursor_y = clicked_line.min(self.lines.len().saturating_sub(1));
+                        let line = &self.lines[self.cursor_y];
+                        let char_col = self.editor_scroll_x
+                            + mouse.column.saturating_sub(editor_code_x) as usize;
+                        self.cursor_x = line
+                            .char_indices()
+                            .nth(char_col)
+                            .map(|(b, _)| b)
+                            .unwrap_or(line.len());
+                        self.ensure_cursor_visible();
+                    }
+                } else if mouse.row >= bottom_area.y
+                    && mouse.row < bottom_area.y + bottom_area.height
+                {
+                    self.focus = Focus::Console;
+                }
+            }
+            _ => {}
         }
     }
 
@@ -500,6 +700,7 @@ impl Screen for ScriptConsoleScreen {
         self.editor_scroll_x = 0;
         self.focus = Focus::Editor;
         self.current_file = Some(path.to_path_buf());
+        self.dirty = false;
 
         let file_name = path
             .file_name()
@@ -510,41 +711,17 @@ impl Screen for ScriptConsoleScreen {
             self.log_output(format!("--- Loaded script {} ---", file_name));
         } else {
             self.log_output(format!(
-                "--- New script target: {} (press Ctrl+W to save) ---",
+                "--- New script target: {} (press Ctrl+S to save) ---",
                 file_name
             ));
         }
     }
 
-    /// Write the current buffer back to disk as a `.rhai` script. No-op if no
+    /// Write the current buffer back to disk (or server when online). No-op if no
     /// file was loaded (unsaved scratch buffer).
     fn save_script_file(&mut self) {
-        let path = match self.current_file.clone() {
-            Some(p) => p,
-            None => {
-                self.log_output(
-                    "No file loaded — cannot save. Open a .rhai script first.".to_string(),
-                );
-                return;
-            }
-        };
-        if let Some(parent) = path.parent() {
-            if let Err(e) = fs::create_dir_all(parent) {
-                self.log_output(format!("--- Failed to create directories: {e} ---"));
-                return;
-            }
-        }
-        let content = self.lines.join("\n");
-        match fs::write(&path, &content) {
-            Ok(_) => {
-                let name = path
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned();
-                self.log_output(format!("--- Saved script {name} ---"));
-            }
-            Err(e) => self.log_output(format!("--- Save failed: {e} ---")),
+        if let Err(err) = self.save_script_result() {
+            self.log_output(format!("--- {err} ---"));
         }
     }
 
@@ -651,7 +828,7 @@ fn draw_border(buf: &mut Buffer, area: Rect, title: &str, style: Style) {
     );
 
     // Title
-    if title.len() < area.width as usize - 2 {
+    if title.chars().count() + 2 < area.width as usize {
         let x = area.x + 1;
         set_str_safe(
             buf,
@@ -680,5 +857,32 @@ fn set_char_safe(buf: &mut Buffer, area: Rect, x: i32, y: i32, ch: char, style: 
 fn set_str_safe(buf: &mut Buffer, area: Rect, x: i32, y: i32, s: &str, style: Style) {
     for (i, ch) in s.chars().enumerate() {
         set_char_safe(buf, area, x + i as i32, y, ch, style);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_script_console_captures_rhai_print_and_utf8_editing() {
+        let mut screen = ScriptConsoleScreen::new();
+        assert!(screen.is_editing());
+        assert_eq!(screen.unsaved_count(), 0);
+
+        // Insert UTF-8 text safely and test Home/End
+        screen.lines = vec!["print(\"hélp 🚀\");".to_string()];
+        screen.cursor_y = 0;
+        screen.handle_key(KeyEvent::new(KeyCode::End, KeyModifiers::NONE));
+        assert_eq!(screen.cursor_x, screen.lines[0].len());
+        screen.handle_key(KeyEvent::new(KeyCode::Home, KeyModifiers::NONE));
+        assert_eq!(screen.cursor_x, 0);
+
+        screen.run_script();
+        assert!(
+            screen.console_logs.iter().any(|l| l.contains("hélp 🚀")),
+            "expected captured Rhai print output in {:?}",
+            screen.console_logs
+        );
     }
 }

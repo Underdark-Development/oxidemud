@@ -141,6 +141,7 @@ impl MenuBar {
 
         let screen_items: Vec<MenuItem> = ScreenId::all()
             .iter()
+            .filter(|id| id.fkey().is_some())
             .map(|id| {
                 let shortcut = id.fkey().map(|n| format!("F{n}"));
                 MenuItem::action(
@@ -182,6 +183,11 @@ impl MenuBar {
                 'v',
                 vec![
                     MenuItem::submenu("Screens", screen_items),
+                    MenuItem::action(
+                        "Spade Logs",
+                        Some("F6".into()),
+                        CommandAction::SwitchScreen(ScreenId::SpadeLogs.as_index()),
+                    ),
                     MenuItem::separator(),
                     MenuItem::action(
                         "Toggle Raw TOML View",

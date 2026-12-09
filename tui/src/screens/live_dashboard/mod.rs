@@ -4,6 +4,7 @@ use ratatui::{
     layout::Rect,
     widgets::TableState,
 };
+use std::collections::VecDeque;
 use std::time::Instant;
 
 use crate::components::{ContextMenu, ContextMenuAction};
@@ -188,6 +189,8 @@ pub struct CharacterInspectorState {
     pub mana: Option<CharacterVitals>,
     pub stamina: Option<CharacterVitals>,
     pub attributes: Option<CharacterAttributes>,
+    pub loading: bool,
+    pub error: Option<String>,
     pub advance_dialog_open: bool,
     pub advance_input: String,
     pub advance_cursor: usize,
@@ -299,7 +302,7 @@ pub struct LiveDashboardScreen {
     pub status: ConnectionStatus,
     pub ping_ms: u64,
     pub drift_history: Vec<u64>,
-    pub logs: Vec<String>,
+    pub logs: VecDeque<String>,
     pub log_scroll_paused: bool,
     pub log_filter: String,
     pub log_stream: LogStreamState,
@@ -320,6 +323,7 @@ pub struct LiveDashboardScreen {
     pub players_rect: Rect,
     pub logs_rect: Rect,
     pub header_rect: Rect,
+    pub offline_connect_btn_rect: Rect,
     pub connect_dialog_rect: Rect,
     pub kick_dialog_rect: Rect,
     pub gecho_dialog_rect: Rect,
@@ -344,7 +348,7 @@ impl LiveDashboardScreen {
             status: ConnectionStatus::Disconnected,
             ping_ms: 0,
             drift_history: Vec::new(),
-            logs: Vec::new(),
+            logs: VecDeque::new(),
             log_scroll_paused: false,
             log_filter: String::new(),
             log_stream: LogStreamState::default(),
@@ -365,6 +369,7 @@ impl LiveDashboardScreen {
             players_rect: Rect::default(),
             logs_rect: Rect::default(),
             header_rect: Rect::default(),
+            offline_connect_btn_rect: Rect::default(),
             connect_dialog_rect: Rect::default(),
             kick_dialog_rect: Rect::default(),
             gecho_dialog_rect: Rect::default(),
@@ -385,14 +390,13 @@ impl LiveDashboardScreen {
     }
 
     pub fn add_log(&mut self, log: String) {
-        self.logs.push(log);
-        if self.logs.len() > 5000 {
-            self.logs.remove(0);
-        }
-        if !self.log_stream.paused && self.log_stream.scroll_offset == 0 {
-            // Stay pinned to the bottom
-            self.log_stream.scroll_offset = 0;
-        }
+        crate::components::log_stream::push_bounded(
+            &mut self.logs,
+            &mut self.log_stream.scroll_offset,
+            self.log_stream.paused,
+            5000,
+            log,
+        );
     }
 
     /// Returns `true` if `line` passes both the active severity tab and the

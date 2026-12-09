@@ -59,6 +59,7 @@ pub struct App {
     pub content_path: PathBuf,
     pub screens: Vec<Box<dyn Screen>>,
     pub active_screen: ScreenId,
+    pub prev_primary_screen: ScreenId,
     pub registry: TemplateRegistry,
     pub file_map: FileMap,
     pub menu_bar: MenuBar,
@@ -117,7 +118,7 @@ impl App {
         entities.restore_drafts(crate::config_file::drafts::load());
         let room_grid =
             RoomGridScreen::new(content_path.clone(), registry.clone(), file_map.clone());
-        let script_console = ScriptConsoleScreen::new();
+        let script_console = ScriptConsoleScreen::with_content_path(content_path.clone());
         let mut live_dashboard = LiveDashboardScreen::new();
 
         let default_target = if let Some(ref u) = url {
@@ -137,7 +138,10 @@ impl App {
         let screens: Vec<Box<dyn Screen>> = vec![
             Box::new(entities),
             Box::new(room_grid),
-            Box::new(ValidationPanelScreen::new(registry.clone())),
+            Box::new(ValidationPanelScreen::with_content_path(
+                content_path.clone(),
+                registry.clone(),
+            )),
             Box::new(script_console),
             Box::new(live_dashboard),
             Box::new(SpadeLogsScreen::new()),
@@ -159,6 +163,11 @@ impl App {
         } else {
             ScreenId::Entities
         };
+        let prev_primary_screen = if active_screen == ScreenId::SpadeLogs {
+            ScreenId::Entities
+        } else {
+            active_screen
+        };
 
         Self {
             mode,
@@ -174,6 +183,7 @@ impl App {
             content_path,
             screens,
             active_screen,
+            prev_primary_screen,
             registry,
             file_map,
             menu_bar: MenuBar::new(),
@@ -273,13 +283,23 @@ impl App {
     }
 
     pub fn switch_screen(&mut self, id: ScreenId) {
-        self.active_screen = id;
+        let target = if id == ScreenId::SpadeLogs && self.active_screen == ScreenId::SpadeLogs {
+            self.prev_primary_screen
+        } else {
+            if self.active_screen != ScreenId::SpadeLogs {
+                self.prev_primary_screen = self.active_screen;
+            }
+            id
+        };
+        self.active_screen = target;
         let entities_idx = ScreenId::Entities.as_index();
         if let Some(registry) = self.snapshot_entities_registry() {
-            let idx = id.as_index();
+            let idx = target.as_index();
             if idx < self.screens.len() && idx != entities_idx {
                 self.screens[idx].update_registry(&registry);
-                self.screens[idx].reload();
+                if self.mode != Mode::Online {
+                    self.screens[idx].reload();
+                }
             }
         }
     }
@@ -362,6 +382,12 @@ impl App {
         }
     }
 
+    fn set_screens_online(&mut self, online: bool) {
+        for screen in &mut self.screens {
+            screen.set_online(online);
+        }
+    }
+
     pub fn toggle_mouse(&mut self) {
         self.prefs.mouse = !self.prefs.mouse;
         let mut stdout = io::stdout();
@@ -405,7 +431,8 @@ impl App {
             CommandAction::SwitchScreen(idx) => {
                 if let Some(id) = ScreenId::from_index(idx) {
                     self.switch_screen(id);
-                    self.set_status(format!("Switched to {}", id.name()));
+                    let active_name = self.active_screen.name();
+                    self.set_status(format!("Switched to {active_name}"));
                 }
             }
             CommandAction::ShowNotificationHistory => {
@@ -436,6 +463,7 @@ impl App {
                 self.set_status(format!("Switched execution mode to {:?}", mode));
                 if mode == Mode::Offline && old_mode != Mode::Offline {
                     self.network_client = None;
+                    self.set_screens_online(false);
                     self.reload_content();
                 } else if mode == Mode::Online && old_mode == Mode::Offline {
                     if self.network_client.is_none() {
@@ -452,13 +480,7 @@ impl App {
                             api_key,
                         ));
                     } else if self.connection_status() == ConnectionStatus::Connected {
-                        let entities_screen = &mut self.screens[ScreenId::Entities.as_index()];
-                        if let Some(entities) = entities_screen
-                            .as_any_mut()
-                            .downcast_mut::<crate::screens::entities::EntitiesScreen>(
-                        ) {
-                            entities.set_online_status(true);
-                        }
+                        self.set_screens_online(true);
                         self.refresh_remote_content();
                     }
                 }
@@ -487,6 +509,7 @@ impl App {
                 self.add_spade_log("[NETWORK] Disconnected from server (manual).".to_string());
                 self.network_client = None;
                 self.mode = Mode::Offline;
+                self.set_screens_online(false);
                 self.set_status("Disconnected from server.");
                 self.push_notification("Disconnected from server — edits kept in memory");
                 self.reload_content();
@@ -498,7 +521,13 @@ impl App {
                 };
                 match self.screens[target_screen].handle_command_action(action) {
                     Ok(true) => {
-                        self.propagate_registry();
+                        if target_screen == ScreenId::Entities.as_index() {
+                            self.propagate_registry();
+                        } else if matches!(action, CommandAction::DigRoom(_))
+                            && self.mode == Mode::Offline
+                        {
+                            self.reload_content();
+                        }
 
                         let msg = match action {
                             CommandAction::CreateEntity(cat) => format!("Created new {cat}"),
@@ -830,6 +859,12 @@ impl App {
                                 entities.set_sync_error(err.clone());
                             }
                         }
+                        let screen = &mut self.screens[ScreenId::LiveDashboard.as_index()];
+                        if let Some(dash) =
+                            screen.as_any_mut().downcast_mut::<LiveDashboardScreen>()
+                        {
+                            dash.handle_rpc_error(&desc, &err);
+                        }
                     }
                 }
             }
@@ -883,13 +918,7 @@ impl App {
                         self.add_spade_log("[NETWORK] Connection established".into());
                         self.push_notification("Connected to server (RPC & Telemetry ready)");
                         if self.mode == Mode::Online {
-                            let entities_screen = &mut self.screens[ScreenId::Entities.as_index()];
-                            if let Some(entities) = entities_screen
-                                .as_any_mut()
-                                .downcast_mut::<crate::screens::entities::EntitiesScreen>(
-                            ) {
-                                entities.set_online_status(true);
-                            }
+                            self.set_screens_online(true);
                             // Auto-fetch remote content
                             if let Some(rpc) = self.rpc() {
                                 let desc = "fetch remote content catalog".to_string();

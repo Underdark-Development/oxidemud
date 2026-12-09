@@ -759,6 +759,7 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
                             }
                             if let Some(tx) = conn.output_sender() {
                                 reg.register(entity, tx);
+                                reg.set_protocol(entity, conn.protocol_name());
                             }
 
                             // Load or initialize channel preferences

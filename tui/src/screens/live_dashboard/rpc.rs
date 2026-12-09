@@ -10,6 +10,8 @@ impl LiveDashboardScreen {
         self.character_inspector.mana = None;
         self.character_inspector.stamina = None;
         self.character_inspector.attributes = None;
+        self.character_inspector.loading = true;
+        self.character_inspector.error = None;
         self.character_inspector.is_open = true;
 
         // Query imm.stat
@@ -36,22 +38,25 @@ impl LiveDashboardScreen {
                 }
             }
 
-            if let Some(h) = val.get("health") {
+            self.character_inspector.loading = false;
+            self.character_inspector.error = None;
+
+            if let Some(h) = val.get("health").filter(|v| v.is_object()) {
                 let cur = h.get("current").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
                 let max = h.get("max").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
                 self.character_inspector.health = Some(CharacterVitals { current: cur, max });
             }
-            if let Some(m) = val.get("mana") {
+            if let Some(m) = val.get("mana").filter(|v| v.is_object()) {
                 let cur = m.get("current").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
                 let max = m.get("max").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
                 self.character_inspector.mana = Some(CharacterVitals { current: cur, max });
             }
-            if let Some(s) = val.get("stamina") {
+            if let Some(s) = val.get("stamina").filter(|v| v.is_object()) {
                 let cur = s.get("current").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
                 let max = s.get("max").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
                 self.character_inspector.stamina = Some(CharacterVitals { current: cur, max });
             }
-            if let Some(a) = val.get("attributes") {
+            if let Some(a) = val.get("attributes").filter(|v| v.is_object()) {
                 self.character_inspector.attributes = Some(CharacterAttributes {
                     strength: a.get("strength").and_then(|v| v.as_i64()).unwrap_or(10) as i32,
                     dexterity: a.get("dexterity").and_then(|v| v.as_i64()).unwrap_or(10) as i32,
@@ -63,6 +68,28 @@ impl LiveDashboardScreen {
                     charisma: a.get("charisma").and_then(|v| v.as_i64()).unwrap_or(10) as i32,
                 });
             }
+        } else if self.character_inspector.is_open
+            && (desc.starts_with("Heal ")
+                || desc.starts_with("Revive ")
+                || desc.starts_with("Advance ")
+                || desc.starts_with("Force command on "))
+        {
+            if let Some(ref p) = self.character_inspector.player {
+                let name = p.name.clone();
+                self.character_inspector.loading = true;
+                self.action = ScreenAction::RpcCall {
+                    method: "imm.stat".into(),
+                    params: serde_json::json!({ "target_name": name }),
+                    description: format!("Character Stats for {name}"),
+                };
+            }
+        }
+    }
+
+    pub fn handle_rpc_error(&mut self, desc: &str, err: &str) {
+        if desc.starts_with("Character Stats for") {
+            self.character_inspector.loading = false;
+            self.character_inspector.error = Some(err.to_string());
         }
     }
 

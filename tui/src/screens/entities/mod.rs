@@ -23,7 +23,7 @@ mod tree_builder;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use crud::remove_from_registry;
+pub(crate) use crud::{clean_remote_path, remove_from_registry};
 pub use crud::{entity_exists_in_registry, insert_draft_into_registry};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -174,8 +174,17 @@ impl Screen for EntitiesScreen {
         self.rebuild_tree();
     }
 
+    fn set_online(&mut self, online: bool) {
+        self.set_online_status(online);
+    }
+
     fn inspect_entity(&mut self, category: &str, id: &str) {
-        self.open_detail(category.to_string(), id.to_string());
+        let target_id = if category == "rooms" {
+            id.split_once(':').map(|(_, r)| r).unwrap_or(id)
+        } else {
+            id
+        };
+        self.open_detail(category.to_string(), target_id.to_string());
     }
 
     fn as_any(&self) -> &dyn std::any::Any {

@@ -54,22 +54,13 @@ impl LogStream {
     /// Push an already-formatted log line, preserving the visible viewport
     /// position while paused.
     pub fn push(&mut self, line: String) {
-        self.logs.push_back(line);
-        let popped = if self.logs.len() > self.max_lines {
-            self.logs.pop_front();
-            true
-        } else {
-            false
-        };
-
-        if self.paused && !popped {
-            self.scroll_offset = self
-                .scroll_offset
-                .saturating_add(1)
-                .min(self.logs.len().saturating_sub(1));
-        } else if !self.paused {
-            self.scroll_offset = 0;
-        }
+        push_bounded(
+            &mut self.logs,
+            &mut self.scroll_offset,
+            self.paused,
+            self.max_lines,
+            line,
+        );
     }
 
     pub fn clear(&mut self) {
@@ -100,7 +91,35 @@ impl LogStream {
     pub fn filter_query(&self) -> &str {
         self.filter_input.text.trim()
     }
+}
 
+/// Push a log line into a bounded `VecDeque` while preserving the caller's
+/// scroll viewport offset when paused.
+pub fn push_bounded(
+    logs: &mut VecDeque<String>,
+    scroll_offset: &mut usize,
+    paused: bool,
+    max_lines: usize,
+    line: String,
+) {
+    logs.push_back(line);
+    let popped = if logs.len() > max_lines.max(1) {
+        logs.pop_front();
+        true
+    } else {
+        false
+    };
+
+    if paused && !popped {
+        *scroll_offset = scroll_offset
+            .saturating_add(1)
+            .min(logs.len().saturating_sub(1));
+    } else if !paused {
+        *scroll_offset = 0;
+    }
+}
+
+impl LogStream {
     pub fn export_to_file(&mut self, filename_prefix: &str) {
         if self.logs.is_empty() {
             self.toast = Some(("No logs to export".to_string(), Instant::now()));

@@ -60,7 +60,7 @@ impl ScreenId {
 
     pub fn fkey(self) -> Option<u8> {
         let n = self as usize as u8 + 1;
-        if n <= 6 {
+        if n <= 5 {
             Some(n)
         } else {
             None
@@ -310,6 +310,8 @@ pub trait Screen {
     fn load_script_file(&mut self, _path: &std::path::Path) {}
 
     fn save_script_file(&mut self) {}
+
+    fn set_online(&mut self, _online: bool) {}
 }
 
 pub mod live_dashboard;
@@ -407,7 +409,8 @@ mod tests {
     #[test]
     fn test_screen_id_fkey_bounds() {
         assert_eq!(ScreenId::fkey(ScreenId::Entities), Some(1));
-        assert_eq!(ScreenId::fkey(ScreenId::SpadeLogs), Some(6));
+        assert_eq!(ScreenId::fkey(ScreenId::LiveDashboard), Some(5));
+        assert_eq!(ScreenId::fkey(ScreenId::SpadeLogs), None);
         assert_eq!(ScreenId::from_fkey(1), Some(ScreenId::Entities));
         assert_eq!(ScreenId::from_fkey(6), Some(ScreenId::SpadeLogs));
         assert_eq!(ScreenId::from_fkey(7), None);

@@ -65,7 +65,7 @@ impl CommandPalette {
                 CommandAction::SwitchScreen(ScreenId::LiveDashboard.as_index()),
             ),
             PaletteItem::new(
-                "Switch to Spade Logs",
+                "Toggle Spade Logs",
                 Some("F6"),
                 CommandAction::SwitchScreen(ScreenId::SpadeLogs.as_index()),
             ),
