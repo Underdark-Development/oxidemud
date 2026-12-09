@@ -9,7 +9,7 @@ use ratatui::{
     text::Line,
 };
 
-use crate::components::CommandAction;
+use crate::components::{CommandAction, HintBar};
 use crate::screens::{has_action_modifier, Screen, ScreenAction};
 use crate::theme;
 use unicode_width::UnicodeWidthStr;
@@ -481,20 +481,11 @@ impl Screen for ScriptConsoleScreen {
     }
 
     fn render(&mut self, area: Rect, buf: &mut Buffer, _mouse_pos: Option<(u16, u16)>) {
-        let instr =
-            " [Tab] Switch pane  [F9] Run script  [Ctrl+S] Save .rhai  [Home/End/Arrows] Move & scroll ";
-        let instr_style = Style::default().fg(theme::FG_MUTED).bg(theme::PANEL);
-        set_str_safe(buf, area, area.x as i32, area.y as i32, instr, instr_style);
-        for x in (area.x + instr.chars().count() as u16)..area.x + area.width {
-            set_char_safe(buf, area, x as i32, area.y as i32, ' ', instr_style);
+        if area.width < 4 || area.height < 3 {
+            return;
         }
-
-        let main_area = Rect::new(
-            area.x,
-            area.y + 1,
-            area.width,
-            area.height.saturating_sub(1),
-        );
+        let main_area = Rect::new(area.x, area.y, area.width, area.height.saturating_sub(1));
+        let hint_area = Rect::new(area.x, area.y + area.height - 1, area.width, 1);
 
         let v_layout = Layout::vertical([Constraint::Percentage(70), Constraint::Percentage(30)]);
         let [top_area, bottom_area] = v_layout.areas(main_area);
@@ -502,9 +493,9 @@ impl Screen for ScriptConsoleScreen {
         // Render editor pane
         let editor_focused = self.focus == Focus::Editor;
         let editor_border_style = if editor_focused {
-            Style::default().fg(theme::PRIMARY)
+            theme::border_accent()
         } else {
-            Style::default().fg(theme::HOVER)
+            theme::border_muted()
         };
         let editor_title = if let Some(ref f) = self.current_file {
             let fname = f
@@ -592,9 +583,9 @@ impl Screen for ScriptConsoleScreen {
         // Render console pane
         let console_focused = self.focus == Focus::Console;
         let console_border_style = if console_focused {
-            Style::default().fg(theme::PRIMARY)
+            theme::border_accent()
         } else {
-            Style::default().fg(theme::HOVER)
+            theme::border_muted()
         };
         draw_border(buf, bottom_area, " Console Output ", console_border_style);
 
@@ -623,15 +614,18 @@ impl Screen for ScriptConsoleScreen {
                 Style::default().fg(theme::FG_BRIGHT),
             );
         }
+
+        HintBar::new(&[
+            ("Tab", "Switch Pane"),
+            ("F9", "Run Script"),
+            ("Ctrl+S", "Save .rhai"),
+            ("Home/End/Arrows", "Move & Scroll"),
+        ])
+        .render(buf, hint_area);
     }
 
     fn handle_mouse(&mut self, mouse: MouseEvent, area: Rect) {
-        let main_area = Rect::new(
-            area.x,
-            area.y + 1,
-            area.width,
-            area.height.saturating_sub(1),
-        );
+        let main_area = Rect::new(area.x, area.y, area.width, area.height.saturating_sub(1));
         let v_layout = Layout::vertical([Constraint::Percentage(70), Constraint::Percentage(30)]);
         let [top_area, bottom_area] = v_layout.areas(main_area);
 
@@ -801,13 +795,13 @@ fn draw_border(buf: &mut Buffer, area: Rect, title: &str, style: Style) {
         );
     }
     // Corners
-    set_char_safe(buf, area, area.x as i32, area.y as i32, '┌', style);
+    set_char_safe(buf, area, area.x as i32, area.y as i32, '╭', style);
     set_char_safe(
         buf,
         area,
         (area.x + area.width - 1) as i32,
         area.y as i32,
-        '┐',
+        '╮',
         style,
     );
     set_char_safe(
@@ -815,7 +809,7 @@ fn draw_border(buf: &mut Buffer, area: Rect, title: &str, style: Style) {
         area,
         area.x as i32,
         (area.y + area.height - 1) as i32,
-        '└',
+        '╰',
         style,
     );
     set_char_safe(
@@ -823,7 +817,7 @@ fn draw_border(buf: &mut Buffer, area: Rect, title: &str, style: Style) {
         area,
         (area.x + area.width - 1) as i32,
         (area.y + area.height - 1) as i32,
-        '┘',
+        '╯',
         style,
     );
 

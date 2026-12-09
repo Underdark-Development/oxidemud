@@ -12,7 +12,7 @@ use ratatui::{
 };
 
 use super::{Screen, ScreenAction};
-use crate::components::{ScrollState, Table};
+use crate::components::{HintBar, ScrollState, Table};
 use crate::theme;
 
 pub struct ValidationPanelScreen {
@@ -328,7 +328,7 @@ impl Screen for ValidationPanelScreen {
             MouseEventKind::Down(MouseButton::Left) => {
                 let header_y = area.y + 1;
                 let table_top = area.y + 2;
-                let content_lines = area.height.saturating_sub(2) as usize;
+                let content_lines = area.height.saturating_sub(3) as usize;
 
                 if mouse.row == header_y {
                     let layout_rect = Rect::new(area.x, header_y, area.width.saturating_sub(1), 1);
@@ -360,7 +360,7 @@ impl Screen for ValidationPanelScreen {
     }
 
     fn render(&mut self, area: Rect, buf: &mut Buffer, _mouse_pos: Option<(u16, u16)>) {
-        if area.width < 4 || area.height < 2 {
+        if area.width < 4 || area.height < 3 {
             return;
         }
 
@@ -379,7 +379,7 @@ impl Screen for ValidationPanelScreen {
         };
         buf.set_string(area.x, area.y, &status, Style::default().fg(color));
 
-        let table_height = area.height.saturating_sub(1);
+        let table_height = area.height.saturating_sub(2);
         let content_lines = table_height.saturating_sub(1) as usize;
         self.table.update_scroll(content_lines);
         self.scrollbar = ScrollState {
@@ -398,6 +398,15 @@ impl Screen for ValidationPanelScreen {
 
         let scrollbar_area = Rect::new(area.x + area.width - 1, area.y + 1, 1, table_height);
         self.scrollbar.render(scrollbar_area, buf);
+
+        let hint_area = Rect::new(area.x, area.y + area.height - 1, area.width, 1);
+        HintBar::new(&[
+            ("↑/↓", "Select"),
+            ("Enter/DblClick", "Inspect"),
+            ("Click Header", "Sort"),
+            ("F1-F5", "Screens"),
+        ])
+        .render(buf, hint_area);
     }
 }
 

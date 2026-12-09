@@ -7,7 +7,7 @@ use ratatui::{
 
 use super::super::Screen;
 use super::*;
-use crate::components::ScrollState;
+use crate::components::{HintBar, ScrollState};
 use crate::theme;
 use oxide_core::format::RichText;
 
@@ -385,17 +385,20 @@ impl EntitiesScreen {
                     Rect::new(detail_area.x, detail_area.y, detail_area.width, inner_h);
                 detail.render(render_area, buf, mouse_pos);
 
-                let hint_line =
-                    " ↑↓ Navigate  •  Space Toggle  •  Enter Edit  •  Tab Tree  •  Ctrl+E Raw ";
-                let hint_w = hint_line.chars().count() as u16;
-                if hint_w < detail_area.width {
-                    buf.set_string(
-                        detail_area.x + 2,
-                        detail_area.y + detail_area.height - 1,
-                        hint_line,
-                        Style::default().fg(theme::FG_FAINT).bg(theme::BG),
-                    );
-                }
+                let hint_rect = Rect::new(
+                    detail_area.x,
+                    detail_area.y + detail_area.height - 1,
+                    detail_area.width,
+                    1,
+                );
+                HintBar::new(&[
+                    ("↑/↓", "Navigate"),
+                    ("Space", "Toggle"),
+                    ("Enter", "Edit"),
+                    ("Tab", "Tree"),
+                    ("Ctrl+E", "Raw"),
+                ])
+                .render(buf, hint_rect);
             } else if detail_area.width >= 4 && detail_area.height >= 2 {
                 detail.render(detail_area, buf, mouse_pos);
             }

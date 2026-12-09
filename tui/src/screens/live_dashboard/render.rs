@@ -12,7 +12,7 @@ use ratatui::{
 use std::time::Instant;
 
 use super::*;
-use crate::components::{Button, Tabs, TabsStyle};
+use crate::components::{Button, HintBar, Tabs, TabsStyle};
 use crate::network::ConnectionStatus;
 use crate::theme::{self, ButtonState, ButtonVariant};
 
@@ -30,7 +30,7 @@ pub(super) fn pane_block(title: &str, focused: bool) -> Block<'static> {
         .border_style(theme::border_accent())
     } else {
         base.title_style(Style::default().fg(theme::FG_MUTED))
-            .border_style(Style::default().fg(theme::SURFACE))
+            .border_style(theme::border_muted())
     }
 }
 
@@ -526,7 +526,7 @@ impl LiveDashboardScreen {
 
             Gauge::default()
                 .block(Block::default().title("Memory Usage"))
-                .gauge_style(Style::default().fg(mem_color).bg(theme::PANEL))
+                .gauge_style(Style::default().fg(mem_color).bg(theme::BG_DARK))
                 .ratio(mem_ratio)
                 .label(mem_label)
                 .render(inner_sys[0], buf);
@@ -541,7 +541,7 @@ impl LiveDashboardScreen {
             let players_label = format!("{} / 50 Active", players_count);
             Gauge::default()
                 .block(Block::default().title("Active Players"))
-                .gauge_style(Style::default().fg(theme::POSITIVE).bg(theme::PANEL))
+                .gauge_style(Style::default().fg(theme::POSITIVE).bg(theme::BG_DARK))
                 .ratio(players_ratio)
                 .label(players_label)
                 .render(inner_sys[1], buf);
@@ -729,20 +729,35 @@ impl LiveDashboardScreen {
         }
 
         // --- 4. Footer Action Bar ---
-        let footer_text = match self.focused_pane {
-            DashboardPane::Logs => {
-                " [Tab] Switch Pane • [L] Full Logs • [/] Filter • [Space] Pause • [Ctrl+E] Export • [[]/[]] Tab • [Esc] Clear Filter • [C] Settings "
-            }
-            DashboardPane::Players => {
-                " [Tab] Switch Pane • [↑↓] Select • [I/Enter] Inspect • [K] Kick • [G] Echo • [L] Logs • [S] Shutdown • [C] Settings "
-            }
-            DashboardPane::Metrics => {
-                " [Tab] Switch Pane • [L] Full Logs • [G] Global Echo • [S] Shutdown • [C] Settings "
-            }
+        let hints: &[(&str, &str)] = match self.focused_pane {
+            DashboardPane::Logs => &[
+                ("Tab", "Pane"),
+                ("L", "Full Logs"),
+                ("/", "Filter"),
+                ("Space", "Pause"),
+                ("Ctrl+E", "Export"),
+                ("[/]", "Tab"),
+                ("C", "Settings"),
+            ],
+            DashboardPane::Players => &[
+                ("Tab", "Pane"),
+                ("↑/↓", "Select"),
+                ("I/Enter", "Inspect"),
+                ("Shift+K", "Kick"),
+                ("G", "Echo"),
+                ("L", "Logs"),
+                ("S", "Shutdown"),
+                ("C", "Settings"),
+            ],
+            DashboardPane::Metrics => &[
+                ("Tab", "Pane"),
+                ("L", "Full Logs"),
+                ("G", "Global Echo"),
+                ("S", "Shutdown"),
+                ("C", "Settings"),
+            ],
         };
-        Paragraph::new(footer_text)
-            .style(Style::default().bg(theme::BG_DARK).fg(theme::FG_BRIGHT))
-            .render(chunks[3], buf);
+        HintBar::new(hints).render(buf, chunks[3]);
     }
 
     fn render_offline_connect_card(
@@ -894,14 +909,14 @@ impl LiveDashboardScreen {
             chunks[2]
         };
 
-        let footer_text = " [Tab/Esc] Dashboard • [Space] Pause Stream • [/] Filter • [Ctrl+E] Export • [[]/[]] Filter Tab • [Esc] Clear Filter ";
-        Paragraph::new(footer_text)
-            .style(
-                Style::default()
-                    .bg(theme::PRIMARY)
-                    .fg(theme::BG)
-                    .add_modifier(Modifier::BOLD),
-            )
-            .render(footer_area, buf);
+        HintBar::new(&[
+            ("Tab/Esc", "Dashboard"),
+            ("Space", "Pause"),
+            ("/", "Filter"),
+            ("Ctrl+E", "Export"),
+            ("[/]", "Filter Tab"),
+            ("Esc", "Clear"),
+        ])
+        .render(buf, footer_area);
     }
 }

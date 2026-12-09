@@ -370,7 +370,7 @@ pub fn build_sub_table_top_border(
     let border_style = Style::default().fg(theme::BORDER);
     let mut s = String::with_capacity(64);
     s.push_str(&" ".repeat(indent));
-    s.push('┌');
+    s.push('╭');
     s.push_str(&"─".repeat(INDEX_COL_WIDTH + 2));
     for &w in col_widths {
         s.push('┬');
@@ -378,7 +378,7 @@ pub fn build_sub_table_top_border(
     }
     s.push('┬');
     s.push_str(&"─".repeat(actions_w + 2));
-    s.push('┐');
+    s.push('╮');
     Line::from(vec![Span::styled(s, border_style)])
 }
 
@@ -516,7 +516,7 @@ pub fn build_sub_table_bottom_border(
     let border_style = Style::default().fg(theme::BORDER);
     let mut s = String::with_capacity(64);
     s.push_str(&" ".repeat(indent));
-    s.push('└');
+    s.push('╰');
     s.push_str(&"─".repeat(INDEX_COL_WIDTH + 2));
     for &w in col_widths {
         s.push('┴');
@@ -524,7 +524,7 @@ pub fn build_sub_table_bottom_border(
     }
     s.push('┴');
     s.push_str(&"─".repeat(actions_w + 2));
-    s.push('┘');
+    s.push('╯');
     Line::from(vec![Span::styled(s, border_style)])
 }
 

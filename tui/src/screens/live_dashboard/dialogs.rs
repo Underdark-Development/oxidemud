@@ -804,7 +804,7 @@ impl LiveDashboardScreen {
                 };
                 Gauge::default()
                     .block(Block::default())
-                    .gauge_style(Style::default().fg(hp_color).bg(theme::PANEL))
+                    .gauge_style(Style::default().fg(hp_color).bg(theme::BG_DARK))
                     .ratio(hp_ratio)
                     .label(format!(
                         "HP: {}/{} ({}%)",
@@ -832,7 +832,7 @@ impl LiveDashboardScreen {
                 };
                 Gauge::default()
                     .block(Block::default())
-                    .gauge_style(Style::default().fg(theme::PRIMARY).bg(theme::PANEL))
+                    .gauge_style(Style::default().fg(theme::PRIMARY).bg(theme::BG_DARK))
                     .ratio(mp_ratio)
                     .label(format!(
                         "MP: {}/{} ({}%)",
@@ -860,7 +860,7 @@ impl LiveDashboardScreen {
                 };
                 Gauge::default()
                     .block(Block::default())
-                    .gauge_style(Style::default().fg(theme::WARNING).bg(theme::PANEL))
+                    .gauge_style(Style::default().fg(theme::WARNING).bg(theme::BG_DARK))
                     .ratio(sp_ratio)
                     .label(format!(
                         "SP: {}/{} ({}%)",

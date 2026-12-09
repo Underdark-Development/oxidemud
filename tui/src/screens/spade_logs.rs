@@ -4,10 +4,10 @@ use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
     style::{Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, BorderType, Borders, List, ListItem, Paragraph, Widget},
+    widgets::{Block, BorderType, Borders, List, ListItem, Widget},
 };
 
-use crate::components::{split_highlight_utf8, LogStream};
+use crate::components::{split_highlight_utf8, HintBar, LogStream};
 use crate::screens::{has_action_modifier, Screen, ScreenAction};
 use crate::theme;
 
@@ -469,10 +469,16 @@ impl Screen for SpadeLogsScreen {
         Widget::render(List::new(items), log_inner, buf);
 
         // 3. Footer Bar
-        let footer_text = " [F1-F5] Switch Screens • [F6] Back • [↑↓/PgUp/PgDn] Scroll • [/] Filter • [Space] Pause • [C] Clear • [Ctrl+E] Export ";
-        Paragraph::new(footer_text)
-            .style(Style::default().bg(theme::BG_DARK).fg(theme::FG_BRIGHT))
-            .render(chunks[2], buf);
+        HintBar::new(&[
+            ("F1-F5", "Screens"),
+            ("F6", "Back"),
+            ("↑↓/PgUp/PgDn", "Scroll"),
+            ("/", "Filter"),
+            ("Space", "Pause"),
+            ("C", "Clear"),
+            ("Ctrl+E", "Export"),
+        ])
+        .render(buf, chunks[2]);
     }
 
     fn take_action(&mut self) -> ScreenAction {

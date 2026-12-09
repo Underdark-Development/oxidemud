@@ -1,184 +1,136 @@
 # Spade Manual
 
-**Spade** is the interactive terminal-based builder tool and MUD client. Named after the `@dig` command, it serves as the unified interface for creating rooms, editing templates, running validations, and testing the game live.
+**Spade** is the interactive terminal builder tool and MUD client for OxideMUD. Named after the `@dig` command, it provides a unified TUI for creating rooms, editing world templates, running validations, testing Rhai scripts, and monitoring live servers.
 
 ---
 
-## Invocation Modes & WebSocket Connectivity
+## Invocation Modes & Connectivity
 
-| Command                               | Mode              | Status      | Description                                                                  |
-| :------------------------------------ | :---------------- | :---------- | :--------------------------------------------------------------------------- |
-| `spade` / `spade --mode offline`      | Offline Builder   | Implemented | Full-screen local TOML template editor, script console, & validation.        |
-| `spade --mode online --url wss://...` | Online Builder    | Implemented | Full-screen online builder syncing template edits to server via WebSockets.  |
-| `spade connect wss://<host>:<port>`   | Standalone Client | Implemented | Full-screen MUD player client (telnet/WebSocket stream, macros, scrollback). |
+| Command                               | Mode              | Description                                                                                                                                              |
+| :------------------------------------ | :---------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `spade` / `spade --mode offline`      | Offline Builder   | Full-screen local TOML editor, room grid, validator, script console, and offline dashboard card.                                                         |
+| `spade --mode online --url wss://...` | Online Builder    | Live WebSocket RPC (`content.*`, `imm.*`) + `/ws/spade` telemetry and log streaming.                                                                     |
+| `spade connect wss://<host>:<port>`   | Standalone Client | Full-screen MUD player client (stream output, command input, macros, scrollback).                                                                        |
+| `spade --prototype`                   | Design Gallery    | Scrollable design-system component gallery (`Button`, `ButtonRow`, `Tabs`, `TextInput`, `Dialog`, `RecordModal`, `ContextMenu`, `LogStream`, `HintBar`). |
 
-### Runtime Mode Switching
+### Runtime Mode Switching & Offline Dashboard Card
 
-You can switch execution modes dynamically while Spade is running without restarting the app:
+Switch modes while running via the **Command Palette** (`Ctrl+P` -> `Switch Mode`) or **World** menu (`Connect Server` / `Disconnect Server`):
 
-1. Open the Command Palette using `Ctrl + P`.
-2. Type `Switch Mode` to select:
-   - `Switch Mode to Offline`
-   - `Switch Mode to Online (WSS)`
-3. The bottom status bar and the Entities editor header immediately reflect the active mode. The bottom bar shows messages such as `[OFFLINE]` or `[ONLINE]`; the Entities header shows a connection badge (`local`, `online ●`, `disconnected ○`, `syncing`, or the last `error`) next to the world tree.
-
----
-
-## Workspace Layout & Execution Modes
-
-Spade supports three primary operational modes designed for different workflows:
-
-1. **Offline Builder Mode (`spade` / `spade --mode offline`)**:
-   - Dedicated full-screen workspace for offline content creation.
-   - Access to the Entity Inspector (`F1`), Room Grid (`F2`), Template Validator (`F3`), Script Console (`F4`), Live Dashboard (`F5`), and Spade Logs (`F6`).
-2. **Online Builder Mode (`spade --mode online`)**:
-   - Full-screen builder environment connected to a live server via WebSockets.
-   - Synchronizes template changes, area edits, and live validation results directly with the server runtime.
-3. **Standalone Client Mode (`spade connect`)**:
-   - Full-screen player terminal interface focused purely on playing the game.
-   - Provides clean ANSI output stream, command input history, macros, and scrollback navigation.
+- In **Online Mode**, edits are synchronized via `/ws/rpc` (`content.write` / `content.delete`) and telemetry streams over `/ws/spade`.
+- In **Offline Mode** (or when disconnected with no cached telemetry), `F5 Live Dashboard` displays a centered **Connect to Server** card with a clickable `Connect to Server (C)` button alongside the server log stream.
+- Connection drops trigger automatic exponential-backoff reconnects; drop reasons appear in the status bar badge, Notification History, and **Spade Logs**. Unsaved edits and drafts stay preserved in memory and merge cleanly upon sync.
 
 ---
 
-## Editor Panels and Screens (F1–F6)
+## Chrome & Input Contract
 
-Use the function keys to switch between primary workspace panels:
+### Top Bar, Command Palette & Bottom Chrome
+
+- **Menu Bar** (`World` / `View` / `Help`): Press `Alt+W`, `Alt+V`, `Alt+H` or click labels to open dropdown menus. `←`/`→` switches between open menus.
+- **Command Palette (`Ctrl+P`)**: Fuzzy search across screens, entity creators, save/sync actions, and entity commands.
+- **Bottom Status Bar + HintBar**: Left metrics show `unsaved changes`, `syntax errors`, and `validation errors`; right badge shows connection mode and latency. Each screen renders a consistent bottom `HintBar` for contextual key bindings.
+
+### Strict Two-Layer Input Contract (`Navigate` vs `Edit`)
+
+1. **Navigate Mode**:
+   - Bare navigation keys work (`↑`/`↓`/`j`/`k`, `←`/`→`/`h`/`l`, `Tab`/`Shift+Tab` to cycle panes, `/` to search, `?` for help, `Enter` to open/edit, `Space` to toggle booleans or center room).
+2. **Edit Mode**:
+   - Triggered when editing an inline scalar, multiline text (`F2` or `Ctrl+Enter` commits), dropdown/multiselect, `RecordModal`, Raw TOML (`Ctrl+E`), Script Console editor, or `/` search/filter input.
+   - **100% of printable characters and cursor keys belong strictly to the active editor** — bare navigation/shortcut keys never hijack typing.
+   - Only `Esc` (cancel/close active editor), `Ctrl+S` (Save), `Ctrl+Shift+S` (Save All), `Ctrl+Enter` / `F2` (commit modal/multiline), and `Ctrl+P` escape Edit mode.
+3. **Mouse Discipline**:
+   - **Click-only focus**: Moving the pointer updates hover highlights only; focus changes exclusively on mouse click.
+   - **Strict modal capture**: Active modals, dialogs, context menus, and open menu dropdowns absorb 100% of keyboard and mouse events so clicks never bleed through.
+
+---
+
+## Primary Screens (`F1`–`F5`) & Spade Logs
 
 ### F1: Entities Editor
 
-A split-pane editor:
+Split-pane template and asset editor:
 
-- **Left**: World tree listing all templates grouped by category (Races, Classes, Items, Mobs, Areas, Skills, Stances, Passives, Affixes, Sets, Shops, Deities). A **Config & Assets** group lists the singleton shared files (Socials, Weather, Motd, Banner).
-- **Right**: Inline field editor with text, number, multiline, and dropdown edit modes. Supports dirty tracking, undo for field edits, and delete with confirmation. Array fields render as sections with inline action chips ("+ Add Entry", "Clear", and per-item "▲"/"▼" reorder and "✕" remove); reorder via the chips or `Alt+Up`/`Alt+Down` on a selected array item.
-- **Raw TOML**: `Ctrl+E` toggles between the structured form and a validated raw TOML editor. Shops and Deities validate against their template structs. Socials and Weather open directly in the raw TOML editor (they are shared single files validated against `WeatherConfig` and the socials map). Motd and Banner open as plain-text documents with no TOML validation. Saving persists the whole shared file back to disk.
-- Context-sensitive **Command Sidebar** (right edge) showing available actions for the selected entity.
-- **Online Content Synchronization**: When connected to a live server in Online Mode, press `Ctrl+R` or click the `Sync` chip in the header bar to query the remote content catalog over `/ws/rpc` (`content.list` and `content.read`). The header badge shows the remote sync state and synchronized file count. **Sync is non-destructive**: in-memory edits you have not saved yet, plus any unsaved drafts, survive the merge — the server baseline is updated and your local changes are re-applied on top. Reconnecting after a drop triggers the same merge automatically.
-- **In-memory drafts persist to disk**: new entities created but not yet saved are written to `~/.config/spade/drafts.json` as you work, so unfinished builds survive a restart and are rehydrated automatically.
-
-### Connection Handling
-
-- Drops are detected automatically (`JSON-RPC` liveness checks and telemetry pings) and reconnection uses exponential backoff with jitter, capped so retries never flood the server.
-- Every connect, drop, and sync error is pushed to the **Notification History** and the Spade Logs screen (F6), and the footer badge shows the reason for the last drop (`RPC connection lost`, `telemetry ping timeout`, `closed by server`, and so on).
-- While disconnected, edits stay in memory and are visible in the editor. Attempts to save them remotely report the connection failure; nothing is discarded. In Offline Mode, `Ctrl+R` reloads templates from disk **without discarding** your unsaved edits or drafts — the disk files become the new baseline and your local changes are re-applied on top.
+- **Left (World Tree)**: Groups templates by category (`races`, `classes`, `items`, `mobs`, `areas` & `rooms`, `stances`, `sets`, `affixes`, `passives`, `skills`, `shops`, `deities`, `quests`, `factions`, `recipes`) plus singleton **Config & Assets** (`socials.toml`, `weather.toml`, `motd.txt`, `banner.txt`).
+  - Search with `/` across both entity names and IDs.
+  - Right-click any entity or category header for a `ContextMenu` (`Open / Edit`, `Duplicate`, `New Entity`, `Delete`).
+- **Right (Entity Inspector)**:
+  - **Form / Raw TOML Chips**: Switch between structured editing and live-validated Raw TOML with `Ctrl+E` or clicking the `TabsStyle::Chips` header pills.
+  - **Inline Form**: Scalars support text, numbers, booleans (`Space` toggle), multiline modals, dropdowns, and `Ctrl+Z` undo.
+  - **Structured Sub-Tables (`RecordModal`)**: Clicking `✎` or pressing `Enter` on `spawns` and structured sub-table rows opens the scrollable UTF-8-safe `RecordModal` (text, numeric filters, toggles, multi-select restriction chips, and tag lists).
+  - **Singleton Assets**: `socials.toml`, `weather.toml`, `motd.txt`, and `banner.txt` load from disk offline or the remote server cache online and save directly via `content.write`.
+  - **Drafts**: Unsaved new entities persist to `~/.config/spade/drafts.json` automatically across restarts.
 
 ### F2: Room Grid
 
-An ASCII-art map displaying the layout of the world:
+Interactive BFS room & exit map:
 
-- Centers on the selected room and runs a Breadth-First Search (BFS) to map exits.
-- **Right Pane**: Lists exits and portal keywords.
-- **Bottom Bar**: Allows executing quick digging commands (e.g. `@dig north new_room_id`).
+- Displays cardinal (`n`/`e`/`s`/`w`), diagonal (`ne`/`nw`/`se`/`sw`), and vertical (`up`/`down`) exits, with directional arrows (`^` North, `v` South, `>` East, `<` West) and red highlight (`! broken exit`) for missing destinations.
+- **Double-Click / `Enter`**: Open the selected room in `F1 Entities Editor`, or dig a new exit (`+ Dig <dir>`) offline (disk write) or online (`content.write` RPC batch + catalog sync).
+- **Right-Click ContextMenu**: `Inspect Room`, `Center on Room`, or `Dig north/east/south/west` on adjacent exits.
 
 ### F3: Validation Panel
 
-An interactive diagnostics suite:
+Diagnostics table covering both parse/load errors (`load_registry_report` offline) and cross-reference/schema checks (`TemplateRegistry::validate()`):
 
-- Runs `TemplateRegistry::validate()` and lists errors (broken exits, invalid field values, etc.) and warnings (missing descriptions).
-- Errors displayed in a sortable table with columns: Type, ID, Field, Message.
+- Displays `Category`, `Entity ID`, `Error Kind` (`Reference`, `Syntax`, `Enum`, `Schema`, `Validation`), `Field`, and `Message`.
+- Click any column header to sort; single-click selects, `Enter` or double-click jumps straight to the offending entity (including areas, rooms as `area:room`, shops, and deities).
+- Status bar reports the active `validation error(s)` count.
 
 ### F4: Script Console
 
-An execution environment for Rhai scripting:
+Rhai script editor and test runner:
 
-- Write and execute multi-line Rhai scripts in a built-in editor with syntax highlighting (keyword colors, string highlighting, comment dimming).
-- **Console Output** pane shows script results and error messages.
-- Press `F9` to run the script. The engine discovers test functions (any function whose name starts with `test_`) and runs them in a try/catch harness.
-- Press `Ctrl+W` to save the current `.rhai` buffer back to the file it was loaded from.
+- Multi-line syntax-highlighted editor with horizontal scrolling, UTF-8-safe cursor placement, `Home`/`End`/`PageUp`/`PageDown`, mouse cursor positioning, and dirty tracking (`*`).
+- Press `F9` to run `//#test` blocks, `test_*` functions, or top-level expressions; captures `print()` and `debug()` output cleanly into the Console Output pane.
+- Press `Ctrl+S` (or `Ctrl+W`) to save back to disk offline or via `content.write` online.
 
 ### F5: Live Dashboard
 
-A real-time administrative and diagnostics dashboard for running servers:
+Real-time server telemetry and administration:
 
-- Displays live performance gauges (CPU tick drift, memory utilization, WAL size, dirty entities).
-- Real-time tail of server audit and engine logs with severity tabs, a text **filter** (removes non-matching lines), and pause controls.
-- Live character inspector drawer and direct immortal administrative actions.
-- Online player table with an **Idle** column showing seconds since the player's last command or the end of their last combat, whichever is more recent. Players currently engaged in combat are always shown as `0s` (never idle).
+- **Offline / Disconnected**: Displays the centered Connect card (`Connect to Server (C)`).
+- **Connected**: Shows host/ping/uptime/WAL header, process RSS memory and active player gauges, tick drift sparkline, ECS weather & world stats, sortable Online Players table (click, double-click to inspect, right-click `ContextMenu` for `Inspect` / `Heal` / `Kick`), and filterable Server Logs (`TabsStyle::Chips` severity tabs, `/` text filter, pause-pinned scrollback, `Ctrl+E` export).
+- **Character Inspector**: Displays live `imm.stat` loading/error states, vitals/attributes (without fabricated defaults on null/missing fields), and Immortal actions (`Heal`, `Revive`, `Advance`, `Force Command`, `Kick`) with automatic stat refresh.
 
----
+### Toggleable Overlay View: Spade Logs (`View -> Spade Logs` / `F6`)
 
-## Keyboard and Controls Reference
-
-### Navigation and Focus
-
-- `Tab` / `Shift+Tab` — Cycle focus between active panes and the sidebar. The focused pane or field is highlighted with a cyan (primary) border and bold cyan title.
-- `Arrows (↑/↓/←/→)` — Navigate lists, forms, and maps.
-- `Enter` — Open a folder, select a list item, or confirm an action.
-- `Escape` — Go back, dismiss context menus, or close modal dialogs.
-- `Ctrl+P` — Open the Command Palette to search and execute any editor action.
-- `Ctrl+H` or `?` — Toggle the overlay help screen.
-- `Ctrl+D` — Quit Spade.
-
-### Editing Files
-
-- `Ctrl+S` — Save modified templates (persists TOML to disk).
-- `Ctrl+R` — Reload from disk in Offline Mode, or refresh from the server in Online Mode (same as the `Sync` chip). Discards nothing — unsaved edits and drafts are preserved.
-- `Ctrl+N` — Create a new entity based on the currently selected tree node.
-- `Ctrl+Z` — Undo the last field edit.
-- `/` — Open a search box to filter the active panel list.
-- `Alt+Up` / `Alt+Down` — Move the selected array item up or down (reorder).
-
-### Script Console
-
-- `F9` — Run the current script and its test functions.
-- `Ctrl+W` — Save the current script to disk (`motd`/`banner` style plain-text and config files in the Entities Editor use `Ctrl+E` + save).
-- `Tab` — Switch focus between the script editor (top) and console output (bottom).
-
-### General
-
-- `Ctrl+M` — Toggle mouse support.
+Client telemetry, RPC, and network diagnostics backed by the shared `LogStream` (`VecDeque` ring buffer, `/` text filter with UTF-8 match highlighting, `Space` pause, `C` clear, `Ctrl+E` export to `spade-client-logs-<ts>.log`). Press `F6`, `Ctrl+P -> Toggle Spade Logs`, or `View -> Spade Logs` to toggle back to your active primary screen.
 
 ---
 
-## Mouse and Scrolling Support
+## Keyboard Reference
 
-Spade features full mouse support, which can be toggled using `Ctrl+M`:
-
-- **Left Click**: Select items, click sidebar command buttons, or select input fields.
-- **Double Left Click**: Open templates, folders, or items.
-- **Scroll Wheel**: Scroll up and down through help text, file previews, list boxes, and script editor / console output.
-- `Ctrl+Click` on an entity preview in entities-screen table to navigate to that entity's detail view.
+| Shortcut                    | Action                                                                                              |
+| :-------------------------- | :-------------------------------------------------------------------------------------------------- |
+| `F1`–`F5`                   | Switch between primary screens (`Entities`, `Room Grid`, `Validation`, `Scripts`, `Live Dashboard`) |
+| `F6`                        | Toggle Spade Logs view (also via `View -> Spade Logs` or `Ctrl+P`)                                  |
+| `Ctrl+P`                    | Open Command Palette                                                                                |
+| `Alt+W` / `Alt+V` / `Alt+H` | Open World / View / Help menu                                                                       |
+| `Ctrl+S`                    | Save active entity / asset / script                                                                 |
+| `Ctrl+Shift+S`              | Save all modified entities & drafts                                                                 |
+| `Ctrl+R`                    | Reload from disk (offline) or non-destructively sync remote catalog (online)                        |
+| `Ctrl+E`                    | Toggle Form / Raw TOML in Entity Inspector                                                          |
+| `Ctrl+N`                    | Create new entity under selected category/area                                                      |
+| `Ctrl+Z`                    | Undo last field edit in Entity Inspector                                                            |
+| `Ctrl+M`                    | Toggle mouse capture                                                                                |
+| `Ctrl+D`                    | Quit Spade (prompts `Cancel` / `Save & Quit` / `Quit Without Saving` if unsaved)                    |
+| `F9`                        | Run Rhai script & tests in Script Console                                                           |
+| `?` / `Esc`                 | Toggle contextual help / cancel edit or close top modal                                             |
 
 ---
 
-## Connection Profiles (`~/.config/spade/config.toml`)
-
-Spade stores configuration in the user's home directory. You can pre-configure server parameters for future online mode:
+## Configuration (`~/.config/spade/config.toml`)
 
 ```toml
+content_path = "content"
+
 [connection]
 host = "127.0.0.1"
-port = 4000
-username = "admin"
+port = 8080
 tls = false
 
 [prefs]
 mouse = true
 scrollback_size = 5000
-sidebar_open = true
 ```
-
-Builder drafts (unsaved new entities) are stored separately in `~/.config/spade/drafts.json` and reloaded on the next launch.
-
----
-
-## Feature Status Summary
-
-| Category              | Feature                                                      | Status      |
-| :-------------------- | :----------------------------------------------------------- | :---------- |
-| **Offline Builder**   | Entity tree + inline inspector                               | Implemented |
-| **Offline Builder**   | Room grid (BFS map)                                          | Implemented |
-| **Offline Builder**   | Template validation                                          | Implemented |
-| **Offline Builder**   | Shops & Deities template editing                             | Implemented |
-| **Offline Builder**   | Shared config/asset editing (socials, weather, motd, banner) | Implemented |
-| **Offline Builder**   | Script console (editor + runner + save)                      | Implemented |
-| **Offline Builder**   | Command Palette (Ctrl+P)                                     | Implemented |
-| **Offline Builder**   | Menu bar (File/Edit/View)                                    | Implemented |
-| **Offline Builder**   | Mouse support (click, scroll)                                | Implemented |
-| **Offline Builder**   | TOML save-to-disk                                            | Implemented |
-| **Online Client**     | Telnet connection                                            | Planned     |
-| **Online Client**     | Macro sidebar                                                | Planned     |
-| **Online Client**     | Scrollback buffer                                            | Planned     |
-| **Online Client**     | Command history                                              | Planned     |
-| **F6 Live Dashboard** | Performance gauges, log tail                                 | Planned     |
-| **Right-click Menus** | Context menus on entities                                    | Planned     |
-| **Pane Resizing**     | Drag panel borders                                           | Planned     |

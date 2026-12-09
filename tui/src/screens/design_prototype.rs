@@ -7,8 +7,9 @@
 //! normal app flow and must not gain production responsibilities.
 
 use crate::components::{
-    Badge, BadgeKind, Button, ContextMenu, Dialog, InputFilter, RowBadges, ScrollState, Table,
-    TextInput, TooltipPopup, Tree, TreeNode,
+    Badge, BadgeKind, Button, ButtonRow, CatalogContext, ContextMenu, Dialog, HintBar, InputFilter,
+    LogStream, RecordModal, RowBadges, ScrollState, Table, Tabs, TabsStyle, TextInput,
+    TooltipPopup, Tree, TreeNode,
 };
 use crate::screens::{has_action_modifier, Screen};
 use crate::theme::{self, ButtonState, ButtonVariant, DialogTone};
@@ -22,7 +23,7 @@ use ratatui::{
 
 const SECTION_PAD: u16 = 2;
 const ROW_GAP: u16 = 1;
-const ROW_HEIGHTS: [u16; 7] = [12u16, 12, 16, 12, 14, 14, 33];
+const ROW_HEIGHTS: [u16; 8] = [12u16, 12, 16, 12, 14, 14, 33, 24];
 
 pub struct DesignPrototypeScreen {
     scroll: ScrollState,
@@ -160,6 +161,7 @@ impl Screen for DesignPrototypeScreen {
         let c05 = cell(0, 5);
         let c15 = cell(1, 5);
         let c06 = full_cell(6);
+        let c07 = full_cell(7);
 
         Self::draw_cell(area, buf, c00, |b, r| self.render_buttons(b, r));
         Self::draw_cell(area, buf, c10, |b, r| self.render_status(b, r));
@@ -169,13 +171,14 @@ impl Screen for DesignPrototypeScreen {
         Self::draw_cell(area, buf, c12, |b, r| self.render_tree(b, r, mouse_pos));
         Self::draw_cell(area, buf, c03, |b, r| self.render_gauges(b, r));
         Self::draw_cell(area, buf, c13, |b, r| self.render_menus(b, r));
-        Self::draw_cell(area, buf, c04, |b, r| self.render_buttons(b, r));
+        Self::draw_cell(area, buf, c04, |b, r| self.render_button_row(b, r));
         Self::draw_cell(area, buf, c14, |b, r| self.render_context_menu(b, r));
         Self::draw_cell(area, buf, c05, |b, r| self.render_tooltips(b, r));
         Self::draw_cell(area, buf, c15, |b, r| {
             self.render_logs(b, r, mouse_pos);
         });
         Self::draw_cell(area, buf, c06, |b, r| self.render_dialogs(b, r));
+        Self::draw_cell(area, buf, c07, |b, r| self.render_record_modal(b, r));
 
         self.render_help_bar(buf, area);
     }
@@ -212,19 +215,19 @@ impl DesignPrototypeScreen {
     }
 
     fn render_help_bar(&self, buf: &mut Buffer, area: Rect) {
-        let y = area.y + area.height.saturating_sub(1);
-        for x in area.x..area.x + area.width {
-            if let Some(cell) = buf.cell_mut((x, y)) {
-                cell.set_bg(theme::PANEL);
-            }
-        }
-        let text = " ↑/↓ scroll · PgUp/PgDn page · wheel scroll · q/Esc quit ";
-        buf.set_string(
+        let hint_area = Rect::new(
             area.x,
-            y,
-            text,
-            Style::default().fg(theme::PRIMARY).bg(theme::PANEL),
+            area.y + area.height.saturating_sub(1),
+            area.width,
+            1,
         );
+        HintBar::new(&[
+            ("↑/↓", "Scroll"),
+            ("PgUp/PgDn", "Page"),
+            ("Wheel", "Scroll"),
+            ("q/Esc", "Quit"),
+        ])
+        .render(buf, hint_area);
     }
 
     // -----------------------------------------------------------------------
@@ -279,13 +282,55 @@ impl DesignPrototypeScreen {
         }
     }
 
+    fn render_button_row(&self, buf: &mut Buffer, area: Rect) {
+        Self::section(buf, area, "ButtonRow (Modal Action Strips)");
+        let mut row_default = ButtonRow::new(vec![
+            Button::new("Cancel", ButtonVariant::Neutral),
+            Button::new("Save Changes", ButtonVariant::Default),
+        ])
+        .with_selected(1);
+        let row1 = Rect::new(area.x + 1, area.y + 3, area.width.saturating_sub(2), 1);
+        let _ = row_default.render(buf, row1, true, None);
+
+        let mut row_danger = ButtonRow::new(vec![
+            Button::new("Cancel", ButtonVariant::Neutral),
+            Button::new("Delete", ButtonVariant::Destructive),
+        ])
+        .with_selected(0);
+        let row2 = Rect::new(area.x + 1, area.y + 6, area.width.saturating_sub(2), 1);
+        let _ = row_danger.render(buf, row2, true, None);
+    }
+
+    fn render_record_modal(&self, buf: &mut Buffer, area: Rect) {
+        Self::section(buf, area, "RecordModal (Structured Sub-Table Editor)");
+        let mut record = toml::map::Map::new();
+        record.insert("label".into(), toml::Value::String("Village Square".into()));
+        record.insert("room".into(), toml::Value::String("town_square".into()));
+        record.insert(
+            "allowed_classes".into(),
+            toml::Value::Array(vec![toml::Value::String("mage".into())]),
+        );
+        let catalog = CatalogContext {
+            classes: vec!["warrior".into(), "mage".into(), "cleric".into()],
+            ..Default::default()
+        };
+        let mut modal = RecordModal::from_toml_table("Edit Spawns: #0", &record, &catalog);
+        let sub = Rect::new(
+            area.x + 2,
+            area.y + 2,
+            area.width.saturating_sub(4).max(1),
+            area.height.saturating_sub(3).max(1),
+        );
+        modal.render(sub, buf, None);
+    }
+
     // -----------------------------------------------------------------------
-    // Row 1 — Tabs | Form Fields
+    // Row 1 — Tabs (Underline + Chips) | Text Inputs
     // -----------------------------------------------------------------------
 
     fn render_tabs(&self, buf: &mut Buffer, area: Rect) {
-        Self::section(buf, area, "Tabs");
-        let mut tabs = crate::components::Tabs::new(
+        Self::section(buf, area, "Tabs (Underline & Chips)");
+        let mut tabs = Tabs::new(
             vec![
                 "Overview".into(),
                 "Details".into(),
@@ -297,6 +342,20 @@ impl DesignPrototypeScreen {
         tabs.select(1);
         let sub = Rect::new(area.x + 1, area.y + 2, area.width.saturating_sub(2), 2);
         (&tabs).render(sub, buf);
+
+        let mut chips = Tabs::new(
+            vec![
+                "All".into(),
+                "Errors".into(),
+                "Warnings".into(),
+                "RPC".into(),
+            ],
+            vec![(), (), (), ()],
+        )
+        .with_variant(TabsStyle::Chips);
+        chips.select(1);
+        let chip_sub = Rect::new(area.x + 1, area.y + 6, area.width.saturating_sub(2), 1);
+        (&chips).render(chip_sub, buf);
     }
 
     fn render_form(&self, buf: &mut Buffer, area: Rect) {
@@ -549,17 +608,20 @@ impl DesignPrototypeScreen {
     // -----------------------------------------------------------------------
 
     fn render_logs(&self, buf: &mut Buffer, area: Rect, _mouse_pos: Option<(u16, u16)>) {
-        Self::section(buf, area, "Logs + Scrollbar");
-        let logs = [
+        Self::section(buf, area, "LogStream + Scrollbar");
+        let mut stream = LogStream::new(100);
+        for line in [
             "[INFO] Server started on :8080",
             "[RPC SUCCESS] imm.gecho: ok",
             "[RPC ERROR] imm.shutdown failed: timeout",
             "[NETWORK] Telemetry stream connected",
             "[WARN] high memory usage",
             "[INFO] world saved",
-        ];
+        ] {
+            stream.push(line.to_string());
+        }
         let list_h = 6.min(area.height.saturating_sub(3) as usize);
-        for (i, line) in logs.iter().enumerate().take(list_h) {
+        for (i, line) in stream.logs.iter().enumerate().take(list_h) {
             let y = area.y + 2 + i as u16;
             let fg = if line.contains("ERROR") {
                 theme::DANGER
@@ -573,9 +635,9 @@ impl DesignPrototypeScreen {
             buf.set_string(area.x + 1, y, line, Style::default().fg(fg));
         }
         let ss = ScrollState {
-            offset: 2,
+            offset: stream.scroll_offset,
             visible_lines: list_h,
-            total_lines: 12,
+            total_lines: stream.logs.len(),
         };
         let sb = Rect::new(area.x + area.width - 1, area.y + 2, 1, list_h as u16);
         (&ss).render(sb, buf);

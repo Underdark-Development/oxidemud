@@ -11,7 +11,7 @@ use ratatui::{
     style::{Modifier, Style},
 };
 
-use crate::components::{CommandAction, ContextMenu, ContextMenuAction};
+use crate::components::{CommandAction, ContextMenu, ContextMenuAction, HintBar};
 use crate::content::FileMap;
 use crate::screens::{has_action_modifier, EntityContext, Screen, ScreenAction};
 use crate::theme;
@@ -210,12 +210,7 @@ impl RoomGridScreen {
     }
 
     fn cell_at_point(&self, area: Rect, col: u16, row: u16) -> Option<(i32, i32)> {
-        let map_area = Rect::new(
-            area.x,
-            area.y + 1,
-            area.width,
-            area.height.saturating_sub(1),
-        );
+        let map_area = Rect::new(area.x, area.y, area.width, area.height.saturating_sub(1));
         let center_x = map_area.x as i32 + map_area.width as i32 / 2;
         let center_y = map_area.y as i32 + map_area.height as i32 / 2;
         let col = col as i32;
@@ -343,20 +338,11 @@ impl Screen for RoomGridScreen {
     }
 
     fn render(&mut self, area: Rect, buf: &mut Buffer, _mouse_pos: Option<(u16, u16)>) {
-        let instr = " [Arrows] Select cell  [Space] Center on room  [Enter / Double-Click] Edit room / Dig exit ";
-        let instr_style = Style::default().fg(theme::FG_MUTED).bg(theme::PANEL);
-        set_str_safe(buf, area, area.x as i32, area.y as i32, instr, instr_style);
-
-        for x in (area.x + instr.len() as u16)..area.x + area.width {
-            set_char_safe(buf, area, x as i32, area.y as i32, ' ', instr_style);
+        if area.width < 4 || area.height < 2 {
+            return;
         }
-
-        let map_area = Rect::new(
-            area.x,
-            area.y + 1,
-            area.width,
-            area.height.saturating_sub(1),
-        );
+        let map_area = Rect::new(area.x, area.y, area.width, area.height.saturating_sub(1));
+        let hint_area = Rect::new(area.x, area.y + area.height - 1, area.width, 1);
 
         let center_x = map_area.x as i32 + map_area.width as i32 / 2;
         let center_y = map_area.y as i32 + map_area.height as i32 / 2;
@@ -508,6 +494,14 @@ impl Screen for RoomGridScreen {
                 );
             }
         }
+
+        HintBar::new(&[
+            ("Arrows", "Select"),
+            ("Space", "Center"),
+            ("Enter/DblClick", "Edit or Dig"),
+            ("Right-Click", "Menu"),
+        ])
+        .render(buf, hint_area);
 
         if let Some(ref menu) = self.context_menu {
             menu.render(area, buf);
@@ -909,11 +903,11 @@ fn draw_box(
         Style::default().fg(theme::FG_BRIGHT)
     };
 
-    set_str_safe(buf, area, x, y, "┌──────────────┐", border_style);
+    set_str_safe(buf, area, x, y, "╭──────────────╮", border_style);
     set_str_safe(buf, area, x, y + 1, "│              │", border_style);
     set_str_safe(buf, area, x, y + 2, "├──────────────┤", border_style);
     set_str_safe(buf, area, x, y + 3, "│              │", border_style);
-    set_str_safe(buf, area, x, y + 4, "└──────────────┘", border_style);
+    set_str_safe(buf, area, x, y + 4, "╰──────────────╯", border_style);
 
     let padded_label = format!(" {} ", label);
     if padded_label.len() <= 14 {
@@ -975,11 +969,11 @@ fn draw_dig_box(buf: &mut Buffer, area: Rect, x: i32, y: i32, dir_label: &str, i
         Style::default().fg(theme::FG_FAINT)
     };
 
-    set_str_safe(buf, area, x, y, "┌╌╌╌╌╌╌╌╌╌╌╌╌╌╌┐", border_style);
+    set_str_safe(buf, area, x, y, "╭╌╌╌╌╌╌╌╌╌╌╌╌╌╌╮", border_style);
     set_str_safe(buf, area, x, y + 1, "╎              ╎", border_style);
     set_str_safe(buf, area, x, y + 2, "╎              ╎", border_style);
     set_str_safe(buf, area, x, y + 3, "╎              ╎", border_style);
-    set_str_safe(buf, area, x, y + 4, "└╌╌╌╌╌╌╌╌╌╌╌╌╌╌┘", border_style);
+    set_str_safe(buf, area, x, y + 4, "╰╌╌╌╌╌╌╌╌╌╌╌╌╌╌╯", border_style);
 
     let display_str = format!("+ Dig {}", dir_label);
     let char_count = display_str.chars().count();

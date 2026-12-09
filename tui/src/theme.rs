@@ -86,11 +86,6 @@ pub fn text_bright() -> Style {
     Style::default().fg(FG_BRIGHT)
 }
 
-/// Hover highlight row background.
-pub fn hovered_row() -> Style {
-    Style::default().bg(HOVER)
-}
-
 /// Focused/selected row treatment: dark text on the primary fill.
 pub fn selected_row() -> Style {
     Style::default()
