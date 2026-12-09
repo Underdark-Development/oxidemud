@@ -268,9 +268,6 @@ impl EntityInspectorScreen {
             }
             | EditMode::Number {
                 row: r, cursor: c2, ..
-            }
-            | EditMode::Multiline {
-                row: r, cursor: c2, ..
             } => (*r, *c2),
             _ => return,
         };
@@ -278,9 +275,9 @@ impl EntityInspectorScreen {
         let cur = clamp_char_boundary(s, cursor);
         s.insert(cur, c);
         match &mut self.edit_mode {
-            EditMode::Text { cursor: c2, .. }
-            | EditMode::Number { cursor: c2, .. }
-            | EditMode::Multiline { cursor: c2, .. } => *c2 = cur + c.len_utf8(),
+            EditMode::Text { cursor: c2, .. } | EditMode::Number { cursor: c2, .. } => {
+                *c2 = cur + c.len_utf8()
+            }
             _ => {}
         }
     }
@@ -292,9 +289,6 @@ impl EntityInspectorScreen {
             }
             | EditMode::Number {
                 row: r, cursor: c, ..
-            }
-            | EditMode::Multiline {
-                row: r, cursor: c, ..
             } => (*r, *c),
             _ => return,
         };
@@ -304,9 +298,7 @@ impl EntityInspectorScreen {
             s.remove(cur);
         }
         match &mut self.edit_mode {
-            EditMode::Text { cursor: c2, .. }
-            | EditMode::Number { cursor: c2, .. }
-            | EditMode::Multiline { cursor: c2, .. } => *c2 = cur,
+            EditMode::Text { cursor: c2, .. } | EditMode::Number { cursor: c2, .. } => *c2 = cur,
             _ => {}
         }
     }
@@ -317,9 +309,6 @@ impl EntityInspectorScreen {
                 row: r, cursor: c, ..
             }
             | EditMode::Number {
-                row: r, cursor: c, ..
-            }
-            | EditMode::Multiline {
                 row: r, cursor: c, ..
             } => (*r, *c),
             _ => return,
@@ -332,25 +321,21 @@ impl EntityInspectorScreen {
             self.table.rows[row][1].remove(prev);
         }
         match &mut self.edit_mode {
-            EditMode::Text { cursor: c2, .. }
-            | EditMode::Number { cursor: c2, .. }
-            | EditMode::Multiline { cursor: c2, .. } => *c2 = prev,
+            EditMode::Text { cursor: c2, .. } | EditMode::Number { cursor: c2, .. } => *c2 = prev,
             _ => {}
         }
     }
 
     pub(super) fn cursor_left(&mut self) {
         let (row, cursor) = match &self.edit_mode {
-            EditMode::Text { row, cursor, .. }
-            | EditMode::Number { row, cursor, .. }
-            | EditMode::Multiline { row, cursor, .. } => (*row, *cursor),
+            EditMode::Text { row, cursor, .. } | EditMode::Number { row, cursor, .. } => {
+                (*row, *cursor)
+            }
             _ => return,
         };
         let prev = prev_char_boundary(&self.table.rows[row][1], cursor);
         match &mut self.edit_mode {
-            EditMode::Text { cursor: c2, .. }
-            | EditMode::Number { cursor: c2, .. }
-            | EditMode::Multiline { cursor: c2, .. } => *c2 = prev,
+            EditMode::Text { cursor: c2, .. } | EditMode::Number { cursor: c2, .. } => *c2 = prev,
             _ => {}
         }
     }
@@ -362,26 +347,19 @@ impl EntityInspectorScreen {
             }
             | EditMode::Number {
                 row: r, cursor: c, ..
-            }
-            | EditMode::Multiline {
-                row: r, cursor: c, ..
             } => (*r, *c),
             _ => return,
         };
         let next = next_char_boundary(&self.table.rows[row][1], cursor);
         match &mut self.edit_mode {
-            EditMode::Text { cursor: c2, .. }
-            | EditMode::Number { cursor: c2, .. }
-            | EditMode::Multiline { cursor: c2, .. } => *c2 = next,
+            EditMode::Text { cursor: c2, .. } | EditMode::Number { cursor: c2, .. } => *c2 = next,
             _ => {}
         }
     }
 
     pub(super) fn cursor_home(&mut self) {
         match &mut self.edit_mode {
-            EditMode::Text { cursor, .. }
-            | EditMode::Number { cursor, .. }
-            | EditMode::Multiline { cursor, .. } => {
+            EditMode::Text { cursor, .. } | EditMode::Number { cursor, .. } => {
                 *cursor = 0;
             }
             _ => {}
@@ -390,59 +368,51 @@ impl EntityInspectorScreen {
 
     pub(super) fn cursor_end(&mut self) {
         let row = match &self.edit_mode {
-            EditMode::Text { row: r, .. }
-            | EditMode::Number { row: r, .. }
-            | EditMode::Multiline { row: r, .. } => *r,
+            EditMode::Text { row: r, .. } | EditMode::Number { row: r, .. } => *r,
             _ => return,
         };
         let len = self.table.rows[row][1].len();
         match &mut self.edit_mode {
-            EditMode::Text { cursor, .. }
-            | EditMode::Number { cursor, .. }
-            | EditMode::Multiline { cursor, .. } => *cursor = len,
+            EditMode::Text { cursor, .. } | EditMode::Number { cursor, .. } => *cursor = len,
             _ => {}
         }
     }
 
     pub(super) fn cursor_word_left(&mut self) {
         let (row, cursor) = match &self.edit_mode {
-            EditMode::Text { row, cursor, .. }
-            | EditMode::Number { row, cursor, .. }
-            | EditMode::Multiline { row, cursor, .. } => (*row, *cursor),
+            EditMode::Text { row, cursor, .. } | EditMode::Number { row, cursor, .. } => {
+                (*row, *cursor)
+            }
             _ => return,
         };
         let pos =
             crate::components::text_input::prev_word_boundary(&self.table.rows[row][1], cursor);
         match &mut self.edit_mode {
-            EditMode::Text { cursor, .. }
-            | EditMode::Number { cursor, .. }
-            | EditMode::Multiline { cursor, .. } => *cursor = pos,
+            EditMode::Text { cursor, .. } | EditMode::Number { cursor, .. } => *cursor = pos,
             _ => {}
         }
     }
 
     pub(super) fn cursor_word_right(&mut self) {
         let (row, cursor) = match &self.edit_mode {
-            EditMode::Text { row, cursor, .. }
-            | EditMode::Number { row, cursor, .. }
-            | EditMode::Multiline { row, cursor, .. } => (*row, *cursor),
+            EditMode::Text { row, cursor, .. } | EditMode::Number { row, cursor, .. } => {
+                (*row, *cursor)
+            }
             _ => return,
         };
         let pos =
             crate::components::text_input::next_word_boundary(&self.table.rows[row][1], cursor);
         match &mut self.edit_mode {
-            EditMode::Text { cursor, .. }
-            | EditMode::Number { cursor, .. }
-            | EditMode::Multiline { cursor, .. } => *cursor = pos,
+            EditMode::Text { cursor, .. } | EditMode::Number { cursor, .. } => *cursor = pos,
             _ => {}
         }
     }
 
     pub(super) fn delete_to_home(&mut self) {
         let (row, cursor) = match &self.edit_mode {
-            EditMode::Text { row, cursor, .. }
-            | EditMode::Number { row, cursor, .. }
-            | EditMode::Multiline { row, cursor, .. } => (*row, *cursor),
+            EditMode::Text { row, cursor, .. } | EditMode::Number { row, cursor, .. } => {
+                (*row, *cursor)
+            }
             _ => return,
         };
         let cur = clamp_char_boundary(&self.table.rows[row][1], cursor);
@@ -451,18 +421,16 @@ impl EntityInspectorScreen {
         }
         self.table.rows[row][1].drain(..cur);
         match &mut self.edit_mode {
-            EditMode::Text { cursor, .. }
-            | EditMode::Number { cursor, .. }
-            | EditMode::Multiline { cursor, .. } => *cursor = 0,
+            EditMode::Text { cursor, .. } | EditMode::Number { cursor, .. } => *cursor = 0,
             _ => {}
         }
     }
 
     pub(super) fn delete_to_end(&mut self) {
         let (row, cursor) = match &self.edit_mode {
-            EditMode::Text { row, cursor, .. }
-            | EditMode::Number { row, cursor, .. }
-            | EditMode::Multiline { row, cursor, .. } => (*row, *cursor),
+            EditMode::Text { row, cursor, .. } | EditMode::Number { row, cursor, .. } => {
+                (*row, *cursor)
+            }
             _ => return,
         };
         let s = &mut self.table.rows[row][1];
@@ -472,18 +440,16 @@ impl EntityInspectorScreen {
         }
         s.truncate(cur);
         match &mut self.edit_mode {
-            EditMode::Text { cursor, .. }
-            | EditMode::Number { cursor, .. }
-            | EditMode::Multiline { cursor, .. } => *cursor = cur,
+            EditMode::Text { cursor, .. } | EditMode::Number { cursor, .. } => *cursor = cur,
             _ => {}
         }
     }
 
     pub(super) fn delete_word_backward(&mut self) {
         let (row, cursor) = match &self.edit_mode {
-            EditMode::Text { row, cursor, .. }
-            | EditMode::Number { row, cursor, .. }
-            | EditMode::Multiline { row, cursor, .. } => (*row, *cursor),
+            EditMode::Text { row, cursor, .. } | EditMode::Number { row, cursor, .. } => {
+                (*row, *cursor)
+            }
             _ => return,
         };
         let cur = clamp_char_boundary(&self.table.rows[row][1], cursor);
@@ -493,18 +459,16 @@ impl EntityInspectorScreen {
         let pos = crate::components::text_input::prev_word_boundary(&self.table.rows[row][1], cur);
         self.table.rows[row][1].drain(pos..cur);
         match &mut self.edit_mode {
-            EditMode::Text { cursor, .. }
-            | EditMode::Number { cursor, .. }
-            | EditMode::Multiline { cursor, .. } => *cursor = pos,
+            EditMode::Text { cursor, .. } | EditMode::Number { cursor, .. } => *cursor = pos,
             _ => {}
         }
     }
 
     pub(super) fn delete_word_forward(&mut self) {
         let (row, cursor) = match &self.edit_mode {
-            EditMode::Text { row, cursor, .. }
-            | EditMode::Number { row, cursor, .. }
-            | EditMode::Multiline { row, cursor, .. } => (*row, *cursor),
+            EditMode::Text { row, cursor, .. } | EditMode::Number { row, cursor, .. } => {
+                (*row, *cursor)
+            }
             _ => return,
         };
         let cur = clamp_char_boundary(&self.table.rows[row][1], cursor);
@@ -515,25 +479,8 @@ impl EntityInspectorScreen {
         let pos = crate::components::text_input::next_word_boundary(s, cur);
         self.table.rows[row][1].drain(cur..pos);
         match &mut self.edit_mode {
-            EditMode::Text { cursor, .. }
-            | EditMode::Number { cursor, .. }
-            | EditMode::Multiline { cursor, .. } => *cursor = cur,
+            EditMode::Text { cursor, .. } | EditMode::Number { cursor, .. } => *cursor = cur,
             _ => {}
-        }
-    }
-
-    pub(super) fn multiline_newline(&mut self) {
-        let (row, cursor) = match &self.edit_mode {
-            EditMode::Multiline {
-                row: r, cursor: c, ..
-            } => (*r, *c),
-            _ => return,
-        };
-        let s = &mut self.table.rows[row][1];
-        let cur = clamp_char_boundary(s, cursor);
-        s.insert(cur, '\n');
-        if let EditMode::Multiline { cursor: c2, .. } = &mut self.edit_mode {
-            *c2 = cur + 1;
         }
     }
 
@@ -1106,38 +1053,6 @@ impl EntityInspectorScreen {
         }
     }
 
-    pub(super) fn handle_key_multiline(&mut self, key: KeyEvent) {
-        self.reset_cursor_blink();
-        match key.code {
-            KeyCode::Esc => self.cancel_edit(),
-            KeyCode::F(2) => self.commit_edit(),
-            KeyCode::Enter if key.modifiers.contains(KeyModifiers::CONTROL) => self.commit_edit(),
-            KeyCode::Enter => self.multiline_newline(),
-            KeyCode::Backspace => self.backspace_char(),
-            KeyCode::Delete => self.delete_char(),
-            KeyCode::Left => self.cursor_left(),
-            KeyCode::Right => self.cursor_right(),
-            KeyCode::Home => self.cursor_home(),
-            KeyCode::End => self.cursor_end(),
-            KeyCode::Up => self.multiline_scroll_up(),
-            KeyCode::Down => self.multiline_scroll_down(),
-            KeyCode::Char(c) if !has_action_modifier(&key) => self.insert_char(c),
-            _ => {}
-        }
-    }
-
-    pub(super) fn multiline_scroll_up(&mut self) {
-        if let EditMode::Multiline { scroll, .. } = &mut self.edit_mode {
-            *scroll = scroll.saturating_sub(1);
-        }
-    }
-
-    pub(super) fn multiline_scroll_down(&mut self) {
-        if let EditMode::Multiline { scroll, .. } = &mut self.edit_mode {
-            *scroll += 1;
-        }
-    }
-
     pub(super) fn handle_key_dropdown(&mut self, key: KeyEvent) {
         match key.code {
             KeyCode::Esc => self.cancel_edit(),
@@ -1353,20 +1268,23 @@ impl EntityInspectorScreen {
             return true;
         }
 
-        if (key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('e'))
-            || key.code == KeyCode::F(12)
+        if let EditMode::Multiline {
+            row, ref mut modal, ..
+        } = self.edit_mode
         {
-            self.toggle_view_mode();
-            return true;
-        }
-
-        if self.view_mode == ViewMode::RawToml {
-            let handled = self.raw_editor.handle_key(key);
-            self.validate_raw_editor();
-            if self.raw_editor.dirty {
-                self.dirty = true;
+            match modal.handle_key(key) {
+                TextEditorAction::Save(new_text) => {
+                    if row < self.table.rows.len() {
+                        self.table.rows[row][1] = new_text;
+                    }
+                    self.commit_edit();
+                }
+                TextEditorAction::Cancel => {
+                    self.cancel_edit();
+                }
+                TextEditorAction::Handled => {}
             }
-            return handled;
+            return true;
         }
 
         if let EditMode::RecordModal(ref mut state) = self.edit_mode {
@@ -1387,18 +1305,33 @@ impl EntityInspectorScreen {
             return true;
         }
 
+        if (key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('e'))
+            || key.code == KeyCode::F(12)
+        {
+            self.toggle_view_mode();
+            return true;
+        }
+
+        if self.view_mode == ViewMode::RawToml {
+            let handled = self.raw_editor.handle_key(key);
+            self.validate_raw_editor();
+            if self.raw_editor.dirty {
+                self.dirty = true;
+            }
+            return handled;
+        }
+
         match self.edit_mode {
             EditMode::Idle => self.handle_key_idle(key),
             EditMode::Text { .. } | EditMode::Number { .. } => self.handle_key_inline(key),
-            EditMode::Multiline { .. } => self.handle_key_multiline(key),
+            EditMode::Multiline { .. } | EditMode::RecordModal(_) => {}
             EditMode::Dropdown { .. } => self.handle_key_dropdown(key),
             EditMode::MultiSelect { .. } => self.handle_key_multiselect(key),
-            EditMode::RecordModal(_) => {}
         }
         true
     }
 
-    pub(super) fn handle_mouse_inner(&mut self, mouse: MouseEvent, area: Rect) {
+    pub fn handle_mouse_overlay(&mut self, mouse: MouseEvent, _viewport: Rect) {
         if let Some(ref mut dialog) = self.delete_dialog {
             if let Some(btn) = dialog.handle_mouse(mouse) {
                 if btn == 0 {
@@ -1415,6 +1348,61 @@ impl EntityInspectorScreen {
                     self.deleted = true;
                 }
             }
+            return;
+        }
+
+        if let EditMode::RecordModal(ref mut state) = self.edit_mode {
+            let res = state.modal.handle_mouse(mouse);
+            match res {
+                Some(true) => {
+                    let path = state.array_path.clone();
+                    let idx = state.record_index;
+                    let table = state.modal.to_toml_table();
+                    self.edit_mode = EditMode::Idle;
+                    let _ = self.update_record_entry(&path, idx, &table);
+                }
+                Some(false) => {
+                    self.edit_mode = EditMode::Idle;
+                }
+                None => {}
+            }
+            return;
+        }
+
+        if let EditMode::Multiline {
+            row, ref mut modal, ..
+        } = self.edit_mode
+        {
+            match modal.handle_mouse(mouse) {
+                TextEditorAction::Save(new_text) => {
+                    if row < self.table.rows.len() {
+                        self.table.rows[row][1] = new_text;
+                    }
+                    self.commit_edit();
+                }
+                TextEditorAction::Cancel => {
+                    self.cancel_edit();
+                }
+                TextEditorAction::Handled => {}
+            }
+            return;
+        }
+
+        match self.edit_mode {
+            EditMode::Dropdown { .. } => self.handle_mouse_dropdown(mouse, _viewport),
+            EditMode::MultiSelect { .. } => self.handle_mouse_multiselect(mouse, _viewport),
+            _ => {}
+        }
+    }
+
+    pub(super) fn handle_mouse_inner(&mut self, mouse: MouseEvent, area: Rect) {
+        if self.delete_dialog.is_some()
+            || matches!(
+                self.edit_mode,
+                EditMode::RecordModal(_) | EditMode::Multiline { .. }
+            )
+        {
+            self.handle_mouse_overlay(mouse, area);
             return;
         }
 
@@ -1439,23 +1427,6 @@ impl EntityInspectorScreen {
                 area.height.saturating_sub(1),
             );
             self.raw_editor.handle_mouse(mouse, inner_area);
-            return;
-        }
-        if let EditMode::RecordModal(ref mut state) = self.edit_mode {
-            let res = state.modal.handle_mouse(mouse);
-            match res {
-                Some(true) => {
-                    let path = state.array_path.clone();
-                    let idx = state.record_index;
-                    let table = state.modal.to_toml_table();
-                    self.edit_mode = EditMode::Idle;
-                    let _ = self.update_record_entry(&path, idx, &table);
-                }
-                Some(false) => {
-                    self.edit_mode = EditMode::Idle;
-                }
-                None => {}
-            }
             return;
         }
 

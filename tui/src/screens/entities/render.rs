@@ -2,7 +2,7 @@ use ratatui::{
     buffer::Buffer,
     layout::Rect,
     style::{Modifier as RatModifier, Style},
-    widgets::{Block, Borders, Widget},
+    widgets::Widget,
 };
 
 use super::super::Screen;
@@ -12,9 +12,14 @@ use crate::theme;
 use oxide_core::format::RichText;
 
 impl EntitiesScreen {
-    pub(super) fn render_help(&self, area: Rect, buf: &mut Buffer) {
+    pub(super) fn render_help(
+        &mut self,
+        area: Rect,
+        buf: &mut Buffer,
+        mouse_pos: Option<(u16, u16)>,
+    ) {
         let help_text = vec![
-            " Keyboard shortcuts ",
+            "Keyboard shortcuts",
             "",
             "  ?          Toggle help",
             "  Esc        Close detail / help",
@@ -32,43 +37,35 @@ impl EntitiesScreen {
             "  Ctrl+E       Toggle Form / Raw TOML",
             "  Ctrl+R       Reload / sync (online)",
             "  Ctrl+P       Command palette",
-            "  F1-F5        Switch screens",
+            "  F1-F6        Switch screens",
             "  Ctrl+D       Quit",
             "",
-            " Mouse ",
+            "Mouse",
             "",
             "  Scroll     Scroll tree or table",
             "  Click      Select tree node",
             "  Double-clk Open detail / toggle",
         ];
 
-        let help_width = 40u16;
-        let help_height = help_text.len() as u16 + 2;
-        let help_x = area.x + (area.width.saturating_sub(help_width)) / 2;
-        let help_y = area.y + (area.height.saturating_sub(help_height)) / 2;
-
-        for y in area.y..area.y + area.height {
-            for x in area.x..area.x + area.width {
-                if let Some(cell) = buf.cell_mut((x, y)) {
-                    cell.set_style(Style::default().fg(theme::FG_MUTED));
-                }
-            }
-        }
-
-        let help_area = Rect::new(help_x, help_y, help_width, help_height);
-        let help_block = Block::default()
-            .title(" Help ")
-            .borders(Borders::ALL)
-            .border_type(ratatui::widgets::BorderType::Rounded)
-            .border_style(theme::border_muted())
-            .style(theme::canvas_style());
-        help_block.render(help_area, buf);
+        let desired_w = 46u16;
+        let desired_h = help_text.len() as u16 + 6;
+        self.overlay_modal.title = "Help".to_string();
+        self.overlay_modal.min_width = 38;
+        self.overlay_modal.max_width = 56;
+        self.overlay_modal.min_height = 14;
+        self.overlay_modal.max_height = 36;
+        self.overlay_modal.buttons_focused = true;
+        let layout = self
+            .overlay_modal
+            .render_shell(area, buf, mouse_pos, desired_w, desired_h);
+        let content = layout.content_area;
 
         for (i, line) in help_text.iter().enumerate() {
-            let ly = help_y + 1 + i as u16;
-            if ly < help_y + help_height - 1 {
-                buf.set_string(help_x + 2, ly, line, theme::text());
+            let ly = content.y + i as u16;
+            if ly >= content.y + content.height {
+                break;
             }
+            buf.set_stringn(content.x, ly, line, content.width as usize, theme::text());
         }
     }
 
@@ -156,63 +153,40 @@ impl EntitiesScreen {
         self.preview = Some(PreviewState { title, content });
     }
 
-    pub(super) fn render_preview(&self, area: Rect, buf: &mut Buffer) {
-        let preview = match self.preview {
-            Some(ref p) => p,
+    pub(super) fn render_preview(
+        &mut self,
+        area: Rect,
+        buf: &mut Buffer,
+        mouse_pos: Option<(u16, u16)>,
+    ) {
+        let (title, content) = match self.preview {
+            Some(ref p) => (p.title.clone(), p.content.clone()),
             None => return,
         };
 
-        let plain_text = preview.content.as_plain();
+        let plain_text = content.as_plain();
         let line_count = plain_text.lines().count().max(1);
         let max_content_w = plain_text
             .lines()
-            .map(|l| l.len())
+            .map(|l| l.chars().count())
             .max()
             .unwrap_or(40)
-            .min(60) as u16;
-        let content_h = (line_count as u16).min(area.height.saturating_sub(6));
-        let modal_w = (max_content_w + 4)
-            .min(area.width.saturating_sub(4))
-            .max(20);
-        let modal_h = (content_h + 4).min(area.height.saturating_sub(4)).max(5);
-        let modal_x = area.x + (area.width.saturating_sub(modal_w)) / 2;
-        let modal_y = area.y + (area.height.saturating_sub(modal_h)) / 2;
+            .clamp(30, 72) as u16;
+        let desired_w = max_content_w + 6;
+        let desired_h = (line_count as u16 + 6).clamp(10, 28);
 
-        // Dim background
-        for y in area.y..area.y + area.height {
-            for x in area.x..area.x + area.width {
-                if let Some(cell) = buf.cell_mut((x, y)) {
-                    cell.set_style(Style::default().fg(theme::FG_MUTED));
-                }
-            }
-        }
-
-        let modal_area = Rect::new(modal_x, modal_y, modal_w, modal_h);
-        let title_str = format!(" {} ", preview.title);
-        let block = ratatui::widgets::Block::default()
-            .title(title_str)
-            .borders(ratatui::widgets::Borders::ALL)
-            .border_type(ratatui::widgets::BorderType::Rounded)
-            .border_style(theme::border_muted())
-            .style(theme::canvas_style());
-        block.render(modal_area, buf);
-
-        let inner_x = modal_x + 2;
-        let inner_y = modal_y + 1;
-        let inner_w = modal_w.saturating_sub(4).max(1);
-        let inner_h = modal_h.saturating_sub(2).max(1);
-
-        Self::rich_text_to_buf(&preview.content, buf, inner_x, inner_y, inner_w, inner_h);
-
-        // Dismiss hint
-        if inner_y + content_h + 1 < modal_y + modal_h - 1 {
-            let hint_y = modal_y + modal_h - 2;
-            buf.set_string(
-                modal_x + 2,
-                hint_y,
-                "Esc/Enter to dismiss",
-                theme::text_muted(),
-            );
+        self.overlay_modal.title = title;
+        self.overlay_modal.min_width = 30;
+        self.overlay_modal.max_width = 80;
+        self.overlay_modal.min_height = 8;
+        self.overlay_modal.max_height = 30;
+        self.overlay_modal.buttons_focused = true;
+        let layout = self
+            .overlay_modal
+            .render_shell(area, buf, mouse_pos, desired_w, desired_h);
+        let c = layout.content_area;
+        if c.width > 0 && c.height > 0 {
+            Self::rich_text_to_buf(&content, buf, c.x, c.y, c.width, c.height);
         }
     }
 
@@ -244,16 +218,6 @@ impl EntitiesScreen {
         let content_h = area.height.saturating_sub(1);
 
         let tree_width = self.tree_width_pct(area.width);
-
-        if self.preview.is_some() {
-            self.render_preview(area, buf);
-            return;
-        }
-
-        if self.show_help {
-            self.render_help(area, buf);
-            return;
-        }
 
         self.tree.hovered = mouse_pos.and_then(|(col, row)| {
             if row >= content_y
@@ -383,7 +347,7 @@ impl EntitiesScreen {
                 let inner_h = detail_area.height.saturating_sub(1);
                 let render_area =
                     Rect::new(detail_area.x, detail_area.y, detail_area.width, inner_h);
-                detail.render(render_area, buf, mouse_pos);
+                detail.render_body(render_area, buf, mouse_pos);
 
                 let hint_rect = Rect::new(
                     detail_area.x,
@@ -400,12 +364,25 @@ impl EntitiesScreen {
                 ])
                 .render(buf, hint_rect);
             } else if detail_area.width >= 4 && detail_area.height >= 2 {
-                detail.render(detail_area, buf, mouse_pos);
+                detail.render_body(detail_area, buf, mouse_pos);
             }
         }
 
         if let Some(ref menu) = self.context_menu {
             ratatui::widgets::Widget::render(menu, area, buf);
+        }
+
+        // Full-viewport overlays render LAST over the dimmed live Tree + Detail canvas
+        if let Some(ref mut detail) = self.detail {
+            if detail.modal_overlay_active() {
+                detail.render_overlay(area, buf, mouse_pos);
+                return;
+            }
+        }
+        if self.preview.is_some() {
+            self.render_preview(area, buf, mouse_pos);
+        } else if self.show_help {
+            self.render_help(area, buf, mouse_pos);
         }
     }
 }

@@ -13,6 +13,7 @@ use unicode_width::UnicodeWidthStr;
 use super::Screen;
 use crate::components::{
     CatalogContext, CommandAction, Dialog, RecordModal, ScrollState, Table, Tabs, TabsStyle,
+    TextEditorAction, TextEditorModal,
 };
 use crate::content::FileMap;
 
@@ -51,8 +52,7 @@ pub(super) enum EditMode {
     },
     Multiline {
         row: usize,
-        cursor: usize,
-        scroll: usize,
+        modal: Box<TextEditorModal>,
         original: String,
     },
     Dropdown {
@@ -444,12 +444,13 @@ impl EntityInspectorScreen {
         if clean_field == "description"
             || clean_field.ends_with(".description")
             || clean_field.ends_with(".script")
+            || value.contains('\n')
             || value.len() > 50
         {
+            let title = format!("Edit {}", dynamic_form::humanize_key(clean_field));
             return EditMode::Multiline {
                 row,
-                cursor: value.len(),
-                scroll: 0,
+                modal: Box::new(TextEditorModal::new(title, value.clone())),
                 original: value.clone(),
             };
         }
@@ -552,7 +553,7 @@ impl EntityInspectorScreen {
             EditMode::Text { row, .. } | EditMode::Number { row, .. } => {
                 (*row, Some(self.table.rows[*row][1].clone()))
             }
-            EditMode::Multiline { row, .. } => (*row, Some(self.table.rows[*row][1].clone())),
+            EditMode::Multiline { row, modal, .. } => (*row, Some(modal.text.clone())),
             EditMode::Dropdown {
                 row,
                 selection,
@@ -855,7 +856,8 @@ impl Screen for EntityInspectorScreen {
     }
 
     fn render(&mut self, area: Rect, buf: &mut Buffer, mouse_pos: Option<(u16, u16)>) {
-        self.render_inner(area, buf, mouse_pos)
+        self.render_body(area, buf, mouse_pos);
+        self.render_overlay(area, buf, mouse_pos);
     }
 }
 
@@ -874,47 +876,6 @@ pub fn singularize(s: &str) -> String {
     } else {
         s.to_string()
     }
-}
-
-pub(super) fn wrap_text(text: &str, max_width: usize) -> Vec<String> {
-    let width = max_width.max(1);
-    let mut lines = Vec::new();
-    for line in text.split('\n') {
-        if line.is_empty() {
-            lines.push(String::new());
-            continue;
-        }
-        let mut remaining = line;
-        while !remaining.is_empty() {
-            let split_byte = remaining
-                .char_indices()
-                .nth(width)
-                .map(|(idx, _)| idx)
-                .unwrap_or(remaining.len());
-            let (chunk, rest) = remaining.split_at(split_byte);
-            lines.push(chunk.to_string());
-            remaining = rest;
-        }
-    }
-    lines
-}
-
-pub(super) fn cursor_visual_pos(text: &str, cursor: usize, line_width: usize) -> (usize, usize) {
-    let width = line_width.max(1);
-    let mut cur = cursor.min(text.len());
-    while cur > 0 && !text.is_char_boundary(cur) {
-        cur -= 1;
-    }
-    let prefix = &text[..cur];
-    let lines_before = prefix.matches('\n').count();
-    let tail = match prefix.rsplit_once('\n') {
-        Some((_, after)) => after,
-        None => prefix,
-    };
-    let col = tail.chars().count();
-    let visual_row = lines_before + col / width;
-    let visual_col = col % width;
-    (visual_row, visual_col)
 }
 
 /// Whether a category is a single shared file edited as a whole rather than

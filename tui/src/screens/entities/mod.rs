@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use super::{entity_inspector::EntityInspectorScreen, EntityContext, Screen};
-use crate::components::{CommandAction, ContextMenu, ScrollState, Tree};
+use crate::components::{Button, CommandAction, ContextMenu, Modal, ScrollState, Tree};
 use crate::content::{self, FileMap};
 use crate::theme;
 use oxide_core::format::RichText;
@@ -91,6 +91,7 @@ pub struct EntitiesScreen {
     /// Set whenever `draft_data` changes so the App can persist the sidecar.
     pub(super) drafts_dirty: bool,
     pub(super) context_menu: Option<ContextMenu>,
+    pub(super) overlay_modal: Modal,
 }
 
 impl EntitiesScreen {
@@ -127,6 +128,8 @@ impl EntitiesScreen {
             pending_action: crate::screens::ScreenAction::None,
             drafts_dirty: false,
             context_menu: None,
+            overlay_modal: Modal::new("")
+                .with_buttons(vec![Button::new("Close", theme::ButtonVariant::Neutral)]),
         };
         screen.rebuild_tree();
         screen

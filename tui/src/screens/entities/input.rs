@@ -279,8 +279,9 @@ impl EntitiesScreen {
                 KeyCode::Char('?') if self.show_help && !has_action_modifier(&key) => {
                     self.show_help = false;
                 }
-                KeyCode::Enter if self.preview.is_some() => {
+                KeyCode::Enter | KeyCode::Char(' ') => {
                     self.preview = None;
+                    self.show_help = false;
                 }
                 KeyCode::Esc => {
                     if self.preview.is_some() {
@@ -393,7 +394,18 @@ impl EntitiesScreen {
     }
 
     pub(super) fn handle_mouse_inner(&mut self, mouse: MouseEvent, area: Rect) {
-        if self.show_help || self.preview.is_some() || area.width < 2 {
+        if area.width < 2 {
+            return;
+        }
+
+        if self.show_help || self.preview.is_some() {
+            let close_clicked = self.overlay_modal.handle_mouse_click(mouse) == Some(0);
+            let outside_clicked = matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left))
+                && !self.overlay_modal.contains(mouse.column, mouse.row);
+            if close_clicked || outside_clicked {
+                self.show_help = false;
+                self.preview = None;
+            }
             return;
         }
 
@@ -437,7 +449,7 @@ impl EntitiesScreen {
             }
         }
 
-        // A modal dialog in the detail pane captures all mouse input.
+        // A modal dialog in the detail pane captures all mouse input over the full screen viewport.
         if self
             .detail
             .as_ref()
@@ -446,14 +458,7 @@ impl EntitiesScreen {
             let mut deleted_data = None;
             if let Some(ref mut detail) = self.detail {
                 self.focus = Focus::Detail;
-                let detail_x = area.x + tree_width + 1;
-                let detail_area = Rect::new(
-                    detail_x,
-                    area.y + 1,
-                    area.width.saturating_sub(tree_width).saturating_sub(1),
-                    area.height.saturating_sub(1),
-                );
-                detail.handle_mouse(mouse, detail_area);
+                detail.handle_mouse_overlay(mouse, area);
                 if detail.deleted {
                     deleted_data = Some((
                         detail.category.clone(),

@@ -1396,9 +1396,9 @@ fn test_duplicate_rewrites_internal_id_and_raw_toml_serializes_active_mode() {
 #[test]
 fn test_wrap_text_and_cursor_visual_pos_utf8_safe() {
     let text = "Héllo ✨ world\nSecond line 🌍";
-    let wrapped = wrap_text(text, 6);
-    assert!(!wrapped.is_empty());
-    let (r, c) = cursor_visual_pos(text, text.len(), 6);
+    let wrapped = crate::components::text_editor_modal::wrap_lines(text, 8);
+    assert!(wrapped.len() >= 2);
+    let (r, c) = crate::components::text_editor_modal::cursor_to_visual(text, text.len(), 8);
     assert!(r >= 1);
-    assert!(c < 6);
+    assert!(c <= 8);
 }

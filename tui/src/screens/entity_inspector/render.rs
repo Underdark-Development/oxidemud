@@ -1,8 +1,4 @@
-use ratatui::{
-    buffer::Buffer,
-    layout::Rect,
-    widgets::{Block, BorderType, Borders, Widget},
-};
+use ratatui::{buffer::Buffer, layout::Rect, widgets::Widget};
 
 use super::*;
 use crate::components::dropdown::{
@@ -12,12 +8,7 @@ use crate::components::ScrollState;
 use crate::theme;
 
 impl EntityInspectorScreen {
-    pub(super) fn render_inner(
-        &mut self,
-        area: Rect,
-        buf: &mut Buffer,
-        mouse_pos: Option<(u16, u16)>,
-    ) {
+    pub fn render_body(&mut self, area: Rect, buf: &mut Buffer, mouse_pos: Option<(u16, u16)>) {
         if area.width < 3 || area.height < 2 {
             return;
         }
@@ -78,11 +69,6 @@ impl EntityInspectorScreen {
 
         if self.view_mode == ViewMode::RawToml {
             self.raw_editor.render(inner_area, buf, !self.muted);
-            return;
-        }
-
-        if let EditMode::RecordModal(ref mut state) = self.edit_mode {
-            state.modal.render(area, buf, mouse_pos);
             return;
         }
 
@@ -188,29 +174,30 @@ impl EntityInspectorScreen {
             EditMode::Text { row, cursor, .. } | EditMode::Number { row, cursor, .. } => {
                 self.render_cursor(area, buf, *row, *cursor);
             }
-            EditMode::Multiline {
-                row,
-                cursor,
-                scroll,
-                ..
-            } => {
-                self.render_multiline(area, buf, *row, *cursor, *scroll);
-            }
             EditMode::Dropdown { row, selection, .. } => {
                 self.render_dropdown(area, buf, *row, *selection, mouse_pos);
             }
             EditMode::MultiSelect { row, selection, .. } => {
                 self.render_multiselect(area, buf, *row, *selection, mouse_pos);
             }
-            EditMode::Idle | EditMode::RecordModal(_) => {
+            EditMode::Idle | EditMode::Multiline { .. } | EditMode::RecordModal(_) => {
                 self.dropdown_hovered = None;
             }
         }
+    }
 
+    pub fn render_overlay(
+        &mut self,
+        viewport: Rect,
+        buf: &mut Buffer,
+        mouse_pos: Option<(u16, u16)>,
+    ) {
         if let Some(ref mut dialog) = self.delete_dialog {
-            dialog.render(area, buf, mouse_pos);
+            dialog.render(viewport, buf, mouse_pos);
         } else if let EditMode::RecordModal(ref mut state) = self.edit_mode {
-            state.modal.render(area, buf, mouse_pos);
+            state.modal.render(viewport, buf, mouse_pos);
+        } else if let EditMode::Multiline { ref mut modal, .. } = self.edit_mode {
+            modal.render(viewport, buf, mouse_pos);
         }
     }
 
@@ -281,80 +268,6 @@ impl EntityInspectorScreen {
             if let Some(cell) = buf.cell_mut((x, y)) {
                 cell.set_bg(theme::PRIMARY);
                 cell.set_fg(theme::BG);
-            }
-        }
-    }
-
-    pub(super) fn render_multiline(
-        &mut self,
-        area: Rect,
-        buf: &mut Buffer,
-        _row: usize,
-        cursor: usize,
-        scroll: usize,
-    ) {
-        let value = match &self.edit_mode {
-            EditMode::Multiline { row, .. } => &self.table.rows[*row][1],
-            _ => return,
-        };
-
-        let box_width = area.width.clamp(20, 60);
-        let box_height = area.height.clamp(6, 18);
-        let x = area.x + (area.width.saturating_sub(box_width)) / 2;
-        let y = area.y + (area.height.saturating_sub(box_height)) / 2;
-
-        let overlay = Rect::new(x, y, box_width, box_height);
-        let block = Block::default()
-            .title(" Edit (Esc=cancel, F2=save) ")
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .border_style(theme::border_accent())
-            .style(theme::canvas_style());
-        let inner = block.inner(overlay);
-        block.render(overlay, buf);
-
-        let inner_width = inner.width.saturating_sub(1) as usize;
-        if inner_width == 0 || inner.height < 2 {
-            return;
-        }
-
-        let lines = wrap_text(value, inner_width);
-        let total_lines = lines.len();
-        let max_scroll = total_lines.saturating_sub(inner.height as usize);
-        let effective_scroll = scroll.min(max_scroll);
-
-        let visible_lines = lines
-            .iter()
-            .skip(effective_scroll)
-            .take(inner.height as usize);
-
-        let cursor_vpos = cursor_visual_pos(value, cursor, inner_width);
-        let cursor_visual_row = cursor_vpos.0;
-        let cursor_visual_col = cursor_vpos.1;
-
-        let cursor_visible = cursor_visual_row >= effective_scroll
-            && cursor_visual_row < effective_scroll + inner.height as usize;
-
-        for (i, line) in visible_lines.enumerate() {
-            let y = inner.y + i as u16;
-            if y >= inner.y + inner.height {
-                break;
-            }
-            buf.set_string(inner.x, y, line, theme::text());
-        }
-
-        if cursor_visible {
-            let render_row = cursor_visual_row.saturating_sub(effective_scroll);
-            let y = inner.y + render_row as u16;
-            let x = inner.x + cursor_visual_col as u16;
-            if x < inner.x + inner.width && y < inner.y + inner.height {
-                let show = self.cursor_is_visible();
-                if show {
-                    if let Some(cell) = buf.cell_mut((x, y)) {
-                        cell.set_bg(theme::PRIMARY);
-                        cell.set_fg(theme::BG);
-                    }
-                }
             }
         }
     }

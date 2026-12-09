@@ -2,7 +2,7 @@ use ratatui::{buffer::Buffer, layout::Rect, widgets::Widget};
 
 use crate::theme;
 
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct ScrollState {
     pub offset: usize,
     pub visible_lines: usize,

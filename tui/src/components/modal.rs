@@ -71,6 +71,7 @@ pub struct Modal {
     pub min_height: u16,
     pub max_height: u16,
     pub modal_area: Option<Rect>,
+    pub buttons_focused: bool,
 }
 
 impl Modal {
@@ -87,6 +88,7 @@ impl Modal {
             min_height: 12,
             max_height: 32,
             modal_area: None,
+            buttons_focused: true,
         }
     }
 
@@ -205,7 +207,7 @@ impl Modal {
                 let is_hovered = mouse_pos.is_some_and(|(col, row)| {
                     row == btn_row_y && col >= btn_x && col < btn_x + button.width()
                 });
-                let state = if self.selected_button == i || is_hovered {
+                let state = if (self.buttons_focused && self.selected_button == i) || is_hovered {
                     ButtonState::Active
                 } else {
                     ButtonState::Inactive

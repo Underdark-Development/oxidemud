@@ -12,6 +12,7 @@ pub mod record_modal;
 mod scroll_state;
 pub mod table;
 pub mod tabs;
+pub mod text_editor_modal;
 pub mod text_input;
 pub mod tooltip;
 mod tree;
@@ -28,6 +29,7 @@ pub use record_modal::{CatalogContext, RecordField, RecordFieldValue, RecordModa
 pub use scroll_state::ScrollState;
 pub use table::{Badge, BadgeKind, BadgeSpan, RowBadges, RowErrorInfo, Table};
 pub use tabs::{Tabs, TabsStyle};
+pub use text_editor_modal::{TextEditorAction, TextEditorModal};
 pub use text_input::{InputFilter, TextInput};
 pub use tooltip::TooltipPopup;
 pub use tree::{Tree, TreeNode};
