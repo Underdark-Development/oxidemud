@@ -2,6 +2,50 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## 0.14.0 - 2026-12-10
+#### Features
+- (**combat**) wire durability wear, on_hit triggers, container locks, and consumables - (b88f77c) - Kevin Lanni
+- (**content**) add format_version/config_version validation and migrate-content CLI - (d95a2c7) - Kevin Lanni
+- (**quests**) wire talk/deliver objectives, fix rewards, add starter quest, and fix content refs - (b7a7e18) - Kevin Lanni
+- (**scripting**) implement general-purpose co-located script test simulation framework - (c1f0922) - Kevin Lanni
+- (**skills**) implement missing skill scripts and behavioral test suite - (b22a174) - Kevin Lanni
+- (**spade**) show all world entity counts, guard max_clients=0, and align inspector buttons - (f6346ed) - Kevin Lanni
+- (**spade**) redesign Players table with HP/roles, click action menu, Studio Bridge, and Teleport - (2ad88e6) - Kevin Lanni
+- (**spade**) wire real telemetry, full in-game clock, and polish Live Dashboard UI - (05f429e) - Kevin Lanni
+- (**spade**) adopt TextInput for inline cell editing, add form filter, and update docs - (f1ebf59) - Kevin Lanni
+- (**spade**) redesign entity form arrays with chip pickers, summary lists, and RecordModal Select - (1eeb704) - Kevin Lanni
+- (**spade**) redesign entity form with collapsible sections, humanized labels, and field widgets - (de78ce6) - Kevin Lanni
+- (**spade**) add word-wrapping TextEditorModal and fix overlay backdrops - (795550e) - Kevin Lanni
+- (**spade**) allow global navigation shortcuts while editing text - (1d22558) - Kevin Lanni
+- (**spade**) fix secondary screens, adopt LogStream, and wire real /ws/spade telemetry - (f37b0ae) - Kevin Lanni
+- (**spade**) enforce Navigate/Edit input contract, fix form schemas, and adopt RecordModal/Tabs/ContextMenu - (80c3432) - Kevin Lanni
+- (**spade**) persist entity drafts and enforce modifier-key shortcuts - (d41e4a6) - Kevin Lanni
+- (**spade**) overhaul entity editor UX, remove command sidebar, add base Modal and RecordModal - (00765d7) - Kevin Lanni
+- (**spade**) overhaul entity editor sub-tables, column headers, and detail modal - (70ec268) - Kevin Lanni
+- (**spade**) improve connection handling, auto-reconnect, and non-destructive entity sync - (5594e11) - Kevin Lanni
+- (**spade**) high-contrast edit cell background and responsive cursor blink in entity inspector - (9316300) - Kevin Lanni
+- (**spade**) render all array fields as framed sub-tables in entity inspector - (9089da9) - Kevin Lanni
+- (**spade**) dynamic entity forms from TOML schema and script editor integration - (bd9f0db) - Kevin Lanni
+- (**world**) wire multi-area spawning, portals, room items, and area resets - (3ae06cb) - Kevin Lanni
+#### Bug Fixes
+- (**mcp**) reuse WS RPC client and route area/room mutations over /ws/rpc - (d5129d3) - Kevin Lanni
+- (**persistence**) anchor backups to base-dir, drop backup WAL mode, and persist durability, stance, and weather - (3124c46) - Kevin Lanni
+- (**server**) resolve P0 deadlocks, auth lock safety, skill scripting, ws-rpc leak, and spade saves - (d4fc52f) - Kevin Lanni
+- (**spade**) track dirty state against clean baseline to avoid net-zero save prompts - (571c0c7) - Kevin Lanni
+- (**spade**) pad dialog and modal buttons away from borders - (889d374) - Kevin Lanni
+- (**spade**) polish chips, section headers, dropdown widths, tag modal, and mouse click-away - (dfa2334) - Kevin Lanni
+- (**spade**) build shared UI components, fix P0 CRUD/network data loss, and eliminate panics - (7bf0467) - Kevin Lanni
+#### Documentation
+- sync ARCHITECTURE.md and manuals with Tracks C and D4 - (c971fb8) - Kevin Lanni
+#### Refactoring
+- (**meta**) rename server_name/version/url config keys to realm_* - (e0a61a2) - Kevin Lanni
+- (**server**) split creation steps.rs and api.rs into focused submodules - (68a025d) - Kevin Lanni
+- (**spade**) update UX contract, remove ghost sidebar, and split TUI monoliths - (d1cd173) - Kevin Lanni
+#### Style
+- (**spade**) unify borders, buttons, hint bars, prototype gallery, and spade_manual.md - (c0e8790) - Kevin Lanni
+
+- - -
+
 ## 0.13.0 - 2026-09-14
 #### Features
 - (**cmd**) implement standard MUD prefix shortcuts and aliases - (5e53852) - Kevin Lanni
