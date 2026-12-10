@@ -472,6 +472,10 @@ impl EntitiesScreen {
             && mouse.row < tree_area.y + tree_area.height
         {
             if matches!(mouse.kind, MouseEventKind::Down(_)) {
+                if let Some(ref mut detail) = self.detail {
+                    detail.commit_inline_and_blur_filter();
+                }
+                self.sync_detail_changes();
                 self.focus = Focus::Tree;
             }
             self.handle_tree_mouse(mouse, tree_area, tree_width);

@@ -15,8 +15,8 @@ use unicode_width::UnicodeWidthStr;
 
 use super::Screen;
 use crate::components::{
-    CatalogContext, CommandAction, Dialog, InputFilter, RecordModal, ScrollState, Table, Tabs,
-    TabsStyle, TextEditorAction, TextEditorModal, TextInput,
+    CatalogContext, Chip, CommandAction, Dialog, InputFilter, RecordModal, ScrollState, Table,
+    Tabs, TabsStyle, TextEditorAction, TextEditorModal, TextInput,
 };
 use crate::content::FileMap;
 
@@ -405,14 +405,6 @@ impl EntityInspectorScreen {
                 .fg(crate::theme::PRIMARY)
                 .add_modifier(Modifier::BOLD)
         };
-        let chip_style = if is_selected {
-            crate::theme::selected_row()
-        } else {
-            Style::default()
-                .fg(crate::theme::PRIMARY)
-                .bg(crate::theme::SURFACE)
-        };
-
         if values.is_empty() {
             return Line::from(vec![
                 Span::raw(" "),
@@ -427,7 +419,7 @@ impl EntityInspectorScreen {
             if i > 0 {
                 spans.push(Span::raw(" "));
             }
-            spans.push(Span::styled(format!("[{v}]"), chip_style));
+            spans.push(Chip::new(v).on_selected_row(is_selected).to_span());
         }
         if values.len() > max_chips {
             spans.push(Span::styled(
@@ -963,6 +955,13 @@ impl EntityInspectorScreen {
 
     pub(super) fn filter_bar_visible(&self) -> bool {
         self.filter_active || !self.filter_input.text.is_empty()
+    }
+
+    pub fn commit_inline_and_blur_filter(&mut self) {
+        if matches!(self.edit_mode, EditMode::Inline { .. }) {
+            self.commit_edit();
+        }
+        self.filter_active = false;
     }
 
     pub fn is_editing(&self) -> bool {

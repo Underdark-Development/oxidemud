@@ -307,10 +307,8 @@ impl EntityInspectorScreen {
         let row_y = area.y + 1 + filter_rows + 1 + visible_row as u16;
 
         let max_option_len = options.iter().map(|o| o.len()).max().unwrap_or(10);
-        let col_width = self.table.col_width(1, area);
-        let max_width = ((max_option_len + 7) as u16)
-            .max(col_width)
-            .max(25)
+        let max_width = ((max_option_len + 6) as u16)
+            .clamp(18, 44)
             .min(area.width.saturating_sub(4));
 
         let box_height = (options.len() as u16).min(10).saturating_add(2);
@@ -393,10 +391,8 @@ impl EntityInspectorScreen {
         let row_y = area.y + 1 + filter_rows + 1 + visible_row as u16;
 
         let max_option_len = options.iter().map(|o| o.len()).max().unwrap_or(10);
-        let col_width = self.table.col_width(1, area);
-        let max_width = ((max_option_len + 12) as u16)
-            .max(col_width)
-            .max(30)
+        let max_width = ((max_option_len + 10) as u16)
+            .clamp(22, 48)
             .min(area.width.saturating_sub(4));
 
         let box_height = (options.len() as u16).min(10).saturating_add(2);

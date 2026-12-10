@@ -338,10 +338,9 @@ pub fn build_section_header_line(
         (
             Style::default()
                 .fg(theme::PRIMARY)
-                .bg(theme::SURFACE)
                 .add_modifier(Modifier::BOLD),
-            Style::default().fg(theme::BORDER).bg(theme::SURFACE),
-            Style::default().fg(theme::FG_MUTED).bg(theme::SURFACE),
+            Style::default().fg(theme::BORDER),
+            Style::default().fg(theme::FG_MUTED),
         )
     };
 
@@ -1592,17 +1591,7 @@ pub fn apply_array_move(
 }
 
 pub fn humanize_key(key: &str) -> String {
-    let parts: Vec<String> = key
-        .split(['_', '.'])
-        .map(|p| {
-            let mut chars = p.chars();
-            match chars.next() {
-                Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
-                None => String::new(),
-            }
-        })
-        .collect();
-    parts.join(" ")
+    crate::components::humanize_key(key)
 }
 
 pub fn apply_record_update(

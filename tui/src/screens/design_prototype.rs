@@ -7,9 +7,9 @@
 //! normal app flow and must not gain production responsibilities.
 
 use crate::components::{
-    Badge, BadgeKind, Button, ButtonRow, CatalogContext, ContextMenu, Dialog, HintBar, InputFilter,
-    LogStream, RecordModal, RowBadges, ScrollState, Table, Tabs, TabsStyle, TextEditorModal,
-    TextInput, TooltipPopup, Tree, TreeNode,
+    Badge, BadgeKind, Button, ButtonRow, CatalogContext, Chip, ContextMenu, Dialog, HintBar,
+    InputFilter, LogStream, RecordModal, RowBadges, ScrollState, Table, Tabs, TabsStyle,
+    TextEditorModal, TextInput, TooltipPopup, Tree, TreeNode,
 };
 use crate::screens::{has_action_modifier, Screen};
 use crate::theme::{self, ButtonState, ButtonVariant, DialogTone};
@@ -470,12 +470,9 @@ impl DesignPrototypeScreen {
         table.custom_col1.insert(
             3,
             Line::from(vec![
-                Span::styled(
-                    "[outdoor]",
-                    theme::chip_style(ButtonVariant::Default, false),
-                ),
+                Chip::new("outdoor").to_span(),
                 Span::raw(" "),
-                Span::styled("[safe]", theme::chip_style(ButtonVariant::Default, false)),
+                Chip::new("safe").to_span(),
                 Span::styled(" ✎", Style::default().fg(theme::PRIMARY)),
             ]),
         );

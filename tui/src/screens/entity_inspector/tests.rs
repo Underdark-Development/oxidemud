@@ -731,7 +731,7 @@ fn test_primitive_array_chip_rendering_and_tag_modal_editing() {
         )
         .expect("flags PrimitiveArray row should exist");
 
-    // Inline chip line renders [indoors] [peaceful]
+    // Inline chip line renders padded pill spans without literal brackets
     let chips_text: String = inspector
         .table
         .custom_col1
@@ -741,18 +741,18 @@ fn test_primitive_array_chip_rendering_and_tag_modal_editing() {
         .iter()
         .map(|s| s.content.as_ref())
         .collect();
-    assert!(chips_text.contains("[indoors]"));
-    assert!(chips_text.contains("[peaceful]"));
+    assert!(chips_text.contains(" indoors "));
+    assert!(chips_text.contains(" peaceful "));
+    assert!(!chips_text.contains("[indoors]"));
 
-    // Enter opens TagModal for freeform primitive arrays
+    // Enter opens TagModal with permanent comma-separated text box active
     inspector.table.selected = Some(flags_row_idx);
     inspector.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     assert!(matches!(inspector.edit_mode, EditMode::TagModal { .. }));
     assert!(inspector.modal_overlay_active());
 
-    // Add a new tag "safe" and commit with Ctrl+Enter
-    inspector.handle_key(KeyEvent::new(KeyCode::Char('+'), KeyModifiers::NONE));
-    for ch in "safe".chars() {
+    // Type comma-separated tags directly into the permanent box and commit with Enter + Ctrl+Enter
+    for ch in "safe, lit".chars() {
         inspector.handle_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
     }
     inspector.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
@@ -774,6 +774,7 @@ fn test_primitive_array_chip_rendering_and_tag_modal_editing() {
             "indoors".to_string(),
             "peaceful".to_string(),
             "safe".to_string(),
+            "lit".to_string(),
         ]
     );
 }
@@ -1587,4 +1588,138 @@ fn test_live_form_filter_matches_and_esc_clears() {
     inspector.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
     assert!(!inspector.filter_bar_visible());
     assert_eq!(inspector.row_metadata.len(), full_row_count);
+}
+
+#[test]
+fn test_section_header_transparent_bg_and_compact_dropdown_width() {
+    let mut registry = TemplateRegistry::default();
+    let skill = oxide_core::SkillDef::new(
+        "fire_lance",
+        "Fire Lance",
+        "Lance of fire",
+        oxide_core::components::skills::SkillType::Magic,
+    );
+    registry.skills.insert("fire_lance".to_string(), skill);
+
+    let mut inspector = EntityInspectorScreen::new(
+        registry,
+        "skills".to_string(),
+        "fire_lance".to_string(),
+        FileMap::default(),
+        None,
+        false,
+    );
+
+    // Move selection off row 0/1 if needed and verify unselected SectionHeader has no SURFACE bg
+    let sec_row = inspector
+        .row_metadata
+        .iter()
+        .position(|m| matches!(m, dynamic_form::RowMeta::SectionHeader { .. }))
+        .expect("section header row");
+    assert_ne!(inspector.table.selected, Some(sec_row));
+    let sec_line = inspector
+        .table
+        .custom_full_row
+        .get(&sec_row)
+        .expect("section header custom line");
+    assert!(
+        sec_line.spans.iter().all(|s| s.style.bg.is_none()),
+        "unselected section header should use default background, got: {:?}",
+        sec_line.spans
+    );
+
+    // Dropdown popover width stays compact instead of spanning the whole value column
+    let type_row = inspector
+        .row_metadata
+        .iter()
+        .position(
+            |m| matches!(m, dynamic_form::RowMeta::Scalar { field, .. } if field == "skill_type"),
+        )
+        .expect("skill_type row");
+    inspector.table.selected = Some(type_row);
+    inspector.start_edit(type_row);
+    let area = Rect::new(0, 0, 100, 24);
+    let mut buf = Buffer::empty(area);
+    inspector.render_body(area, &mut buf, None);
+    let dd_rect = inspector.dropdown_rect.expect("dropdown rect populated");
+    let col1_w = inspector.table.col_width(1, area);
+    assert!(
+        dd_rect.width < col1_w,
+        "dropdown width ({}) should be narrower than value column ({})",
+        dd_rect.width,
+        col1_w
+    );
+}
+
+#[test]
+fn test_mouse_click_away_commits_inline_and_blurs_filter() {
+    let room = RoomTemplate {
+        id: "click_room".to_string(),
+        area: "starting_vale".to_string(),
+        name: "Original Name".to_string(),
+        description: String::new(),
+        exits: HashMap::new(),
+        portals: Vec::new(),
+        flags: Vec::new(),
+        content: Default::default(),
+        allow_revive: true,
+        no_weather: false,
+        exclude_weather: Vec::new(),
+        additional_weather: HashMap::new(),
+        script: None,
+        params: HashMap::new(),
+    };
+    let mut inspector = make_test_inspector(vec![room], "click_room");
+    let area = Rect::new(0, 0, 80, 24);
+    let mut buf = Buffer::empty(area);
+    inspector.render_body(area, &mut buf, None);
+
+    let name_row = inspector
+        .row_metadata
+        .iter()
+        .position(|m| matches!(m, dynamic_form::RowMeta::Scalar { field, .. } if field == "name"))
+        .expect("name row");
+    let revive_row = inspector
+        .row_metadata
+        .iter()
+        .position(
+            |m| matches!(m, dynamic_form::RowMeta::Scalar { field, .. } if field == "allow_revive"),
+        )
+        .expect("allow_revive row");
+    let val_x = inspector.table.col_x(1, area) + 1;
+
+    // 1. Activate `/` filter (shifts rendered rows down by 1), then click col 1 of `name` -> blurs filter & starts editing `name`
+    inspector.handle_key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
+    assert!(inspector.filter_active);
+    inspector.render_body(area, &mut buf, None);
+    inspector.handle_mouse(
+        MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: val_x,
+            row: 3 + name_row as u16,
+            modifiers: KeyModifiers::NONE,
+        },
+        area,
+    );
+    assert!(!inspector.filter_active);
+    assert!(matches!(inspector.edit_mode, EditMode::Inline { row, .. } if row == name_row));
+
+    // Type suffix into `name`
+    inspector.handle_key_inline(KeyEvent::new(KeyCode::Char('!'), KeyModifiers::NONE));
+
+    // 2. Click directly onto boolean col 1 (`allow_revive`) without Esc -> commits `name` and toggles bool
+    inspector.render_body(area, &mut buf, None);
+    inspector.handle_mouse(
+        MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: val_x,
+            row: 2 + revive_row as u16,
+            modifiers: KeyModifiers::NONE,
+        },
+        area,
+    );
+    assert!(matches!(inspector.edit_mode, EditMode::Idle));
+    let updated_room = &inspector.registry.areas["starting_vale"].rooms["click_room"];
+    assert_eq!(updated_room.name, "Original Name!");
+    assert!(!updated_room.allow_revive);
 }

@@ -417,6 +417,9 @@ impl EntityInspectorScreen {
             MouseEventKind::ScrollDown => self.table.scroll_down(),
             MouseEventKind::Down(MouseButton::Left) => {
                 let filter_rows = usize::from(self.filter_bar_visible());
+                if mouse.row < area.y + 2 + filter_rows as u16 {
+                    return;
+                }
                 let row = (mouse.row as usize)
                     .saturating_sub(area.y as usize)
                     .saturating_sub(2 + filter_rows)
@@ -592,7 +595,23 @@ impl EntityInspectorScreen {
                     let was_already_selected = self.table.selected == Some(row);
                     self.table.selected = Some(row);
 
-                    if was_already_selected {
+                    let clicked_value_col = mouse.column >= self.table.col_x(1, render_rect);
+                    if clicked_value_col {
+                        if let Some(dynamic_form::RowMeta::Scalar { field, value }) =
+                            self.row_metadata.get(row).cloned()
+                        {
+                            let lower = value.trim().to_lowercase();
+                            if lower == "true" || lower == "false" {
+                                let new_val = if lower == "true" { "false" } else { "true" };
+                                let _ = self.update_registry(&field, new_val);
+                                self.dirty = true;
+                                self.load_table();
+                                self.table.selected = Some(row);
+                                return;
+                            }
+                        }
+                        self.start_edit(row);
+                    } else if was_already_selected {
                         self.start_edit(row);
                     }
                 }
@@ -659,7 +678,7 @@ impl EntityInspectorScreen {
         }
     }
 
-    pub(super) fn handle_mouse_dropdown(&mut self, mouse: MouseEvent, _area: Rect) {
+    pub(super) fn handle_mouse_dropdown(&mut self, mouse: MouseEvent, area: Rect) {
         let rect = match self.dropdown_rect {
             Some(r) => r,
             None => return,
@@ -687,6 +706,9 @@ impl EntityInspectorScreen {
                     }
                 } else {
                     self.cancel_edit();
+                    if mouse.row > area.y {
+                        self.handle_mouse_idle(mouse, area);
+                    }
                 }
             }
             MouseEventKind::ScrollUp => {
@@ -760,7 +782,7 @@ impl EntityInspectorScreen {
         }
     }
 
-    pub(super) fn handle_mouse_multiselect(&mut self, mouse: MouseEvent, _area: Rect) {
+    pub(super) fn handle_mouse_multiselect(&mut self, mouse: MouseEvent, area: Rect) {
         let rect = match self.dropdown_rect {
             Some(r) => r,
             None => return,
@@ -796,6 +818,9 @@ impl EntityInspectorScreen {
                     }
                 } else {
                     self.commit_edit();
+                    if mouse.row > area.y {
+                        self.handle_mouse_idle(mouse, area);
+                    }
                 }
             }
             MouseEventKind::ScrollUp => {
@@ -1020,12 +1045,21 @@ impl EntityInspectorScreen {
             return;
         }
 
+        let mut blur_filter = false;
         if matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left)) {
+            if self.filter_bar_visible() && mouse.row == area.y + 1 {
+                self.commit_inline_and_blur_filter();
+                self.filter_active = true;
+                return;
+            }
+            blur_filter = self.filter_active;
+
             if let Some(rect) = self.show_empty_chip_rect {
                 if mouse.column >= rect.x
                     && mouse.column < rect.x + rect.width
                     && mouse.row == rect.y
                 {
+                    self.commit_inline_and_blur_filter();
                     self.show_empty_fields = !self.show_empty_fields;
                     self.load_table();
                     return;
@@ -1034,6 +1068,7 @@ impl EntityInspectorScreen {
             if let Some(rect) = self.mode_tabs_rect {
                 if let Some(tab_idx) = self.mode_tabs.hit_test(rect, mouse.column, mouse.row) {
                     if let Some(&target_mode) = self.mode_tabs.data.get(tab_idx) {
+                        self.commit_inline_and_blur_filter();
                         if self.view_mode != target_mode {
                             self.toggle_view_mode();
                         }
@@ -1044,6 +1079,9 @@ impl EntityInspectorScreen {
         }
 
         if self.view_mode == ViewMode::RawToml {
+            if blur_filter {
+                self.filter_active = false;
+            }
             let inner_area = Rect::new(
                 area.x,
                 area.y + 1,
@@ -1056,9 +1094,53 @@ impl EntityInspectorScreen {
 
         match self.edit_mode {
             EditMode::Idle => self.handle_mouse_idle(mouse, area),
+            EditMode::Inline { row: edit_row, .. } => match mouse.kind {
+                MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
+                    self.commit_edit();
+                    self.handle_mouse_idle(mouse, area);
+                }
+                MouseEventKind::Down(MouseButton::Left) => {
+                    let filter_rows = usize::from(self.filter_bar_visible());
+                    let render_rect = Rect::new(
+                        area.x,
+                        area.y + 1 + filter_rows as u16,
+                        area.width.saturating_sub(1),
+                        area.height.saturating_sub(2 + filter_rows as u16),
+                    );
+                    let clicked_row = (mouse.row as usize)
+                        .saturating_sub(area.y as usize)
+                        .saturating_sub(2 + filter_rows)
+                        .saturating_add(self.table.scroll.offset);
+                    let val_x = self.table.col_x(1, render_rect) + 1;
+                    if mouse.row >= area.y + 2 + filter_rows as u16
+                        && clicked_row == edit_row
+                        && mouse.column >= val_x
+                    {
+                        if let EditMode::Inline { input, .. } = &mut self.edit_mode {
+                            let rel = mouse.column.saturating_sub(val_x) as usize;
+                            let target = input
+                                .text
+                                .char_indices()
+                                .nth(rel)
+                                .map(|(i, _)| i)
+                                .unwrap_or(input.text.len());
+                            input.cursor = target;
+                            self.reset_cursor_blink();
+                        }
+                    } else {
+                        self.commit_edit();
+                        self.handle_mouse_idle(mouse, area);
+                    }
+                }
+                _ => {}
+            },
             EditMode::Dropdown { .. } => self.handle_mouse_dropdown(mouse, area),
             EditMode::MultiSelect { .. } => self.handle_mouse_multiselect(mouse, area),
             _ => {}
+        }
+
+        if blur_filter {
+            self.filter_active = false;
         }
     }
 

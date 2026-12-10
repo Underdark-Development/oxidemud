@@ -15,7 +15,7 @@ use ratatui::{
 use toml::Value;
 
 use crate::components::modal::{Modal, ModalKeyAction};
-use crate::components::{Button, InputFilter, ScrollState, TextInput};
+use crate::components::{humanize_key, Button, Chip, InputFilter, ScrollState, TextInput};
 use crate::theme::{self, ButtonVariant};
 
 /// Catalog options supplied to populate multi-select and dropdown fields.
@@ -49,7 +49,6 @@ pub enum RecordFieldValue {
         tags: Vec<String>,
         selected: usize,
         input: TextInput,
-        adding: bool,
     },
 }
 
@@ -112,7 +111,7 @@ pub struct RecordModal {
     pub scroll_offset: usize,
     pub field_rects: Vec<(usize, Rect)>,
     pub chip_rects: Vec<(usize, usize, Rect)>, // (field_idx, option_or_tag_idx, rect)
-    pub tag_add_rects: Vec<(usize, Rect)>,     // (field_idx, [+ Add] rect)
+    pub tag_input_rects: Vec<(usize, Rect)>,   // (field_idx, permanent tag input rect)
     content_height_cached: usize,
 }
 
@@ -125,7 +124,7 @@ impl RecordModal {
     ) -> Self {
         let modal = Modal::new(title)
             .with_buttons(buttons)
-            .with_size(56, 84, 14, 30);
+            .with_size(56, 84, 12, 30);
         Self {
             modal,
             fields,
@@ -133,7 +132,7 @@ impl RecordModal {
             scroll_offset: 0,
             field_rects: Vec::new(),
             chip_rects: Vec::new(),
-            tag_add_rects: Vec::new(),
+            tag_input_rects: Vec::new(),
             content_height_cached: 0,
         }
     }
@@ -151,8 +150,8 @@ impl RecordModal {
             RecordFieldValue::TagList {
                 tags,
                 selected: 0,
-                input: TextInput::new().with_placeholder("new entry..."),
-                adding: false,
+                input: TextInput::new()
+                    .with_placeholder("Add tags (comma-separated, Enter to add)..."),
             },
         );
         Self::from_fields(
@@ -252,8 +251,9 @@ impl RecordModal {
                             RecordFieldValue::TagList {
                                 tags: string_items,
                                 selected: 0,
-                                input: TextInput::new().with_placeholder("new tag..."),
-                                adding: false,
+                                input: TextInput::new().with_placeholder(
+                                    "Add tags (comma-separated, Enter to add)...",
+                                ),
                             },
                         ));
                     }
@@ -330,38 +330,57 @@ impl RecordModal {
                 let mut rows = 1u16;
                 let mut x = 2u16;
                 for opt in options {
-                    let chip_w = opt.chars().count() as u16 + 4;
+                    let chip_w = Chip::new(opt).checked(false).width();
                     if x + chip_w > inner_w {
                         rows += 1;
                         x = 2;
                     }
-                    x += chip_w + 2;
+                    x += chip_w + 1;
                 }
                 rows + 2
             }
-            RecordFieldValue::TagList { tags, adding, .. } => {
+            RecordFieldValue::TagList { tags, .. } => {
                 let mut rows = 1u16;
                 let mut x = 2u16;
                 for tag in tags {
-                    let tag_w = tag.chars().count() as u16 + 4;
+                    let tag_w = Chip::new(tag).removable(true).width();
                     if x + tag_w > inner_w {
                         rows += 1;
                         x = 2;
                     }
-                    x += tag_w + 2;
+                    x += tag_w + 1;
                 }
-                if *adding {
-                    rows += 1;
-                }
-                rows + 2
+                rows + 3
+            }
+        }
+    }
+
+    fn flush_all_tag_inputs(&mut self) {
+        for field in &mut self.fields {
+            if let RecordFieldValue::TagList {
+                tags,
+                selected,
+                input,
+            } = &mut field.value
+            {
+                commit_pending_tags(input, tags, selected);
             }
         }
     }
 
     /// Renders the record modal shell and all field controls.
     pub fn render(&mut self, area: Rect, buf: &mut Buffer, mouse_pos: Option<(u16, u16)>) {
-        let approx_h = (self.fields.len() as u16 * 2 + 8).clamp(14, 30);
         let desired_w = 76u16;
+        let est_inner_w = desired_w
+            .min(area.width.saturating_sub(4))
+            .saturating_sub(5)
+            .max(12);
+        let total_fields_h: u16 = self
+            .fields
+            .iter()
+            .map(|f| self.field_height(f, est_inner_w))
+            .sum();
+        let approx_h = (total_fields_h + 6).clamp(12, 30);
         self.modal.buttons_focused = self.focused_index >= self.fields.len();
 
         let layout = self
@@ -369,7 +388,7 @@ impl RecordModal {
             .render_shell(area, buf, mouse_pos, desired_w, approx_h);
         self.field_rects.clear();
         self.chip_rects.clear();
-        self.tag_add_rects.clear();
+        self.tag_input_rects.clear();
 
         let content_h = layout.content_area.height as usize;
         let inner_x = layout.content_area.x + 1;
@@ -527,9 +546,9 @@ impl RecordModal {
                     let mut chip_x = inner_x + 2;
                     for (opt_idx, opt) in options.iter().enumerate() {
                         let is_checked = selected.contains(opt);
-                        let check_mark = if is_checked { "✓ " } else { "  " };
-                        let chip_text = format!(" {check_mark}{opt} ");
-                        let chip_w = chip_text.chars().count() as u16;
+                        let is_chip_active = is_focused && *cursor == opt_idx;
+                        let chip = Chip::new(opt).checked(is_checked).active(is_chip_active);
+                        let chip_w = chip.width();
 
                         if chip_x + chip_w > inner_x + inner_w {
                             vy += 1;
@@ -537,92 +556,59 @@ impl RecordModal {
                         }
 
                         if let Some(sy) = to_screen_y(vy) {
-                            let is_chip_active = is_focused && *cursor == opt_idx;
-                            let chip_style = if is_chip_active {
-                                Style::default()
-                                    .fg(theme::BG)
-                                    .bg(theme::PRIMARY)
-                                    .add_modifier(Modifier::BOLD)
-                            } else if is_checked {
-                                Style::default().fg(theme::POSITIVE).bg(theme::BG_DARK)
-                            } else {
-                                Style::default().fg(theme::FG_MUTED).bg(theme::BG_DARK)
-                            };
-
-                            buf.set_string(chip_x, sy, &chip_text, chip_style);
-                            self.chip_rects.push((
-                                f_idx,
-                                opt_idx,
-                                Rect::new(chip_x, sy, chip_w, 1),
-                            ));
+                            let rect = chip.render(buf, chip_x, sy);
+                            self.chip_rects.push((f_idx, opt_idx, rect));
                         }
-                        chip_x += chip_w + 2;
+                        chip_x += chip_w + 1;
                     }
                 }
                 RecordFieldValue::TagList {
                     tags,
                     selected,
                     input,
-                    adding,
                 } => {
+                    vy += 1;
                     if let Some(sy) = to_screen_y(vy) {
-                        let add_label = if *adding {
-                            " [Enter: add, Esc: cancel] "
-                        } else {
-                            " [+ Add] "
-                        };
-                        let add_w = add_label.chars().count() as u16;
-                        if input_w >= add_w {
-                            let add_x = inner_x + inner_w - add_w;
-                            let add_style = Style::default()
-                                .fg(theme::PRIMARY)
-                                .bg(theme::PANEL)
-                                .add_modifier(Modifier::BOLD);
-                            buf.set_string(add_x, sy, add_label, add_style);
-                            self.tag_add_rects
-                                .push((f_idx, Rect::new(add_x, sy, add_w, 1)));
+                        let box_w = inner_w.saturating_sub(4);
+                        if box_w >= 4 {
+                            let input_rect = Rect::new(inner_x + 2, sy, box_w, 1);
+                            input.render(
+                                buf,
+                                input_rect,
+                                is_focused,
+                                theme::edit_cell(),
+                                Style::default().fg(theme::FG_MUTED).bg(theme::BG_DARK),
+                            );
+                            self.tag_input_rects.push((f_idx, input_rect));
                         }
                     }
 
                     vy += 1;
-                    let mut tag_x = inner_x + 2;
-                    for (t_idx, tag) in tags.iter().enumerate() {
-                        let tag_str = format!(" {tag} ✕ ");
-                        let tag_w = tag_str.chars().count() as u16;
-                        if tag_x + tag_w > inner_x + inner_w {
-                            vy += 1;
-                            tag_x = inner_x + 2;
-                        }
+                    if tags.is_empty() {
                         if let Some(sy) = to_screen_y(vy) {
-                            let is_tag_active = is_focused && !*adding && *selected == t_idx;
-                            let tag_style = if is_tag_active {
-                                Style::default()
-                                    .fg(theme::BG)
-                                    .bg(theme::PRIMARY)
-                                    .add_modifier(Modifier::BOLD)
-                            } else {
-                                Style::default().fg(theme::PRIMARY).bg(theme::SURFACE)
-                            };
-                            buf.set_string(tag_x, sy, &tag_str, tag_style);
-                            self.chip_rects
-                                .push((f_idx, t_idx, Rect::new(tag_x, sy, tag_w, 1)));
+                            buf.set_string(
+                                inner_x + 2,
+                                sy,
+                                "(no tags yet)",
+                                Style::default().fg(theme::FG_MUTED),
+                            );
                         }
-                        tag_x += tag_w + 2;
-                    }
-
-                    if *adding {
-                        vy += 1;
-                        if let Some(sy) = to_screen_y(vy) {
-                            let box_w = inner_w.saturating_sub(4);
-                            if box_w >= 4 {
-                                input.render(
-                                    buf,
-                                    Rect::new(inner_x + 2, sy, box_w, 1),
-                                    is_focused,
-                                    theme::edit_cell(),
-                                    Style::default().fg(theme::FG_MUTED).bg(theme::BG_DARK),
-                                );
+                    } else {
+                        let mut tag_x = inner_x + 2;
+                        for (t_idx, tag) in tags.iter().enumerate() {
+                            let is_tag_active =
+                                is_focused && input.text.is_empty() && *selected == t_idx;
+                            let chip = Chip::new(tag).removable(true).active(is_tag_active);
+                            let tag_w = chip.width();
+                            if tag_x + tag_w > inner_x + inner_w {
+                                vy += 1;
+                                tag_x = inner_x + 2;
                             }
+                            if let Some(sy) = to_screen_y(vy) {
+                                let rect = chip.render(buf, tag_x, sy);
+                                self.chip_rects.push((f_idx, t_idx, rect));
+                            }
+                            tag_x += tag_w + 1;
                         }
                     }
                 }
@@ -652,6 +638,7 @@ impl RecordModal {
         if key.modifiers.contains(KeyModifiers::CONTROL)
             && matches!(key.code, KeyCode::Char('s') | KeyCode::Enter)
         {
+            self.flush_all_tag_inputs();
             return Some(true);
         }
 
@@ -689,6 +676,7 @@ impl RecordModal {
                 ModalKeyAction::ButtonClicked(idx) => {
                     let confirm_idx = self.modal.buttons.len().saturating_sub(1);
                     if idx == confirm_idx && idx != self.modal.safe_button_index() {
+                        self.flush_all_tag_inputs();
                         Some(true)
                     } else {
                         Some(false)
@@ -699,37 +687,41 @@ impl RecordModal {
             };
         }
 
-        // Check active TagList adding mode first so Enter/Esc/typing apply to the new tag input.
+        // Permanent TagList input captures typing directly while allowing Tab/Up/Down navigation.
         if let Some(field) = self.fields.get_mut(self.focused_index) {
             if let RecordFieldValue::TagList {
                 tags,
                 selected,
                 input,
-                adding,
             } = &mut field.value
             {
-                if *adding {
-                    match key.code {
-                        KeyCode::Esc => {
-                            *adding = false;
+                match key.code {
+                    KeyCode::Esc => {
+                        if !input.text.is_empty() {
                             input.clear();
                             return None;
                         }
-                        KeyCode::Enter => {
-                            let new_tag = input.text.trim().to_string();
-                            if !new_tag.is_empty() && !tags.contains(&new_tag) {
-                                tags.push(new_tag);
-                                *selected = tags.len() - 1;
-                            }
-                            input.clear();
-                            *adding = false;
+                        return Some(false);
+                    }
+                    KeyCode::Enter => {
+                        if commit_pending_tags(input, tags, selected) {
                             return None;
                         }
-                        _ => {
-                            if input.handle_key(key) {
-                                return None;
-                            }
+                        self.flush_all_tag_inputs();
+                        return Some(true);
+                    }
+                    KeyCode::Backspace if input.text.is_empty() && !tags.is_empty() => {
+                        let idx = (*selected).min(tags.len() - 1);
+                        tags.remove(idx);
+                        if *selected >= tags.len() && !tags.is_empty() {
+                            *selected = tags.len() - 1;
                         }
+                        return None;
+                    }
+                    KeyCode::Tab | KeyCode::BackTab | KeyCode::Up | KeyCode::Down => {}
+                    _ => {
+                        input.handle_key(key);
+                        return None;
                     }
                 }
             }
@@ -752,7 +744,10 @@ impl RecordModal {
                 }
                 None
             }
-            KeyCode::Enter => Some(true),
+            KeyCode::Enter => {
+                self.flush_all_tag_inputs();
+                Some(true)
+            }
             KeyCode::Char(' ') => {
                 if let Some(field) = self.fields.get_mut(self.focused_index) {
                     match &mut field.value {
@@ -775,11 +770,10 @@ impl RecordModal {
                                 }
                             }
                         }
-                        RecordFieldValue::Text(input) | RecordFieldValue::Number(input) => {
+                        RecordFieldValue::Text(input)
+                        | RecordFieldValue::Number(input)
+                        | RecordFieldValue::TagList { input, .. } => {
                             input.handle_key(key);
-                        }
-                        RecordFieldValue::TagList { adding, .. } => {
-                            *adding = true;
                         }
                     }
                 }
@@ -864,27 +858,9 @@ impl RecordModal {
                                 }
                             }
                         }
-                        RecordFieldValue::TagList {
-                            tags,
-                            selected,
-                            adding,
-                            ..
-                        } => match key.code {
-                            KeyCode::Char('+') | KeyCode::Char('a') | KeyCode::Char('n') => {
-                                *adding = true;
-                            }
-                            KeyCode::Backspace | KeyCode::Delete | KeyCode::Char('x')
-                                if !tags.is_empty() =>
-                            {
-                                let idx = (*selected).min(tags.len() - 1);
-                                tags.remove(idx);
-                                if *selected >= tags.len() && !tags.is_empty() {
-                                    *selected = tags.len() - 1;
-                                }
-                            }
-                            _ => {}
-                        },
-                        RecordFieldValue::Bool(_) | RecordFieldValue::MultiSelect { .. } => {}
+                        RecordFieldValue::TagList { .. }
+                        | RecordFieldValue::Bool(_)
+                        | RecordFieldValue::MultiSelect { .. } => {}
                     }
                 }
                 None
@@ -914,21 +890,17 @@ impl RecordModal {
         if let Some(btn_idx) = self.modal.handle_mouse_click(mouse) {
             let confirm_idx = self.modal.buttons.len().saturating_sub(1);
             return if btn_idx == confirm_idx && btn_idx != self.modal.safe_button_index() {
+                self.flush_all_tag_inputs();
                 Some(true)
             } else {
                 Some(false)
             };
         }
 
-        // 2. Check TagList [+ Add] button click
-        for &(f_idx, rect) in &self.tag_add_rects {
+        // 2. Check permanent TagList input box click
+        for &(f_idx, rect) in &self.tag_input_rects {
             if col >= rect.x && col < rect.x + rect.width && row == rect.y {
                 self.focused_index = f_idx;
-                if let Some(field) = self.fields.get_mut(f_idx) {
-                    if let RecordFieldValue::TagList { adding, .. } = &mut field.value {
-                        *adding = !*adding;
-                    }
-                }
                 return None;
             }
         }
@@ -992,18 +964,23 @@ impl RecordModal {
     }
 }
 
-fn humanize_key(key: &str) -> String {
-    let parts: Vec<String> = key
-        .split('_')
-        .map(|p| {
-            let mut chars = p.chars();
-            match chars.next() {
-                Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
-                None => String::new(),
-            }
-        })
-        .collect();
-    parts.join(" ")
+fn commit_pending_tags(
+    input: &mut TextInput,
+    tags: &mut Vec<String>,
+    selected: &mut usize,
+) -> bool {
+    if input.text.trim().is_empty() {
+        return false;
+    }
+    for raw in input.text.split(',') {
+        let tag = raw.trim().to_string();
+        if !tag.is_empty() && !tags.contains(&tag) {
+            tags.push(tag);
+            *selected = tags.len().saturating_sub(1);
+        }
+    }
+    input.clear();
+    true
 }
 
 fn select_options_for_field(
@@ -1154,11 +1131,13 @@ mod tests {
             Value::Array(vec![Value::String("aggressive".to_string())]),
         );
         let mut modal = RecordModal::from_toml_table("Mob", &map, &CatalogContext::default());
-        modal.handle_key(KeyEvent::new(KeyCode::Char('+'), KeyModifiers::NONE));
-        for ch in "undead".chars() {
+        for ch in "undead, boss".chars() {
             modal.handle_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
         }
-        modal.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(
+            modal.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            None
+        );
 
         let table = modal.to_toml_table();
         assert_eq!(
@@ -1166,14 +1145,39 @@ mod tests {
             Some(&Value::Array(vec![
                 Value::String("aggressive".to_string()),
                 Value::String("undead".to_string()),
+                Value::String("boss".to_string()),
             ]))
         );
 
+        // Backspace on empty input removes selected tag ("boss")
         modal.handle_key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
         let table2 = modal.to_toml_table();
         assert_eq!(
             table2.get("tags"),
-            Some(&Value::Array(vec![Value::String("aggressive".to_string())]))
+            Some(&Value::Array(vec![
+                Value::String("aggressive".to_string()),
+                Value::String("undead".to_string()),
+            ]))
+        );
+    }
+
+    #[test]
+    fn tag_list_flushes_pending_input_on_save() {
+        let mut modal =
+            RecordModal::for_tag_list("Edit Flags", "flags", "Flags", vec!["indoors".to_string()]);
+        for ch in "safe, lit".chars() {
+            modal.handle_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+        }
+        let res = modal.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL));
+        assert_eq!(res, Some(true));
+        let exported = modal.to_toml_table();
+        assert_eq!(
+            exported.get("flags"),
+            Some(&Value::Array(vec![
+                Value::String("indoors".to_string()),
+                Value::String("safe".to_string()),
+                Value::String("lit".to_string()),
+            ]))
         );
     }
 
@@ -1206,7 +1210,6 @@ mod tests {
     fn for_tag_list_creates_single_tag_field() {
         let mut modal =
             RecordModal::for_tag_list("Edit Flags", "flags", "Flags", vec!["indoors".to_string()]);
-        modal.handle_key(KeyEvent::new(KeyCode::Char('+'), KeyModifiers::NONE));
         for ch in "safe".chars() {
             modal.handle_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
         }
