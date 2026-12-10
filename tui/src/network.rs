@@ -33,6 +33,57 @@ pub struct OnlinePlayerInfo {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct LiveEntityCounts {
+    #[serde(default)]
+    pub rooms: usize,
+    #[serde(default)]
+    pub mobs: usize,
+    #[serde(default)]
+    pub items: usize,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ContentEntityCounts {
+    // World & Encounters
+    #[serde(default)]
+    pub areas: usize,
+    #[serde(default)]
+    pub rooms: usize,
+    #[serde(default)]
+    pub mobs: usize,
+    #[serde(default)]
+    pub items: usize,
+    #[serde(default)]
+    pub shops: usize,
+    #[serde(default)]
+    pub quests: usize,
+    #[serde(default)]
+    pub factions: usize,
+    // Character & Combat
+    #[serde(default)]
+    pub races: usize,
+    #[serde(default)]
+    pub classes: usize,
+    #[serde(default)]
+    pub deities: usize,
+    #[serde(default)]
+    pub skills: usize,
+    #[serde(default)]
+    pub stances: usize,
+    #[serde(default)]
+    pub passives: usize,
+    // Gear & Social
+    #[serde(default)]
+    pub sets: usize,
+    #[serde(default)]
+    pub affixes: usize,
+    #[serde(default)]
+    pub recipes: usize,
+    #[serde(default)]
+    pub socials: usize,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SpadeTelemetry {
     pub status: String,
     pub uptime_secs: u64,
@@ -48,17 +99,10 @@ pub struct SpadeTelemetry {
     #[serde(default)]
     pub max_clients: usize,
     #[serde(default)]
-    pub area_count: usize,
-    pub room_count: usize,
-    pub mob_count: usize,
-    pub item_count: usize,
+    pub live: LiveEntityCounts,
+    #[serde(default)]
+    pub content: ContentEntityCounts,
     pub game_time: String,
-    #[serde(default)]
-    pub season: String,
-    #[serde(default)]
-    pub weather: String,
-    #[serde(default)]
-    pub rhai_timers: usize,
     pub players: Vec<OnlinePlayerInfo>,
     #[serde(default)]
     pub logs: Vec<String>,

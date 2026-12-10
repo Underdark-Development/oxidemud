@@ -238,6 +238,14 @@ fn default_prompt() -> String {
     "<%hhp %hmhp> ".to_string()
 }
 
+fn sanitize_config(mut config: ServerConfig) -> ServerConfig {
+    if config.max_clients == 0 {
+        tracing::warn!("max_clients cannot be 0; falling back to default (256)");
+        config.max_clients = 256;
+    }
+    config
+}
+
 pub fn init(path: &Path) {
     let content = match std::fs::read_to_string(path) {
         Ok(s) => s,
@@ -298,6 +306,8 @@ pub fn init(path: &Path) {
             }
         })
     };
+
+    let config = sanitize_config(config);
 
     CONFIG.set(config).unwrap_or_else(|_| {
         tracing::warn!("Config already initialized");
@@ -528,5 +538,18 @@ max_clients = 64
         assert!(err.contains("99"), "unexpected error: {err}");
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_sanitize_config_guards_zero_max_clients() {
+        let zeroed: ServerConfig =
+            toml::from_str("realm_name = \"Test\"\nmax_clients = 0\n").unwrap();
+        let sanitized = sanitize_config(zeroed);
+        assert_eq!(sanitized.max_clients, 256);
+
+        let nonzero: ServerConfig =
+            toml::from_str("realm_name = \"Test\"\nmax_clients = 64\n").unwrap();
+        let kept = sanitize_config(nonzero);
+        assert_eq!(kept.max_clients, 64);
     }
 }

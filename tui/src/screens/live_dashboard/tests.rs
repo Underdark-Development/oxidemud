@@ -1,6 +1,6 @@
 use super::dialogs::{render_dialog_buttons, CONNECT_BUTTONS, KICK_BUTTONS};
 use super::*;
-use crate::network::OnlinePlayerInfo;
+use crate::network::{ContentEntityCounts, LiveEntityCounts, OnlinePlayerInfo};
 use crate::theme;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEventKind};
 
@@ -129,13 +129,12 @@ fn test_kick_action_emits_rpc_call() {
         wal_size_bytes: 0,
         dirty_entities: 0,
         pulse_drift_ms: 0.0,
-        room_count: 10,
-        mob_count: 5,
-        item_count: 5,
+        live: LiveEntityCounts {
+            rooms: 10,
+            mobs: 5,
+            items: 5,
+        },
         game_time: "12:00".into(),
-        season: "Spring".into(),
-        weather: "Clear".into(),
-        rhai_timers: 0,
         players: vec![OnlinePlayerInfo {
             name: "Gimli".into(),
             level: 10,
@@ -544,13 +543,12 @@ fn test_mouse_interaction_with_dashboard_panes() {
         wal_size_bytes: 0,
         dirty_entities: 0,
         pulse_drift_ms: 0.0,
-        room_count: 5,
-        mob_count: 2,
-        item_count: 3,
+        live: LiveEntityCounts {
+            rooms: 5,
+            mobs: 2,
+            items: 3,
+        },
         game_time: "10:00".into(),
-        season: "Spring".into(),
-        weather: "Clear".into(),
-        rhai_timers: 0,
         players: vec![
             OnlinePlayerInfo {
                 name: "Player1".into(),
@@ -1233,14 +1231,35 @@ fn test_character_inspector_mouse_and_render() {
     assert!(screen.character_inspector.drawer_rect.width > 0);
     assert!(!screen.character_inspector.button_rects.is_empty());
 
+    let btn_rect = |name: &str| -> Rect {
+        screen
+            .character_inspector
+            .button_rects
+            .iter()
+            .find(|(id, _)| *id == name)
+            .map(|(_, r)| *r)
+            .unwrap_or_else(|| panic!("missing {name} button rect"))
+    };
+    let heal_rect = btn_rect("heal");
+    let revive_rect = btn_rect("revive");
+    let advance_rect = btn_rect("advance");
+    let teleport_rect = btn_rect("teleport");
+    let force_rect = btn_rect("force_cmd");
+    let kick_rect = btn_rect("kick");
+    let close_rect = btn_rect("close");
+
+    // 3x2 aligned grid and non-overlapping footer
+    assert_eq!(heal_rect.y, revive_rect.y);
+    assert_eq!(revive_rect.y, advance_rect.y);
+    assert_eq!(teleport_rect.y, force_rect.y);
+    assert_eq!(force_rect.y, kick_rect.y);
+    assert!(teleport_rect.y > heal_rect.y);
+    assert_eq!(heal_rect.x, teleport_rect.x);
+    assert_eq!(revive_rect.x, force_rect.x);
+    assert_eq!(advance_rect.x, kick_rect.x);
+    assert!(close_rect.y > kick_rect.y + 1);
+
     // Find "heal" button rect and click it
-    let heal_rect = screen
-        .character_inspector
-        .button_rects
-        .iter()
-        .find(|(id, _)| *id == "heal")
-        .map(|(_, r)| *r)
-        .expect("heal button rect");
     let click_heal = MouseEvent {
         kind: MouseEventKind::Down(MouseButton::Left),
         column: heal_rect.x,
@@ -1289,20 +1308,37 @@ fn test_telemetry_header_clock_and_formatting() {
         realm_name: "Aethelgard".into(),
         realm_version: "1.2.0".into(),
         max_clients: 128,
-        area_count: 6,
-        room_count: 140,
-        mob_count: 42,
-        item_count: 85,
+        live: LiveEntityCounts {
+            rooms: 140,
+            mobs: 42,
+            items: 85,
+        },
+        content: ContentEntityCounts {
+            areas: 6,
+            rooms: 140,
+            mobs: 24,
+            items: 48,
+            shops: 2,
+            quests: 1,
+            factions: 3,
+            races: 6,
+            classes: 5,
+            deities: 4,
+            skills: 32,
+            stances: 4,
+            passives: 8,
+            sets: 2,
+            affixes: 12,
+            recipes: 0,
+            socials: 15,
+        },
         game_time: "07:00 (Morning) — 3rd of Spring, Year 2".into(),
-        season: "Spring".into(),
-        weather: "Thunderstorm".into(),
-        rhai_timers: 0,
         players: vec![],
         logs: vec![],
     };
     screen.update_telemetry(telemetry, ConnectionStatus::Connected, 8);
 
-    let area = Rect::new(0, 0, 120, 32);
+    let area = Rect::new(0, 0, 140, 36);
     let mut buf = Buffer::empty(area);
     screen.render(area, &mut buf, None);
     let mut flat = String::new();
@@ -1312,25 +1348,49 @@ fn test_telemetry_header_clock_and_formatting() {
         }
         flat.push('\n');
     }
+    let m = screen.metrics_rect;
+    let mut metrics_text = String::new();
+    for y in (m.y + 1)..(m.y + m.height.saturating_sub(1)) {
+        for x in (m.x + 1)..(m.x + m.width.saturating_sub(1)) {
+            metrics_text.push_str(buf[(x, y)].symbol());
+        }
+        metrics_text.push('\n');
+    }
 
     assert!(flat.contains("Online"), "header should show Online status");
     assert!(flat.contains("Aethelgard"), "header should show realm_name");
     assert!(flat.contains("1.2.0"), "header should show realm_version");
     assert!(
-        flat.contains("0 / 128 Active"),
+        metrics_text.contains("0 / 128 Active"),
         "players gauge should use max_clients"
     );
     assert!(
-        flat.contains("07:00 (Morning) — 3rd of Spring, Year 2"),
+        metrics_text.contains("07:00 (Morning) — 3rd of Spring, Year 2"),
         "clock row should display full time and date"
     );
     assert!(
-        flat.contains("6 Areas · 140 Rooms · 42 Mobs · 85 Items"),
-        "world row should display area/room/mob/item counts"
+        metrics_text.contains("140 Rooms · 42 Mobs · 85 Items"),
+        "live row should display spawned room/mob/item counts"
     );
     assert!(
-        !flat.contains("Thunderstorm"),
-        "global weather should not be shown on dashboard"
+        metrics_text.contains("6 Areas · 140 Rooms · 24 Mobs · 48 Items"),
+        "content row 1 should display areas/rooms/mobs/items"
+    );
+    assert!(
+        metrics_text.contains("2 Shops · 1 Quests · 3 Factions"),
+        "content row 2 should display shops/quests/factions"
+    );
+    assert!(
+        metrics_text.contains("6 Races · 5 Classes · 4 Deities"),
+        "content row 3 should display races/classes/deities"
+    );
+    assert!(
+        metrics_text.contains("32 Skills · 4 Stances · 8 Passives"),
+        "content row 4 should display skills/stances/passives"
+    );
+    assert!(
+        metrics_text.contains("2 Sets · 12 Affixes · 0 Recipes · 15 Socials"),
+        "content row 5 should display gear/social counts"
     );
     assert!(
         !flat.contains("Rhai Timers"),
@@ -1339,6 +1399,32 @@ fn test_telemetry_header_clock_and_formatting() {
     assert!(
         flat.contains("No players currently online"),
         "empty players pane should render empty state message"
+    );
+
+    // max_clients == 0 falls back to "-" without a fake "/ 50" cap
+    let mut no_cap_screen = LiveDashboardScreen::new();
+    no_cap_screen.update_telemetry(
+        SpadeTelemetry {
+            status: "connected".into(),
+            max_clients: 0,
+            players: vec![],
+            ..Default::default()
+        },
+        ConnectionStatus::Connected,
+        5,
+    );
+    let mut no_cap_buf = Buffer::empty(area);
+    no_cap_screen.render(area, &mut no_cap_buf, None);
+    let mut no_cap_flat = String::new();
+    for y in 0..area.height {
+        for x in 0..area.width {
+            no_cap_flat.push_str(no_cap_buf[(x, y)].symbol());
+        }
+        no_cap_flat.push('\n');
+    }
+    assert!(
+        !no_cap_flat.contains("/ 50"),
+        "zero max_clients must not render misleading / 50 fallback"
     );
 }
 

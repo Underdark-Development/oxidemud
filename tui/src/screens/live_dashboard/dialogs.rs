@@ -709,8 +709,8 @@ impl LiveDashboardScreen {
         };
 
         // Centered modal dialog per Spade UI/UX Design Guide
-        let dialog_width = 56.min(area.width);
-        let dialog_height = 26.min(area.height);
+        let dialog_width = 58.min(area.width);
+        let dialog_height = 24.min(area.height);
         let dialog_rect = Rect {
             x: area.x + (area.width.saturating_sub(dialog_width)) / 2,
             y: area.y + (area.height.saturating_sub(dialog_height)) / 2,
@@ -796,9 +796,23 @@ impl LiveDashboardScreen {
         buf.set_string(
             inner_x + 7,
             curr_y,
-            format!("{}s", p.idle_secs),
+            super::render::format_idle_secs(p.idle_secs),
             id_style_val,
         );
+        if let Some((tag, color)) = super::render::role_badge(&p.access_level) {
+            let role_x = if avail_w >= 36 {
+                inner_x + 14
+            } else {
+                inner_x + avail_w / 2
+            };
+            buf.set_string(role_x, curr_y, "Role:  ", id_style_label);
+            buf.set_string(
+                role_x + 7,
+                curr_y,
+                tag,
+                Style::default().fg(color).add_modifier(Modifier::BOLD),
+            );
+        }
         curr_y += 2;
 
         // 2. Vitals gauges
@@ -1035,27 +1049,57 @@ impl LiveDashboardScreen {
             ),
         ];
 
-        let mut x = inner_x;
-        let mut row_y = curr_y;
-        for (action, btn) in action_buttons {
-            if x > inner_x && x + btn.width() > inner_x + avail_w {
-                x = inner_x;
-                row_y += 2;
+        let footer_y = dialog_rect.y + dialog_rect.height.saturating_sub(2);
+        let mut last_row_y = curr_y;
+
+        if avail_w >= 48 {
+            let col_w = avail_w / 3;
+            for (idx, (action, btn)) in action_buttons.into_iter().enumerate() {
+                let x = inner_x + (idx % 3) as u16 * col_w;
+                let row_y = curr_y + (idx / 3) as u16 * 2;
+                last_row_y = row_y;
+                let is_hovered = mouse_pos
+                    .is_some_and(|(col, row)| row == row_y && col >= x && col < x + btn.width());
+                let state = if is_hovered {
+                    theme::ButtonState::Active
+                } else {
+                    theme::ButtonState::Inactive
+                };
+                let rect = btn.render(buf, x, row_y, state);
+                self.character_inspector.button_rects.push((action, rect));
             }
-            let is_hovered = mouse_pos
-                .is_some_and(|(col, row)| row == row_y && col >= x && col < x + btn.width());
-            let state = if is_hovered {
-                theme::ButtonState::Active
-            } else {
-                theme::ButtonState::Inactive
-            };
-            let rect = btn.render(buf, x, row_y, state);
-            self.character_inspector.button_rects.push((action, rect));
-            x += btn.width() + 2;
+        } else {
+            let mut x = inner_x;
+            let mut row_y = curr_y;
+            for (action, btn) in action_buttons {
+                if x > inner_x && x + btn.width() > inner_x + avail_w {
+                    x = inner_x;
+                    row_y += 2;
+                }
+                last_row_y = row_y;
+                let is_hovered = mouse_pos
+                    .is_some_and(|(col, row)| row == row_y && col >= x && col < x + btn.width());
+                let state = if is_hovered {
+                    theme::ButtonState::Active
+                } else {
+                    theme::ButtonState::Inactive
+                };
+                let rect = btn.render(buf, x, row_y, state);
+                self.character_inspector.button_rects.push((action, rect));
+                x += btn.width() + 2;
+            }
         }
 
-        // 5. Standard dialog button footer: right-aligned Close button
-        let footer_y = dialog_rect.y + dialog_rect.height.saturating_sub(2);
+        // 5. Standard dialog button footer: subtle divider + right-aligned Close button
+        if footer_y > last_row_y + 1 {
+            let divider_y = footer_y.saturating_sub(1);
+            buf.set_string(
+                inner_x,
+                divider_y,
+                "─".repeat(avail_w as usize),
+                theme::border_muted(),
+            );
+        }
         let close_rects = render_dialog_buttons(
             buf,
             dialog_rect,

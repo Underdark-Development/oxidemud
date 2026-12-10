@@ -118,16 +118,36 @@ pub(super) async fn ws_spade_handler(ws: WebSocketUpgrade) -> Response {
                         0
                     };
 
-                    let area_count = crate::get_templates()
-                        .map(|t| t.areas.len())
-                        .unwrap_or(0);
                     let cfg = crate::config::get();
                     let realm_name = cfg.realm_name.clone();
                     let realm_version = cfg.realm_version.clone().unwrap_or_default();
                     let max_clients = cfg.max_clients as usize;
                     let pulse_drift_ms = crate::get_pulse_drift_ms();
 
-                    let (room_count, mob_count, item_count, dirty_count, game_time_str, season_str, weather_str, players_info) = match crate::get_world() {
+                    let content_counts = match crate::get_templates() {
+                        Some(t) => serde_json::json!({
+                            "areas": t.areas.len(),
+                            "rooms": t.areas.values().map(|a| a.rooms.len()).sum::<usize>(),
+                            "mobs": t.mobs.len(),
+                            "items": t.items.len(),
+                            "shops": t.shops.len(),
+                            "quests": t.quests.len(),
+                            "factions": t.factions.len(),
+                            "races": t.races.len(),
+                            "classes": t.classes.len(),
+                            "deities": t.deities.len(),
+                            "skills": t.skills.len(),
+                            "stances": t.stances.len(),
+                            "passives": t.passives.len(),
+                            "sets": t.sets.len(),
+                            "affixes": t.affixes.len(),
+                            "recipes": t.recipes.len(),
+                            "socials": t.socials.len(),
+                        }),
+                        None => serde_json::json!({}),
+                    };
+
+                    let (live_rooms, live_mobs, live_items, dirty_count, game_time_str, players_info) = match crate::get_world() {
                         Some(w_lock) => {
                             if let Ok(w) = w_lock.try_lock() {
                                 let rooms = w.query::<&oxide_core::RoomKey>().into_iter().count();
@@ -135,9 +155,9 @@ pub(super) async fn ws_spade_handler(ws: WebSocketUpgrade) -> Response {
                                 let items = w.query::<&oxide_core::Item>().into_iter().count();
                                 let dirty = w.query::<&oxide_core::Dirty>().into_iter().count();
 
-                                let (gt_str, s_str) = w.query::<&oxide_core::GameTime>().into_iter().next()
+                                let gt_str = w.query::<&oxide_core::GameTime>().into_iter().next()
                                     .map(|(_, gt)| {
-                                        let formatted = format!(
+                                        format!(
                                             "{:02}:{:02} ({}) — {} of {}, Year {}",
                                             gt.hour,
                                             gt.minute,
@@ -145,25 +165,9 @@ pub(super) async fn ws_spade_handler(ws: WebSocketUpgrade) -> Response {
                                             oxide_core::systems::time::ordinal_suffix(gt.day),
                                             gt.season.name(),
                                             gt.year
-                                        );
-                                        (formatted, gt.season.name().to_string())
+                                        )
                                     })
-                                    .unwrap_or_else(|| ("12:00 (Noon) — 1st of Spring, Year 1".into(), "Spring".into()));
-
-                                let weather_str = w
-                                    .query::<&oxide_core::WeatherState>()
-                                    .into_iter()
-                                    .find_map(|(_, ws)| {
-                                        if ws.is_clear() {
-                                            return None;
-                                        }
-                                        let base = ws.base.as_deref().unwrap_or("Clear");
-                                        Some(match ws.modifier.as_deref() {
-                                            Some(m) => format!("{base} ({m})"),
-                                            None => base.to_string(),
-                                        })
-                                    })
-                                    .unwrap_or_else(|| "Clear".to_string());
+                                    .unwrap_or_else(|| "12:00 (Noon) — 1st of Spring, Year 1".into());
 
                                 let mut players = Vec::new();
                                 if let Some(reg_lock) = crate::get_registry() {
@@ -237,12 +241,12 @@ pub(super) async fn ws_spade_handler(ws: WebSocketUpgrade) -> Response {
                                         }
                                     }
                                 }
-                                (rooms, mobs, items, dirty, gt_str, s_str, weather_str, players)
+                                (rooms, mobs, items, dirty, gt_str, players)
                             } else {
-                                (0, 0, 0, 0, "12:00 (Noon) — 1st of Spring, Year 1".into(), "Spring".into(), "Clear".into(), Vec::new())
+                                (0, 0, 0, 0, "12:00 (Noon) — 1st of Spring, Year 1".into(), Vec::new())
                             }
                         }
-                        None => (0, 0, 0, 0, "12:00 (Noon) — 1st of Spring, Year 1".into(), "Spring".into(), "Clear".into(), Vec::new()),
+                        None => (0, 0, 0, 0, "12:00 (Noon) — 1st of Spring, Year 1".into(), Vec::new()),
                     };
 
                     let telemetry = serde_json::json!({
@@ -256,14 +260,13 @@ pub(super) async fn ws_spade_handler(ws: WebSocketUpgrade) -> Response {
                         "realm_name": realm_name,
                         "realm_version": realm_version,
                         "max_clients": max_clients,
-                        "area_count": area_count,
-                        "room_count": room_count,
-                        "mob_count": mob_count,
-                        "item_count": item_count,
+                        "live": {
+                            "rooms": live_rooms,
+                            "mobs": live_mobs,
+                            "items": live_items
+                        },
+                        "content": content_counts,
                         "game_time": game_time_str,
-                        "season": season_str,
-                        "weather": weather_str,
-                        "rhai_timers": 0,
                         "players": players_info,
                         "logs": []
                     });

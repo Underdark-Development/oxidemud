@@ -111,6 +111,22 @@ pub fn format_uptime_secs(secs: u64) -> String {
     }
 }
 
+pub(super) fn format_entity_counts(entries: &[(usize, &str)]) -> Vec<Span<'static>> {
+    let mut spans = Vec::with_capacity(entries.len() * 2);
+    for (idx, &(count, label)) in entries.iter().enumerate() {
+        if idx > 0 {
+            spans.push(Span::styled(" · ", theme::text_muted()));
+        }
+        let style = if count > 0 {
+            theme::text()
+        } else {
+            theme::text_muted()
+        };
+        spans.push(Span::styled(format!("{count} {label}"), style));
+    }
+    spans
+}
+
 pub(super) fn pane_block(title: &str, focused: bool) -> Block<'static> {
     let base = Block::default()
         .borders(Borders::ALL)
@@ -584,7 +600,7 @@ impl LiveDashboardScreen {
             let (sys_area, player_area) = if is_small {
                 let small_chunks = Layout::default()
                     .direction(Direction::Vertical)
-                    .constraints([Constraint::Length(11), Constraint::Min(6)])
+                    .constraints([Constraint::Length(16), Constraint::Min(6)])
                     .split(chunks[1]);
                 (small_chunks[0], small_chunks[1])
             } else {
@@ -610,7 +626,7 @@ impl LiveDashboardScreen {
                     Constraint::Length(2), // Memory Gauge
                     Constraint::Length(2), // Players Gauge
                     Constraint::Length(2), // Sparkline Tick Drift
-                    Constraint::Min(3),    // Stats Summary
+                    Constraint::Min(8),    // Stats Summary
                 ])
                 .split(sys_area);
 
@@ -663,14 +679,15 @@ impl LiveDashboardScreen {
                 .as_ref()
                 .map(|t| t.players.len())
                 .unwrap_or(0);
-            let max_cap = self
-                .telemetry
-                .as_ref()
-                .map(|t| t.max_clients)
-                .filter(|&m| m > 0)
-                .unwrap_or(50);
-            let players_ratio = (players_count as f64 / max_cap as f64).min(1.0);
-            let players_label = format!("{} / {} Active", players_count, max_cap);
+            let max_cap = self.telemetry.as_ref().map(|t| t.max_clients).unwrap_or(0);
+            let (players_ratio, players_label) = if max_cap > 0 {
+                (
+                    (players_count as f64 / max_cap as f64).min(1.0),
+                    format!("{players_count} / {max_cap} Active"),
+                )
+            } else {
+                (0.0, "-".to_string())
+            };
             Gauge::default()
                 .block(Block::default().title("Active Players"))
                 .gauge_style(Style::default().fg(theme::POSITIVE).bg(theme::BG_DARK))
@@ -694,11 +711,9 @@ impl LiveDashboardScreen {
                 .style(Style::default().fg(drift_color))
                 .render(inner_sys[2], buf);
 
-            // Stats summary (Clock + World + WAL)
-            let areas = self.telemetry.as_ref().map(|t| t.area_count).unwrap_or(0);
-            let rooms = self.telemetry.as_ref().map(|t| t.room_count).unwrap_or(0);
-            let mobs = self.telemetry.as_ref().map(|t| t.mob_count).unwrap_or(0);
-            let items = self.telemetry.as_ref().map(|t| t.item_count).unwrap_or(0);
+            // Stats summary (Clock + WAL + Live + Content)
+            let live = self.telemetry.as_ref().map(|t| &t.live);
+            let content = self.telemetry.as_ref().map(|t| &t.content);
             let dirty = self
                 .telemetry
                 .as_ref()
@@ -710,35 +725,83 @@ impl LiveDashboardScreen {
                 .map(|t| t.game_time.as_str())
                 .unwrap_or("N/A");
 
-            let world_summary = if areas > 0 {
-                format!("{areas} Areas · {rooms} Rooms · {mobs} Mobs · {items} Items")
-            } else {
-                format!("{rooms} Rooms · {mobs} Mobs · {items} Items")
-            };
             let (dirty_str, dirty_color) = if dirty == 0 {
                 ("clean".to_string(), theme::POSITIVE)
             } else {
                 (format!("{dirty} dirty"), theme::WARNING)
             };
 
+            let live_spans = format_entity_counts(&[
+                (live.map(|l| l.rooms).unwrap_or(0), "Rooms"),
+                (live.map(|l| l.mobs).unwrap_or(0), "Mobs"),
+                (live.map(|l| l.items).unwrap_or(0), "Items"),
+            ]);
+            let content_world_1 = format_entity_counts(&[
+                (content.map(|c| c.areas).unwrap_or(0), "Areas"),
+                (content.map(|c| c.rooms).unwrap_or(0), "Rooms"),
+                (content.map(|c| c.mobs).unwrap_or(0), "Mobs"),
+                (content.map(|c| c.items).unwrap_or(0), "Items"),
+            ]);
+            let content_world_2 = format_entity_counts(&[
+                (content.map(|c| c.shops).unwrap_or(0), "Shops"),
+                (content.map(|c| c.quests).unwrap_or(0), "Quests"),
+                (content.map(|c| c.factions).unwrap_or(0), "Factions"),
+            ]);
+            let content_char_1 = format_entity_counts(&[
+                (content.map(|c| c.races).unwrap_or(0), "Races"),
+                (content.map(|c| c.classes).unwrap_or(0), "Classes"),
+                (content.map(|c| c.deities).unwrap_or(0), "Deities"),
+            ]);
+            let content_char_2 = format_entity_counts(&[
+                (content.map(|c| c.skills).unwrap_or(0), "Skills"),
+                (content.map(|c| c.stances).unwrap_or(0), "Stances"),
+                (content.map(|c| c.passives).unwrap_or(0), "Passives"),
+            ]);
+            let content_gear_spans = format_entity_counts(&[
+                (content.map(|c| c.sets).unwrap_or(0), "Sets"),
+                (content.map(|c| c.affixes).unwrap_or(0), "Affixes"),
+                (content.map(|c| c.recipes).unwrap_or(0), "Recipes"),
+                (content.map(|c| c.socials).unwrap_or(0), "Socials"),
+            ]);
+
+            let mut line_live = vec![Span::styled("Live   : ", theme::text_muted())];
+            line_live.extend(live_spans);
+
+            let mut line_content_1 = vec![Span::styled("Content: ", theme::text_muted())];
+            line_content_1.extend(content_world_1);
+
+            let mut line_content_2 = vec![Span::styled("         ", theme::text_muted())];
+            line_content_2.extend(content_world_2);
+
+            let mut line_content_3 = vec![Span::styled("         ", theme::text_muted())];
+            line_content_3.extend(content_char_1);
+
+            let mut line_content_4 = vec![Span::styled("         ", theme::text_muted())];
+            line_content_4.extend(content_char_2);
+
+            let mut line_content_5 = vec![Span::styled("         ", theme::text_muted())];
+            line_content_5.extend(content_gear_spans);
+
             let stats_lines = vec![
                 Line::from(vec![
-                    Span::styled("Clock : ", theme::text_muted()),
+                    Span::styled("Clock  : ", theme::text_muted()),
                     Span::styled(game_time.to_string(), theme::text_bright()),
                 ]),
                 Line::from(vec![
-                    Span::styled("World : ", theme::text_muted()),
-                    Span::styled(world_summary, theme::text()),
-                ]),
-                Line::from(vec![
-                    Span::styled("WAL   : ", theme::text_muted()),
+                    Span::styled("WAL    : ", theme::text_muted()),
                     Span::styled(format!("{wal_kb} KB  ("), theme::text()),
                     Span::styled(dirty_str, Style::default().fg(dirty_color)),
                     Span::styled(")", theme::text()),
                 ]),
+                Line::from(line_live),
+                Line::from(line_content_1),
+                Line::from(line_content_2),
+                Line::from(line_content_3),
+                Line::from(line_content_4),
+                Line::from(line_content_5),
             ];
             Paragraph::new(stats_lines)
-                .wrap(Wrap { trim: true })
+                .wrap(Wrap { trim: false })
                 .render(inner_sys[3], buf);
 
             // --- Right/Bottom: Online Players Table Pane ---
