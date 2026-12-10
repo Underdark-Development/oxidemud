@@ -252,6 +252,11 @@ pub(super) const FORCE_CMD_BUTTONS: [(&str, theme::ButtonVariant); 2] = [
     ("Cancel (Esc)", theme::ButtonVariant::Neutral),
 ];
 
+pub(super) const TELEPORT_BUTTONS: [(&str, theme::ButtonVariant); 2] = [
+    ("Teleport (Enter)", theme::ButtonVariant::Default),
+    ("Cancel (Esc)", theme::ButtonVariant::Neutral),
+];
+
 pub(super) fn dialog_button_rects(
     dialog_area: Rect,
     row_y: u16,
@@ -656,6 +661,43 @@ impl LiveDashboardScreen {
         render_dialog_buttons(buf, dialog_area, row_y, &FORCE_CMD_BUTTONS, 0, mouse_pos);
     }
 
+    pub(super) fn render_teleport_dialog(
+        &mut self,
+        area: Rect,
+        buf: &mut Buffer,
+        mouse_pos: Option<(u16, u16)>,
+    ) {
+        let dialog_area = standard_dialog_area(area);
+        self.teleport_dialog_rect = dialog_area;
+
+        let target_name = self.teleport_target.as_deref().unwrap_or("Player");
+        clear_and_fill_dialog(
+            dialog_area,
+            &format!("Teleport {target_name}"),
+            theme::PRIMARY,
+            buf,
+        );
+
+        let inner = dialog_inner(dialog_area);
+        buf.set_string(
+            inner.x,
+            inner.y,
+            "Target room (e.g. area:room):",
+            Style::default().fg(theme::FG).bg(theme::BG_DARK),
+        );
+
+        render_prompt_input(
+            buf,
+            inner,
+            &self.teleport_input,
+            self.teleport_cursor,
+            inner.y + 1,
+        );
+
+        let row_y = inner.y + inner.height - 1;
+        render_dialog_buttons(buf, dialog_area, row_y, &TELEPORT_BUTTONS, 0, mouse_pos);
+    }
+
     pub(super) fn render_character_inspector(
         &mut self,
         area: Rect,
@@ -978,6 +1020,10 @@ impl LiveDashboardScreen {
             (
                 "advance",
                 Button::new("Advance (a)", theme::ButtonVariant::Neutral),
+            ),
+            (
+                "teleport",
+                Button::new("Teleport (t)", theme::ButtonVariant::Neutral),
             ),
             (
                 "force_cmd",

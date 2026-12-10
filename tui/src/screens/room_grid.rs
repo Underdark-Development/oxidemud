@@ -56,6 +56,26 @@ impl RoomGridScreen {
         screen
     }
 
+    pub fn focus_room(&mut self, room_key: &str) {
+        let target = if let Some((area, room)) = room_key.split_once(':') {
+            self.registry
+                .areas
+                .get(area)
+                .is_some_and(|a| a.rooms.contains_key(room))
+                .then(|| (area.to_string(), room.to_string()))
+        } else {
+            self.registry.areas.iter().find_map(|(area_id, area)| {
+                area.rooms
+                    .contains_key(room_key)
+                    .then(|| (area_id.clone(), room_key.to_string()))
+            })
+        };
+        if let Some(found) = target {
+            self.active_room = Some(found);
+            self.rebuild_graph();
+        }
+    }
+
     pub fn rebuild_graph(&mut self) {
         if self.active_room.is_none() {
             self.active_room = self.find_first_room();

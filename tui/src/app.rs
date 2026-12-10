@@ -587,6 +587,16 @@ impl App {
                         entities.inspect_entity(&category, &id);
                     }
                 }
+                crate::screens::ScreenAction::JumpToRoomGrid(room_key) => {
+                    self.switch_screen(ScreenId::RoomGrid);
+                    let grid_screen = &mut self.screens[ScreenId::RoomGrid.as_index()];
+                    if let Some(grid) = grid_screen
+                        .as_any_mut()
+                        .downcast_mut::<crate::screens::room_grid::RoomGridScreen>()
+                    {
+                        grid.focus_room(&room_key);
+                    }
+                }
                 crate::screens::ScreenAction::LoadScript(path) => {
                     self.switch_screen(ScreenId::ScriptConsole);
                     self.screens[ScreenId::ScriptConsole.as_index()].load_script_file(&path);

@@ -1,10 +1,10 @@
 use ratatui::{
     buffer::Buffer,
-    layout::{Constraint, Direction, Layout, Rect},
-    style::{Modifier, Style},
+    layout::{Alignment, Constraint, Direction, Layout, Rect},
+    style::{Color, Modifier, Style},
     text::{Line, Span},
     widgets::{
-        Block, BorderType, Borders, Gauge, List, ListItem, Paragraph, Row, Sparkline,
+        Block, BorderType, Borders, Cell, Gauge, List, ListItem, Paragraph, Row, Sparkline,
         StatefulWidget, Table, Widget, Wrap,
     },
 };
@@ -13,8 +13,75 @@ use std::time::Instant;
 
 use super::*;
 use crate::components::{Button, HintBar, Tabs, TabsStyle};
-use crate::network::ConnectionStatus;
+use crate::network::{ConnectionStatus, OnlinePlayerInfo};
 use crate::theme::{self, ButtonState, ButtonVariant};
+
+pub(super) const PLAYER_TABLE_CONSTRAINTS: [Constraint; 5] = [
+    Constraint::Percentage(22),
+    Constraint::Percentage(27),
+    Constraint::Length(11),
+    Constraint::Fill(1),
+    Constraint::Length(8),
+];
+
+pub fn role_badge(access_level: &str) -> Option<(&'static str, Color)> {
+    match access_level.to_ascii_lowercase().as_str() {
+        "admin" => Some(("Admin", theme::DANGER)),
+        "god" => Some(("God", theme::PRIMARY)),
+        "immortal" => Some(("Imm", theme::PRIMARY)),
+        "builder" => Some(("Bldr", theme::WARNING)),
+        _ => None,
+    }
+}
+
+pub fn format_character_summary(p: &OnlinePlayerInfo) -> String {
+    format!("L{} {} {}", p.level, p.race, p.class)
+}
+
+pub fn format_hp_state(p: &OnlinePlayerInfo) -> (String, Style) {
+    if p.is_ghost {
+        return (
+            "GHOST".to_string(),
+            Style::default()
+                .fg(theme::DANGER)
+                .add_modifier(Modifier::BOLD),
+        );
+    }
+    if p.hp_max > 0 {
+        if p.hp_current <= -10 {
+            return (
+                format!("DEAD ({})", p.hp_current),
+                Style::default()
+                    .fg(theme::DANGER)
+                    .add_modifier(Modifier::BOLD),
+            );
+        }
+        if p.hp_current <= -4 {
+            return (
+                format!("DYING ({})", p.hp_current),
+                Style::default()
+                    .fg(theme::DANGER)
+                    .add_modifier(Modifier::BOLD),
+            );
+        }
+        if p.hp_current <= 0 {
+            return (
+                format!("INCAP ({})", p.hp_current),
+                Style::default()
+                    .fg(theme::WARNING)
+                    .add_modifier(Modifier::BOLD),
+            );
+        }
+        let txt = format!("{}/{}", p.hp_current, p.hp_max);
+        let style = if p.hp_current * 2 <= p.hp_max {
+            Style::default().fg(theme::WARNING)
+        } else {
+            Style::default().fg(theme::POSITIVE)
+        };
+        return (txt, style);
+    }
+    ("--".to_string(), theme::text_muted())
+}
 
 pub fn format_idle_secs(secs: u64) -> String {
     if secs < 5 {
@@ -416,6 +483,10 @@ impl LiveDashboardScreen {
             self.render_force_cmd_dialog(area, buf, mouse_pos);
         }
 
+        if self.teleport_dialog_open {
+            self.render_teleport_dialog(area, buf, mouse_pos);
+        }
+
         if let Some(ref menu) = self.context_menu {
             menu.render(area, buf);
         }
@@ -675,67 +746,76 @@ impl LiveDashboardScreen {
             let player_block =
                 pane_block(&player_title, self.focused_pane == DashboardPane::Players);
 
-            let rows: Vec<Row> = if let Some(ref t) = self.telemetry {
-                t.players
-                    .iter()
-                    .map(|p| {
-                        Row::new(vec![
-                            p.name.clone(),
-                            p.level.to_string(),
-                            p.class.clone(),
-                            p.room.clone(),
-                            format_idle_secs(p.idle_secs),
-                            p.protocol.clone(),
-                        ])
-                    })
-                    .collect()
+            if players_count == 0 {
+                let inner_p = player_block.inner(player_area);
+                player_block.render(player_area, buf);
+                if inner_p.height > 0 && inner_p.width > 0 {
+                    let msg_y = inner_p.y + inner_p.height / 2;
+                    Paragraph::new("No players currently online")
+                        .alignment(Alignment::Center)
+                        .style(theme::text_muted())
+                        .render(Rect::new(inner_p.x, msg_y, inner_p.width, 1), buf);
+                }
             } else {
-                Vec::new()
-            };
-
-            let mut headers = vec![
-                "Player".to_string(),
-                "Lvl".to_string(),
-                "Class".to_string(),
-                "Room".to_string(),
-                "Idle".to_string(),
-                "Proto".to_string(),
-            ];
-            if self.player_sort_column < headers.len() {
-                headers[self.player_sort_column].push_str(if self.player_sort_ascending {
-                    " ▲"
+                let rows: Vec<Row> = if let Some(ref t) = self.telemetry {
+                    t.players
+                        .iter()
+                        .map(|p| {
+                            let mut name_spans = vec![Span::raw(p.name.clone())];
+                            if let Some((tag, color)) = role_badge(&p.access_level) {
+                                name_spans.push(Span::raw(" "));
+                                name_spans.push(Span::styled(
+                                    tag,
+                                    Style::default().fg(color).add_modifier(Modifier::BOLD),
+                                ));
+                            }
+                            let (hp_txt, hp_style) = format_hp_state(p);
+                            Row::new(vec![
+                                Cell::from(Line::from(name_spans)),
+                                Cell::from(format_character_summary(p)),
+                                Cell::from(Span::styled(hp_txt, hp_style)),
+                                Cell::from(p.room.clone()),
+                                Cell::from(format_idle_secs(p.idle_secs)),
+                            ])
+                        })
+                        .collect()
                 } else {
-                    " ▼"
-                });
+                    Vec::new()
+                };
+
+                let mut headers = vec![
+                    "Player".to_string(),
+                    "Character".to_string(),
+                    "HP / State".to_string(),
+                    "Room".to_string(),
+                    "Idle".to_string(),
+                ];
+                if self.player_sort_column < headers.len() {
+                    headers[self.player_sort_column].push_str(if self.player_sort_ascending {
+                        " ▲"
+                    } else {
+                        " ▼"
+                    });
+                }
+
+                let table = Table::new(rows, PLAYER_TABLE_CONSTRAINTS)
+                    .header(
+                        Row::new(headers).style(
+                            theme::text()
+                                .fg(theme::FG_BRIGHT)
+                                .add_modifier(Modifier::BOLD),
+                        ),
+                    )
+                    .block(player_block)
+                    .row_highlight_style(
+                        Style::default()
+                            .bg(theme::SURFACE)
+                            .fg(theme::PRIMARY)
+                            .add_modifier(Modifier::BOLD),
+                    );
+
+                StatefulWidget::render(table, player_area, buf, &mut self.table_state);
             }
-
-            let table = Table::new(
-                rows,
-                [
-                    Constraint::Percentage(20),
-                    Constraint::Percentage(10),
-                    Constraint::Percentage(20),
-                    Constraint::Percentage(25),
-                    Constraint::Percentage(10),
-                    Constraint::Percentage(15),
-                ],
-            )
-            .header(
-                Row::new(headers).style(
-                    theme::text()
-                        .fg(theme::WARNING)
-                        .add_modifier(Modifier::BOLD),
-                ),
-            )
-            .block(player_block)
-            .row_highlight_style(
-                Style::default()
-                    .bg(theme::SURFACE)
-                    .fg(theme::PRIMARY)
-                    .add_modifier(Modifier::BOLD),
-            );
-
-            StatefulWidget::render(table, player_area, buf, &mut self.table_state);
         }
 
         // --- 3. Bottom Panel: Event Log Feed ---
@@ -813,11 +893,10 @@ impl LiveDashboardScreen {
             DashboardPane::Players => &[
                 ("Tab", "Pane"),
                 ("↑/↓", "Select"),
-                ("I/Enter", "Inspect"),
+                ("Enter/Click", "Actions"),
+                ("I", "Inspect"),
+                ("T", "Teleport"),
                 ("Shift+K", "Kick"),
-                ("G", "Echo"),
-                ("L", "Logs"),
-                ("S", "Shutdown"),
                 ("C", "Settings"),
             ],
             DashboardPane::Metrics => &[

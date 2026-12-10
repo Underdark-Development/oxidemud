@@ -91,8 +91,9 @@ Rhai script editor and test runner:
 Real-time server telemetry and administration:
 
 - **Offline / Disconnected**: Displays the centered Connect card (`Connect to Server (C)`).
-- **Connected**: Shows host/ping/uptime/WAL header, process RSS memory and active player gauges, tick drift sparkline, ECS weather & world stats, sortable Online Players table (click, double-click to inspect, right-click `ContextMenu` for `Inspect` / `Heal` / `Kick`), and filterable Server Logs (`TabsStyle::Chips` severity tabs, `/` text filter, pause-pinned scrollback, `Ctrl+E` export).
-- **Character Inspector**: Displays live `imm.stat` loading/error states, vitals/attributes (without fabricated defaults on null/missing fields), and Immortal actions (`Heal`, `Revive`, `Advance`, `Force Command`, `Kick`) with automatic stat refresh.
+- **Connected**: Shows status badge, realm name/version, host/ping/uptime header, process RSS memory and active player (`max_clients`) gauges, live 250ms tick drift sparkline, full in-game clock & date, world/WAL counts, sortable 5-column Online Players table (`Player` with staff role badges, `Character` `L<lvl> <race> <class>`, color-coded `HP / State` showing healthy/wounded/`INCAP`/`DYING`/`DEAD`/`GHOST`, `Room`, and humanized `Idle`), and filterable Server Logs (`TabsStyle::Chips` severity tabs, `/` text filter, pause-pinned scrollback, `Ctrl+E` export).
+- **Players Action Menu & Studio Bridge**: Clicking any player row (or pressing `Enter`/`Space`) opens a context-aware menu (`Inspect Player`, `Jump to Room (Grid)` to `F2`, `Edit Room Template` to `F1`, contextual `Heal`/`Revive`, `Teleport Player...` [`T`], `Force Command...`, `Kick Player...`).
+- **Character Inspector**: Displays live `imm.stat` loading/error states, identity (`Level`, `Class`, `Race`, `Protocol`), vitals/attributes (without fabricated defaults on null/missing fields), and Immortal actions (`Heal`, `Revive`, `Advance`, `Teleport`, `Force Command`, `Kick`) with automatic stat refresh.
 
 ### Toggleable Overlay View: Spade Logs (`View -> Spade Logs` / `F6`)
 

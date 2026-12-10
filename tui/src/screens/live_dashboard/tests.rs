@@ -597,7 +597,7 @@ fn test_mouse_interaction_with_dashboard_panes() {
     screen.handle_mouse(logs_click, area);
     assert_eq!(screen.focused_pane, DashboardPane::Logs);
 
-    // Click on Players pane row 1 (Player2)
+    // Click on Players pane row 1 (Player2) opens contextual action menu
     let player2_click = MouseEvent {
         kind: MouseEventKind::Down(MouseButton::Left),
         column: screen.players_rect.x + 5,
@@ -607,6 +607,11 @@ fn test_mouse_interaction_with_dashboard_panes() {
     screen.handle_mouse(player2_click, area);
     assert_eq!(screen.focused_pane, DashboardPane::Players);
     assert_eq!(screen.table_state.selected(), Some(1));
+    assert!(screen.context_menu.is_some());
+
+    // Dismiss the popup menu before clicking Metrics pane
+    screen.handle_key(make_key(KeyCode::Esc));
+    assert!(screen.context_menu.is_none());
 
     // Click on Metrics pane
     let metrics_click = MouseEvent {
@@ -1331,4 +1336,171 @@ fn test_telemetry_header_clock_and_formatting() {
         !flat.contains("Rhai Timers"),
         "placeholder Rhai Timers row should be removed"
     );
+    assert!(
+        flat.contains("No players currently online"),
+        "empty players pane should render empty state message"
+    );
+}
+
+#[test]
+fn test_players_table_roles_hp_states_and_character_summary() {
+    let orc = OnlinePlayerInfo {
+        name: "Grom".into(),
+        level: 17,
+        race: "Orc".into(),
+        class: "Warrior".into(),
+        room: "starting_vale:arena".into(),
+        idle_secs: 2,
+        protocol: "Telnet".into(),
+        hp_current: 120,
+        hp_max: 120,
+        is_ghost: false,
+        access_level: "Admin".into(),
+    };
+    assert_eq!(render::format_character_summary(&orc), "L17 Orc Warrior");
+    assert_eq!(
+        render::role_badge(&orc.access_level).map(|r| r.0),
+        Some("Admin")
+    );
+    assert_eq!(render::role_badge("Builder").map(|r| r.0), Some("Bldr"));
+    assert_eq!(render::role_badge("Player"), None);
+
+    assert_eq!(render::format_hp_state(&orc).0, "120/120");
+    let mut wounded = orc.clone();
+    wounded.hp_current = 50;
+    assert_eq!(render::format_hp_state(&wounded).0, "50/120");
+    wounded.hp_current = -2;
+    assert_eq!(render::format_hp_state(&wounded).0, "INCAP (-2)");
+    wounded.hp_current = -6;
+    assert_eq!(render::format_hp_state(&wounded).0, "DYING (-6)");
+    wounded.hp_current = -10;
+    assert_eq!(render::format_hp_state(&wounded).0, "DEAD (-10)");
+    wounded.is_ghost = true;
+    assert_eq!(render::format_hp_state(&wounded).0, "GHOST");
+
+    let mut screen = LiveDashboardScreen::new();
+    screen.update_telemetry(
+        SpadeTelemetry {
+            status: "connected".into(),
+            players: vec![orc],
+            ..Default::default()
+        },
+        ConnectionStatus::Connected,
+        4,
+    );
+    let area = Rect::new(0, 0, 120, 30);
+    let mut buf = Buffer::empty(area);
+    screen.render(area, &mut buf, None);
+    let mut flat = String::new();
+    for y in 0..area.height {
+        for x in 0..area.width {
+            flat.push_str(buf[(x, y)].symbol());
+        }
+        flat.push('\n');
+    }
+    assert!(flat.contains("Grom"));
+    assert!(flat.contains("Admin"));
+    assert!(flat.contains("L17 Orc Warrior"));
+    assert!(flat.contains("120/120"));
+}
+
+#[test]
+fn test_player_action_menu_contextual_items_studio_bridge_and_teleport() {
+    let base = OnlinePlayerInfo {
+        name: "Aria".into(),
+        level: 12,
+        race: "Elf".into(),
+        class: "Cleric".into(),
+        room: "starting_vale:town_square".into(),
+        idle_secs: 0,
+        protocol: "WebSocket".into(),
+        hp_current: 100,
+        hp_max: 100,
+        is_ghost: false,
+        access_level: "Immortal".into(),
+    };
+
+    let healthy_menu = LiveDashboardScreen::build_player_action_menu(&base, 10, 10);
+    assert!(!healthy_menu
+        .items
+        .iter()
+        .any(|(_, id)| id == "heal" || id == "revive"));
+
+    let mut wounded = base.clone();
+    wounded.hp_current = 40;
+    let wounded_menu = LiveDashboardScreen::build_player_action_menu(&wounded, 10, 10);
+    assert!(wounded_menu.items.iter().any(|(_, id)| id == "heal"));
+    assert!(!wounded_menu.items.iter().any(|(_, id)| id == "revive"));
+
+    let mut incap = base.clone();
+    incap.hp_current = -2;
+    let incap_menu = LiveDashboardScreen::build_player_action_menu(&incap, 10, 10);
+    assert!(incap_menu.items.iter().any(|(_, id)| id == "heal"));
+    assert!(incap_menu.items.iter().any(|(_, id)| id == "revive"));
+
+    let mut ghost = base.clone();
+    ghost.is_ghost = true;
+    ghost.hp_current = -10;
+    let ghost_menu = LiveDashboardScreen::build_player_action_menu(&ghost, 10, 10);
+    assert!(!ghost_menu.items.iter().any(|(_, id)| id == "heal"));
+    assert!(ghost_menu.items.iter().any(|(_, id)| id == "revive"));
+
+    // Drive Enter -> Jump to Room (Grid), Edit Room Template, and Teleport modal
+    let mut screen = LiveDashboardScreen::new();
+    screen.update_telemetry(
+        SpadeTelemetry {
+            status: "connected".into(),
+            players: vec![wounded],
+            ..Default::default()
+        },
+        ConnectionStatus::Connected,
+        5,
+    );
+    screen.focused_pane = DashboardPane::Players;
+    screen.players_rect = Rect::new(50, 3, 60, 15);
+
+    // Enter opens menu; Down + Enter selects "Jump to Room (Grid)"
+    assert!(screen.handle_key(make_key(KeyCode::Enter)));
+    assert!(screen.context_menu.is_some());
+    assert!(screen.handle_key(make_key(KeyCode::Down)));
+    assert!(screen.handle_key(make_key(KeyCode::Enter)));
+    match screen.take_action() {
+        ScreenAction::JumpToRoomGrid(rk) => assert_eq!(rk, "starting_vale:town_square"),
+        other => panic!("expected JumpToRoomGrid, got {other:?}"),
+    }
+
+    // Enter + Down x2 + Enter selects "Edit Room Template"
+    assert!(screen.handle_key(make_key(KeyCode::Enter)));
+    assert!(screen.handle_key(make_key(KeyCode::Down)));
+    assert!(screen.handle_key(make_key(KeyCode::Down)));
+    assert!(screen.handle_key(make_key(KeyCode::Enter)));
+    match screen.take_action() {
+        ScreenAction::Inspect(cat, id) => {
+            assert_eq!(cat, "rooms");
+            assert_eq!(id, "starting_vale:town_square");
+        }
+        other => panic!("expected Inspect rooms, got {other:?}"),
+    }
+
+    // 'T' opens Teleport modal prefilled with current room -> change to abyss:gate and Enter
+    assert!(screen.handle_key(make_key(KeyCode::Char('t'))));
+    assert!(screen.teleport_dialog_open);
+    screen.teleport_input = "abyss:gate".into();
+    screen.teleport_cursor = "abyss:gate".len();
+    assert!(screen.handle_key(make_key(KeyCode::Enter)));
+    assert!(!screen.teleport_dialog_open);
+    match screen.take_action() {
+        ScreenAction::RpcCall { method, params, .. } => {
+            assert_eq!(method, "imm.teleport");
+            assert_eq!(
+                params.get("player_name").and_then(|v| v.as_str()),
+                Some("Aria")
+            );
+            assert_eq!(
+                params.get("room_key").and_then(|v| v.as_str()),
+                Some("abyss:gate")
+            );
+        }
+        other => panic!("expected imm.teleport RpcCall, got {other:?}"),
+    }
 }

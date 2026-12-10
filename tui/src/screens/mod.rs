@@ -210,6 +210,7 @@ impl ScreenId {
 pub enum ScreenAction {
     None,
     Inspect(String, String),
+    JumpToRoomGrid(String),
     LoadScript(std::path::PathBuf),
     RpcCall {
         method: String,

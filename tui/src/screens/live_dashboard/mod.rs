@@ -328,6 +328,11 @@ pub struct LiveDashboardScreen {
     pub kick_dialog_rect: Rect,
     pub gecho_dialog_rect: Rect,
     pub shutdown_dialog_rect: Rect,
+    pub teleport_dialog_open: bool,
+    pub teleport_target: Option<String>,
+    pub teleport_input: String,
+    pub teleport_cursor: usize,
+    pub teleport_dialog_rect: Rect,
     pub character_inspector: CharacterInspectorState,
     pub last_player_click: Option<(usize, Instant)>,
     pub player_sort_column: usize,
@@ -374,6 +379,11 @@ impl LiveDashboardScreen {
             kick_dialog_rect: Rect::default(),
             gecho_dialog_rect: Rect::default(),
             shutdown_dialog_rect: Rect::default(),
+            teleport_dialog_open: false,
+            teleport_target: None,
+            teleport_input: String::new(),
+            teleport_cursor: 0,
+            teleport_dialog_rect: Rect::default(),
             character_inspector: CharacterInspectorState::default(),
             last_player_click: None,
             player_sort_column: 0,
@@ -534,6 +544,7 @@ impl Screen for LiveDashboardScreen {
             || self.gecho_dialog_open
             || self.kick_dialog_open
             || self.shutdown_dialog_open
+            || self.teleport_dialog_open
             || self.log_stream.filter_text.active
             || self.character_inspector.is_open
             || self.character_inspector.advance_dialog_open

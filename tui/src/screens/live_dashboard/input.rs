@@ -1,6 +1,6 @@
 use ratatui::{
     crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind},
-    layout::{Constraint, Layout, Rect},
+    layout::{Layout, Rect},
 };
 
 use std::time::Instant;
@@ -246,12 +246,69 @@ pub(super) fn handle_text_field_key(
 }
 
 impl LiveDashboardScreen {
+    pub(super) fn build_player_action_menu(
+        player: &OnlinePlayerInfo,
+        col: u16,
+        row: u16,
+    ) -> ContextMenu {
+        let mut items = vec![
+            ("Inspect Player".to_string(), "inspect".to_string()),
+            ("Jump to Room (Grid)".to_string(), "jump_grid".to_string()),
+            ("Edit Room Template".to_string(), "edit_room".to_string()),
+        ];
+
+        if player.is_ghost || (player.hp_max > 0 && player.hp_current <= -10) {
+            items.push(("Revive".to_string(), "revive".to_string()));
+        } else if player.hp_max > 0 && player.hp_current <= 0 {
+            items.push(("Heal".to_string(), "heal".to_string()));
+            items.push(("Revive".to_string(), "revive".to_string()));
+        } else if player.hp_max > 0 && player.hp_current < player.hp_max {
+            items.push(("Heal".to_string(), "heal".to_string()));
+        }
+
+        items.push(("Teleport Player...".to_string(), "teleport".to_string()));
+        items.push(("Force Command...".to_string(), "force_cmd".to_string()));
+        items.push(("Kick Player...".to_string(), "kick".to_string()));
+
+        ContextMenu::new(items, col, row)
+    }
+
+    fn open_teleport_dialog(&mut self, player: &OnlinePlayerInfo) {
+        self.teleport_target = Some(player.name.clone());
+        self.teleport_input = player.room.clone();
+        self.teleport_cursor = self.teleport_input.len();
+        self.teleport_dialog_open = true;
+    }
+
+    fn open_action_menu_for_selected(&mut self) {
+        let Some(sel) = self.table_state.selected() else {
+            return;
+        };
+        let Some(player) = self.selected_player() else {
+            return;
+        };
+        let offset = self.table_state.offset();
+        let rel_row = sel.saturating_sub(offset) as u16;
+        let anchor_col = self.players_rect.x.saturating_add(4);
+        let anchor_row =
+            (self.players_rect.y + 3 + rel_row).min(self.players_rect.bottom().saturating_sub(1));
+        self.context_menu = Some(Self::build_player_action_menu(
+            &player, anchor_col, anchor_row,
+        ));
+    }
+
     fn dispatch_context_action(&mut self, action: &str) {
         let Some(player) = self.selected_player() else {
             return;
         };
         match action {
             "inspect" => self.open_character_inspector(player),
+            "jump_grid" => {
+                self.action = ScreenAction::JumpToRoomGrid(player.room);
+            }
+            "edit_room" => {
+                self.action = ScreenAction::Inspect("rooms".to_string(), player.room);
+            }
             "heal" => {
                 let name = player.name;
                 self.action = ScreenAction::RpcCall {
@@ -259,6 +316,23 @@ impl LiveDashboardScreen {
                     params: serde_json::json!({ "target_name": name }),
                     description: format!("Heal {name}"),
                 };
+            }
+            "revive" => {
+                let name = player.name;
+                self.action = ScreenAction::RpcCall {
+                    method: "imm.revive".into(),
+                    params: serde_json::json!({ "target_name": name }),
+                    description: format!("Revive {name}"),
+                };
+            }
+            "teleport" => {
+                self.open_teleport_dialog(&player);
+            }
+            "force_cmd" => {
+                self.character_inspector.player = Some(player);
+                self.character_inspector.force_cmd_dialog_open = true;
+                self.character_inspector.force_cmd_input.clear();
+                self.character_inspector.force_cmd_cursor = 0;
             }
             "kick" => {
                 self.kick_target = Some(player.name);
@@ -458,6 +532,30 @@ impl LiveDashboardScreen {
             }
         }
 
+        if self.teleport_dialog_open {
+            match key.code {
+                KeyCode::Esc => {
+                    self.teleport_dialog_open = false;
+                    self.teleport_target = None;
+                    return true;
+                }
+                KeyCode::Enter => {
+                    let room = self.teleport_input.clone();
+                    self.submit_teleport(&room);
+                    return true;
+                }
+                _ => {
+                    handle_text_field_key(
+                        &mut self.teleport_input,
+                        &mut self.teleport_cursor,
+                        key,
+                        false,
+                    );
+                    return true;
+                }
+            }
+        }
+
         if self.character_inspector.advance_dialog_open {
             match key.code {
                 KeyCode::Esc => {
@@ -533,6 +631,12 @@ impl LiveDashboardScreen {
                     self.character_inspector.force_cmd_dialog_open = true;
                     self.character_inspector.force_cmd_input.clear();
                     self.character_inspector.force_cmd_cursor = 0;
+                    return true;
+                }
+                KeyCode::Char('t') | KeyCode::Char('T') if !has_action_modifier(&key) => {
+                    if let Some(p) = self.character_inspector.player.clone() {
+                        self.open_teleport_dialog(&p);
+                    }
                     return true;
                 }
                 KeyCode::Char('k') | KeyCode::Char('K') if !has_action_modifier(&key) => {
@@ -807,25 +911,23 @@ impl LiveDashboardScreen {
             KeyCode::Char('i') | KeyCode::Char('I')
                 if !has_action_modifier(&key) && self.focused_pane == DashboardPane::Players =>
             {
-                if let Some(ref t) = self.telemetry {
-                    if let Some(sel) = self.table_state.selected() {
-                        if let Some(p) = t.players.get(sel) {
-                            self.open_character_inspector(p.clone());
-                            return true;
-                        }
-                    }
+                if let Some(p) = self.selected_player() {
+                    self.open_character_inspector(p);
                 }
                 true
             }
-            KeyCode::Enter if self.focused_pane == DashboardPane::Players => {
-                if let Some(ref t) = self.telemetry {
-                    if let Some(sel) = self.table_state.selected() {
-                        if let Some(p) = t.players.get(sel) {
-                            self.open_character_inspector(p.clone());
-                            return true;
-                        }
-                    }
+            KeyCode::Char('t') | KeyCode::Char('T')
+                if !has_action_modifier(&key) && self.focused_pane == DashboardPane::Players =>
+            {
+                if let Some(p) = self.selected_player() {
+                    self.open_teleport_dialog(&p);
                 }
+                true
+            }
+            KeyCode::Enter | KeyCode::Char(' ')
+                if !has_action_modifier(&key) && self.focused_pane == DashboardPane::Players =>
+            {
+                self.open_action_menu_for_selected();
                 true
             }
             KeyCode::Char('j')
@@ -1122,6 +1224,34 @@ impl LiveDashboardScreen {
             return;
         }
 
+        // 3c-2. Teleport Dialog
+        if self.teleport_dialog_open {
+            if let MouseEventKind::Down(MouseButton::Left) = mouse.kind {
+                let r = self.teleport_dialog_rect;
+                if r.width > 0 {
+                    if col < r.x || col >= r.x + r.width || row < r.y || row >= r.y + r.height {
+                        self.teleport_dialog_open = false;
+                        self.teleport_target = None;
+                    } else if row == r.y + 1 + r.height.saturating_sub(2) - 1 {
+                        let rects = dialog_button_rects(r, row, &TELEPORT_BUTTONS);
+                        if let Some(rect) = rects.first() {
+                            if col >= rect.x && col < rect.x + rect.width {
+                                let target_room = self.teleport_input.clone();
+                                self.submit_teleport(&target_room);
+                            }
+                        }
+                        if let Some(rect) = rects.last() {
+                            if col >= rect.x && col < rect.x + rect.width {
+                                self.teleport_dialog_open = false;
+                                self.teleport_target = None;
+                            }
+                        }
+                    }
+                }
+            }
+            return;
+        }
+
         // 3d. Character Inspector Drawer
         if self.character_inspector.is_open {
             if let MouseEventKind::Down(MouseButton::Left) = mouse.kind {
@@ -1150,6 +1280,11 @@ impl LiveDashboardScreen {
                                     self.character_inspector.force_cmd_dialog_open = true;
                                     self.character_inspector.force_cmd_input.clear();
                                     self.character_inspector.force_cmd_cursor = 0;
+                                }
+                                "teleport" => {
+                                    if let Some(p) = self.character_inspector.player.clone() {
+                                        self.open_teleport_dialog(&p);
+                                    }
                                 }
                                 "kick" => {
                                     if let Some(ref p) = self.character_inspector.player {
@@ -1200,17 +1335,10 @@ impl LiveDashboardScreen {
                 if row >= min_data_row && row < max_data_row {
                     let sel_idx = (row - min_data_row) as usize + self.table_state.offset();
                     if let Some(ref t) = self.telemetry {
-                        if sel_idx < t.players.len() {
+                        if let Some(player) = t.players.get(sel_idx) {
                             self.table_state.select(Some(sel_idx));
-                            self.context_menu = Some(ContextMenu::new(
-                                vec![
-                                    ("Inspect".to_string(), "inspect".to_string()),
-                                    ("Heal".to_string(), "heal".to_string()),
-                                    ("Kick".to_string(), "kick".to_string()),
-                                ],
-                                col,
-                                row,
-                            ));
+                            self.context_menu =
+                                Some(Self::build_player_action_menu(player, col, row));
                         }
                     }
                 }
@@ -1290,15 +1418,8 @@ impl LiveDashboardScreen {
                             self.players_rect.width.saturating_sub(2),
                             1,
                         );
-                        let col_areas = Layout::horizontal([
-                            Constraint::Percentage(20),
-                            Constraint::Percentage(10),
-                            Constraint::Percentage(20),
-                            Constraint::Percentage(25),
-                            Constraint::Percentage(10),
-                            Constraint::Percentage(15),
-                        ])
-                        .split(header_inner);
+                        let col_areas = Layout::horizontal(super::render::PLAYER_TABLE_CONSTRAINTS)
+                            .split(header_inner);
                         for (col_idx, r) in col_areas.iter().enumerate() {
                             if col >= r.x && col < r.x + r.width {
                                 self.handle_player_header_click(col_idx);
@@ -1309,19 +1430,11 @@ impl LiveDashboardScreen {
                         let rel_y = row - min_data_row;
                         if let Some(ref t) = self.telemetry {
                             let sel_idx = rel_y as usize + self.table_state.offset();
-                            if sel_idx < t.players.len() {
+                            if let Some(player) = t.players.get(sel_idx) {
                                 self.table_state.select(Some(sel_idx));
-                                if let Some((prev_idx, prev_time)) = self.last_player_click {
-                                    if prev_idx == sel_idx && prev_time.elapsed().as_millis() < 400
-                                    {
-                                        if let Some(p) = t.players.get(sel_idx) {
-                                            self.open_character_inspector(p.clone());
-                                        }
-                                        self.last_player_click = None;
-                                        return;
-                                    }
-                                }
                                 self.last_player_click = Some((sel_idx, Instant::now()));
+                                self.context_menu =
+                                    Some(Self::build_player_action_menu(player, col, row));
                             }
                         }
                     }

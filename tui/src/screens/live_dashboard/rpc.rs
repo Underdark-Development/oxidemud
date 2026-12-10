@@ -154,6 +154,30 @@ impl LiveDashboardScreen {
         self.character_inspector.force_cmd_dialog_open = false;
     }
 
+    pub(super) fn submit_teleport(&mut self, room_key: &str) {
+        let trimmed = room_key.trim();
+        if trimmed.is_empty() {
+            self.log_stream.toast = Some((
+                "Target room key cannot be empty".to_string(),
+                Instant::now(),
+            ));
+            return;
+        }
+        if let Some(name) = self.teleport_target.take() {
+            self.action = ScreenAction::RpcCall {
+                method: "imm.teleport".into(),
+                params: serde_json::json!({
+                    "player_name": name,
+                    "room_key": trimmed,
+                }),
+                description: format!("Teleport {name} to {trimmed}"),
+            };
+        }
+        self.teleport_dialog_open = false;
+        self.teleport_input.clear();
+        self.teleport_cursor = 0;
+    }
+
     pub(super) fn open_connect_dialog(
         &mut self,
         host: &str,
@@ -198,7 +222,7 @@ impl LiveDashboardScreen {
         if col == self.player_sort_column {
             self.player_sort_ascending = !self.player_sort_ascending;
         } else {
-            self.player_sort_column = col.min(5);
+            self.player_sort_column = col.min(4);
             self.player_sort_ascending = true;
         }
         self.apply_player_sort();
@@ -220,12 +244,15 @@ impl LiveDashboardScreen {
                     1 => a
                         .level
                         .cmp(&b.level)
+                        .then_with(|| a.race.to_lowercase().cmp(&b.race.to_lowercase()))
+                        .then_with(|| a.class.to_lowercase().cmp(&b.class.to_lowercase()))
                         .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())),
-                    2 => a
-                        .class
-                        .to_lowercase()
-                        .cmp(&b.class.to_lowercase())
-                        .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())),
+                    2 => {
+                        let ak = if a.is_ghost { i32::MIN } else { a.hp_current };
+                        let bk = if b.is_ghost { i32::MIN } else { b.hp_current };
+                        ak.cmp(&bk)
+                            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+                    }
                     3 => a
                         .room
                         .to_lowercase()
@@ -234,11 +261,6 @@ impl LiveDashboardScreen {
                     4 => a
                         .idle_secs
                         .cmp(&b.idle_secs)
-                        .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())),
-                    5 => a
-                        .protocol
-                        .to_lowercase()
-                        .cmp(&b.protocol.to_lowercase())
                         .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())),
                     _ => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
                 };
