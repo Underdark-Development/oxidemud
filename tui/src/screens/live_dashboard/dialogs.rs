@@ -263,7 +263,8 @@ pub(super) fn dialog_button_rects(
         .map(|(label, _)| label.chars().count() as u16 + 2)
         .sum::<u16>()
         + btn_gap * (buttons.len().saturating_sub(1)) as u16;
-    let mut x = dialog_area.x + dialog_area.width.saturating_sub(row_w + 2);
+    let mut x =
+        (dialog_area.x + dialog_area.width.saturating_sub(row_w + 2)).max(dialog_area.x + 2);
     let mut rects = Vec::with_capacity(buttons.len());
     for (label, _) in buttons {
         let width = label.chars().count() as u16 + 2;

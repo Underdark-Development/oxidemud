@@ -70,9 +70,9 @@ impl Dialog {
         let btn_row_w = self.buttons.iter().map(Button::width).sum::<u16>()
             + btn_gap * (self.buttons.len().saturating_sub(1)) as u16;
 
-        // Start with a content width that fits the button row and title.
+        // Start with a content width that fits the button row and title with horizontal padding.
         let title_width = self.title.chars().count() as u16;
-        let mut inner_w = btn_row_w.max(title_width).max(40);
+        let mut inner_w = (btn_row_w + 2).max(title_width + 2).max(40);
 
         // Word-wrap the message to the available width, then widen if needed.
         self.wrapped_lines = word_wrap(&self.message, (inner_w.saturating_sub(4)).max(1) as usize);
@@ -129,9 +129,10 @@ impl Dialog {
             buf.set_string(inner.x + 1, inner.y + 3 + i as u16, trimmed, msg_style);
         }
 
-        // Right-aligned button row.
+        // Right-aligned button row with 1-cell horizontal padding inside the inner box.
         let btn_row_y = inner.y + inner.height - 2;
-        let mut btn_x = inner.x + inner.width.saturating_sub(btn_row_w);
+        let usable_w = inner.width.saturating_sub(2);
+        let mut btn_x = inner.x + 1 + usable_w.saturating_sub(btn_row_w);
         self.button_rects.clear();
         for (i, button) in self.buttons.iter().enumerate() {
             let is_hovered = mouse_pos.is_some_and(|(col, row)| {
@@ -350,5 +351,34 @@ mod tests {
     fn inactive_button_uses_primary_text() {
         let style = crate::theme::button_style(ButtonVariant::Default, ButtonState::Inactive);
         assert_eq!(style.fg, Some(crate::theme::PRIMARY));
+    }
+
+    #[test]
+    fn dialog_buttons_keep_horizontal_padding_from_borders() {
+        let mut d = Dialog::new(
+            DialogTone::Confirm,
+            "Unsaved",
+            "Save changes?",
+            &[
+                "Cancel".into(),
+                "Save & Quit".into(),
+                "Quit Without Saving".into(),
+            ],
+        );
+        let area = Rect::new(0, 0, 80, 24);
+        let mut buf = Buffer::empty(area);
+        d.render(area, &mut buf, None);
+        let first = d.button_rects.first().expect("first button");
+        let last = d.button_rects.last().expect("last button");
+        assert_eq!(
+            buf[(first.x - 1, first.y)].symbol(),
+            " ",
+            "leftmost button must have space before border"
+        );
+        assert_eq!(
+            buf[(last.right(), last.y)].symbol(),
+            " ",
+            "rightmost button must have space before right border"
+        );
     }
 }

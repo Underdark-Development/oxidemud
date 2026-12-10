@@ -192,15 +192,16 @@ impl Modal {
             .add_modifier(Modifier::BOLD);
         buf.set_string(inner.x + 1, inner.y, &self.title, title_style);
 
-        // 4. Button bar geometry & rendering (at bottom of inner rect)
+        // 4. Button bar geometry & rendering (at bottom of inner rect, 1-cell inset)
         let btn_row_h = if self.buttons.is_empty() { 0 } else { 1 };
         let btn_row_y = inner.y + inner.height.saturating_sub(1);
         let btn_row_w = self.button_row_width();
-        let btn_bar_area = Rect::new(inner.x, btn_row_y, inner.width, btn_row_h);
+        let usable_w = inner.width.saturating_sub(2);
+        let btn_bar_area = Rect::new(inner.x + 1, btn_row_y, usable_w, btn_row_h);
 
         self.button_rects.clear();
         if !self.buttons.is_empty() {
-            let mut btn_x = inner.x + inner.width.saturating_sub(btn_row_w);
+            let mut btn_x = inner.x + 1 + usable_w.saturating_sub(btn_row_w);
             let btn_gap = 2u16;
 
             for (i, button) in self.buttons.iter().enumerate() {
@@ -326,5 +327,31 @@ mod tests {
 
         let action_esc = modal.handle_button_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         assert_eq!(action_esc, ModalKeyAction::Dismiss);
+    }
+
+    #[test]
+    fn modal_buttons_keep_horizontal_padding_from_borders() {
+        let mut modal = Modal::new("Tight").with_buttons(vec![
+            Button::new("Cancel", ButtonVariant::Neutral),
+            Button::new("Confirm Changes", ButtonVariant::Default),
+        ]);
+        let area = Rect::new(0, 0, 80, 24);
+        let mut buf = Buffer::empty(area);
+        let _ = modal.render_shell(area, &mut buf, None, 30, 12);
+        let modal_area = modal.modal_area.expect("modal area");
+        let first = modal.button_rects.first().expect("first button");
+        let last = modal.button_rects.last().expect("last button");
+        assert!(
+            first.x >= modal_area.x + 2,
+            "first button ({}) must leave border + space inside modal ({})",
+            first.x,
+            modal_area.x
+        );
+        assert!(
+            last.right() <= modal_area.right() - 2,
+            "last button right ({}) must leave space + border inside modal ({})",
+            last.right(),
+            modal_area.right()
+        );
     }
 }
