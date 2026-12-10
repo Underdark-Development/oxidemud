@@ -144,8 +144,10 @@ fn test_kick_action_emits_rpc_call() {
             room: "vale_start".into(),
             idle_secs: 12,
             protocol: "Telnet".into(),
+            ..Default::default()
         }],
         logs: vec![],
+        ..Default::default()
     };
     screen.update_telemetry(telemetry, ConnectionStatus::Connected, 5);
 
@@ -558,6 +560,7 @@ fn test_mouse_interaction_with_dashboard_panes() {
                 room: "start".into(),
                 idle_secs: 0,
                 protocol: "Telnet".into(),
+                ..Default::default()
             },
             OnlinePlayerInfo {
                 name: "Player2".into(),
@@ -567,9 +570,11 @@ fn test_mouse_interaction_with_dashboard_panes() {
                 room: "tower".into(),
                 idle_secs: 5,
                 protocol: "WebSocket".into(),
+                ..Default::default()
             },
         ],
         logs: vec![],
+        ..Default::default()
     };
     screen.update_telemetry(telemetry, ConnectionStatus::Connected, 10);
 
@@ -1007,6 +1012,7 @@ fn test_character_inspector_open_and_close() {
         class: "Mage".into(),
         race: "Human".into(),
         protocol: "Telnet".into(),
+        ..Default::default()
     };
 
     // Open inspector
@@ -1050,6 +1056,7 @@ fn test_character_inspector_rpc_response_parsing() {
         class: "Warrior".into(),
         race: "Human".into(),
         protocol: "WebSocket".into(),
+        ..Default::default()
     };
     screen.open_character_inspector(player);
 
@@ -1115,6 +1122,7 @@ fn test_character_inspector_imm_actions() {
         class: "Ranger".into(),
         race: "Elf".into(),
         protocol: "TLS-WebSocket".into(),
+        ..Default::default()
     };
     screen.open_character_inspector(player);
     let _ = screen.take_action();
@@ -1207,6 +1215,7 @@ fn test_character_inspector_mouse_and_render() {
         class: "Burglar".into(),
         race: "Hobbit".into(),
         protocol: "Telnet".into(),
+        ..Default::default()
     };
     screen.open_character_inspector(player);
     let _ = screen.take_action();
@@ -1248,4 +1257,78 @@ fn test_character_inspector_mouse_and_render() {
     };
     screen.handle_mouse(click_outside, area);
     assert!(!screen.character_inspector.is_open);
+}
+
+#[test]
+fn test_telemetry_header_clock_and_formatting() {
+    assert_eq!(render::format_idle_secs(0), "active");
+    assert_eq!(render::format_idle_secs(4), "active");
+    assert_eq!(render::format_idle_secs(42), "42s");
+    assert_eq!(render::format_idle_secs(125), "2m 5s");
+    assert_eq!(render::format_idle_secs(3725), "1h 2m");
+
+    assert_eq!(render::format_uptime_secs(15), "15s");
+    assert_eq!(render::format_uptime_secs(185), "3m 5s");
+    assert_eq!(render::format_uptime_secs(7320), "2h 2m");
+    assert_eq!(render::format_uptime_secs(90060), "1d 1h 1m");
+
+    let mut screen = LiveDashboardScreen::new();
+    let telemetry = SpadeTelemetry {
+        status: "connected".into(),
+        uptime_secs: 7320,
+        memory_used_bytes: 512 * 1024 * 1024,
+        total_memory_bytes: 2 * 1024 * 1024 * 1024,
+        wal_size_bytes: 4096,
+        dirty_entities: 0,
+        pulse_drift_ms: 1.5,
+        realm_name: "Aethelgard".into(),
+        realm_version: "1.2.0".into(),
+        max_clients: 128,
+        area_count: 6,
+        room_count: 140,
+        mob_count: 42,
+        item_count: 85,
+        game_time: "07:00 (Morning) — 3rd of Spring, Year 2".into(),
+        season: "Spring".into(),
+        weather: "Thunderstorm".into(),
+        rhai_timers: 0,
+        players: vec![],
+        logs: vec![],
+    };
+    screen.update_telemetry(telemetry, ConnectionStatus::Connected, 8);
+
+    let area = Rect::new(0, 0, 120, 32);
+    let mut buf = Buffer::empty(area);
+    screen.render(area, &mut buf, None);
+    let mut flat = String::new();
+    for y in 0..area.height {
+        for x in 0..area.width {
+            flat.push_str(buf[(x, y)].symbol());
+        }
+        flat.push('\n');
+    }
+
+    assert!(flat.contains("Online"), "header should show Online status");
+    assert!(flat.contains("Aethelgard"), "header should show realm_name");
+    assert!(flat.contains("1.2.0"), "header should show realm_version");
+    assert!(
+        flat.contains("0 / 128 Active"),
+        "players gauge should use max_clients"
+    );
+    assert!(
+        flat.contains("07:00 (Morning) — 3rd of Spring, Year 2"),
+        "clock row should display full time and date"
+    );
+    assert!(
+        flat.contains("6 Areas · 140 Rooms · 42 Mobs · 85 Items"),
+        "world row should display area/room/mob/item counts"
+    );
+    assert!(
+        !flat.contains("Thunderstorm"),
+        "global weather should not be shown on dashboard"
+    );
+    assert!(
+        !flat.contains("Rhai Timers"),
+        "placeholder Rhai Timers row should be removed"
+    );
 }

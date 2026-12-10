@@ -277,6 +277,11 @@ pub fn spawn_game_loop(
                     let now = Instant::now();
                     let elapsed = now - last_player_state_tick;
                     last_player_state_tick = now;
+                    // Skip the immediate t=0 interval fire on startup before recording drift.
+                    if elapsed >= Duration::from_millis(50) {
+                        let drift_ms = (elapsed.as_secs_f64() * 1000.0 - 250.0).abs();
+                        crate::record_pulse_drift_ms(drift_ms);
+                    }
 
                     let mut w = world.lock().await;
                     let reg = registry.lock().await;

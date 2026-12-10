@@ -5,7 +5,7 @@ use ratatui::{
     text::{Line, Span},
     widgets::{
         Block, BorderType, Borders, Gauge, List, ListItem, Paragraph, Row, Sparkline,
-        StatefulWidget, Table, Widget,
+        StatefulWidget, Table, Widget, Wrap,
     },
 };
 
@@ -15,6 +15,34 @@ use super::*;
 use crate::components::{Button, HintBar, Tabs, TabsStyle};
 use crate::network::ConnectionStatus;
 use crate::theme::{self, ButtonState, ButtonVariant};
+
+pub fn format_idle_secs(secs: u64) -> String {
+    if secs < 5 {
+        "active".to_string()
+    } else if secs < 60 {
+        format!("{secs}s")
+    } else if secs < 3600 {
+        format!("{}m {}s", secs / 60, secs % 60)
+    } else {
+        format!("{}h {}m", secs / 3600, (secs % 3600) / 60)
+    }
+}
+
+pub fn format_uptime_secs(secs: u64) -> String {
+    let days = secs / 86400;
+    let hours = (secs % 86400) / 3600;
+    let mins = (secs % 3600) / 60;
+    let rem_s = secs % 60;
+    if days > 0 {
+        format!("{days}d {hours}h {mins}m")
+    } else if hours > 0 {
+        format!("{hours}h {mins}m")
+    } else if mins > 0 {
+        format!("{mins}m {rem_s}s")
+    } else {
+        format!("{rem_s}s")
+    }
+}
 
 pub(super) fn pane_block(title: &str, focused: bool) -> Block<'static> {
     let base = Block::default()
@@ -416,12 +444,7 @@ impl LiveDashboardScreen {
 
         // 1. Header Box (Server Telemetry Summary)
         let uptime = self.telemetry.as_ref().map(|t| t.uptime_secs).unwrap_or(0);
-        let uptime_str = format!(
-            "{}h {}m {}s",
-            uptime / 3600,
-            (uptime % 3600) / 60,
-            uptime % 60
-        );
+        let uptime_str = format_uptime_secs(uptime);
         let ping_str = if self.status == ConnectionStatus::Connected {
             format!("{}ms", self.ping_ms)
         } else {
@@ -434,18 +457,50 @@ impl LiveDashboardScreen {
             .map(|t| t.wal_size_bytes / 1024)
             .unwrap_or(0);
 
-        let header_text = format!(
-            " Host: {} | Ping: {} | Uptime: {} | WAL: {} KB ",
-            self.connect_input, ping_str, uptime_str, wal_kb
-        );
-        let header_block = Block::default()
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .title(" Server Telemetry ")
-            .style(Style::default().fg(theme::SURFACE));
-        Paragraph::new(header_text)
+        let (status_badge, status_color) = match self.status {
+            ConnectionStatus::Connected => ("● Online", theme::POSITIVE),
+            ConnectionStatus::Connecting => ("◐ Connecting", theme::WARNING),
+            ConnectionStatus::Disconnected => ("○ Disconnected", theme::DANGER),
+        };
+
+        let mut header_spans = vec![
+            Span::raw(" "),
+            Span::styled(
+                status_badge,
+                Style::default()
+                    .fg(status_color)
+                    .add_modifier(Modifier::BOLD),
+            ),
+        ];
+        if let Some(ref t) = self.telemetry {
+            if !t.realm_name.is_empty() {
+                header_spans.push(Span::styled("  │  ", theme::text_muted()));
+                header_spans.push(Span::styled(
+                    t.realm_name.clone(),
+                    Style::default()
+                        .fg(theme::PRIMARY)
+                        .add_modifier(Modifier::BOLD),
+                ));
+                if !t.realm_version.is_empty() {
+                    header_spans.push(Span::styled(
+                        format!(" v{}", t.realm_version),
+                        theme::text_muted(),
+                    ));
+                }
+            }
+        }
+        header_spans.extend([
+            Span::styled("  │  Host: ", theme::text_muted()),
+            Span::styled(self.connect_input.clone(), theme::text()),
+            Span::styled("  │  Ping: ", theme::text_muted()),
+            Span::styled(ping_str, theme::text()),
+            Span::styled("  │  Uptime: ", theme::text_muted()),
+            Span::styled(uptime_str, theme::text()),
+        ]);
+
+        let header_block = pane_block("Server Telemetry", false);
+        Paragraph::new(Line::from(header_spans))
             .block(header_block)
-            .style(theme::text())
             .render(chunks[0], buf);
 
         // 2. Middle Row: Offline Connect card OR Adaptive System + Players panes
@@ -458,13 +513,13 @@ impl LiveDashboardScreen {
             let (sys_area, player_area) = if is_small {
                 let small_chunks = Layout::default()
                     .direction(Direction::Vertical)
-                    .constraints([Constraint::Length(9), Constraint::Min(6)])
+                    .constraints([Constraint::Length(11), Constraint::Min(6)])
                     .split(chunks[1]);
                 (small_chunks[0], small_chunks[1])
             } else {
                 let wide_chunks = Layout::default()
                     .direction(Direction::Horizontal)
-                    .constraints([Constraint::Percentage(40), Constraint::Percentage(60)])
+                    .constraints([Constraint::Percentage(44), Constraint::Percentage(56)])
                     .split(chunks[1]);
                 (wide_chunks[0], wide_chunks[1])
             };
@@ -537,8 +592,14 @@ impl LiveDashboardScreen {
                 .as_ref()
                 .map(|t| t.players.len())
                 .unwrap_or(0);
-            let players_ratio = (players_count as f64 / 50.0).min(1.0);
-            let players_label = format!("{} / 50 Active", players_count);
+            let max_cap = self
+                .telemetry
+                .as_ref()
+                .map(|t| t.max_clients)
+                .filter(|&m| m > 0)
+                .unwrap_or(50);
+            let players_ratio = (players_count as f64 / max_cap as f64).min(1.0);
+            let players_label = format!("{} / {} Active", players_count, max_cap);
             Gauge::default()
                 .block(Block::default().title("Active Players"))
                 .gauge_style(Style::default().fg(theme::POSITIVE).bg(theme::BG_DARK))
@@ -562,7 +623,8 @@ impl LiveDashboardScreen {
                 .style(Style::default().fg(drift_color))
                 .render(inner_sys[2], buf);
 
-            // Stats summary
+            // Stats summary (Clock + World + WAL)
+            let areas = self.telemetry.as_ref().map(|t| t.area_count).unwrap_or(0);
             let rooms = self.telemetry.as_ref().map(|t| t.room_count).unwrap_or(0);
             let mobs = self.telemetry.as_ref().map(|t| t.mob_count).unwrap_or(0);
             let items = self.telemetry.as_ref().map(|t| t.item_count).unwrap_or(0);
@@ -571,32 +633,41 @@ impl LiveDashboardScreen {
                 .as_ref()
                 .map(|t| t.dirty_entities)
                 .unwrap_or(0);
-            let rhai_timers = self.telemetry.as_ref().map(|t| t.rhai_timers).unwrap_or(0);
             let game_time = self
                 .telemetry
                 .as_ref()
                 .map(|t| t.game_time.as_str())
                 .unwrap_or("N/A");
-            let season = self
-                .telemetry
-                .as_ref()
-                .map(|t| t.season.as_str())
-                .unwrap_or("N/A");
-            let weather = self
-                .telemetry
-                .as_ref()
-                .map(|t| t.weather.as_str())
-                .unwrap_or("N/A");
 
-            let stats_text = format!(
-                "SQLite WAL : {} KB (Queue: {} dirty)\n\
-             Entities   : {} Rooms, {} Mobs, {} Items\n\
-             Clock/Env  : {} ({}, {})\n\
-             Rhai Timers: {} active scripts",
-                wal_kb, dirty, rooms, mobs, items, game_time, season, weather, rhai_timers
-            );
-            Paragraph::new(stats_text)
-                .style(theme::text())
+            let world_summary = if areas > 0 {
+                format!("{areas} Areas · {rooms} Rooms · {mobs} Mobs · {items} Items")
+            } else {
+                format!("{rooms} Rooms · {mobs} Mobs · {items} Items")
+            };
+            let (dirty_str, dirty_color) = if dirty == 0 {
+                ("clean".to_string(), theme::POSITIVE)
+            } else {
+                (format!("{dirty} dirty"), theme::WARNING)
+            };
+
+            let stats_lines = vec![
+                Line::from(vec![
+                    Span::styled("Clock : ", theme::text_muted()),
+                    Span::styled(game_time.to_string(), theme::text_bright()),
+                ]),
+                Line::from(vec![
+                    Span::styled("World : ", theme::text_muted()),
+                    Span::styled(world_summary, theme::text()),
+                ]),
+                Line::from(vec![
+                    Span::styled("WAL   : ", theme::text_muted()),
+                    Span::styled(format!("{wal_kb} KB  ("), theme::text()),
+                    Span::styled(dirty_str, Style::default().fg(dirty_color)),
+                    Span::styled(")", theme::text()),
+                ]),
+            ];
+            Paragraph::new(stats_lines)
+                .wrap(Wrap { trim: true })
                 .render(inner_sys[3], buf);
 
             // --- Right/Bottom: Online Players Table Pane ---
@@ -613,7 +684,7 @@ impl LiveDashboardScreen {
                             p.level.to_string(),
                             p.class.clone(),
                             p.room.clone(),
-                            format!("{}s", p.idle_secs),
+                            format_idle_secs(p.idle_secs),
                             p.protocol.clone(),
                         ])
                     })
@@ -814,7 +885,7 @@ impl LiveDashboardScreen {
         self.offline_connect_btn_rect = btn.render(buf, btn_x, btn_y, state);
 
         if inner.height >= 6 {
-            let hint = "Press [C] to configure or File → Connect";
+            let hint = "Press [C] to configure or World → Connect Server";
             let hw = hint.chars().count() as u16;
             let hx = inner.x + (inner.width.saturating_sub(hw)) / 2;
             buf.set_string(hx, inner.y + 5, hint, theme::text_muted());

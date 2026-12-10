@@ -118,6 +118,15 @@ pub(super) async fn ws_spade_handler(ws: WebSocketUpgrade) -> Response {
                         0
                     };
 
+                    let area_count = crate::get_templates()
+                        .map(|t| t.areas.len())
+                        .unwrap_or(0);
+                    let cfg = crate::config::get();
+                    let realm_name = cfg.realm_name.clone();
+                    let realm_version = cfg.realm_version.clone().unwrap_or_default();
+                    let max_clients = cfg.max_clients as usize;
+                    let pulse_drift_ms = crate::get_pulse_drift_ms();
+
                     let (room_count, mob_count, item_count, dirty_count, game_time_str, season_str, weather_str, players_info) = match crate::get_world() {
                         Some(w_lock) => {
                             if let Ok(w) = w_lock.try_lock() {
@@ -127,8 +136,19 @@ pub(super) async fn ws_spade_handler(ws: WebSocketUpgrade) -> Response {
                                 let dirty = w.query::<&oxide_core::Dirty>().into_iter().count();
 
                                 let (gt_str, s_str) = w.query::<&oxide_core::GameTime>().into_iter().next()
-                                    .map(|(_, gt)| (format!("{}:00 {:?}", gt.hour, gt.period()), format!("{:?}", gt.season)))
-                                    .unwrap_or_else(|| ("12:00 PM".into(), "Spring".into()));
+                                    .map(|(_, gt)| {
+                                        let formatted = format!(
+                                            "{:02}:{:02} ({}) — {} of {}, Year {}",
+                                            gt.hour,
+                                            gt.minute,
+                                            gt.period().name(),
+                                            oxide_core::systems::time::ordinal_suffix(gt.day),
+                                            gt.season.name(),
+                                            gt.year
+                                        );
+                                        (formatted, gt.season.name().to_string())
+                                    })
+                                    .unwrap_or_else(|| ("12:00 (Noon) — 1st of Spring, Year 1".into(), "Spring".into()));
 
                                 let weather_str = w
                                     .query::<&oxide_core::WeatherState>()
@@ -153,6 +173,38 @@ pub(super) async fn ws_spade_handler(ws: WebSocketUpgrade) -> Response {
                                             let class_name = w.query_one::<&oxide_core::Class>(entity).ok().and_then(|mut q| q.get().cloned()).map(|c| c.0).unwrap_or_else(|| "Unknown".into());
                                             let race_name = w.query_one::<&oxide_core::Race>(entity).ok().and_then(|mut q| q.get().cloned()).map(|r| r.0).unwrap_or_else(|| "Human".into());
                                             let name = oxide_core::get_name(&w, entity).map(|n| n.0.clone()).unwrap_or_else(|| "Player".into());
+                                            let (hp_current, hp_max) = w
+                                                .query_one::<&oxide_core::Health>(entity)
+                                                .ok()
+                                                .and_then(|mut q| q.get().map(|h| (h.current, h.max)))
+                                                .unwrap_or((0, 0));
+                                            let is_ghost = w
+                                                .query_one::<&oxide_core::PlayerState>(entity)
+                                                .ok()
+                                                .is_some_and(|mut q| {
+                                                    matches!(
+                                                        q.get(),
+                                                        Some(
+                                                            oxide_core::PlayerState::Dead
+                                                                | oxide_core::PlayerState::Resting(
+                                                                    oxide_core::RestState::Dead
+                                                                )
+                                                        )
+                                                    )
+                                                });
+                                            let access_level = w
+                                                .query_one::<&oxide_core::AccessLevel>(entity)
+                                                .ok()
+                                                .and_then(|mut q| q.get().copied())
+                                                .map(|al| match al {
+                                                    oxide_core::AccessLevel::Player => "Player",
+                                                    oxide_core::AccessLevel::Builder => "Builder",
+                                                    oxide_core::AccessLevel::Immortal => "Immortal",
+                                                    oxide_core::AccessLevel::God => "God",
+                                                    oxide_core::AccessLevel::Admin => "Admin",
+                                                })
+                                                .unwrap_or("Player")
+                                                .to_string();
                                             let room_key = if let Ok(mut q_pos) = w.query_one::<&oxide_core::Position>(entity) {
                                                 if let Some(pos) = q_pos.get() {
                                                     if let Ok(mut q_rk) = w.query_one::<&oxide_core::RoomKey>(pos.room) {
@@ -176,17 +228,21 @@ pub(super) async fn ws_spade_handler(ws: WebSocketUpgrade) -> Response {
                                                 "race": race_name,
                                                 "room": room_key,
                                                 "idle_secs": idle_secs,
-                                                "protocol": protocol
+                                                "protocol": protocol,
+                                                "hp_current": hp_current,
+                                                "hp_max": hp_max,
+                                                "is_ghost": is_ghost,
+                                                "access_level": access_level
                                             }));
                                         }
                                     }
                                 }
                                 (rooms, mobs, items, dirty, gt_str, s_str, weather_str, players)
                             } else {
-                                (0, 0, 0, 0, "12:00 PM".into(), "Spring".into(), "Clear".into(), Vec::new())
+                                (0, 0, 0, 0, "12:00 (Noon) — 1st of Spring, Year 1".into(), "Spring".into(), "Clear".into(), Vec::new())
                             }
                         }
-                        None => (0, 0, 0, 0, "12:00 PM".into(), "Spring".into(), "Clear".into(), Vec::new()),
+                        None => (0, 0, 0, 0, "12:00 (Noon) — 1st of Spring, Year 1".into(), "Spring".into(), "Clear".into(), Vec::new()),
                     };
 
                     let telemetry = serde_json::json!({
@@ -196,7 +252,11 @@ pub(super) async fn ws_spade_handler(ws: WebSocketUpgrade) -> Response {
                         "total_memory_bytes": total_mem,
                         "wal_size_bytes": wal_size_bytes,
                         "dirty_entities": dirty_count,
-                        "pulse_drift_ms": 0.0,
+                        "pulse_drift_ms": pulse_drift_ms,
+                        "realm_name": realm_name,
+                        "realm_version": realm_version,
+                        "max_clients": max_clients,
+                        "area_count": area_count,
                         "room_count": room_count,
                         "mob_count": mob_count,
                         "item_count": item_count,

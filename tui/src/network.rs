@@ -13,7 +13,7 @@ pub enum ConnectionStatus {
     Connected,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct OnlinePlayerInfo {
     pub name: String,
     pub level: u8,
@@ -22,9 +22,17 @@ pub struct OnlinePlayerInfo {
     pub room: String,
     pub idle_secs: u64,
     pub protocol: String,
+    #[serde(default)]
+    pub hp_current: i32,
+    #[serde(default)]
+    pub hp_max: i32,
+    #[serde(default)]
+    pub is_ghost: bool,
+    #[serde(default)]
+    pub access_level: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SpadeTelemetry {
     pub status: String,
     pub uptime_secs: u64,
@@ -33,12 +41,23 @@ pub struct SpadeTelemetry {
     pub wal_size_bytes: u64,
     pub dirty_entities: usize,
     pub pulse_drift_ms: f64,
+    #[serde(default)]
+    pub realm_name: String,
+    #[serde(default)]
+    pub realm_version: String,
+    #[serde(default)]
+    pub max_clients: usize,
+    #[serde(default)]
+    pub area_count: usize,
     pub room_count: usize,
     pub mob_count: usize,
     pub item_count: usize,
     pub game_time: String,
+    #[serde(default)]
     pub season: String,
+    #[serde(default)]
     pub weather: String,
+    #[serde(default)]
     pub rhai_timers: usize,
     pub players: Vec<OnlinePlayerInfo>,
     #[serde(default)]

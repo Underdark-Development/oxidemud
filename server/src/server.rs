@@ -26,6 +26,8 @@ use oxide_core::{
 };
 
 static SERVER_START: OnceLock<Instant> = OnceLock::new();
+static LAST_PULSE_DRIFT_TENTHS_MS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
 static MOTD: OnceLock<std::sync::RwLock<Option<String>>> = OnceLock::new();
 static BANNER: OnceLock<std::sync::RwLock<Option<String>>> = OnceLock::new();
 pub(crate) static DB: OnceLock<Arc<Mutex<oxide_data::Database>>> = OnceLock::new();
@@ -1262,6 +1264,15 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
 
 pub fn get_uptime_secs() -> u64 {
     SERVER_START.get_or_init(Instant::now).elapsed().as_secs()
+}
+
+pub fn record_pulse_drift_ms(drift_ms: f64) {
+    let tenths = (drift_ms.max(0.0) * 10.0).round() as u64;
+    LAST_PULSE_DRIFT_TENTHS_MS.store(tenths, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn get_pulse_drift_ms() -> f64 {
+    LAST_PULSE_DRIFT_TENTHS_MS.load(std::sync::atomic::Ordering::Relaxed) as f64 / 10.0
 }
 
 fn format_uptime() -> String {
