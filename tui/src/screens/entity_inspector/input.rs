@@ -32,7 +32,7 @@ impl EntityInspectorScreen {
             if lower == "true" || lower == "false" {
                 let new_val = if lower == "true" { "false" } else { "true" };
                 let _ = self.update_registry(field, new_val);
-                self.dirty = true;
+                self.recompute_dirty();
                 self.load_table();
                 self.table.selected = Some(row);
                 return;
@@ -98,7 +98,7 @@ impl EntityInspectorScreen {
         match self.add_array_entry(prefix, idx) {
             Ok(_) => {
                 self.collapsed_arrays.remove(prefix);
-                self.dirty = true;
+                self.recompute_dirty();
                 self.load_table();
                 let initial = if prefix == "spawns" {
                     Some("label")
@@ -151,7 +151,7 @@ impl EntityInspectorScreen {
                 if let Some(row) = self.table.selected {
                     if let Some((prefix, idx)) = self.get_array_info_at_row(row) {
                         if idx > 0 && self.swap_array_entries(&prefix, idx, idx - 1).is_ok() {
-                            self.dirty = true;
+                            self.recompute_dirty();
                             self.load_table();
                             self.table.selected = Some(row.saturating_sub(1));
                         }
@@ -164,7 +164,7 @@ impl EntityInspectorScreen {
                         let total = self.get_array_len(&prefix);
                         if idx + 1 < total && self.swap_array_entries(&prefix, idx, idx + 1).is_ok()
                         {
-                            self.dirty = true;
+                            self.recompute_dirty();
                             self.load_table();
                             self.table.selected = Some(row + 1);
                         }
@@ -272,7 +272,7 @@ impl EntityInspectorScreen {
                             if lower == "true" || lower == "false" {
                                 let new_val = if lower == "true" { "false" } else { "true" };
                                 let _ = self.update_registry(&field, new_val);
-                                self.dirty = true;
+                                self.recompute_dirty();
                                 self.load_table();
                                 self.table.selected = Some(row);
                             }
@@ -310,7 +310,7 @@ impl EntityInspectorScreen {
                         ) {
                             match self.remove_array_entry(&prefix, idx) {
                                 Ok(_) => {
-                                    self.dirty = true;
+                                    self.recompute_dirty();
                                     self.load_table();
                                     if let Some(ref mut sel) = self.table.selected {
                                         if *sel >= self.table.rows.len() {
@@ -480,8 +480,8 @@ impl EntityInspectorScreen {
                                     let rel =
                                         format!("{}/{}.rhai", self.category, self.template_id);
                                     let _ = self.update_registry(&field, &rel);
+                                    self.recompute_dirty();
                                     self.load_table();
-                                    self.dirty = true;
                                     self.resolve_script_path(&rel)
                                 } else {
                                     self.resolve_script_path(&val)
@@ -521,7 +521,7 @@ impl EntityInspectorScreen {
                                 if let Err(e) = self.clear_array(&prefix) {
                                     tracing::error!("clear array error: {e}");
                                 } else {
-                                    self.dirty = true;
+                                    self.recompute_dirty();
                                     self.load_table();
                                 }
                                 self.table.selected = Some(row);
@@ -532,7 +532,7 @@ impl EntityInspectorScreen {
                                     if idx > 0
                                         && self.swap_array_entries(&prefix, idx, idx - 1).is_ok()
                                     {
-                                        self.dirty = true;
+                                        self.recompute_dirty();
                                         self.load_table();
                                         self.table.selected = Some(row.saturating_sub(1));
                                     }
@@ -542,7 +542,7 @@ impl EntityInspectorScreen {
                             BadgeKind::MoveDown => {
                                 if let Some((prefix, idx)) = self.get_array_info_at_row(row) {
                                     if self.swap_array_entries(&prefix, idx, idx + 1).is_ok() {
-                                        self.dirty = true;
+                                        self.recompute_dirty();
                                         self.load_table();
                                         self.table.selected = Some(row + 1);
                                     }
@@ -554,7 +554,7 @@ impl EntityInspectorScreen {
                                     if let Err(e) = self.remove_array_entry(&prefix, idx) {
                                         tracing::error!("remove array entry error: {e}");
                                     } else {
-                                        self.dirty = true;
+                                        self.recompute_dirty();
                                         self.load_table();
                                     }
                                     self.table.selected = Some(row.saturating_sub(1));
@@ -604,7 +604,7 @@ impl EntityInspectorScreen {
                             if lower == "true" || lower == "false" {
                                 let new_val = if lower == "true" { "false" } else { "true" };
                                 let _ = self.update_registry(&field, new_val);
-                                self.dirty = true;
+                                self.recompute_dirty();
                                 self.load_table();
                                 self.table.selected = Some(row);
                                 return;
@@ -907,9 +907,7 @@ impl EntityInspectorScreen {
         if self.view_mode == ViewMode::RawToml {
             let handled = self.raw_editor.handle_key(key);
             self.validate_raw_editor();
-            if self.raw_editor.dirty {
-                self.dirty = true;
-            }
+            self.recompute_dirty();
             return handled;
         }
 
@@ -965,6 +963,9 @@ impl EntityInspectorScreen {
                     if state.is_new_entry {
                         let _ = self.remove_array_entry(&state.array_path, state.record_index);
                         self.dirty = state.prev_dirty;
+                        if !self.dirty {
+                            self.recompute_dirty();
+                        }
                         self.load_table();
                     }
                 }

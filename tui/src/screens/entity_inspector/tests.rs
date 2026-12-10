@@ -1723,3 +1723,70 @@ fn test_mouse_click_away_commits_inline_and_blurs_filter() {
     assert_eq!(updated_room.name, "Original Name!");
     assert!(!updated_room.allow_revive);
 }
+
+#[test]
+fn test_net_zero_edits_in_form_and_raw_mode_clear_dirty() {
+    let room = RoomTemplate {
+        id: "net_zero_room".to_string(),
+        area: "starting_vale".to_string(),
+        name: "Clean Room".to_string(),
+        description: String::new(),
+        exits: HashMap::new(),
+        portals: Vec::new(),
+        flags: Vec::new(),
+        content: Default::default(),
+        allow_revive: false,
+        no_weather: false,
+        exclude_weather: Vec::new(),
+        additional_weather: HashMap::new(),
+        script: None,
+        params: HashMap::new(),
+    };
+    let mut inspector = make_test_inspector(vec![room], "net_zero_room");
+    assert!(!inspector.dirty);
+    assert_eq!(Screen::unsaved_count(&inspector), 0);
+
+    // 1. Toggle bool twice -> net-zero clears dirty
+    let revive_row = inspector
+        .row_metadata
+        .iter()
+        .position(
+            |m| matches!(m, dynamic_form::RowMeta::Scalar { field, .. } if field == "allow_revive"),
+        )
+        .expect("allow_revive row");
+    inspector.table.selected = Some(revive_row);
+    inspector.handle_key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+    assert!(inspector.dirty);
+    assert_eq!(Screen::unsaved_count(&inspector), 1);
+
+    inspector.handle_key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+    assert!(!inspector.dirty);
+    assert_eq!(Screen::unsaved_count(&inspector), 0);
+
+    // 2. Edit inline scalar -> dirty, then restore original -> clean
+    let name_row = inspector
+        .row_metadata
+        .iter()
+        .position(|m| matches!(m, dynamic_form::RowMeta::Scalar { field, .. } if field == "name"))
+        .expect("name row");
+    inspector.start_edit(name_row);
+    inspector.handle_key_inline(KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE));
+    inspector.handle_key_inline(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert!(inspector.dirty);
+
+    inspector.start_edit(name_row);
+    inspector.handle_key_inline(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
+    inspector.handle_key_inline(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert!(!inspector.dirty);
+
+    // 3. Edit in RawToml and backspace back -> raw_editor.dirty & inspector.dirty clear
+    inspector.toggle_view_mode();
+    assert_eq!(inspector.view_mode, ViewMode::RawToml);
+    inspector.handle_key(KeyEvent::new(KeyCode::Char('#'), KeyModifiers::NONE));
+    assert!(inspector.dirty);
+    assert!(inspector.raw_editor.dirty);
+
+    inspector.handle_key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
+    assert!(!inspector.dirty);
+    assert!(!inspector.raw_editor.dirty);
+}

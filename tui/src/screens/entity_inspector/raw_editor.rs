@@ -44,6 +44,7 @@ pub struct RawTomlEditor {
     pub scroll: usize,
     pub error: Option<RawEditorError>,
     pub dirty: bool,
+    pub clean_content: String,
     pub undo_stack: Vec<(Vec<String>, usize, usize)>,
     pub redo_stack: Vec<(Vec<String>, usize, usize)>,
     pub selection_start: Option<(usize, usize)>,
@@ -69,6 +70,7 @@ impl RawTomlEditor {
             scroll: 0,
             error: None,
             dirty: false,
+            clean_content: String::new(),
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             selection_start: None,
@@ -102,12 +104,27 @@ impl RawTomlEditor {
         self.cursor_col = 0;
         self.scroll = 0;
         self.error = None;
+        self.clean_content = self.to_string_content();
         self.dirty = false;
         self.undo_stack.clear();
         self.redo_stack.clear();
         self.selection_start = None;
         self.selection_end = None;
         self.is_selecting = false;
+    }
+
+    pub fn mark_clean(&mut self) {
+        self.clean_content = self.to_string_content();
+        self.dirty = false;
+    }
+
+    pub fn set_clean_content(&mut self, clean: String) {
+        self.clean_content = clean;
+        self.recompute_dirty();
+    }
+
+    pub fn recompute_dirty(&mut self) {
+        self.dirty = self.to_string_content() != self.clean_content;
     }
 
     pub fn to_string_content(&self) -> String {
@@ -176,7 +193,7 @@ impl RawTomlEditor {
             self.selection_start = None;
             self.selection_end = None;
             self.is_selecting = false;
-            self.dirty = true;
+            self.recompute_dirty();
             self.ensure_cursor_visible();
         }
     }
@@ -191,7 +208,7 @@ impl RawTomlEditor {
             self.selection_start = None;
             self.selection_end = None;
             self.is_selecting = false;
-            self.dirty = true;
+            self.recompute_dirty();
             self.ensure_cursor_visible();
         }
     }
@@ -275,7 +292,7 @@ impl RawTomlEditor {
             }
             self.selection_start = None;
             self.selection_end = None;
-            self.dirty = true;
+            self.recompute_dirty();
         }
     }
 
@@ -300,7 +317,7 @@ impl RawTomlEditor {
             self.cursor_col = self.char_len(self.cursor_line);
             self.lines[self.cursor_line].push_str(&remainder);
         }
-        self.dirty = true;
+        self.recompute_dirty();
         self.ensure_cursor_visible();
     }
 
@@ -409,7 +426,7 @@ impl RawTomlEditor {
                 let byte = self.byte_offset(self.cursor_line, self.cursor_col);
                 self.lines[self.cursor_line].insert(byte, c);
                 self.cursor_col += 1;
-                self.dirty = true;
+                self.recompute_dirty();
                 true
             }
             KeyCode::Backspace => {
@@ -420,14 +437,14 @@ impl RawTomlEditor {
                     let byte = self.byte_offset(self.cursor_line, self.cursor_col - 1);
                     self.lines[self.cursor_line].remove(byte);
                     self.cursor_col -= 1;
-                    self.dirty = true;
+                    self.recompute_dirty();
                 } else if self.cursor_line > 0 {
                     self.push_undo();
                     let cur_line = self.lines.remove(self.cursor_line);
                     self.cursor_line -= 1;
                     self.cursor_col = self.char_len(self.cursor_line);
                     self.lines[self.cursor_line].push_str(&cur_line);
-                    self.dirty = true;
+                    self.recompute_dirty();
                     self.ensure_cursor_visible();
                 }
                 true
@@ -440,12 +457,12 @@ impl RawTomlEditor {
                     self.push_undo();
                     let byte = self.byte_offset(self.cursor_line, self.cursor_col);
                     self.lines[self.cursor_line].remove(byte);
-                    self.dirty = true;
+                    self.recompute_dirty();
                 } else if self.cursor_line + 1 < self.lines.len() {
                     self.push_undo();
                     let next_line = self.lines.remove(self.cursor_line + 1);
                     self.lines[self.cursor_line].push_str(&next_line);
-                    self.dirty = true;
+                    self.recompute_dirty();
                 }
                 true
             }
@@ -458,7 +475,7 @@ impl RawTomlEditor {
                 self.cursor_line += 1;
                 self.lines.insert(self.cursor_line, remainder);
                 self.cursor_col = 0;
-                self.dirty = true;
+                self.recompute_dirty();
                 self.ensure_cursor_visible();
                 true
             }

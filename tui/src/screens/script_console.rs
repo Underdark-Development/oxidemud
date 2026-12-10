@@ -38,6 +38,7 @@ pub struct ScriptConsoleScreen {
     content_path: PathBuf,
     is_online: bool,
     dirty: bool,
+    clean_content: String,
 }
 
 impl Default for ScriptConsoleScreen {
@@ -52,17 +53,19 @@ impl ScriptConsoleScreen {
     }
 
     pub fn with_content_path(content_path: PathBuf) -> Self {
+        let initial_lines = vec![
+            "// Press F9 to run this script or its test block".to_string(),
+            "fn test_math() {".to_string(),
+            "    let x = 2 + 3;".to_string(),
+            "    if x != 5 { throw \"Math is broken\"; }".to_string(),
+            "}".to_string(),
+            "".to_string(),
+            "let a = 10;".to_string(),
+            "print(\"Script initialized.\");".to_string(),
+        ];
+        let clean_content = initial_lines.join("\n");
         let mut screen = ScriptConsoleScreen {
-            lines: vec![
-                "// Press F9 to run this script or its test block".to_string(),
-                "fn test_math() {".to_string(),
-                "    let x = 2 + 3;".to_string(),
-                "    if x != 5 { throw \"Math is broken\"; }".to_string(),
-                "}".to_string(),
-                "".to_string(),
-                "let a = 10;".to_string(),
-                "print(\"Script initialized.\");".to_string(),
-            ],
+            lines: initial_lines,
             cursor_x: 0,
             cursor_y: 0,
             editor_scroll_y: 0,
@@ -80,9 +83,14 @@ impl ScriptConsoleScreen {
             content_path,
             is_online: false,
             dirty: false,
+            clean_content,
         };
         screen.ensure_cursor_visible();
         screen
+    }
+
+    fn recompute_dirty(&mut self) {
+        self.dirty = self.lines.join("\n") != self.clean_content;
     }
 
     fn log_output(&mut self, msg: String) {
@@ -186,7 +194,7 @@ impl ScriptConsoleScreen {
         self.cursor_x = Self::clamp_char_boundary(line, self.cursor_x);
         line.insert(self.cursor_x, c);
         self.cursor_x += c.len_utf8();
-        self.dirty = true;
+        self.recompute_dirty();
         self.ensure_cursor_visible();
     }
 
@@ -197,7 +205,7 @@ impl ScriptConsoleScreen {
         self.lines.insert(self.cursor_y + 1, next_part);
         self.cursor_y += 1;
         self.cursor_x = 0;
-        self.dirty = true;
+        self.recompute_dirty();
         self.ensure_cursor_visible();
     }
 
@@ -209,7 +217,7 @@ impl ScriptConsoleScreen {
                 let prev = Self::prev_char_boundary(line, cur);
                 line.remove(prev);
                 self.cursor_x = prev;
-                self.dirty = true;
+                self.recompute_dirty();
                 self.ensure_cursor_visible();
                 return;
             }
@@ -220,7 +228,7 @@ impl ScriptConsoleScreen {
             let prev_line = &mut self.lines[self.cursor_y];
             self.cursor_x = prev_line.len();
             prev_line.push_str(&current_line);
-            self.dirty = true;
+            self.recompute_dirty();
             self.ensure_cursor_visible();
         }
     }
@@ -230,11 +238,11 @@ impl ScriptConsoleScreen {
         self.cursor_x = Self::clamp_char_boundary(line, self.cursor_x);
         if self.cursor_x < line.len() {
             line.remove(self.cursor_x);
-            self.dirty = true;
+            self.recompute_dirty();
         } else if self.cursor_y + 1 < self.lines.len() {
             let next_line = self.lines.remove(self.cursor_y + 1);
             self.lines[self.cursor_y].push_str(&next_line);
-            self.dirty = true;
+            self.recompute_dirty();
         }
     }
 
@@ -324,6 +332,7 @@ impl ScriptConsoleScreen {
                 }),
                 description: format!("save remote script {name}"),
             };
+            self.clean_content = content;
             self.dirty = false;
             self.log_output(format!("--- Saved remote script {name} ---"));
             return Ok(());
@@ -332,6 +341,7 @@ impl ScriptConsoleScreen {
             fs::create_dir_all(parent).map_err(|e| format!("Failed to create directories: {e}"))?;
         }
         fs::write(&path, &content).map_err(|e| format!("Save failed: {e}"))?;
+        self.clean_content = content;
         self.dirty = false;
         self.log_output(format!("--- Saved script {name} ---"));
         Ok(())
@@ -694,6 +704,7 @@ impl Screen for ScriptConsoleScreen {
         self.editor_scroll_x = 0;
         self.focus = Focus::Editor;
         self.current_file = Some(path.to_path_buf());
+        self.clean_content = self.lines.join("\n");
         self.dirty = false;
 
         let file_name = path
@@ -878,5 +889,17 @@ mod tests {
             "expected captured Rhai print output in {:?}",
             screen.console_logs
         );
+    }
+
+    #[test]
+    fn script_console_clears_dirty_when_edited_back_to_clean() {
+        let mut screen = ScriptConsoleScreen::new();
+        assert_eq!(screen.unsaved_count(), 0);
+
+        screen.handle_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+        assert_eq!(screen.unsaved_count(), 1);
+
+        screen.handle_key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
+        assert_eq!(screen.unsaved_count(), 0);
     }
 }

@@ -109,6 +109,7 @@ pub struct EntityInspectorScreen {
     pub last_table_width: u16,
     pub filter_active: bool,
     pub filter_input: TextInput,
+    pub(super) clean_snapshot: Option<String>,
 }
 
 impl EntityInspectorScreen {
@@ -157,6 +158,7 @@ impl EntityInspectorScreen {
             last_table_width: 60,
             filter_active: false,
             filter_input: TextInput::new().with_placeholder("filter fields..."),
+            clean_snapshot: None,
         };
         screen.load_table();
         if is_raw_content_category(&screen.category) {
@@ -173,6 +175,13 @@ impl EntityInspectorScreen {
                 }
             }
         }
+        screen.clean_snapshot = if screen.is_draft {
+            None
+        } else if is_raw_content_category(&screen.category) {
+            Some(screen.raw_editor.to_string_content())
+        } else {
+            screen.serialize_registry_data().ok()
+        };
         screen.original_path = screen.resolve_save_path().ok();
         screen
     }
@@ -188,6 +197,73 @@ impl EntityInspectorScreen {
         self.raw_editor = RawTomlEditor::for_mode(mode);
         self.raw_editor.set_content(content);
         self.view_mode = ViewMode::RawToml;
+        self.clean_snapshot = Some(self.raw_editor.to_string_content());
+        self.recompute_dirty();
+    }
+
+    /// Sets the clean baseline snapshot and recomputes [`EntityInspectorScreen::dirty`].
+    pub fn set_clean_snapshot(&mut self, snapshot: Option<String>) {
+        self.clean_snapshot = snapshot;
+        if is_raw_content_category(&self.category) {
+            if let Some(ref base) = self.clean_snapshot {
+                self.raw_editor.set_clean_content(base.clone());
+            }
+        }
+        self.recompute_dirty();
+    }
+
+    /// Marks the current entity state as clean and updates the clean baseline snapshot.
+    pub fn mark_clean(&mut self) {
+        self.is_draft = false;
+        self.raw_editor.mark_clean();
+        self.clean_snapshot = if is_raw_content_category(&self.category) {
+            Some(self.raw_editor.to_string_content())
+        } else {
+            self.serialize_registry_data().ok()
+        };
+        self.dirty = false;
+    }
+
+    /// Recomputes `dirty` by comparing the current entity/raw buffer to `clean_snapshot`.
+    pub fn recompute_dirty(&mut self) {
+        if self.is_draft {
+            self.dirty = true;
+            return;
+        }
+        if is_raw_content_category(&self.category) {
+            let current = self.raw_editor.to_string_content();
+            self.dirty = self.clean_snapshot.as_deref() != Some(current.as_str());
+            self.raw_editor.dirty = self.dirty;
+            return;
+        }
+        if self.view_mode == ViewMode::RawToml {
+            if self.raw_editor.error.is_some() {
+                self.dirty = self.raw_editor.dirty;
+                return;
+            }
+            let current = self.raw_editor.to_string_content();
+            self.dirty = match self.clean_snapshot.as_deref() {
+                Some(base) => !persistence::snapshots_equal(&current, base),
+                None => true,
+            };
+            self.raw_editor.dirty = self.dirty;
+            return;
+        }
+        self.dirty = match (
+            self.serialize_registry_data().ok(),
+            self.clean_snapshot.as_deref(),
+        ) {
+            (Some(curr), Some(base)) => !persistence::snapshots_equal(&curr, base),
+            _ => true,
+        };
+    }
+
+    pub fn serialize_from_registry(
+        registry: &TemplateRegistry,
+        category: &str,
+        template_id: &str,
+    ) -> Result<String, Box<dyn std::error::Error>> {
+        persistence::serialize_template_from_registry(registry, category, template_id)
     }
 
     fn load_table(&mut self) {
@@ -787,7 +863,7 @@ impl EntityInspectorScreen {
         if let Some(value) = value_opt {
             if value != old_value {
                 if self.update_registry(&field, &value).is_ok() {
-                    self.dirty = true;
+                    self.recompute_dirty();
                     self.load_table();
                 } else {
                     self.table.rows[row][1] = old_value;
@@ -810,7 +886,7 @@ impl EntityInspectorScreen {
             &updated_toml,
             &mut self.registry,
         )?;
-        self.dirty = true;
+        self.recompute_dirty();
         self.load_table();
         Ok(())
     }
@@ -940,7 +1016,7 @@ impl EntityInspectorScreen {
             &updated_toml,
             &mut self.registry,
         )?;
-        self.dirty = true;
+        self.recompute_dirty();
         self.load_table();
         Ok(())
     }

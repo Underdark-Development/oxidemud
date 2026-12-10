@@ -1179,3 +1179,69 @@ item_type = "weapon"
     screen.handle_key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE));
     assert_eq!(screen.draft_data.len(), before);
 }
+
+#[test]
+fn test_net_zero_revert_across_entity_switch_clears_unsaved() {
+    let mut screen = EntitiesScreen::new_shared(
+        PathBuf::from("/mock/content"),
+        TemplateRegistry::new(),
+        FileMap::new(),
+    );
+    screen.apply_remote_content(vec![
+        (
+            "items/sword.toml".to_string(),
+            "id = \"sword\"\nname = \"Iron Sword\"\ndescription = \"A sword.\"\nitem_type = \"weapon\"\n".to_string(),
+        ),
+        (
+            "items/shield.toml".to_string(),
+            "id = \"shield\"\nname = \"Oak Shield\"\ndescription = \"A shield.\"\nitem_type = \"armor\"\n".to_string(),
+        ),
+    ]);
+    assert_eq!(screen.unsaved_count(), 0);
+
+    // 1. Open sword and edit its name (`"Iron Sword"` -> `"Iron Sword!"`)
+    screen.open_detail("items".into(), "sword".into());
+    assert_eq!(screen.focus, Focus::Detail);
+    let name_row = screen
+        .detail
+        .as_ref()
+        .unwrap()
+        .row_metadata
+        .iter()
+        .position(|m| matches!(m, crate::screens::entity_inspector::dynamic_form::RowMeta::Scalar { field, .. } if field == "name"))
+        .expect("name row");
+    screen.detail.as_mut().unwrap().table.selected = Some(name_row);
+    screen.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    screen.handle_key(KeyEvent::new(KeyCode::Char('!'), KeyModifiers::NONE));
+    screen.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert_eq!(screen.unsaved_count(), 1);
+    assert!(screen
+        .unsaved
+        .contains(&("items".to_string(), "sword".to_string())));
+
+    // 2. Switch to shield, then back to sword
+    screen.open_detail("items".into(), "shield".into());
+    assert_eq!(screen.unsaved_count(), 1);
+    screen.open_detail("items".into(), "sword".into());
+    assert!(screen.detail.as_ref().unwrap().dirty);
+
+    // 3. Edit sword's name back to `"Iron Sword"` -> clears dirty and removes from unsaved
+    let name_row = screen
+        .detail
+        .as_ref()
+        .unwrap()
+        .row_metadata
+        .iter()
+        .position(|m| matches!(m, crate::screens::entity_inspector::dynamic_form::RowMeta::Scalar { field, .. } if field == "name"))
+        .expect("name row");
+    screen.detail.as_mut().unwrap().table.selected = Some(name_row);
+    screen.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    screen.handle_key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
+    screen.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+
+    assert!(!screen.detail.as_ref().unwrap().dirty);
+    assert_eq!(screen.unsaved_count(), 0);
+    assert!(!screen
+        .unsaved
+        .contains(&("items".to_string(), "sword".to_string())));
+}

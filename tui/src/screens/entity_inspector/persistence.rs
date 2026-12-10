@@ -11,9 +11,13 @@ impl EntityInspectorScreen {
             ViewMode::Structured => {
                 if let Ok(toml_str) = self.serialize_registry_data() {
                     self.raw_editor.set_content(&toml_str);
+                    if let Some(ref base) = self.clean_snapshot {
+                        self.raw_editor.set_clean_content(base.clone());
+                    }
                     self.validate_raw_editor();
                 }
                 self.view_mode = ViewMode::RawToml;
+                self.recompute_dirty();
             }
             ViewMode::RawToml => {
                 let toml_str = self.raw_editor.to_string_content();
@@ -25,8 +29,9 @@ impl EntityInspectorScreen {
                             &self.template_id,
                             &toml_str,
                         );
-                        self.load_table();
                         self.view_mode = ViewMode::Structured;
+                        self.recompute_dirty();
+                        self.load_table();
                     }
                     Err(e) => {
                         self.raw_editor.error = Some(raw_editor::RawEditorError {
@@ -68,6 +73,7 @@ impl EntityInspectorScreen {
             }
             self.dirty = true;
             self.is_draft = true;
+            self.clean_snapshot = None;
             self.load_table();
         }
     }
@@ -241,9 +247,7 @@ impl EntityInspectorScreen {
             .entry(self.category.clone())
             .or_default()
             .insert(new_lookup, new_path);
-        self.is_draft = false;
-        self.dirty = false;
-        self.raw_editor.dirty = false;
+        self.mark_clean();
 
         Ok(())
     }
@@ -263,116 +267,100 @@ impl EntityInspectorScreen {
         if self.view_mode == ViewMode::RawToml || is_raw_content_category(&self.category) {
             return Ok(self.raw_editor.to_string_content());
         }
-        let s = match self.category.as_str() {
-            "items" => toml::to_string_pretty(
-                self.registry
-                    .items
-                    .get(&self.template_id)
-                    .ok_or("item not found")?,
-            )?,
-            "mobs" => toml::to_string_pretty(
-                self.registry
-                    .mobs
-                    .get(&self.template_id)
-                    .ok_or("mob not found")?,
-            )?,
-            "races" => toml::to_string_pretty(
-                self.registry
-                    .races
-                    .get(&self.template_id)
-                    .ok_or("race not found")?,
-            )?,
-            "classes" => toml::to_string_pretty(
-                self.registry
-                    .classes
-                    .get(&self.template_id)
-                    .ok_or("class not found")?,
-            )?,
-            "skills" => toml::to_string_pretty(
-                self.registry
-                    .skills
-                    .get(&self.template_id)
-                    .ok_or("skill not found")?,
-            )?,
-            "stances" => toml::to_string_pretty(
-                self.registry
-                    .stances
-                    .get(&self.template_id)
-                    .ok_or("stance not found")?,
-            )?,
-            "sets" => toml::to_string_pretty(
-                self.registry
-                    .sets
-                    .get(&self.template_id)
-                    .ok_or("set not found")?,
-            )?,
-            "affixes" => toml::to_string_pretty(
-                self.registry
-                    .affixes
-                    .get(&self.template_id)
-                    .ok_or("affix not found")?,
-            )?,
-            "passives" => toml::to_string_pretty(
-                self.registry
-                    .passives
-                    .get(&self.template_id)
-                    .ok_or("passive not found")?,
-            )?,
-            "areas" => {
-                let area = self
-                    .registry
-                    .areas
-                    .get(&self.template_id)
-                    .ok_or("area not found")?;
-                // Write area metadata without rooms (rooms are separate files)
-                let mut area_meta = area.clone();
-                area_meta.rooms = std::collections::HashMap::new();
-                toml::to_string_pretty(&area_meta)?
-            }
-            "rooms" => toml::to_string_pretty(
-                &self
-                    .registry
-                    .areas
-                    .values()
-                    .find_map(|a| a.rooms.get(&self.template_id))
-                    .ok_or("room not found")?,
-            )?,
-            "shops" => toml::to_string_pretty(
-                self.registry
-                    .shops
-                    .get(&self.template_id)
-                    .ok_or("shop not found")?,
-            )?,
-            "deities" => toml::to_string_pretty(
-                self.registry
-                    .deities
-                    .get(&self.template_id)
-                    .ok_or("deity not found")?,
-            )?,
-            "quests" => toml::to_string_pretty(
-                self.registry
-                    .quests
-                    .get(&self.template_id)
-                    .ok_or("quest not found")?,
-            )?,
-            "factions" => toml::to_string_pretty(
-                self.registry
-                    .factions
-                    .get(&self.template_id)
-                    .ok_or("faction not found")?,
-            )?,
-            "recipes" => toml::to_string_pretty(
-                self.registry
-                    .recipes
-                    .get(&self.template_id)
-                    .ok_or("recipe not found")?,
-            )?,
-            cat if is_raw_content_category(cat) => return Ok(self.raw_editor.to_string_content()),
-            cat => return Err(format!("unknown category: {cat}").into()),
-        };
-        Ok(s)
+        serialize_template_from_registry(&self.registry, &self.category, &self.template_id)
     }
+}
 
+/// Serializes a template `(category, template_id)` from `registry` into pretty TOML.
+pub(crate) fn serialize_template_from_registry(
+    registry: &TemplateRegistry,
+    category: &str,
+    template_id: &str,
+) -> Result<String, Box<dyn std::error::Error>> {
+    let s = match category {
+        "items" => {
+            toml::to_string_pretty(registry.items.get(template_id).ok_or("item not found")?)?
+        }
+        "mobs" => toml::to_string_pretty(registry.mobs.get(template_id).ok_or("mob not found")?)?,
+        "races" => {
+            toml::to_string_pretty(registry.races.get(template_id).ok_or("race not found")?)?
+        }
+        "classes" => {
+            toml::to_string_pretty(registry.classes.get(template_id).ok_or("class not found")?)?
+        }
+        "skills" => {
+            toml::to_string_pretty(registry.skills.get(template_id).ok_or("skill not found")?)?
+        }
+        "stances" => toml::to_string_pretty(
+            registry
+                .stances
+                .get(template_id)
+                .ok_or("stance not found")?,
+        )?,
+        "sets" => toml::to_string_pretty(registry.sets.get(template_id).ok_or("set not found")?)?,
+        "affixes" => {
+            toml::to_string_pretty(registry.affixes.get(template_id).ok_or("affix not found")?)?
+        }
+        "passives" => toml::to_string_pretty(
+            registry
+                .passives
+                .get(template_id)
+                .ok_or("passive not found")?,
+        )?,
+        "areas" => {
+            let area = registry.areas.get(template_id).ok_or("area not found")?;
+            // Write area metadata without rooms (rooms are separate files)
+            let mut area_meta = area.clone();
+            area_meta.rooms = std::collections::HashMap::new();
+            toml::to_string_pretty(&area_meta)?
+        }
+        "rooms" => toml::to_string_pretty(
+            &registry
+                .areas
+                .values()
+                .find_map(|a| a.rooms.get(template_id))
+                .ok_or("room not found")?,
+        )?,
+        "shops" => {
+            toml::to_string_pretty(registry.shops.get(template_id).ok_or("shop not found")?)?
+        }
+        "deities" => {
+            toml::to_string_pretty(registry.deities.get(template_id).ok_or("deity not found")?)?
+        }
+        "quests" => {
+            toml::to_string_pretty(registry.quests.get(template_id).ok_or("quest not found")?)?
+        }
+        "factions" => toml::to_string_pretty(
+            registry
+                .factions
+                .get(template_id)
+                .ok_or("faction not found")?,
+        )?,
+        "recipes" => toml::to_string_pretty(
+            registry
+                .recipes
+                .get(template_id)
+                .ok_or("recipe not found")?,
+        )?,
+        cat => return Err(format!("unknown category: {cat}").into()),
+    };
+    Ok(s)
+}
+
+pub(crate) fn snapshots_equal(current: &str, baseline: &str) -> bool {
+    if current == baseline {
+        return true;
+    }
+    match (
+        current.parse::<toml::Value>(),
+        baseline.parse::<toml::Value>(),
+    ) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
+}
+
+impl EntityInspectorScreen {
     pub(super) fn resolve_save_path_for_id(
         &self,
         target_id: &str,

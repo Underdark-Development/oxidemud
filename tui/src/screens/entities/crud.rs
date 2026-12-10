@@ -163,9 +163,7 @@ impl EntitiesScreen {
                 if let Some(raw) = self.raw_content_override(&cat) {
                     new_detail.set_raw_content(&raw);
                 }
-                if was_dirty {
-                    new_detail.dirty = true;
-                }
+                self.apply_clean_baseline(&mut new_detail, was_dirty);
                 self.detail = Some(new_detail);
             } else {
                 self.focus = Focus::Tree;
@@ -244,9 +242,7 @@ impl EntitiesScreen {
                     saved_raw = Some(detail.raw_editor.to_string_content());
                 }
                 detail.apply_changes(&mut self.working_registry);
-                detail.dirty = false;
-                detail.raw_editor.dirty = false;
-                detail.is_draft = false;
+                detail.mark_clean();
                 if was_id != detail.template_id {
                     prev_id = Some(was_id);
                 }
@@ -341,9 +337,7 @@ impl EntitiesScreen {
                 if let Some(raw) = self.unsaved_raw_files.get(&cat).cloned() {
                     new_detail.set_raw_content(&raw);
                 }
-                if was_dirty {
-                    new_detail.dirty = true;
-                }
+                self.apply_clean_baseline(&mut new_detail, was_dirty);
                 self.detail = Some(new_detail);
             } else {
                 self.focus = Focus::Tree;
@@ -353,6 +347,35 @@ impl EntitiesScreen {
         self.search = None;
         self.search_focus = false;
         self.rebuild_tree();
+    }
+
+    fn apply_clean_baseline(&self, detail: &mut EntityInspectorScreen, keep_dirty: bool) {
+        if !detail.is_draft {
+            let baseline =
+                if crate::screens::entity_inspector::is_raw_content_category(&detail.category) {
+                    if self.is_online() {
+                        self.remote_raw_files.get(&detail.category).cloned()
+                    } else {
+                        detail
+                            .resolve_save_path()
+                            .ok()
+                            .and_then(|p| std::fs::read_to_string(p).ok())
+                    }
+                } else {
+                    EntityInspectorScreen::serialize_from_registry(
+                        &self.registry,
+                        &detail.category,
+                        &detail.template_id,
+                    )
+                    .ok()
+                };
+            if let Some(base) = baseline {
+                detail.set_clean_snapshot(Some(base));
+            }
+        }
+        if keep_dirty && !detail.dirty {
+            detail.dirty = true;
+        }
     }
 
     pub(super) fn sync_detail_changes(&mut self) {
@@ -392,6 +415,20 @@ impl EntitiesScreen {
                 }
                 let inserted = self.unsaved.insert((detail.category.clone(), new_id));
                 if inserted || renamed {
+                    self.rebuild_tree();
+                }
+            } else {
+                let key = (detail.category.clone(), detail.template_id.clone());
+                let removed = self.unsaved.remove(&key);
+                let removed_raw = if crate::screens::entity_inspector::is_raw_content_category(
+                    &detail.category,
+                ) {
+                    self.unsaved_raw_files.remove(&detail.category).is_some()
+                } else {
+                    false
+                };
+                if removed || removed_raw {
+                    detail.apply_changes(&mut self.working_registry);
                     self.rebuild_tree();
                 }
             }
@@ -444,9 +481,7 @@ impl EntitiesScreen {
         if let Some(raw) = self.raw_content_override(&category) {
             detail.set_raw_content(&raw);
         }
-        if is_dirty {
-            detail.dirty = true;
-        }
+        self.apply_clean_baseline(&mut detail, is_dirty);
         self.detail = Some(detail);
         self.focus = Focus::Detail;
     }
