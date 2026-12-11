@@ -2,6 +2,15 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## 0.15.0 - 2026-12-11
+#### Features
+- (**spade,server,ws-rpc**) add imm.kick, RPC keepalives, enriched telemetry, table chips, and dashboard fixes - (ba44de0) - Kevin Lanni
+#### Style
+- (**spade**) fill full-width background on tick drift sparkline row - (9ea8fbb) - Kevin Lanni
+- (**spade**) add dark background to Live Dashboard tick drift sparkline - (eb96a56) - Kevin Lanni
+
+- - -
+
 ## 0.14.0 - 2026-12-10
 #### Features
 - (**combat**) wire durability wear, on_hit triggers, container locks, and consumables - (b88f77c) - Kevin Lanni
