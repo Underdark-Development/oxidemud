@@ -24,7 +24,7 @@ ws-rpc/     — Shared JSON-RPC 2.0 framing & WebSocket RPC client
 bin/        — Server binary entrypoint (main.rs)
 ```
 
-`content/` is a **disk directory** for TOML templates and Rhai scripts — NOT a Rust crate. It sits alongside the crates at the workspace root and is loaded at runtime.
+`content/` is a **disk directory** for TOML templates and Rhai scripts — NOT a Rust crate. It sits alongside the crates at the workspace root and is loaded at runtime. The `oxide-server` executable binary is built by `oxide-bin` (`just server` / `cargo run -p oxide-bin`), whereas `oxide-server` is a library crate.
 
 ## Non-Negotiable Invariants
 
@@ -52,6 +52,7 @@ These rules are absolute. No PR, no matter how small, may violate them.
 - **Update spade and MCP when core changes** — the core crate defines template types, fields, file format conventions, and validation rules. Both the TUI builder (`tui/`) and MCP server (`mcp/`) consume these directly. When adding, removing, or modifying anything in `core` that affects content representation (new template categories, new fields, changed serialization, new validation rules, etc.), update `tui/` and `mcp/` in the same session so they stay consistent. Rely on `lefthook` for full workspace verification upon commit, or fast per-crate checks (`cargo check -p <crate>`) during development.
 - **Source of Truth vs. Human Reference Docs** — Rust source code and `content/` TOML templates are the sole single source of truth for all implementation details. Files in `docs/` (e.g. `docs/game_mechanics.md`, `docs/builder_manual.md`) are secondary human reference guides for MUD builders and admins, NOT implementation specifications.
 - **Human-Facing Presentation Style** — write `docs/` content specifically for human MUD creators. Explain game mechanics, builder workflows, and content template formats conceptually and accessibly. Do NOT pollute human documentation in `docs/` with low-level Rust implementation details (e.g., Rust struct/enum names, memory channels, Tokio primitives, or internal trait hierarchies). Keep code-level technical details in Rust code comments and `ARCHITECTURE.md`.
+- **Live Content Upgrade Safety** — `scripts/install.sh` preserves a live server's `content/` directory on upgrade (writing new baseline templates to `content.default/`). Before adding new fatal `TemplateRegistry::validate()` checks, account for existing deployed content trees and call out any required content updates.
 
 ## Modular development
 
@@ -92,14 +93,14 @@ These rules are absolute. No PR, no matter how small, may violate them.
 
 - **Readability over cleverness** — prefer straightforward code over fancy one-liners. Name things for the reader, not the writer.
 - **Doc comments** — all public items get doc comments (`///`). Internal items get them when the logic is non-obvious.
-- **Tests** — every system and utility function should have unit tests. Use table-driven tests for multiple cases.
+- **Tests** — every system and utility function should have unit tests. Use table-driven tests for multiple cases. Keep unit tests pure and sandbox-safe — do not bind TCP/network sockets in unit tests unless explicitly requested (so `cargo test` and `lefthook` hooks always run cleanly inside the sandbox).
 - **No magic numbers** — name constants with `const` or `enum`. Use `Default` impls for sensible defaults.
 - **Consistent formatting** — `cargo fmt` is non-negotiable. The pre-commit hook enforces it.
 - **Keep docs updated** — when implementing features that affect game mechanics, template fields, or builder-facing capabilities, update the relevant docs in `docs/` (`builder_manual.md`, `game_mechanics.md`, etc.) alongside the code.
 
 ## Commit style
 
-Use conventional commits (`type(scope): message`).
+Use conventional commits (`type(scope): message`). Never run `git push` unless the user explicitly asks to push.
 
 ### Type rules
 
