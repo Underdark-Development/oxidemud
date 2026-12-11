@@ -708,7 +708,7 @@ impl LiveDashboardScreen {
             Sparkline::default()
                 .block(Block::default().title(drift_title))
                 .data(&self.drift_history)
-                .style(Style::default().fg(drift_color))
+                .style(Style::default().fg(drift_color).bg(theme::BG_DARK))
                 .render(inner_sys[2], buf);
 
             // Stats summary (Clock + WAL + Live + Content)

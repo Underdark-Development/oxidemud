@@ -1401,6 +1401,31 @@ fn test_telemetry_header_clock_and_formatting() {
         "empty players pane should render empty state message"
     );
 
+    // Tick Drift title row stays default bg while the sparkline bar row uses BG_DARK
+    let mut drift_title_y = None;
+    for y in (m.y + 1)..(m.y + m.height.saturating_sub(1)) {
+        let mut row_str = String::new();
+        for x in (m.x + 1)..(m.x + m.width.saturating_sub(1)) {
+            row_str.push_str(buf[(x, y)].symbol());
+        }
+        if row_str.contains("Tick Drift:") {
+            drift_title_y = Some(y);
+            break;
+        }
+    }
+    let drift_title_y = drift_title_y.expect("Tick Drift title row should exist");
+    let spark_bar_y = drift_title_y + 1;
+    assert_ne!(
+        buf[(m.x + 1, drift_title_y)].bg,
+        theme::BG_DARK,
+        "Tick Drift title row should not paint BG_DARK"
+    );
+    assert_eq!(
+        buf[(m.x + 1, spark_bar_y)].bg,
+        theme::BG_DARK,
+        "Tick Drift sparkline bar row should use BG_DARK"
+    );
+
     // max_clients == 0 falls back to "-" without a fake "/ 50" cap
     let mut no_cap_screen = LiveDashboardScreen::new();
     no_cap_screen.update_telemetry(
