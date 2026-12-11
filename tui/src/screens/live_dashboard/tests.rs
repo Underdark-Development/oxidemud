@@ -1420,11 +1420,13 @@ fn test_telemetry_header_clock_and_formatting() {
         theme::BG_DARK,
         "Tick Drift title row should not paint BG_DARK"
     );
-    assert_eq!(
-        buf[(m.x + 1, spark_bar_y)].bg,
-        theme::BG_DARK,
-        "Tick Drift sparkline bar row should use BG_DARK"
-    );
+    for x in (m.x + 1)..(m.x + m.width.saturating_sub(1)) {
+        assert_eq!(
+            buf[(x, spark_bar_y)].bg,
+            theme::BG_DARK,
+            "Tick Drift sparkline bar row should use full-width BG_DARK (col {x})"
+        );
+    }
 
     // max_clients == 0 falls back to "-" without a fake "/ 50" cap
     let mut no_cap_screen = LiveDashboardScreen::new();

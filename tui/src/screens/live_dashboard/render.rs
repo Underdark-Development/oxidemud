@@ -705,6 +705,15 @@ impl LiveDashboardScreen {
                 theme::POSITIVE
             };
             let drift_title = format!("Tick Drift: {:.1}ms", last_drift);
+            if inner_sys[2].height >= 2 {
+                let bar_y = inner_sys[2].y + 1;
+                for x in inner_sys[2].x..inner_sys[2].x + inner_sys[2].width {
+                    if let Some(cell) = buf.cell_mut((x, bar_y)) {
+                        cell.set_char(' ');
+                        cell.set_style(Style::default().bg(theme::BG_DARK));
+                    }
+                }
+            }
             Sparkline::default()
                 .block(Block::default().title(drift_title))
                 .data(&self.drift_history)
