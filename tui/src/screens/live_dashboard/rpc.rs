@@ -206,7 +206,7 @@ impl LiveDashboardScreen {
         self.ping_ms = ping_ms;
         let drift_u64 = (telemetry.pulse_drift_ms.max(0.0) * 10.0) as u64;
         self.drift_history.push(drift_u64);
-        if self.drift_history.len() > 30 {
+        if self.drift_history.len() > 256 {
             self.drift_history.remove(0);
         }
 
@@ -368,16 +368,28 @@ impl LiveDashboardScreen {
 
     pub(super) fn submit_kick(&mut self) {
         if let Some(target) = self.kick_target.take() {
-            self.action = ScreenAction::RpcCall {
-                method: "imm.force_command".into(),
-                params: serde_json::json!({
+            let msg = self.kick_message_input.trim();
+            let params = if msg.is_empty() {
+                serde_json::json!({
                     "player_name": target,
-                    "command": "quit",
                     "confirm": true
-                }),
+                })
+            } else {
+                serde_json::json!({
+                    "player_name": target,
+                    "message": msg,
+                    "confirm": true
+                })
+            };
+            self.action = ScreenAction::RpcCall {
+                method: "imm.kick".into(),
+                params,
                 description: format!("Kick Player {target}"),
             };
         }
         self.kick_dialog_open = false;
+        self.kick_message_input.clear();
+        self.kick_message_cursor = 0;
+        self.kick_focus_idx = 1;
     }
 }

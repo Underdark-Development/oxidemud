@@ -228,8 +228,8 @@ pub(super) const CONNECT_BUTTONS: [(&str, theme::ButtonVariant); 2] = [
 ];
 
 pub(super) const KICK_BUTTONS: [(&str, theme::ButtonVariant); 2] = [
-    ("Confirm Kick (y)", theme::ButtonVariant::Destructive),
-    ("Cancel (n)", theme::ButtonVariant::Neutral),
+    ("Confirm Kick (Enter)", theme::ButtonVariant::Destructive),
+    ("Cancel (Esc)", theme::ButtonVariant::Neutral),
 ];
 
 pub(super) const GECHO_BUTTONS: [(&str, theme::ButtonVariant); 2] = [
@@ -378,12 +378,20 @@ impl LiveDashboardScreen {
 
         let target_name = self.kick_target.as_deref().unwrap_or("Unknown");
         let inner = dialog_inner(dialog_area);
-        let msg = format!("Disconnect player '{target_name}'?");
+        let msg = format!("Disconnect '{target_name}'? (optional message):");
         buf.set_string(
             inner.x,
             inner.y,
             &msg,
             Style::default().fg(theme::FG).bg(theme::BG_DARK),
+        );
+
+        render_prompt_input(
+            buf,
+            inner,
+            &self.kick_message_input,
+            self.kick_message_cursor,
+            inner.y + 1,
         );
 
         let row_y = inner.y + inner.height - 1;
@@ -809,8 +817,11 @@ impl LiveDashboardScreen {
             buf.set_string(
                 role_x + 7,
                 curr_y,
-                tag,
-                Style::default().fg(color).add_modifier(Modifier::BOLD),
+                format!(" {tag} "),
+                Style::default()
+                    .fg(color)
+                    .bg(theme::SURFACE)
+                    .add_modifier(Modifier::BOLD),
             );
         }
         curr_y += 2;

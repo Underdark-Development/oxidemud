@@ -28,6 +28,13 @@ use oxide_core::{
 static SERVER_START: OnceLock<Instant> = OnceLock::new();
 static LAST_PULSE_DRIFT_TENTHS_MS: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
+static PEAK_PULSE_DRIFT_TENTHS_MS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+static PEAK_MEMORY_BYTES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static PEAK_CPU_TENTHS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static PEAK_PLAYERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static LOGINS_SINCE_BOOT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static COMMANDS_TOTAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static MOTD: OnceLock<std::sync::RwLock<Option<String>>> = OnceLock::new();
 static BANNER: OnceLock<std::sync::RwLock<Option<String>>> = OnceLock::new();
 pub(crate) static DB: OnceLock<Arc<Mutex<oxide_data::Database>>> = OnceLock::new();
@@ -520,6 +527,8 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
     let (tx, mut output_rx) = tokio::sync::mpsc::unbounded_channel();
     let mut conn = TelnetConnection::new_with_tx(conn_id.clone(), tx);
     let mut login_flow = LoginFlow::new();
+    let kick_notify = std::sync::Arc::new(tokio::sync::Notify::new());
+    let kick_notify_writer = kick_notify.clone();
 
     let conn_id_clone = conn_id.clone();
     let output_handle = tokio::spawn(async move {
@@ -550,6 +559,19 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
                     .write_all(b"\r\nYou have been kicked from the server by an administrator.\r\n")
                     .await;
                 let _ = tokio::time::timeout(Duration::from_millis(50), writer_half.flush()).await;
+                let _ = writer_half.shutdown().await;
+                kick_notify_writer.notify_one();
+                break;
+            } else if let Some(msg) = bytes.strip_prefix(b"\x00\xFFKICK:") {
+                if !msg.is_empty() {
+                    let _ = writer_half.write_all(b"\r\n").await;
+                    let _ = writer_half.write_all(msg).await;
+                    let _ = writer_half.write_all(b"\r\n").await;
+                    let _ =
+                        tokio::time::timeout(Duration::from_millis(50), writer_half.flush()).await;
+                }
+                let _ = writer_half.shutdown().await;
+                kick_notify_writer.notify_one();
                 break;
             } else {
                 if last_was_prompt {
@@ -590,40 +612,55 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
         let is_login_state = !login_flow.state().is_playing();
         let is_pre_auth = login_flow.state().is_pre_auth();
         let mut line_too_long: Option<bool> = None;
-        let read_result = if is_login_state {
-            let bounded_future = read_line_bounded(
-                &mut buf_reader,
-                &mut raw_line,
-                &mut line,
-                MAX_LOGIN_LINE_LENGTH + 2,
-            );
-            let res = if is_pre_auth {
-                match tokio::time::timeout(LOGIN_READ_TIMEOUT, bounded_future).await {
-                    Ok(result) => result,
-                    Err(_elapsed) => {
-                        conn.send_line("\r\nTimed out waiting for input.");
-                        tracing::info!(
-                            "Connection ({conn_id}) dropped: timed out waiting for input"
-                        );
-                        conn.disconnect();
-                        break;
-                    }
-                }
-            } else {
-                bounded_future.await
-            };
-            match res {
-                Ok(BoundedRead::Eof) => Ok(0),
-                Ok(BoundedRead::Ok) => Ok(line.len()),
-                Ok(BoundedRead::TooLong { saw_newline }) => {
-                    line_too_long = Some(saw_newline);
-                    Ok(MAX_LOGIN_LINE_LENGTH + 1)
-                }
-                Err(e) => Err(e),
+        let mut timed_out_in_login = false;
+        let read_result = tokio::select! {
+            biased;
+            _ = kick_notify.notified() => {
+                tracing::info!("Connection ({conn_id}) kicked by administrator");
+                conn.disconnect();
+                break;
             }
-        } else {
-            buf_reader.read_line(&mut line).await
+            res = async {
+                if is_login_state {
+                    let bounded_future = read_line_bounded(
+                        &mut buf_reader,
+                        &mut raw_line,
+                        &mut line,
+                        MAX_LOGIN_LINE_LENGTH + 2,
+                    );
+                    let res = if is_pre_auth {
+                        match tokio::time::timeout(LOGIN_READ_TIMEOUT, bounded_future).await {
+                            Ok(result) => result,
+                            Err(_elapsed) => {
+                                conn.send_line("\r\nTimed out waiting for input.");
+                                tracing::info!(
+                                    "Connection ({conn_id}) dropped: timed out waiting for input"
+                                );
+                                conn.disconnect();
+                                timed_out_in_login = true;
+                                return Ok(0);
+                            }
+                        }
+                    } else {
+                        bounded_future.await
+                    };
+                    match res {
+                        Ok(BoundedRead::Eof) => Ok(0),
+                        Ok(BoundedRead::Ok) => Ok(line.len()),
+                        Ok(BoundedRead::TooLong { saw_newline }) => {
+                            line_too_long = Some(saw_newline);
+                            Ok(MAX_LOGIN_LINE_LENGTH + 1)
+                        }
+                        Err(e) => Err(e),
+                    }
+                } else {
+                    buf_reader.read_line(&mut line).await
+                }
+            } => res,
         };
+        if timed_out_in_login {
+            break;
+        }
         match read_result {
             Ok(0) => {
                 tracing::info!("Connection ({conn_id}) closed");
@@ -762,6 +799,8 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
                             if let Some(tx) = conn.output_sender() {
                                 reg.register(entity, tx);
                                 reg.set_protocol(entity, conn.protocol_name());
+                                record_player_login();
+                                record_online_players(reg.player_count());
                             }
 
                             // Load or initialize channel preferences
@@ -1269,10 +1308,47 @@ pub fn get_uptime_secs() -> u64 {
 pub fn record_pulse_drift_ms(drift_ms: f64) {
     let tenths = (drift_ms.max(0.0) * 10.0).round() as u64;
     LAST_PULSE_DRIFT_TENTHS_MS.store(tenths, std::sync::atomic::Ordering::Relaxed);
+    PEAK_PULSE_DRIFT_TENTHS_MS.fetch_max(tenths, std::sync::atomic::Ordering::Relaxed);
 }
 
 pub fn get_pulse_drift_ms() -> f64 {
     LAST_PULSE_DRIFT_TENTHS_MS.load(std::sync::atomic::Ordering::Relaxed) as f64 / 10.0
+}
+
+pub fn get_peak_pulse_drift_ms() -> f64 {
+    PEAK_PULSE_DRIFT_TENTHS_MS.load(std::sync::atomic::Ordering::Relaxed) as f64 / 10.0
+}
+
+pub fn record_memory_bytes(bytes: u64) -> u64 {
+    let prev = PEAK_MEMORY_BYTES.fetch_max(bytes, std::sync::atomic::Ordering::Relaxed);
+    prev.max(bytes)
+}
+
+pub fn record_cpu_pct(pct: f32) -> f32 {
+    let tenths = (pct.max(0.0) * 10.0).round() as u64;
+    let prev = PEAK_CPU_TENTHS.fetch_max(tenths, std::sync::atomic::Ordering::Relaxed);
+    prev.max(tenths) as f32 / 10.0
+}
+
+pub fn record_online_players(count: usize) -> usize {
+    let prev = PEAK_PLAYERS.fetch_max(count, std::sync::atomic::Ordering::Relaxed);
+    prev.max(count)
+}
+
+pub fn record_player_login() {
+    LOGINS_SINCE_BOOT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn get_logins_since_boot() -> u64 {
+    LOGINS_SINCE_BOOT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn record_player_command() {
+    COMMANDS_TOTAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn get_commands_total() -> u64 {
+    COMMANDS_TOTAL.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 fn format_uptime() -> String {
@@ -1319,7 +1395,11 @@ fn send_server_greeting(conn: &mut dyn Connection, registry: &ConnectionRegistry
     let uptime = format_uptime();
     let current_conns = registry.player_count();
     let max_conns = config.max_clients;
-    let room_count = world.query::<&oxide_core::RoomKey>().iter().count();
+    let room_count = world
+        .query::<&oxide_core::RoomKey>()
+        .without::<&oxide_core::VoidRoom>()
+        .iter()
+        .count();
     let mob_count = world.query::<&oxide_core::Npc>().iter().count();
     let item_count = world.query::<&oxide_core::Item>().iter().count();
 

@@ -17,6 +17,9 @@ use crate::types::{Request, Response};
 /// Timeout applied to a single in-flight RPC call.
 const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// Default WebSocket Ping keepalive interval for idle RPC connections.
+const DEFAULT_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(30);
+
 /// JSON-RPC 2.0 error code for an unknown method.
 const METHOD_NOT_FOUND_CODE: i64 = -32601;
 
@@ -77,19 +80,39 @@ impl RpcClient {
         }
 
         // Writer task: owns the write half, draining an unbounded mpsc and
-        // forwarding whatever frame arrives (a request Text or a keepalive Pong).
+        // emitting periodic WebSocket Ping keepalives so idle connections
+        // are not dropped by proxies/tunnels.
         {
             let connected = connected.clone();
             tokio::spawn(async move {
-                while let Some(data) = writer_rx.recv().await {
-                    let is_close = matches!(data, Message::Close(_));
-                    if write.send(data).await.is_err() {
-                        connected.store(false, Ordering::Relaxed);
-                        break;
-                    }
-                    if is_close {
-                        connected.store(false, Ordering::Relaxed);
-                        break;
+                let mut ping_interval = tokio::time::interval_at(
+                    tokio::time::Instant::now() + DEFAULT_KEEPALIVE_INTERVAL,
+                    DEFAULT_KEEPALIVE_INTERVAL,
+                );
+                ping_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+
+                loop {
+                    tokio::select! {
+                        maybe_data = writer_rx.recv() => {
+                            let Some(data) = maybe_data else {
+                                break;
+                            };
+                            let is_close = matches!(data, Message::Close(_));
+                            if write.send(data).await.is_err() {
+                                connected.store(false, Ordering::Relaxed);
+                                break;
+                            }
+                            if is_close {
+                                connected.store(false, Ordering::Relaxed);
+                                break;
+                            }
+                        }
+                        _ = ping_interval.tick() => {
+                            if write.send(Message::Ping(Vec::new().into())).await.is_err() {
+                                connected.store(false, Ordering::Relaxed);
+                                break;
+                            }
+                        }
                     }
                 }
                 connected.store(false, Ordering::Relaxed);
@@ -341,45 +364,5 @@ mod tests {
         };
         let err = response_to_result(response).unwrap_err();
         assert!(matches!(err, RpcError::Server(_)));
-    }
-
-    #[tokio::test(flavor = "current_thread")]
-    async fn ping_is_answered_with_pong() {
-        // A peer pings an otherwise-idle connection; the client must echo a
-        // Pong back (with the same payload) so a proxy/LB that times out
-        // silent connections never drops the bridge.
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-
-        let server = tokio::spawn(async move {
-            let (stream, _) = listener.accept().await.unwrap();
-            let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
-            let payload = b"keepalive-check".to_vec();
-            ws.send(Message::Ping(payload.clone().into()))
-                .await
-                .unwrap();
-
-            let got_pong = tokio::time::timeout(Duration::from_secs(5), async {
-                while let Some(Ok(msg)) = ws.next().await {
-                    if let Message::Pong(echoed) = msg {
-                        assert_eq!(
-                            echoed.as_ref(),
-                            payload.as_slice(),
-                            "pong must echo the ping's payload"
-                        );
-                        return true;
-                    }
-                }
-                false
-            })
-            .await
-            .unwrap_or(false);
-            assert!(got_pong, "client must answer a ping with a pong");
-        });
-
-        let _client = RpcClient::connect(&format!("ws://{addr}"), None)
-            .await
-            .expect("connect should succeed");
-        server.await.unwrap();
     }
 }

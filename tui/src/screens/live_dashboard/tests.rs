@@ -133,6 +133,7 @@ fn test_kick_action_emits_rpc_call() {
             rooms: 10,
             mobs: 5,
             items: 5,
+            ..Default::default()
         },
         game_time: "12:00".into(),
         players: vec![OnlinePlayerInfo {
@@ -163,24 +164,42 @@ fn test_kick_action_emits_rpc_call() {
     assert!(!screen.kick_dialog_open);
     assert!(matches!(screen.take_action(), ScreenAction::None));
 
-    // Re-open kick dialog with 'K' and confirm explicitly with 'y'
+    // Re-open kick dialog with 'K', type an optional message (including 'y'/'n'), Tab -> Enter
     assert!(screen.handle_key(make_key(KeyCode::Char('K'))));
     assert!(screen.kick_dialog_open);
-    assert!(screen.handle_key(make_key(KeyCode::Char('y'))));
+    for ch in "Bye now".chars() {
+        assert!(screen.handle_key(make_key(KeyCode::Char(ch))));
+    }
+    assert!(screen.handle_key(make_key(KeyCode::Tab)));
+    assert!(screen.handle_key(make_key(KeyCode::Enter)));
     assert!(!screen.kick_dialog_open);
 
-    // Verify emitted ScreenAction
     match screen.take_action() {
         ScreenAction::RpcCall {
             method,
             params,
             description,
         } => {
-            assert_eq!(method, "imm.force_command");
+            assert_eq!(method, "imm.kick");
             assert_eq!(params["player_name"], "Gimli");
-            assert_eq!(params["command"], "quit");
+            assert_eq!(params["message"], "Bye now");
             assert_eq!(params["confirm"], true);
             assert!(description.contains("Kick Player Gimli"));
+        }
+        other => panic!("Expected RpcCall, got {other:?}"),
+    }
+
+    // Re-open kick dialog with blank message -> omits message field
+    assert!(screen.handle_key(make_key(KeyCode::Char('K'))));
+    assert!(screen.kick_message_input.is_empty());
+    assert!(screen.handle_key(make_key(KeyCode::Tab)));
+    assert!(screen.handle_key(make_key(KeyCode::Enter)));
+    match screen.take_action() {
+        ScreenAction::RpcCall { method, params, .. } => {
+            assert_eq!(method, "imm.kick");
+            assert_eq!(params["player_name"], "Gimli");
+            assert!(params.get("message").is_none());
+            assert_eq!(params["confirm"], true);
         }
         other => panic!("Expected RpcCall, got {other:?}"),
     }
@@ -233,29 +252,22 @@ fn test_dashboard_pane_focus_cycling_and_number_shortcuts() {
     let mut screen = LiveDashboardScreen::new();
     assert_eq!(screen.focused_pane, DashboardPane::Players);
 
-    // Tab cycles forward: Players -> Logs -> Metrics -> Players
+    // Tab and BackTab toggle cleanly between Players and Logs (Metrics is non-focusable)
     assert!(screen.handle_key(make_key(KeyCode::Tab)));
     assert_eq!(screen.focused_pane, DashboardPane::Logs);
-
-    assert!(screen.handle_key(make_key(KeyCode::Tab)));
-    assert_eq!(screen.focused_pane, DashboardPane::Metrics);
 
     assert!(screen.handle_key(make_key(KeyCode::Tab)));
     assert_eq!(screen.focused_pane, DashboardPane::Players);
 
-    // BackTab cycles backward
     assert!(screen.handle_key(make_key(KeyCode::BackTab)));
-    assert_eq!(screen.focused_pane, DashboardPane::Metrics);
-
-    // Number keys jump directly to panes
-    assert!(screen.handle_key(make_key(KeyCode::Char('3'))));
     assert_eq!(screen.focused_pane, DashboardPane::Logs);
 
+    // Number keys 1 and 2 jump directly to Players and Logs
     assert!(screen.handle_key(make_key(KeyCode::Char('1'))));
-    assert_eq!(screen.focused_pane, DashboardPane::Metrics);
+    assert_eq!(screen.focused_pane, DashboardPane::Players);
 
     assert!(screen.handle_key(make_key(KeyCode::Char('2'))));
-    assert_eq!(screen.focused_pane, DashboardPane::Players);
+    assert_eq!(screen.focused_pane, DashboardPane::Logs);
 }
 
 #[test]
@@ -525,7 +537,7 @@ fn test_mouse_chips_on_kick_dialog() {
     assert!(!screen.kick_dialog_open);
     match screen.take_action() {
         ScreenAction::RpcCall { method, params, .. } => {
-            assert_eq!(method, "imm.force_command");
+            assert_eq!(method, "imm.kick");
             assert_eq!(params["player_name"], "Player1");
         }
         other => panic!("Expected RpcCall kick action, got {other:?}"),
@@ -547,6 +559,7 @@ fn test_mouse_interaction_with_dashboard_panes() {
             rooms: 5,
             mobs: 2,
             items: 3,
+            ..Default::default()
         },
         game_time: "10:00".into(),
         players: vec![
@@ -611,7 +624,7 @@ fn test_mouse_interaction_with_dashboard_panes() {
     screen.handle_key(make_key(KeyCode::Esc));
     assert!(screen.context_menu.is_none());
 
-    // Click on Metrics pane
+    // Clicking System Health does NOT steal focus from Players
     let metrics_click = MouseEvent {
         kind: MouseEventKind::Down(MouseButton::Left),
         column: screen.metrics_rect.x + 2,
@@ -619,7 +632,7 @@ fn test_mouse_interaction_with_dashboard_panes() {
         modifiers: KeyModifiers::NONE,
     };
     screen.handle_mouse(metrics_click, area);
-    assert_eq!(screen.focused_pane, DashboardPane::Metrics);
+    assert_eq!(screen.focused_pane, DashboardPane::Players);
 
     // Click on Header opens connect dialog
     let header_click = MouseEvent {
@@ -1300,18 +1313,34 @@ fn test_telemetry_header_clock_and_formatting() {
     let telemetry = SpadeTelemetry {
         status: "connected".into(),
         uptime_secs: 7320,
+        engine_version: "0.14.0".into(),
         memory_used_bytes: 512 * 1024 * 1024,
+        peak_memory_bytes: 640 * 1024 * 1024,
         total_memory_bytes: 2 * 1024 * 1024 * 1024,
+        cpu_usage_pct: 1.5,
+        peak_cpu_pct: 4.2,
+        db_size_bytes: 4 * 1024 * 1024,
         wal_size_bytes: 4096,
+        last_backup_age_secs: Some(7200),
         dirty_entities: 0,
         pulse_drift_ms: 1.5,
+        pulse_drift_peak_ms: 3.8,
         realm_name: "Aethelgard".into(),
         realm_version: "1.2.0".into(),
         max_clients: 128,
+        peak_players: 14,
+        total_accounts: 48,
+        total_characters: 73,
+        commands_per_min: 42,
+        logins_since_boot: 19,
         live: LiveEntityCounts {
             rooms: 140,
             mobs: 42,
             items: 85,
+            in_combat: 2,
+            corpses: 1,
+            groups: 3,
+            total_entities: 310,
         },
         content: ContentEntityCounts {
             areas: 6,
@@ -1356,21 +1385,50 @@ fn test_telemetry_header_clock_and_formatting() {
         }
         metrics_text.push('\n');
     }
+    let metrics_norm = metrics_text
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
 
     assert!(flat.contains("Online"), "header should show Online status");
     assert!(flat.contains("Aethelgard"), "header should show realm_name");
     assert!(flat.contains("1.2.0"), "header should show realm_version");
     assert!(
-        metrics_text.contains("0 / 128 Active"),
-        "players gauge should use max_clients"
+        flat.contains("OxideMUD v0.14.0"),
+        "header should show engine_version"
+    );
+    assert!(
+        metrics_text.contains("512.0 MB / 2.0 GB · peak 640.0 MB"),
+        "memory gauge should show peak usage"
+    );
+    assert!(
+        metrics_text.contains("1.5% · peak 4.2%"),
+        "cpu gauge should show current and peak cpu load"
+    );
+    assert!(
+        metrics_text.contains("0 / 128 Active · peak 14"),
+        "players gauge should use max_clients and peak players"
+    );
+    assert!(
+        metrics_text.contains("Tick Drift: 1.5ms (peak 3.8ms)"),
+        "tick drift should show peak drift"
     );
     assert!(
         metrics_text.contains("07:00 (Morning) — 3rd of Spring, Year 2"),
         "clock row should display full time and date"
     );
     assert!(
-        metrics_text.contains("140 Rooms · 42 Mobs · 85 Items"),
-        "live row should display spawned room/mob/item counts"
+        metrics_text.contains("4.0 MB · WAL 4 KB (clean) · Backup 2h 0m ago"),
+        "DB row should display db size, WAL state, and backup age"
+    );
+    assert!(
+        metrics_norm.contains("48 Accts · 73 Chars · 42 cmds/min · 19 logins"),
+        "Server row should display account, character, cmd rate, and login stats"
+    );
+    assert!(
+        metrics_norm
+            .contains("140 Rooms · 42 Mobs · 85 Items · 2 Combat · 1 Corpses · 3 Groups · 310 ECS"),
+        "live row should display spawned rooms/mobs/items, combat/corpses/groups, and total ECS"
     );
     assert!(
         metrics_text.contains("6 Areas · 140 Rooms · 24 Mobs · 48 Items"),
@@ -1453,6 +1511,60 @@ fn test_telemetry_header_clock_and_formatting() {
         !no_cap_flat.contains("/ 50"),
         "zero max_clients must not render misleading / 50 fallback"
     );
+
+    // drift_history retains up to 256 samples and fills wide sparkline widths past 30 cols
+    let mut drift_screen = LiveDashboardScreen::new();
+    for i in 0..80u64 {
+        drift_screen.update_telemetry(
+            SpadeTelemetry {
+                status: "connected".into(),
+                pulse_drift_ms: ((i % 5) + 1) as f64,
+                max_clients: 128,
+                ..Default::default()
+            },
+            ConnectionStatus::Connected,
+            5,
+        );
+    }
+    assert_eq!(drift_screen.drift_history.len(), 80);
+
+    for _ in 0..220 {
+        drift_screen.update_telemetry(
+            SpadeTelemetry {
+                status: "connected".into(),
+                pulse_drift_ms: 2.0,
+                max_clients: 128,
+                ..Default::default()
+            },
+            ConnectionStatus::Connected,
+            5,
+        );
+    }
+    assert_eq!(drift_screen.drift_history.len(), 256);
+
+    let wide_area = Rect::new(0, 0, 140, 36);
+    let mut wide_buf = Buffer::empty(wide_area);
+    drift_screen.render(wide_area, &mut wide_buf, None);
+    let wm = drift_screen.metrics_rect;
+    let mut w_title_y = None;
+    for y in (wm.y + 1)..(wm.y + wm.height.saturating_sub(1)) {
+        let mut s = String::new();
+        for x in (wm.x + 1)..(wm.x + wm.width.saturating_sub(1)) {
+            s.push_str(wide_buf[(x, y)].symbol());
+        }
+        if s.contains("Tick Drift:") {
+            w_title_y = Some(y);
+            break;
+        }
+    }
+    let w_bar_y = w_title_y.expect("Tick Drift title row should exist") + 1;
+    let rendered_bars = ((wm.x + 1)..(wm.x + wm.width.saturating_sub(1)))
+        .filter(|&x| wide_buf[(x, w_bar_y)].symbol() != " ")
+        .count();
+    assert!(
+        rendered_bars > 30,
+        "sparkline should fill past 30 columns when data permits (got {rendered_bars})"
+    );
 }
 
 #[test]
@@ -1512,9 +1624,41 @@ fn test_players_table_roles_hp_states_and_character_summary() {
         flat.push('\n');
     }
     assert!(flat.contains("Grom"));
-    assert!(flat.contains("Admin"));
+    assert!(flat.contains(" Admin "));
     assert!(flat.contains("L17 Orc Warrior"));
     assert!(flat.contains("120/120"));
+
+    // Selected row preserves role chip colors/bg, HP semantic color, and row bg
+    let row_y = (0..area.height)
+        .find(|&y| {
+            let line: String = (0..area.width)
+                .map(|x| buf[(x, y)].symbol().to_string())
+                .collect();
+            line.contains("Grom") && line.contains("120/120")
+        })
+        .expect("rendered player row should exist");
+
+    let find_sub_x = |needle: &str| -> u16 {
+        let line: String = (0..area.width)
+            .map(|x| buf[(x, row_y)].symbol().to_string())
+            .collect();
+        let byte_idx = line
+            .find(needle)
+            .unwrap_or_else(|| panic!("missing {needle}"));
+        line[..byte_idx].chars().count() as u16
+    };
+
+    let admin_x = find_sub_x(" Admin ") + 1;
+    assert_eq!(buf[(admin_x, row_y)].fg, theme::DANGER);
+    assert_eq!(buf[(admin_x, row_y)].bg, theme::BG_DARK);
+
+    let hp_x = find_sub_x("120/120");
+    assert_eq!(buf[(hp_x, row_y)].fg, theme::POSITIVE);
+    assert_eq!(buf[(hp_x, row_y)].bg, theme::SURFACE);
+
+    let grom_x = find_sub_x("Grom");
+    assert_eq!(buf[(grom_x, row_y)].fg, theme::FG_BRIGHT);
+    assert_eq!(buf[(grom_x, row_y)].bg, theme::SURFACE);
 }
 
 #[test]
@@ -1616,4 +1760,31 @@ fn test_player_action_menu_contextual_items_studio_bridge_and_teleport() {
         }
         other => panic!("expected imm.teleport RpcCall, got {other:?}"),
     }
+}
+
+#[test]
+fn test_full_log_clear_logs_and_esc_behavior() {
+    let mut screen = LiveDashboardScreen::new();
+    screen.add_log("[INFO] First line".into());
+    screen.add_log("[WARN] Second line".into());
+    screen.view_mode = DashboardView::FullLog;
+    screen.log_stream.filter_text.query = "WARN".into();
+
+    // Ctrl+C must NOT clear logs
+    let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    assert!(!screen.handle_key(ctrl_c));
+    assert_eq!(screen.logs.len(), 2);
+
+    // Esc clears active filter first (stays in FullLog)
+    assert!(screen.handle_key(make_key(KeyCode::Esc)));
+    assert!(screen.log_stream.filter_text.query.is_empty());
+    assert_eq!(screen.view_mode, DashboardView::FullLog);
+
+    // Bare 'c' clears logs cleanly
+    assert!(screen.handle_key(make_key(KeyCode::Char('c'))));
+    assert!(screen.logs.is_empty());
+
+    // Esc when no filter is active closes FullLog back to Dashboard
+    assert!(screen.handle_key(make_key(KeyCode::Esc)));
+    assert_eq!(screen.view_mode, DashboardView::Dashboard);
 }

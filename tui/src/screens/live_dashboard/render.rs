@@ -34,6 +34,22 @@ pub fn role_badge(access_level: &str) -> Option<(&'static str, Color)> {
     }
 }
 
+pub(super) fn role_chip_span(access_level: &str, selected_row: bool) -> Option<Span<'static>> {
+    let (tag, color) = role_badge(access_level)?;
+    let chip_bg = if selected_row {
+        theme::BG_DARK
+    } else {
+        theme::SURFACE
+    };
+    Some(Span::styled(
+        format!(" {tag} "),
+        Style::default()
+            .fg(color)
+            .bg(chip_bg)
+            .add_modifier(Modifier::BOLD),
+    ))
+}
+
 pub fn format_character_summary(p: &OnlinePlayerInfo) -> String {
     format!("L{} {} {}", p.level, p.race, p.class)
 }
@@ -108,6 +124,16 @@ pub fn format_uptime_secs(secs: u64) -> String {
         format!("{mins}m {rem_s}s")
     } else {
         format!("{rem_s}s")
+    }
+}
+
+pub fn format_bytes_compact(bytes: u64) -> String {
+    if bytes >= 1024 * 1024 * 1024 {
+        format!("{:.1} GB", bytes as f64 / (1024.0 * 1024.0 * 1024.0))
+    } else if bytes >= 1024 * 1024 {
+        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+    } else {
+        format!("{} KB", bytes / 1024)
     }
 }
 
@@ -575,6 +601,13 @@ impl LiveDashboardScreen {
                     ));
                 }
             }
+            if !t.engine_version.is_empty() {
+                header_spans.push(Span::styled("  │  ", theme::text_muted()));
+                header_spans.push(Span::styled(
+                    format!("OxideMUD v{}", t.engine_version),
+                    theme::text_muted(),
+                ));
+            }
         }
         header_spans.extend([
             Span::styled("  │  Host: ", theme::text_muted()),
@@ -600,7 +633,7 @@ impl LiveDashboardScreen {
             let (sys_area, player_area) = if is_small {
                 let small_chunks = Layout::default()
                     .direction(Direction::Vertical)
-                    .constraints([Constraint::Length(16), Constraint::Min(6)])
+                    .constraints([Constraint::Length(19), Constraint::Min(6)])
                     .split(chunks[1]);
                 (small_chunks[0], small_chunks[1])
             } else {
@@ -614,9 +647,8 @@ impl LiveDashboardScreen {
             self.metrics_rect = sys_area;
             self.players_rect = player_area;
 
-            // --- Left/Top: System & Database Health Pane ---
-            let sys_block =
-                pane_block("System Health", self.focused_pane == DashboardPane::Metrics);
+            // --- Left/Top: System & Database Health Pane (non-focusable) ---
+            let sys_block = pane_block("System Health", false);
             sys_block.render(sys_area, buf);
 
             let inner_sys = Layout::default()
@@ -624,9 +656,10 @@ impl LiveDashboardScreen {
                 .margin(1)
                 .constraints([
                     Constraint::Length(2), // Memory Gauge
+                    Constraint::Length(2), // CPU Gauge
                     Constraint::Length(2), // Players Gauge
                     Constraint::Length(2), // Sparkline Tick Drift
-                    Constraint::Min(8),    // Stats Summary
+                    Constraint::Min(9),    // Stats Summary
                 ])
                 .split(sys_area);
 
@@ -635,6 +668,11 @@ impl LiveDashboardScreen {
                 .telemetry
                 .as_ref()
                 .map(|t| t.memory_used_bytes)
+                .unwrap_or(0);
+            let peak_mem = self
+                .telemetry
+                .as_ref()
+                .map(|t| t.peak_memory_bytes)
                 .unwrap_or(0);
             let mem_total = self
                 .telemetry
@@ -647,6 +685,7 @@ impl LiveDashboardScreen {
                 0.0
             };
             let mem_used_mb = mem_used as f64 / (1024.0 * 1024.0);
+            let peak_mem_mb = peak_mem as f64 / (1024.0 * 1024.0);
             let mem_total_gb = mem_total as f64 / (1024.0 * 1024.0 * 1024.0);
             let mem_color = if mem_ratio > 0.85 {
                 theme::DANGER
@@ -656,12 +695,19 @@ impl LiveDashboardScreen {
                 theme::PRIMARY
             };
             let mem_label = if mem_total > 0 {
-                format!(
-                    "{:.1} MB / {:.1} GB ({:.1}%)",
-                    mem_used_mb,
-                    mem_total_gb,
-                    mem_ratio * 100.0
-                )
+                if peak_mem > 0 {
+                    format!(
+                        "{:.1} MB / {:.1} GB · peak {:.1} MB",
+                        mem_used_mb, mem_total_gb, peak_mem_mb
+                    )
+                } else {
+                    format!(
+                        "{:.1} MB / {:.1} GB ({:.1}%)",
+                        mem_used_mb,
+                        mem_total_gb,
+                        mem_ratio * 100.0
+                    )
+                }
             } else {
                 "-".to_string()
             };
@@ -673,6 +719,41 @@ impl LiveDashboardScreen {
                 .label(mem_label)
                 .render(inner_sys[0], buf);
 
+            // CPU Gauge
+            let cpu_pct = self
+                .telemetry
+                .as_ref()
+                .map(|t| t.cpu_usage_pct)
+                .unwrap_or(0.0);
+            let peak_cpu_pct = self
+                .telemetry
+                .as_ref()
+                .map(|t| t.peak_cpu_pct)
+                .unwrap_or(0.0);
+            let cpu_ratio = (cpu_pct as f64 / 100.0).clamp(0.0, 1.0);
+            let cpu_color = if cpu_pct > 80.0 {
+                theme::DANGER
+            } else if cpu_pct > 50.0 {
+                theme::WARNING
+            } else {
+                theme::POSITIVE
+            };
+            let cpu_label = if self.telemetry.is_some() {
+                if peak_cpu_pct > 0.0 {
+                    format!("{:.1}% · peak {:.1}%", cpu_pct, peak_cpu_pct)
+                } else {
+                    format!("{:.1}%", cpu_pct)
+                }
+            } else {
+                "-".to_string()
+            };
+            Gauge::default()
+                .block(Block::default().title("CPU Usage"))
+                .gauge_style(Style::default().fg(cpu_color).bg(theme::BG_DARK))
+                .ratio(cpu_ratio)
+                .label(cpu_label)
+                .render(inner_sys[1], buf);
+
             // Players Gauge
             let players_count = self
                 .telemetry
@@ -680,11 +761,14 @@ impl LiveDashboardScreen {
                 .map(|t| t.players.len())
                 .unwrap_or(0);
             let max_cap = self.telemetry.as_ref().map(|t| t.max_clients).unwrap_or(0);
+            let peak_players = self.telemetry.as_ref().map(|t| t.peak_players).unwrap_or(0);
             let (players_ratio, players_label) = if max_cap > 0 {
-                (
-                    (players_count as f64 / max_cap as f64).min(1.0),
-                    format!("{players_count} / {max_cap} Active"),
-                )
+                let lbl = if peak_players > 0 {
+                    format!("{players_count} / {max_cap} Active · peak {peak_players}")
+                } else {
+                    format!("{players_count} / {max_cap} Active")
+                };
+                ((players_count as f64 / max_cap as f64).min(1.0), lbl)
             } else {
                 (0.0, "-".to_string())
             };
@@ -693,10 +777,15 @@ impl LiveDashboardScreen {
                 .gauge_style(Style::default().fg(theme::POSITIVE).bg(theme::BG_DARK))
                 .ratio(players_ratio)
                 .label(players_label)
-                .render(inner_sys[1], buf);
+                .render(inner_sys[2], buf);
 
             // Tick Drift Sparkline
             let last_drift = self.drift_history.last().copied().unwrap_or(0) as f64 / 10.0;
+            let peak_drift = self
+                .telemetry
+                .as_ref()
+                .map(|t| t.pulse_drift_peak_ms)
+                .unwrap_or(0.0);
             let drift_color = if last_drift > 50.0 {
                 theme::DANGER
             } else if last_drift > 15.0 {
@@ -704,25 +793,61 @@ impl LiveDashboardScreen {
             } else {
                 theme::POSITIVE
             };
-            let drift_title = format!("Tick Drift: {:.1}ms", last_drift);
-            if inner_sys[2].height >= 2 {
-                let bar_y = inner_sys[2].y + 1;
-                for x in inner_sys[2].x..inner_sys[2].x + inner_sys[2].width {
+            let drift_title = if peak_drift > 0.0 {
+                format!("Tick Drift: {:.1}ms (peak {:.1}ms)", last_drift, peak_drift)
+            } else {
+                format!("Tick Drift: {:.1}ms", last_drift)
+            };
+            if inner_sys[3].height >= 2 {
+                let bar_y = inner_sys[3].y + 1;
+                for x in inner_sys[3].x..inner_sys[3].x + inner_sys[3].width {
                     if let Some(cell) = buf.cell_mut((x, bar_y)) {
                         cell.set_char(' ');
                         cell.set_style(Style::default().bg(theme::BG_DARK));
                     }
                 }
             }
+            let spark_w = inner_sys[3].width as usize;
+            let start = self.drift_history.len().saturating_sub(spark_w);
+            let drift_slice = &self.drift_history[start..];
             Sparkline::default()
                 .block(Block::default().title(drift_title))
-                .data(&self.drift_history)
+                .data(drift_slice)
                 .style(Style::default().fg(drift_color).bg(theme::BG_DARK))
-                .render(inner_sys[2], buf);
+                .render(inner_sys[3], buf);
 
-            // Stats summary (Clock + WAL + Live + Content)
+            // Stats summary (Clock + DB + Server + Live + Content)
             let live = self.telemetry.as_ref().map(|t| &t.live);
             let content = self.telemetry.as_ref().map(|t| &t.content);
+            let db_size_bytes = self
+                .telemetry
+                .as_ref()
+                .map(|t| t.db_size_bytes)
+                .unwrap_or(0);
+            let backup_str = match self.telemetry.as_ref().and_then(|t| t.last_backup_age_secs) {
+                Some(secs) => format!("{} ago", format_uptime_secs(secs)),
+                None => "none".to_string(),
+            };
+            let total_accounts = self
+                .telemetry
+                .as_ref()
+                .map(|t| t.total_accounts)
+                .unwrap_or(0);
+            let total_characters = self
+                .telemetry
+                .as_ref()
+                .map(|t| t.total_characters)
+                .unwrap_or(0);
+            let commands_per_min = self
+                .telemetry
+                .as_ref()
+                .map(|t| t.commands_per_min)
+                .unwrap_or(0) as usize;
+            let logins_since_boot = self
+                .telemetry
+                .as_ref()
+                .map(|t| t.logins_since_boot)
+                .unwrap_or(0) as usize;
             let dirty = self
                 .telemetry
                 .as_ref()
@@ -740,10 +865,20 @@ impl LiveDashboardScreen {
                 (format!("{dirty} dirty"), theme::WARNING)
             };
 
+            let server_spans = format_entity_counts(&[
+                (total_accounts, "Accts"),
+                (total_characters, "Chars"),
+                (commands_per_min, "cmds/min"),
+                (logins_since_boot, "logins"),
+            ]);
             let live_spans = format_entity_counts(&[
                 (live.map(|l| l.rooms).unwrap_or(0), "Rooms"),
                 (live.map(|l| l.mobs).unwrap_or(0), "Mobs"),
                 (live.map(|l| l.items).unwrap_or(0), "Items"),
+                (live.map(|l| l.in_combat).unwrap_or(0), "Combat"),
+                (live.map(|l| l.corpses).unwrap_or(0), "Corpses"),
+                (live.map(|l| l.groups).unwrap_or(0), "Groups"),
+                (live.map(|l| l.total_entities).unwrap_or(0), "ECS"),
             ]);
             let content_world_1 = format_entity_counts(&[
                 (content.map(|c| c.areas).unwrap_or(0), "Areas"),
@@ -773,6 +908,9 @@ impl LiveDashboardScreen {
                 (content.map(|c| c.socials).unwrap_or(0), "Socials"),
             ]);
 
+            let mut line_server = vec![Span::styled("Server : ", theme::text_muted())];
+            line_server.extend(server_spans);
+
             let mut line_live = vec![Span::styled("Live   : ", theme::text_muted())];
             line_live.extend(live_spans);
 
@@ -797,11 +935,18 @@ impl LiveDashboardScreen {
                     Span::styled(game_time.to_string(), theme::text_bright()),
                 ]),
                 Line::from(vec![
-                    Span::styled("WAL    : ", theme::text_muted()),
-                    Span::styled(format!("{wal_kb} KB  ("), theme::text()),
+                    Span::styled("DB     : ", theme::text_muted()),
+                    Span::styled(
+                        format!(
+                            "{} · WAL {wal_kb} KB (",
+                            format_bytes_compact(db_size_bytes)
+                        ),
+                        theme::text(),
+                    ),
                     Span::styled(dirty_str, Style::default().fg(dirty_color)),
-                    Span::styled(")", theme::text()),
+                    Span::styled(format!(") · Backup {backup_str}"), theme::text()),
                 ]),
+                Line::from(line_server),
                 Line::from(line_live),
                 Line::from(line_content_1),
                 Line::from(line_content_2),
@@ -811,7 +956,7 @@ impl LiveDashboardScreen {
             ];
             Paragraph::new(stats_lines)
                 .wrap(Wrap { trim: false })
-                .render(inner_sys[3], buf);
+                .render(inner_sys[4], buf);
 
             // --- Right/Bottom: Online Players Table Pane ---
             let player_title = format!("Online Players ({})", players_count);
@@ -829,26 +974,45 @@ impl LiveDashboardScreen {
                         .render(Rect::new(inner_p.x, msg_y, inner_p.width, 1), buf);
                 }
             } else {
+                let selected_idx = self.table_state.selected();
                 let rows: Vec<Row> = if let Some(ref t) = self.telemetry {
                     t.players
                         .iter()
-                        .map(|p| {
-                            let mut name_spans = vec![Span::raw(p.name.clone())];
-                            if let Some((tag, color)) = role_badge(&p.access_level) {
+                        .enumerate()
+                        .map(|(idx, p)| {
+                            let is_selected = selected_idx == Some(idx);
+                            let mut name_spans = vec![Span::styled(
+                                p.name.clone(),
+                                Style::default()
+                                    .fg(theme::FG_BRIGHT)
+                                    .add_modifier(Modifier::BOLD),
+                            )];
+                            if let Some(chip) = role_chip_span(&p.access_level, is_selected) {
                                 name_spans.push(Span::raw(" "));
-                                name_spans.push(Span::styled(
-                                    tag,
-                                    Style::default().fg(color).add_modifier(Modifier::BOLD),
-                                ));
+                                name_spans.push(chip);
                             }
                             let (hp_txt, hp_style) = format_hp_state(p);
-                            Row::new(vec![
+                            let idle_txt = format_idle_secs(p.idle_secs);
+                            let idle_style = if p.idle_secs < 5 {
+                                Style::default().fg(theme::POSITIVE)
+                            } else {
+                                theme::text_muted()
+                            };
+                            let row = Row::new(vec![
                                 Cell::from(Line::from(name_spans)),
-                                Cell::from(format_character_summary(p)),
+                                Cell::from(Span::styled(
+                                    format_character_summary(p),
+                                    theme::text(),
+                                )),
                                 Cell::from(Span::styled(hp_txt, hp_style)),
-                                Cell::from(p.room.clone()),
-                                Cell::from(format_idle_secs(p.idle_secs)),
-                            ])
+                                Cell::from(Span::styled(p.room.clone(), theme::text_muted())),
+                                Cell::from(Span::styled(idle_txt, idle_style)),
+                            ]);
+                            if is_selected {
+                                row.style(Style::default().bg(theme::SURFACE))
+                            } else {
+                                row
+                            }
                         })
                         .collect()
                 } else {
@@ -879,12 +1043,7 @@ impl LiveDashboardScreen {
                         ),
                     )
                     .block(player_block)
-                    .row_highlight_style(
-                        Style::default()
-                            .bg(theme::SURFACE)
-                            .fg(theme::PRIMARY)
-                            .add_modifier(Modifier::BOLD),
-                    );
+                    .row_highlight_style(Style::default());
 
                 StatefulWidget::render(table, player_area, buf, &mut self.table_state);
             }
@@ -969,12 +1128,7 @@ impl LiveDashboardScreen {
                 ("I", "Inspect"),
                 ("T", "Teleport"),
                 ("Shift+K", "Kick"),
-                ("C", "Settings"),
-            ],
-            DashboardPane::Metrics => &[
-                ("Tab", "Pane"),
-                ("L", "Full Logs"),
-                ("G", "Global Echo"),
+                ("G", "Echo"),
                 ("S", "Shutdown"),
                 ("C", "Settings"),
             ],
@@ -1131,14 +1285,27 @@ impl LiveDashboardScreen {
             chunks[2]
         };
 
-        HintBar::new(&[
-            ("Tab/Esc", "Dashboard"),
-            ("Space", "Pause"),
-            ("/", "Filter"),
-            ("Ctrl+E", "Export"),
-            ("[/]", "Filter Tab"),
-            ("Esc", "Clear"),
-        ])
-        .render(buf, footer_area);
+        let full_log_hints: &[(&str, &str)] = if self.log_stream.filter_text.query.trim().is_empty()
+        {
+            &[
+                ("Tab/Esc", "Dashboard"),
+                ("Space", "Pause"),
+                ("/", "Filter"),
+                ("C", "Clear Logs"),
+                ("Ctrl+E", "Export"),
+                ("[/]", "Tab"),
+            ]
+        } else {
+            &[
+                ("Esc", "Clear Filter"),
+                ("Tab", "Dashboard"),
+                ("Space", "Pause"),
+                ("/", "Filter"),
+                ("C", "Clear Logs"),
+                ("Ctrl+E", "Export"),
+                ("[/]", "Tab"),
+            ]
+        };
+        HintBar::new(full_log_hints).render(buf, footer_area);
     }
 }

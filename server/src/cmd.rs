@@ -144,6 +144,7 @@ impl CommandDispatch {
                 (oxide_core::LastActivity(std::time::Instant::now()),),
             );
         }
+        crate::record_player_command();
 
         let rewritten = apply_command_shortcuts(input);
         let input = rewritten.as_ref();

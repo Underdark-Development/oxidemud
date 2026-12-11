@@ -36,7 +36,6 @@ pub enum DashboardView {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DashboardPane {
-    Metrics,
     Players,
     Logs,
 }
@@ -44,18 +43,13 @@ pub enum DashboardPane {
 impl DashboardPane {
     pub fn next(self) -> Self {
         match self {
-            DashboardPane::Metrics => DashboardPane::Players,
             DashboardPane::Players => DashboardPane::Logs,
-            DashboardPane::Logs => DashboardPane::Metrics,
+            DashboardPane::Logs => DashboardPane::Players,
         }
     }
 
     pub fn prev(self) -> Self {
-        match self {
-            DashboardPane::Metrics => DashboardPane::Logs,
-            DashboardPane::Players => DashboardPane::Metrics,
-            DashboardPane::Logs => DashboardPane::Players,
-        }
+        self.next()
     }
 }
 
@@ -312,6 +306,8 @@ pub struct LiveDashboardScreen {
     pub gecho_cursor: usize,
     pub kick_dialog_open: bool,
     pub kick_target: Option<String>,
+    pub kick_message_input: String,
+    pub kick_message_cursor: usize,
     pub kick_focus_idx: usize,
     pub shutdown_dialog_open: bool,
     pub shutdown_delay_input: String,
@@ -363,6 +359,8 @@ impl LiveDashboardScreen {
             gecho_cursor: 0,
             kick_dialog_open: false,
             kick_target: None,
+            kick_message_input: String::new(),
+            kick_message_cursor: 0,
             kick_focus_idx: 1,
             shutdown_dialog_open: false,
             shutdown_delay_input: String::new(),

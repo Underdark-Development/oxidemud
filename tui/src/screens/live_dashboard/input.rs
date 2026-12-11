@@ -335,12 +335,26 @@ impl LiveDashboardScreen {
                 self.character_inspector.force_cmd_cursor = 0;
             }
             "kick" => {
-                self.kick_target = Some(player.name);
-                self.kick_focus_idx = 1;
-                self.kick_dialog_open = true;
+                self.open_kick_dialog(player.name);
             }
             _ => {}
         }
+    }
+
+    pub(super) fn open_kick_dialog(&mut self, player_name: String) {
+        self.kick_target = Some(player_name);
+        self.kick_message_input.clear();
+        self.kick_message_cursor = 0;
+        self.kick_focus_idx = 1;
+        self.kick_dialog_open = true;
+    }
+
+    pub(super) fn close_kick_dialog(&mut self) {
+        self.kick_dialog_open = false;
+        self.kick_target = None;
+        self.kick_message_input.clear();
+        self.kick_message_cursor = 0;
+        self.kick_focus_idx = 1;
     }
 
     pub(super) fn handle_key_inner(&mut self, key: KeyEvent) -> bool {
@@ -464,31 +478,35 @@ impl LiveDashboardScreen {
 
         if self.kick_dialog_open {
             match key.code {
-                KeyCode::Esc | KeyCode::Char('n') | KeyCode::Char('N') => {
-                    self.kick_dialog_open = false;
-                    self.kick_target = None;
-                    self.kick_focus_idx = 1;
+                KeyCode::Esc => {
+                    self.close_kick_dialog();
                     return true;
                 }
-                KeyCode::Char('y') | KeyCode::Char('Y') => {
-                    self.submit_kick();
-                    return true;
-                }
-                KeyCode::Left | KeyCode::Right | KeyCode::Tab | KeyCode::BackTab => {
+                KeyCode::Tab | KeyCode::BackTab => {
                     self.kick_focus_idx = usize::from(self.kick_focus_idx == 0);
                     return true;
                 }
-                KeyCode::Enter | KeyCode::Char(' ') => {
+                KeyCode::Left | KeyCode::Right if key.modifiers.contains(KeyModifiers::ALT) => {
+                    self.kick_focus_idx = usize::from(self.kick_focus_idx == 0);
+                    return true;
+                }
+                KeyCode::Enter => {
                     if self.kick_focus_idx == 0 {
                         self.submit_kick();
                     } else {
-                        self.kick_dialog_open = false;
-                        self.kick_target = None;
-                        self.kick_focus_idx = 1;
+                        self.close_kick_dialog();
                     }
                     return true;
                 }
-                _ => return true,
+                _ => {
+                    handle_text_field_key(
+                        &mut self.kick_message_input,
+                        &mut self.kick_message_cursor,
+                        key,
+                        false,
+                    );
+                    return true;
+                }
             }
         }
 
@@ -640,10 +658,9 @@ impl LiveDashboardScreen {
                     return true;
                 }
                 KeyCode::Char('k') | KeyCode::Char('K') if !has_action_modifier(&key) => {
-                    if let Some(ref p) = self.character_inspector.player {
-                        self.kick_target = Some(p.name.clone());
-                        self.kick_focus_idx = 1;
-                        self.kick_dialog_open = true;
+                    if let Some(p) = self.character_inspector.player.as_ref() {
+                        let name = p.name.clone();
+                        self.open_kick_dialog(name);
                     }
                     return true;
                 }
@@ -696,6 +713,11 @@ impl LiveDashboardScreen {
                 }
                 KeyCode::Char('e') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                     self.export_logs();
+                    return true;
+                }
+                KeyCode::Char('c') | KeyCode::Char('C') if !has_action_modifier(&key) => {
+                    self.logs.clear();
+                    self.log_stream.scroll_offset = 0;
                     return true;
                 }
                 KeyCode::Char(' ') if !has_action_modifier(&key) => {
@@ -783,6 +805,11 @@ impl LiveDashboardScreen {
                     self.log_stream.filter_text.cursor = self.log_stream.filter_text.query.len();
                     return true;
                 }
+                KeyCode::Char('c') | KeyCode::Char('C') if !has_action_modifier(&key) => {
+                    self.logs.clear();
+                    self.log_stream.scroll_offset = 0;
+                    return true;
+                }
                 KeyCode::Char(' ') if !has_action_modifier(&key) => {
                     self.log_stream.paused = !self.log_stream.paused;
                     self.log_scroll_paused = self.log_stream.paused;
@@ -845,14 +872,10 @@ impl LiveDashboardScreen {
                 true
             }
             KeyCode::Char('1') if !has_action_modifier(&key) => {
-                self.focused_pane = DashboardPane::Metrics;
-                true
-            }
-            KeyCode::Char('2') if !has_action_modifier(&key) => {
                 self.focused_pane = DashboardPane::Players;
                 true
             }
-            KeyCode::Char('3') if !has_action_modifier(&key) => {
+            KeyCode::Char('2') if !has_action_modifier(&key) => {
                 self.focused_pane = DashboardPane::Logs;
                 true
             }
@@ -875,15 +898,8 @@ impl LiveDashboardScreen {
                 true
             }
             KeyCode::Char('K') if !has_action_modifier(&key) => {
-                if let Some(ref t) = self.telemetry {
-                    if let Some(sel) = self.table_state.selected() {
-                        if let Some(p) = t.players.get(sel) {
-                            self.kick_target = Some(p.name.clone());
-                            self.kick_focus_idx = 1;
-                            self.kick_dialog_open = true;
-                            return true;
-                        }
-                    }
+                if let Some(p) = self.selected_player() {
+                    self.open_kick_dialog(p.name);
                 }
                 true
             }
@@ -1087,8 +1103,7 @@ impl LiveDashboardScreen {
                 let r = self.kick_dialog_rect;
                 if r.width > 0 && r.height > 0 {
                     if col < r.x || col >= r.x + r.width || row < r.y || row >= r.y + r.height {
-                        self.kick_dialog_open = false;
-                        self.kick_target = None;
+                        self.close_kick_dialog();
                     } else if row == r.y + 1 + r.height.saturating_sub(2) - 1 {
                         let rects = dialog_button_rects(r, row, &KICK_BUTTONS);
                         if let Some(rect) = rects.first() {
@@ -1098,8 +1113,7 @@ impl LiveDashboardScreen {
                         }
                         if let Some(rect) = rects.last() {
                             if col >= rect.x && col < rect.x + rect.width {
-                                self.kick_dialog_open = false;
-                                self.kick_target = None;
+                                self.close_kick_dialog();
                             }
                         }
                     }
@@ -1287,9 +1301,9 @@ impl LiveDashboardScreen {
                                     }
                                 }
                                 "kick" => {
-                                    if let Some(ref p) = self.character_inspector.player {
-                                        self.kick_target = Some(p.name.clone());
-                                        self.kick_dialog_open = true;
+                                    if let Some(p) = self.character_inspector.player.as_ref() {
+                                        let name = p.name.clone();
+                                        self.open_kick_dialog(name);
                                     }
                                 }
                                 "close" => self.close_character_inspector(),
@@ -1438,8 +1452,6 @@ impl LiveDashboardScreen {
                             }
                         }
                     }
-                } else if in_rect(self.metrics_rect) {
-                    self.focused_pane = DashboardPane::Metrics;
                 } else if in_rect(self.logs_rect) {
                     self.focused_pane = DashboardPane::Logs;
                 } else if in_rect(self.header_rect) {

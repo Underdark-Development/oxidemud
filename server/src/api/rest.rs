@@ -463,6 +463,73 @@ pub(super) async fn imm_force_command(
     Ok(Json(imm_force_command_core(params).await?))
 }
 
+pub(super) async fn imm_kick_core(
+    params: KickParams,
+) -> Result<serde_json::Value, (StatusCode, String)> {
+    if !params.confirm {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "This is a destructive operation. Set `confirm` to true to proceed.".to_string(),
+        ));
+    }
+
+    let world_lock = crate::get_world().ok_or((
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "World unavailable".to_string(),
+    ))?;
+    let registry_lock = crate::get_registry().ok_or((
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "Connection registry unavailable".to_string(),
+    ))?;
+
+    let mut world = world_lock.lock().await;
+    let reg = registry_lock.lock().await;
+
+    let mut target_entity = None;
+    for (entity, (name_comp, _player)) in world
+        .query::<(&oxide_core::Name, &oxide_core::Player)>()
+        .iter()
+    {
+        if name_comp.0.eq_ignore_ascii_case(&params.player_name) {
+            target_entity = Some(entity);
+            break;
+        }
+    }
+    let player_entity = target_entity.ok_or((
+        StatusCode::NOT_FOUND,
+        format!("Player '{}' not found", params.player_name),
+    ))?;
+
+    let tx = reg.sender(player_entity).ok_or((
+        StatusCode::NOT_FOUND,
+        format!("Player '{}' is not connected", params.player_name),
+    ))?;
+
+    let _ = world.insert(player_entity, (oxide_core::Dirty,));
+
+    let mut payload = b"\x00\xFFKICK:".to_vec();
+    if let Some(msg) = params
+        .message
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        payload.extend_from_slice(msg.as_bytes());
+    }
+    let _ = tx.send(payload);
+
+    Ok(serde_json::json!({
+        "success": true,
+        "message": format!("Kicked player '{}'.", params.player_name)
+    }))
+}
+
+pub(super) async fn imm_kick(
+    Json(params): Json<KickParams>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    Ok(Json(imm_kick_core(params).await?))
+}
+
 pub(super) async fn imm_set_stat_core(
     params: SetStatParams,
 ) -> Result<serde_json::Value, (StatusCode, String)> {

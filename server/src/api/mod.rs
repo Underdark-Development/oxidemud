@@ -31,11 +31,11 @@ use content_rpc::{
 use rest::{
     get_character_state, imm_advance, imm_advance_core, imm_damage, imm_damage_core,
     imm_force_command, imm_force_command_core, imm_gecho, imm_gecho_core, imm_heal, imm_heal_core,
-    imm_kill, imm_kill_core, imm_load_item, imm_load_item_core, imm_load_mob, imm_load_mob_core,
-    imm_purge_room, imm_purge_room_core, imm_put_item, imm_put_item_core, imm_revive,
-    imm_revive_core, imm_set_alignment, imm_set_alignment_core, imm_set_faction,
-    imm_set_faction_core, imm_set_stat, imm_set_stat_core, imm_shutdown, imm_shutdown_core,
-    imm_stat, imm_stat_core, imm_teleport, imm_teleport_core, list_players,
+    imm_kick, imm_kick_core, imm_kill, imm_kill_core, imm_load_item, imm_load_item_core,
+    imm_load_mob, imm_load_mob_core, imm_purge_room, imm_purge_room_core, imm_put_item,
+    imm_put_item_core, imm_revive, imm_revive_core, imm_set_alignment, imm_set_alignment_core,
+    imm_set_faction, imm_set_faction_core, imm_set_stat, imm_set_stat_core, imm_shutdown,
+    imm_shutdown_core, imm_stat, imm_stat_core, imm_teleport, imm_teleport_core, list_players,
     load_player_data_from_db,
 };
 #[cfg(test)]
@@ -65,6 +65,15 @@ struct TeleportParams {
 struct ForceCommandParams {
     player_name: String,
     command: String,
+    #[serde(default)]
+    confirm: bool,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct KickParams {
+    player_name: String,
+    #[serde(default)]
+    message: Option<String>,
     #[serde(default)]
     confirm: bool,
 }
@@ -213,6 +222,7 @@ pub async fn start_api_server(
         .route("/api/imm/put_item", post(imm_put_item))
         .route("/api/imm/teleport", post(imm_teleport))
         .route("/api/imm/force_command", post(imm_force_command))
+        .route("/api/imm/kick", post(imm_kick))
         .route("/api/imm/set_stat", post(imm_set_stat))
         .route("/api/imm/load_mob", post(imm_load_mob))
         .route("/api/imm/load_item", post(imm_load_item))

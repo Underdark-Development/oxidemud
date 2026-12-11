@@ -128,6 +128,8 @@ jobs:
             sleep 2
           done
           echo "ERROR: oxide-server container did not come up successfully." >&2
+          echo "--- Last 50 lines of $CONTAINER logs ---" >&2
+          docker logs --tail 50 "$CONTAINER" >&2 || true
           exit 1
 
 

@@ -51,23 +51,39 @@ pub(super) async fn ws_rpc_handler(
 }
 
 async fn dispatch_loop(mut socket: WebSocket, user: AuthedUser) {
+    let ping_secs = crate::config::websocket_ping_interval_secs().max(1);
+    let period = std::time::Duration::from_secs(ping_secs);
+    let mut ping_interval = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
+    ping_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+
     loop {
-        match socket.recv().await {
-            Some(Ok(AxumWsMessage::Text(text))) => {
-                let response = match serde_json::from_str::<RpcRequest>(&text) {
-                    Ok(req) => handle_request(&req, &user).await,
-                    // Malformed JSON / non-request frame. JSON-RPC 2.0 wants
-                    // `id: null` for parse errors, but our `Response.id` is a
-                    // `u64`; we use `0` as that sentinel (documented
-                    // simplification).
-                    Err(_) => build_parse_error_response(),
-                };
-                if let Ok(out) = serde_json::to_string(&response) {
-                    let _ = socket.send(AxumWsMessage::Text(out)).await;
+        tokio::select! {
+            msg = socket.recv() => {
+                match msg {
+                    Some(Ok(AxumWsMessage::Text(text))) => {
+                        let response = match serde_json::from_str::<RpcRequest>(&text) {
+                            Ok(req) => handle_request(&req, &user).await,
+                            // Malformed JSON / non-request frame. JSON-RPC 2.0 wants
+                            // `id: null` for parse errors, but our `Response.id` is a
+                            // `u64`; we use `0` as that sentinel (documented
+                            // simplification).
+                            Err(_) => build_parse_error_response(),
+                        };
+                        if let Ok(out) = serde_json::to_string(&response) {
+                            if socket.send(AxumWsMessage::Text(out)).await.is_err() {
+                                break;
+                            }
+                        }
+                    }
+                    Some(Ok(_)) => continue, // ping/pong/binary frames are ignored
+                    Some(Err(_)) | None => break,
                 }
             }
-            Some(Ok(_)) => continue, // ping/pong/binary frames are ignored
-            Some(Err(_)) | None => break,
+            _ = ping_interval.tick() => {
+                if socket.send(AxumWsMessage::Ping(Vec::new())).await.is_err() {
+                    break;
+                }
+            }
         }
     }
 }
@@ -142,7 +158,10 @@ pub(super) async fn handle_request(req: &RpcRequest, user: &AuthedUser) -> RpcRe
                 // Destructive ops additionally require `confirm: true`
                 // (the core fns also enforce this — defense in depth).
                 let params = req.params.clone();
-                if matches!(op, "force_command" | "kill" | "purge_room" | "shutdown") {
+                if matches!(
+                    op,
+                    "force_command" | "kick" | "kill" | "purge_room" | "shutdown"
+                ) {
                     if let Err(e) = require_confirm(&params) {
                         return rpc_response_error(req.id, e);
                     }
@@ -245,6 +264,7 @@ async fn imm_dispatch(
     dispatch!("put_item", PutItemParams, imm_put_item_core);
     dispatch!("teleport", TeleportParams, imm_teleport_core);
     dispatch!("force_command", ForceCommandParams, imm_force_command_core);
+    dispatch!("kick", KickParams, imm_kick_core);
     dispatch!("set_stat", SetStatParams, imm_set_stat_core);
     dispatch!("load_mob", LoadMobParams, imm_load_mob_core);
     dispatch!("load_item", LoadItemParams, imm_load_item_core);

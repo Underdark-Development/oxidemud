@@ -40,6 +40,14 @@ pub struct LiveEntityCounts {
     pub mobs: usize,
     #[serde(default)]
     pub items: usize,
+    #[serde(default)]
+    pub in_combat: usize,
+    #[serde(default)]
+    pub corpses: usize,
+    #[serde(default)]
+    pub groups: usize,
+    #[serde(default)]
+    pub total_entities: usize,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -87,17 +95,41 @@ pub struct ContentEntityCounts {
 pub struct SpadeTelemetry {
     pub status: String,
     pub uptime_secs: u64,
+    #[serde(default)]
+    pub engine_version: String,
     pub memory_used_bytes: u64,
+    #[serde(default)]
+    pub peak_memory_bytes: u64,
     pub total_memory_bytes: u64,
+    #[serde(default)]
+    pub cpu_usage_pct: f32,
+    #[serde(default)]
+    pub peak_cpu_pct: f32,
+    #[serde(default)]
+    pub db_size_bytes: u64,
     pub wal_size_bytes: u64,
+    #[serde(default)]
+    pub last_backup_age_secs: Option<u64>,
     pub dirty_entities: usize,
     pub pulse_drift_ms: f64,
+    #[serde(default)]
+    pub pulse_drift_peak_ms: f64,
     #[serde(default)]
     pub realm_name: String,
     #[serde(default)]
     pub realm_version: String,
     #[serde(default)]
     pub max_clients: usize,
+    #[serde(default)]
+    pub peak_players: usize,
+    #[serde(default)]
+    pub total_accounts: usize,
+    #[serde(default)]
+    pub total_characters: usize,
+    #[serde(default)]
+    pub commands_per_min: u64,
+    #[serde(default)]
+    pub logins_since_boot: u64,
     #[serde(default)]
     pub live: LiveEntityCounts,
     #[serde(default)]

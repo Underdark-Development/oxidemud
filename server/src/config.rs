@@ -327,6 +327,16 @@ pub fn shutdown_max_delay_mins() -> u32 {
         .unwrap_or_else(|| ShutdownConfig::default().max_delay_mins)
 }
 
+/// Configured WebSocket keepalive ping interval in seconds, falling back to the
+/// default when config has not been initialized or was set to 0.
+pub fn websocket_ping_interval_secs() -> u64 {
+    CONFIG
+        .get()
+        .map(|c| c.websocket.ping_interval_secs)
+        .filter(|&secs| secs > 0)
+        .unwrap_or_else(default_ws_ping_interval_secs)
+}
+
 /// Non-fatal warnings emitted during strict config validation.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct ConfigValidation {
