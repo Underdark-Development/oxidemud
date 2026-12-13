@@ -1220,6 +1220,7 @@ mod tests {
             connect_port: Some(1),
             api_key: None,
             screen: Some("map".to_string()),
+            #[cfg(debug_assertions)]
             prototype: false,
             subcommand: None,
         };

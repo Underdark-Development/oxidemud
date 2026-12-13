@@ -29,6 +29,7 @@ pub struct Config {
     pub screen: Option<String>,
 
     /// Launch into the design-system gallery (prototype build)
+    #[cfg(debug_assertions)]
     #[arg(long, hide = true)]
     pub prototype: bool,
 
@@ -74,6 +75,7 @@ impl Config {
     }
 
     /// Whether to launch into the design-system prototype gallery.
+    #[cfg(debug_assertions)]
     pub fn prototype(&self) -> bool {
         self.prototype
     }

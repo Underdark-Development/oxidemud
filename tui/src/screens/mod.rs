@@ -1,3 +1,4 @@
+#[cfg(debug_assertions)]
 pub mod design_prototype;
 pub mod entities;
 pub mod entity_inspector;

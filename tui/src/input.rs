@@ -169,6 +169,7 @@ mod tests {
             api_key: None,
             screen: None,
             subcommand: None,
+            #[cfg(debug_assertions)]
             prototype: false,
         };
         let config = SpadeConfig {
@@ -205,6 +206,7 @@ mod tests {
             api_key: None,
             screen: Some("dash".to_string()),
             subcommand: None,
+            #[cfg(debug_assertions)]
             prototype: false,
         };
         let config = SpadeConfig {
