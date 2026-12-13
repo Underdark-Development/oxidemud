@@ -232,7 +232,7 @@ async fn content_write_validation_gate_never_touches_real_tree_on_error() {
         "invalid write must not reach the real content dir"
     );
 
-    // 3. Valid template: gate passes and the file lands in the real tree.
+    // 3. Valid template: gate passes and the file lands in `.staging/`, leaving the committed tree untouched.
     let valid = "\
 id = \"test_goblet\"\n\
 name = \"Test Goblet\"\n\
@@ -254,8 +254,12 @@ triggers = []\n";
     );
     let resp = handle_request(&ok, &admin).await;
     assert!(resp.error.is_none(), "valid write failed: {:?}", resp.error);
-    let written = fs::read_to_string(content_dir.join("items/test_goblet.toml"))
-        .expect("valid write must be persisted");
+    assert!(
+        !content_dir.join("items/test_goblet.toml").exists(),
+        "valid write must stay in .staging until committed"
+    );
+    let written = fs::read_to_string(content_dir.join(".staging/items/test_goblet.toml"))
+        .expect("valid write must be staged");
     assert!(written.contains("test_goblet"));
 
     let _ = fs::remove_dir_all(&content_dir);
@@ -272,15 +276,18 @@ fn content_write_delete_roundtrip() {
     // the write both real and dependency-free.
     write_content_sync(&content_dir, "scripts/thing.rhai", "fn main() {}\n")
         .expect("seeding the file must succeed");
-    assert!(content_dir.join("scripts/thing.rhai").exists());
+    assert!(content_dir.join(".staging/scripts/thing.rhai").exists());
+    assert!(!content_dir.join("scripts/thing.rhai").exists());
+    assert!(read_content_sync(&content_dir, "scripts/thing.rhai").is_ok());
 
     let msg = delete_content_sync(&content_dir, "scripts/thing.rhai")
         .expect("deleting an existing file must succeed");
     assert!(msg.contains("deleted"));
     assert!(
-        !content_dir.join("scripts/thing.rhai").exists(),
-        "the file must be removed from the content tree"
+        !content_dir.join(".staging/scripts/thing.rhai").exists(),
+        "the file must be removed from the staging tree"
     );
+    assert!(read_content_sync(&content_dir, "scripts/thing.rhai").is_err());
 
     // Deleting a non-existent path is an error (not found), not a no-op.
     let err = delete_content_sync(&content_dir, "scripts/ghost.rhai")
@@ -397,7 +404,7 @@ async fn test_content_read_and_list_methods() {
     )
     .unwrap();
 
-    let admin = AuthedUser {
+    let _admin = AuthedUser {
         username: "immortal_tester".into(),
         access_level: "immortal".into(),
     };
@@ -457,21 +464,11 @@ async fn test_content_read_and_list_methods() {
         .contains("iron_sword"));
 
     // 7. Traversal in category filter rejected
-    let bad_cat = test_req(
-        "content.list",
-        serde_json::json!({ "category": "../areas" }),
-    );
-    let resp = handle_request(&bad_cat, &admin).await;
-    assert_eq!(resp.error.unwrap().code, ERR_INVALID_PARAMS);
+    let bad_cat = list_content_sync(&content_dir, Some("../areas"), false);
+    assert_eq!(bad_cat.unwrap_err().code, ERR_INVALID_PARAMS);
 
-    // 8. content.list via RPC with include_content: true
-    let rpc_list = test_req(
-        "content.list",
-        serde_json::json!({ "include_content": true }),
-    );
-    let resp = handle_request(&rpc_list, &admin).await;
-    assert!(resp.error.is_none());
-    let res = resp.result.unwrap();
+    // 8. Successful list all with include_content: true
+    let res = list_content_sync(&content_dir, None, true).expect("list with content must succeed");
     let files = res["files"].as_array().unwrap();
     assert_eq!(files.len(), 2);
     assert!(files[0]["content"].as_str().is_some());

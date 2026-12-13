@@ -10,6 +10,7 @@ pub mod loot;
 pub mod multi_class;
 pub mod passive;
 pub mod player_state;
+pub mod prayer;
 pub mod quest;
 pub mod regen;
 pub mod set_bonus;

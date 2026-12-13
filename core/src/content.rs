@@ -168,15 +168,26 @@ pub fn load_registry_from_memory(files: &[(String, String)]) -> ContentLoad {
                 }),
             }
         } else if first == "areas" {
-            if parts.len() >= 3 && parts.last() == Some(&"area.toml") {
-                let area_dir_name = parts[1];
+            if let Some(inner) = norm_path
+                .strip_prefix("areas/")
+                .and_then(|s| s.strip_suffix("/area.toml"))
+            {
+                let path_segments: Vec<&str> = inner.split("/areas/").collect();
                 match crate::content_version::parse_versioned_toml::<AreaTemplate>("areas", content)
                 {
                     Ok(mut area) => {
-                        if area.id.is_empty() {
-                            area.id = area_dir_name.to_string();
-                        }
-                        let id = area.id.clone();
+                        let leaf = if area.id.is_empty() {
+                            (*path_segments.last().unwrap_or(&"")).to_string()
+                        } else {
+                            area.id.clone()
+                        };
+                        let id = if path_segments.len() > 1 {
+                            let parent = path_segments[..path_segments.len() - 1].join(".");
+                            format!("{parent}.{leaf}")
+                        } else {
+                            leaf
+                        };
+                        area.id.clone_from(&id);
                         file_map
                             .entry("areas".to_string())
                             .or_default()
@@ -189,9 +200,14 @@ pub fn load_registry_from_memory(files: &[(String, String)]) -> ContentLoad {
                         message: e,
                     }),
                 }
-            } else if parts.len() >= 4 && parts[2] == "rooms" {
-                let area_dir_name = parts[1].to_string();
-                pending_rooms.push((area_dir_name, rel_path.as_str(), content.as_str()));
+            } else if parts.len() >= 4 && parts[parts.len() - 2] == "rooms" {
+                if let Some(area_sub) = norm_path
+                    .strip_prefix("areas/")
+                    .and_then(|s| s.rsplit_once("/rooms/").map(|(a, _)| a))
+                {
+                    let dotted_area = area_sub.split("/areas/").collect::<Vec<_>>().join(".");
+                    pending_rooms.push((dotted_area, rel_path.as_str(), content.as_str()));
+                }
             }
         } else {
             let cat = first;
@@ -938,6 +954,17 @@ name = "Town Square"
 description = "A busy square with cobblestones."
 area = "vale"
 "#;
+        let sub_area_toml = r#"
+id = "sewers"
+name = "Vale Sewers"
+description = "Damp tunnels."
+"#;
+        let sub_room_toml = r#"
+id = "pipe"
+name = "Main Pipe"
+description = "Water rushes past."
+area = "vale.sewers"
+"#;
         let files = vec![
             ("items/iron_sword.toml".to_string(), item_toml.to_string()),
             ("areas/vale/area.toml".to_string(), area_toml.to_string()),
@@ -945,17 +972,30 @@ area = "vale"
                 "areas/vale/rooms/town_square.toml".to_string(),
                 room_toml.to_string(),
             ),
+            (
+                "areas/vale/areas/sewers/area.toml".to_string(),
+                sub_area_toml.to_string(),
+            ),
+            (
+                "areas/vale/areas/sewers/rooms/pipe.toml".to_string(),
+                sub_room_toml.to_string(),
+            ),
         ];
 
         let load = load_registry_from_memory(&files);
         assert!(load.errors.is_empty(), "errors: {:?}", load.errors);
         assert_eq!(load.registry.items.len(), 1);
         assert_eq!(load.registry.items["iron_sword"].name, "Iron Sword");
-        assert_eq!(load.registry.areas.len(), 1);
+        assert_eq!(load.registry.areas.len(), 2);
         assert_eq!(load.registry.areas["vale"].rooms.len(), 1);
         assert_eq!(
             load.registry.areas["vale"].rooms["town_square"].name,
             "Town Square"
+        );
+        assert_eq!(load.registry.areas["vale.sewers"].name, "Vale Sewers");
+        assert_eq!(
+            load.registry.areas["vale.sewers"].rooms["pipe"].name,
+            "Main Pipe"
         );
 
         // Verify file_map
@@ -969,10 +1009,18 @@ area = "vale"
             load.file_map["areas"]["vale"],
             std::path::PathBuf::from("areas/vale/area.toml")
         );
+        assert_eq!(
+            load.file_map["areas"]["vale.sewers"],
+            std::path::PathBuf::from("areas/vale/areas/sewers/area.toml")
+        );
         assert!(load.file_map.contains_key("rooms"));
         assert_eq!(
             load.file_map["rooms"]["vale:town_square"],
             std::path::PathBuf::from("areas/vale/rooms/town_square.toml")
+        );
+        assert_eq!(
+            load.file_map["rooms"]["vale.sewers:pipe"],
+            std::path::PathBuf::from("areas/vale/areas/sewers/rooms/pipe.toml")
         );
     }
 }

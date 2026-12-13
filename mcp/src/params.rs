@@ -64,6 +64,52 @@ pub(crate) struct UpdateRoomFieldsParams {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct GetTemplateRawParams {
+    pub(crate) category: String,
+    pub(crate) id: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct ContentCommitParams {
+    #[schemars(description = "Must be true to confirm promoting staged changes to live content")]
+    pub(crate) confirm: bool,
+    #[schemars(
+        description = "If true and the commit requires a restart, schedule a graceful server shutdown/restart (Admin only)"
+    )]
+    pub(crate) auto_restart: Option<bool>,
+    #[schemars(description = "Optional shutdown delay in whole minutes when auto_restart is true")]
+    pub(crate) delay_mins: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct ContentDiscardParams {
+    #[schemars(description = "Must be true to confirm discarding all staged content changes")]
+    pub(crate) confirm: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct AddPortalParams {
+    pub(crate) area_id: String,
+    pub(crate) room_id: String,
+    #[schemars(description = "Keyword players use to enter the portal")]
+    pub(crate) keyword: String,
+    #[schemars(description = "Destination room key in 'area:room' or 'room' format")]
+    pub(crate) dest: String,
+    #[schemars(description = "Portal description shown in the room")]
+    pub(crate) description: Option<String>,
+    #[schemars(description = "Optional portal flags (e.g. hidden)")]
+    pub(crate) flags: Option<Vec<String>>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct RemovePortalParams {
+    pub(crate) area_id: String,
+    pub(crate) room_id: String,
+    #[schemars(description = "Keyword of the portal to remove")]
+    pub(crate) keyword: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub(crate) struct LinkRoomsParams {
     pub(crate) area_id: String,
     pub(crate) from_room: String,
@@ -71,6 +117,8 @@ pub(crate) struct LinkRoomsParams {
     pub(crate) direction: String,
     pub(crate) to_area: String,
     pub(crate) to_room: String,
+    #[schemars(description = "If true, also add the opposite exit on the destination room")]
+    pub(crate) bidirectional: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -310,6 +358,14 @@ pub(crate) struct SimulatePrestigeParams {
         description = "Mock faction standings (e.g. { 'guard': 500 }) (bypassed if player_name matches a real character)"
     )]
     pub(crate) faction_standings: Option<HashMap<String, i32>>,
+    #[schemars(
+        description = "Optional mock player race ID (bypassed if player_name matches a real character)"
+    )]
+    pub(crate) player_race: Option<String>,
+    #[schemars(
+        description = "Optional mock player alignment (bypassed if player_name matches a real character)"
+    )]
+    pub(crate) player_alignment: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -359,6 +415,57 @@ pub(crate) struct LoadedPlayer {
     pub(crate) inventory: Vec<String>,
     #[allow(dead_code)]
     pub(crate) equipment: HashMap<String, String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct KickParams {
+    #[schemars(description = "Name of the online player to disconnect")]
+    pub(crate) player_name: String,
+    #[schemars(description = "Optional disconnect reason shown to the player before kicking")]
+    pub(crate) message: Option<String>,
+    #[schemars(description = "Must be set to true to confirm this destructive operation")]
+    #[serde(default)]
+    pub(crate) confirm: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct SocialUpsertParams {
+    #[schemars(description = "Social command/emote identifier (e.g. 'wave', 'bow')")]
+    pub(crate) id: String,
+    #[schemars(description = "Display/command name (defaults to id when creating)")]
+    pub(crate) name: Option<String>,
+    #[schemars(description = "Message shown to actor with no target")]
+    pub(crate) char_no_target: Option<String>,
+    #[schemars(description = "Message shown to room with no target ($n = actor)")]
+    pub(crate) room_no_target: Option<String>,
+    #[schemars(description = "Message shown to actor targeting self")]
+    pub(crate) char_self: Option<String>,
+    #[schemars(description = "Message shown to room targeting self")]
+    pub(crate) room_self: Option<String>,
+    #[schemars(description = "Message shown to actor targeting someone ($N = target)")]
+    pub(crate) char_target: Option<String>,
+    #[schemars(description = "Message shown to room when targeting someone")]
+    pub(crate) room_target: Option<String>,
+    #[schemars(description = "Message shown to the target player")]
+    pub(crate) target_char: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct UpdateWeatherConditionParams {
+    #[schemars(description = "Weather condition ID (e.g. 'clear', 'storm', 'sandstorm')")]
+    pub(crate) id: String,
+    #[schemars(description = "Display name of the weather condition")]
+    pub(crate) name: Option<String>,
+    #[schemars(description = "Atmospheric description shown to players")]
+    pub(crate) description: Option<String>,
+    #[schemars(description = "Severity level: 'minor' or 'severe'")]
+    pub(crate) severity: Option<String>,
+    #[schemars(description = "Condition type: 'base' or 'overlay'")]
+    pub(crate) condition_type: Option<String>,
+    #[schemars(
+        description = "Optional numeric effect modifiers map (e.g. { \"ranged_accuracy\": -2 })"
+    )]
+    pub(crate) effects: Option<serde_json::Map<String, serde_json::Value>>,
 }
 
 #[derive(Debug, Deserialize)]

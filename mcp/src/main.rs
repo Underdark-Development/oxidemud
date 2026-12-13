@@ -13,7 +13,18 @@ async fn main() -> anyhow::Result<()> {
         std::process::exit(run_migrate_content(&args[2..]));
     }
 
-    let (content_path, url, key) = resolve_connect_config(&args);
+    let _ = tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .with_ansi(false)
+        .try_init();
+
+    let (content_path, url, key) = match resolve_connect_config(&args) {
+        Ok(cfg) => cfg,
+        Err(e) => {
+            eprintln!("Error: {e}");
+            std::process::exit(2);
+        }
+    };
 
     eprintln!(
         "MCP server starting, content path: {}, url: {:?}, key: {}",
@@ -26,43 +37,67 @@ async fn main() -> anyhow::Result<()> {
     server.run().await
 }
 
-fn resolve_connect_config(args: &[String]) -> (PathBuf, Option<String>, Option<String>) {
+const PLACEHOLDER_API_KEY: &str = "REPLACE_WITH_YOUR_API_KEY";
+
+fn is_placeholder_or_empty_key(key: &str) -> bool {
+    let trimmed = key.trim();
+    trimmed.is_empty() || trimmed == PLACEHOLDER_API_KEY
+}
+
+fn resolve_connect_config(
+    args: &[String],
+) -> Result<(PathBuf, Option<String>, Option<String>), String> {
+    let env_ws_url = std::env::var("OXIDE_WS_URL").ok();
+    let env_api_url = std::env::var("OXIDE_API_URL").ok();
+    let env_api_key = std::env::var("OXIDE_API_KEY").ok();
+    let file_cfg = read_mcp_config_toml("mcp_config.toml")
+        .or_else(|| read_mcp_config_toml("content/mcp_config.toml"));
+    resolve_connect_config_with(args, env_ws_url, env_api_url, env_api_key, file_cfg)
+}
+
+fn resolve_connect_config_with(
+    args: &[String],
+    env_ws_url: Option<String>,
+    env_api_url: Option<String>,
+    env_api_key: Option<String>,
+    file_cfg: Option<McpConfigToml>,
+) -> Result<(PathBuf, Option<String>, Option<String>), String> {
     let mut content_path = None;
-    let mut url = None;
-    let mut key = None;
+    let mut cli_url = None;
+    let mut cli_key = None;
 
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
             "--online" => {
-                if url.is_none() {
-                    url = Some("ws://127.0.0.1:8080/ws/rpc".to_string());
+                if cli_url.is_none() {
+                    cli_url = Some("ws://127.0.0.1:8080/ws/rpc".to_string());
                 }
                 i += 1;
             }
             "--ws" => {
                 if i + 1 < args.len() && !args[i + 1].starts_with('-') {
-                    url = Some(args[i + 1].clone());
+                    cli_url = Some(args[i + 1].clone());
                     i += 2;
                 } else {
-                    url = Some("ws://127.0.0.1:8080/ws/rpc".to_string());
+                    cli_url = Some("ws://127.0.0.1:8080/ws/rpc".to_string());
                     i += 1;
                 }
             }
             "--url" => {
                 if i + 1 < args.len() {
-                    url = Some(args[i + 1].clone());
+                    cli_url = Some(args[i + 1].clone());
                     i += 2;
                 } else {
-                    i += 1;
+                    return Err("--url requires a URL argument".to_string());
                 }
             }
             "--key" => {
                 if i + 1 < args.len() {
-                    key = Some(args[i + 1].clone());
+                    cli_key = Some(args[i + 1].clone());
                     i += 2;
                 } else {
-                    i += 1;
+                    return Err("--key requires an API key argument".to_string());
                 }
             }
             other => {
@@ -74,23 +109,43 @@ fn resolve_connect_config(args: &[String]) -> (PathBuf, Option<String>, Option<S
 
     let resolved_path = content_path.unwrap_or_else(|| PathBuf::from("content"));
 
-    // CLI Flags > Environment Variables > Config File (mcp_config.toml)
-    let resolved_url = url
-        .or_else(|| std::env::var("OXIDE_WS_URL").ok())
-        .or_else(|| std::env::var("OXIDE_API_URL").ok())
-        .or_else(|| {
-            read_mcp_config_toml("mcp_config.toml")
-                .or_else(|| read_mcp_config_toml("content/mcp_config.toml"))
-                .map(|c| c.url)
-        });
+    if let Some(ref k) = cli_key {
+        if is_placeholder_or_empty_key(k) {
+            return Err("explicit --key is empty or uses the placeholder value".to_string());
+        }
+    }
+    if let Some(ref k) = env_api_key {
+        if is_placeholder_or_empty_key(k) {
+            return Err("OXIDE_API_KEY is empty or uses the placeholder value".to_string());
+        }
+    }
 
-    let resolved_key = key
-        .or_else(|| std::env::var("OXIDE_API_KEY").ok())
-        .or_else(|| {
-            read_mcp_config_toml("mcp_config.toml")
-                .or_else(|| read_mcp_config_toml("content/mcp_config.toml"))
-                .map(|c| c.key)
-        });
+    let valid_file_cfg = file_cfg.and_then(|cfg| {
+        if is_placeholder_or_empty_key(&cfg.key) || cfg.url.trim().is_empty() {
+            eprintln!(
+                "Warning: ignoring mcp_config.toml because its key is empty or placeholder ({PLACEHOLDER_API_KEY}); running in offline mode unless CLI/env credentials are provided."
+            );
+            None
+        } else {
+            Some(cfg)
+        }
+    });
+
+    let explicit_url = cli_url.or(env_ws_url).or(env_api_url);
+    let explicit_url_present = explicit_url.is_some();
+
+    // CLI Flags > Environment Variables > Valid Config File (mcp_config.toml)
+    let resolved_url = explicit_url.or_else(|| valid_file_cfg.as_ref().map(|c| c.url.clone()));
+    let resolved_key = cli_key
+        .or(env_api_key)
+        .or_else(|| valid_file_cfg.map(|c| c.key));
+
+    if explicit_url_present && resolved_key.is_none() {
+        return Err(
+            "online URL configured without a valid API key (pass --key or set OXIDE_API_KEY)"
+                .to_string(),
+        );
+    }
 
     // Normalize any legacy http(s) API base URL to a WebSocket scheme so it can
     // be handed to `RpcClient::connect` (which requires ws:// or wss://). A base
@@ -112,7 +167,7 @@ fn resolve_connect_config(args: &[String]) -> (PathBuf, Option<String>, Option<S
         }
     });
 
-    (resolved_path, resolved_url, resolved_key)
+    Ok((resolved_path, resolved_url, resolved_key))
 }
 
 #[derive(serde::Deserialize)]
@@ -214,5 +269,74 @@ fn run_migrate_content(args: &[String]) -> i32 {
         0
     } else {
         1
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn s(val: &str) -> String {
+        val.to_string()
+    }
+
+    #[test]
+    fn resolve_connect_config_defaults_to_offline() {
+        let args = vec![s("oxide-mcp")];
+        let (path, url, key) = resolve_connect_config_with(&args, None, None, None, None).unwrap();
+        assert_eq!(path, PathBuf::from("content"));
+        assert!(url.is_none());
+        assert!(key.is_none());
+    }
+
+    #[test]
+    fn resolve_connect_config_ignores_placeholder_key_in_config_toml() {
+        let args = vec![s("oxide-mcp")];
+        let cfg = Some(McpConfigToml {
+            url: s("ws://127.0.0.1:8080/ws/rpc"),
+            key: s("REPLACE_WITH_YOUR_API_KEY"),
+        });
+        let (_path, url, key) = resolve_connect_config_with(&args, None, None, None, cfg).unwrap();
+        assert!(url.is_none());
+        assert!(key.is_none());
+    }
+
+    #[test]
+    fn resolve_connect_config_rejects_explicit_url_without_valid_key() {
+        let args = vec![s("oxide-mcp"), s("--url"), s("ws://127.0.0.1:8080/ws/rpc")];
+        let cfg = Some(McpConfigToml {
+            url: s("ws://127.0.0.1:8080/ws/rpc"),
+            key: s("REPLACE_WITH_YOUR_API_KEY"),
+        });
+        let err = resolve_connect_config_with(&args, None, None, None, cfg).unwrap_err();
+        assert!(err.contains("API key"));
+    }
+
+    #[test]
+    fn resolve_connect_config_rejects_explicit_placeholder_key() {
+        let args = vec![
+            s("oxide-mcp"),
+            s("--online"),
+            s("--key"),
+            s("REPLACE_WITH_YOUR_API_KEY"),
+        ];
+        let err = resolve_connect_config_with(&args, None, None, None, None).unwrap_err();
+        assert!(err.contains("placeholder"));
+    }
+
+    #[test]
+    fn resolve_connect_config_normalizes_http_and_uses_valid_credentials() {
+        let args = vec![
+            s("oxide-mcp"),
+            s("custom_content"),
+            s("--url"),
+            s("https://mud.example.com"),
+            s("--key"),
+            s("real-secret-key"),
+        ];
+        let (path, url, key) = resolve_connect_config_with(&args, None, None, None, None).unwrap();
+        assert_eq!(path, PathBuf::from("custom_content"));
+        assert_eq!(url.as_deref(), Some("wss://mud.example.com/ws/rpc"));
+        assert_eq!(key.as_deref(), Some("real-secret-key"));
     }
 }

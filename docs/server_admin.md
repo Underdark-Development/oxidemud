@@ -437,6 +437,14 @@ The server runs a multi-tick background game loop using an asynchronous event-dr
 
 The tick intervals are not configurable at runtime. See `game_mechanics.md` for regen formulas and rest state multipliers.
 
+### Content Hot-Reload, Staging & Live Commits
+
+- **Local `.toml` template hot-reload is disabled**: local edits to TOML templates under `content/` take effect only after a server restart. Rhai scripts (`content/scripts/*.rhai`), `content/motd.txt`, and `content/banner.txt` continue to hot-reload automatically.
+- **Staging overlay (`content/.staging/`)**: live content changes made via MCP online mode or in-game `@preview` OLC write into `content/.staging/` (with deletions tracked in `content/.staging/tombstones.json`), keeping committed disk files and live players isolated from work in progress. `.staging/` is gitignored and ignored by the file watcher.
+- **Committing live changes (`content.commit`)**: validates the merged tree and checks SQLite referential integrity before promoting staged files:
+  - `HotSafe` changes (non-structural edits/additions with no deletes) can be committed by `Immortal+` with `confirm: true` and are reconciled live into `TEMPLATES` and `WORLD`.
+  - `RestartRequired` changes (any deletion, or edits/additions under `races`, `classes`, `skills`, `passives`, `sets`, `affixes`, `stances`) require `Admin` access + `confirm: true`, promote changes to disk, set the server `pending_restart` flag, and optionally schedule graceful shutdown when `auto_restart: true`.
+
 ### Graceful Shutdown
 
 To trigger a graceful shutdown, administrators can send a `SIGINT` (Ctrl+C), a `SIGTERM` signal, run the console `shutdown` command, run the in-game `shutdown` command (admin accounts), or call the `imm.shutdown` API/MCP operation.

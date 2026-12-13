@@ -6,6 +6,7 @@ use oxide_ws_rpc::{RpcClient, RpcError};
 
 use crate::content;
 use crate::params::LoadedPlayer;
+use crate::store::{CachedSnapshot, SnapshotCache};
 
 const OFFLINE_ERR: &str =
     "Offline mode: cannot fetch real player data. Provide --url and --key to connect to the MUD server.";
@@ -38,6 +39,7 @@ pub(crate) struct HandlerContext<'a> {
     api_url: &'a Option<String>,
     api_key: &'a Option<String>,
     rpc_pool: &'a RpcPool,
+    snapshot_cache: Option<&'a SnapshotCache>,
 }
 
 impl<'a> HandlerContext<'a> {
@@ -52,13 +54,32 @@ impl<'a> HandlerContext<'a> {
             api_url,
             api_key,
             rpc_pool,
+            snapshot_cache: None,
+        }
+    }
+    pub(crate) fn with_snapshot_cache(mut self, cache: &'a SnapshotCache) -> Self {
+        self.snapshot_cache = Some(cache);
+        self
+    }
+    pub(crate) fn snapshot_cache(&self) -> Option<&'a SnapshotCache> {
+        self.snapshot_cache
+    }
+    pub(crate) async fn invalidate_snapshot(&self) {
+        if let Some(cache) = self.snapshot_cache {
+            *cache.lock().await = None;
         }
     }
     pub(crate) fn content_path(&self) -> &Path {
         self.content_path
     }
-    pub(crate) fn load(&self) -> (oxide_core::templates::TemplateRegistry, content::FileMap) {
-        content::load_registry(self.content_path)
+    pub(crate) async fn load_snapshot(&self) -> Result<CachedSnapshot, String> {
+        crate::store::load_snapshot(self).await
+    }
+    pub(crate) async fn load(
+        &self,
+    ) -> Result<(oxide_core::templates::TemplateRegistry, content::FileMap), String> {
+        let snap = self.load_snapshot().await?;
+        Ok((snap.registry, snap.file_map))
     }
     pub(crate) fn validate_id(&self, id: &str) -> Result<(), String> {
         content::validate_content_id(id)
@@ -105,7 +126,8 @@ impl<'a> HandlerContext<'a> {
     }
 
     /// Invoke a JSON-RPC method over the pooled client, transparently
-    /// reconnecting once if the cached transport was closed or dropped.
+    /// reconnecting once if the cached transport was closed or dropped —
+    /// ONLY for idempotent read/status methods so mutating calls never run twice.
     pub(crate) async fn call_rpc_raw(
         &self,
         method: &str,
@@ -114,13 +136,17 @@ impl<'a> HandlerContext<'a> {
         let client = self.rpc().await.map_err(RpcCallError::Connect)?;
         match client.call(method, params.clone()).await {
             Ok(v) => Ok(v),
-            Err(RpcError::Closed | RpcError::Io(_)) => {
+            Err(e @ (RpcError::Closed | RpcError::Io(_))) => {
                 self.invalidate_rpc(&client).await;
-                let fresh = self.rpc().await.map_err(RpcCallError::Connect)?;
-                fresh
-                    .call(method, params)
-                    .await
-                    .map_err(|e| RpcCallError::Rpc(Box::new(e)))
+                if is_idempotent_rpc(method) {
+                    let fresh = self.rpc().await.map_err(RpcCallError::Connect)?;
+                    fresh
+                        .call(method, params)
+                        .await
+                        .map_err(|err| RpcCallError::Rpc(Box::new(err)))
+                } else {
+                    Err(RpcCallError::Rpc(Box::new(e)))
+                }
             }
             Err(e) => Err(RpcCallError::Rpc(Box::new(e))),
         }
@@ -214,25 +240,50 @@ impl<'a> HandlerContext<'a> {
         rel_path: &str,
         content: &str,
     ) -> Result<(), String> {
-        self.call_rpc_raw(
-            "content.write",
-            serde_json::json!({ "path": rel_path, "content": content }),
-        )
-        .await
-        .map(|_| ())
-        .map_err(rpc_call_error_string)
+        let res = self
+            .call_rpc_raw(
+                "content.write",
+                serde_json::json!({ "path": rel_path, "content": content }),
+            )
+            .await
+            .map(|_| ())
+            .map_err(rpc_call_error_string);
+        if res.is_ok() {
+            self.invalidate_snapshot().await;
+        }
+        res
     }
 
     /// Delete a server content file through `content.delete`.
     pub(crate) async fn delete_online_file(&self, rel_path: &str) -> Result<(), String> {
-        self.call_rpc_raw(
-            "content.delete",
-            serde_json::json!({ "path": rel_path, "confirm": true }),
-        )
-        .await
-        .map(|_| ())
-        .map_err(rpc_call_error_string)
+        let res = self
+            .call_rpc_raw(
+                "content.delete",
+                serde_json::json!({ "path": rel_path, "confirm": true }),
+            )
+            .await
+            .map(|_| ())
+            .map_err(rpc_call_error_string);
+        if res.is_ok() {
+            self.invalidate_snapshot().await;
+        }
+        res
     }
+}
+
+pub(crate) fn is_idempotent_rpc(method: &str) -> bool {
+    matches!(
+        method,
+        "ping"
+            | "players.list"
+            | "player.state"
+            | "imm.stat"
+            | "content.list"
+            | "content.read"
+            | "content.snapshot"
+            | "content.status"
+            | "content.diff"
+    )
 }
 
 pub(crate) fn rpc_call_error_string(err: RpcCallError) -> String {
@@ -362,5 +413,21 @@ mod tests {
         };
         assert_eq!(err, OFFLINE_ERR);
         assert!(pool.lock().await.is_none());
+    }
+
+    #[test]
+    fn is_idempotent_rpc_classifies_reads_and_mutations() {
+        assert!(is_idempotent_rpc("ping"));
+        assert!(is_idempotent_rpc("players.list"));
+        assert!(is_idempotent_rpc("player.state"));
+        assert!(is_idempotent_rpc("imm.stat"));
+        assert!(is_idempotent_rpc("content.list"));
+        assert!(is_idempotent_rpc("content.read"));
+        assert!(is_idempotent_rpc("content.snapshot"));
+        assert!(!is_idempotent_rpc("content.write"));
+        assert!(!is_idempotent_rpc("content.delete"));
+        assert!(!is_idempotent_rpc("imm.damage"));
+        assert!(!is_idempotent_rpc("imm.put_item"));
+        assert!(!is_idempotent_rpc("imm.shutdown"));
     }
 }

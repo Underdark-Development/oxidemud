@@ -27,14 +27,14 @@ cargo run --bin oxide-mcp [options] [content_path]
 
 The MCP server supports two runtime modes:
 
-| Mode             | Trigger / CLI Flags            | Transport / Data Source                   | Description                                                                                                                                                            |
-| :--------------- | :----------------------------- | :---------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Offline Mode** | Default                        | Stdio / Local `content/` TOML files       | Direct atomic TOML file editing and local gameplay simulation without requiring a running server.                                                                      |
-| **Online Mode**  | `oxide-mcp --online` or `--ws` | WebSocket (`wss://.../ws/rpc`) / JSON-RPC | Connects to a live OxideMUD server over a WebSocket JSON-RPC bridge for real-time agent execution, live immortal operations, player queries, and content write/delete. |
+| Mode             | Trigger / CLI Flags            | Transport / Data Source                   | Description                                                                                                                                                                                                                                |
+| :--------------- | :----------------------------- | :---------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Offline Mode** | Default                        | Stdio / Local `content/` TOML files       | Direct atomic TOML file editing and local gameplay simulation without requiring a running server.                                                                                                                                          |
+| **Online Mode**  | `oxide-mcp --online` or `--ws` | WebSocket (`wss://.../ws/rpc`) / JSON-RPC | Connects to a live OxideMUD server over `/ws/rpc`, reads the merged tree via `content.snapshot` + monotonic `revision` caching, stages content edits in `content/.staging/` isolated from live players, and runs live immortal operations. |
 
 #### Low-Friction Online Mode Execution
 
-In **Online Mode** the MCP server maintains a pooled WebSocket connection to the running server's `/ws/rpc` bridge (lazily connected and automatically reconnected if the transport closes). Over that channel it runs live immortal operations (teleport, force command, spawning, echoes), looks up players, and writes or deletes game content (including areas, rooms, mobs, items, and other templates via `content.list`, `content.read`, `content.write`, and `content.delete`) — all authenticated with your API key. Because this is a streaming WebSocket link rather than one-off HTTP calls, live operations reach the game in real time.
+In **Online Mode** the MCP server maintains a pooled WebSocket connection to the running server's `/ws/rpc` bridge (lazily connected and automatically reconnected if the transport closes). Over that channel it reads the live merged tree via `content.snapshot` (cached by monotonic `revision`), stages writes and deletes via `content.write` / `content.delete` into `content/.staging/`, validates and publishes via `content_status` / `content_commit` / `content_discard`, looks up players, and executes live immortal operations — all authenticated with your API key.
 
 AI Agents and developer tools can connect to a running server effortlessly:
 
@@ -67,7 +67,21 @@ AI agents can execute the following tools via JSON-RPC calls:
 - `add_portal` / `remove_portal` — Manages keyword-based portals.
 - `list_mobs` / `get_mob` / `create_mob` / `delete_mob` — Manages NPC templates.
 - `list_items` / `get_item` / `create_item` / `delete_item` — Manages item templates.
-- `list_shops` / `get_shop` — Lists shops or retrieves a single shop definition.
+- `list_shops` / `get_shop` / `create_shop` / `delete_shop` — Manages shop templates (similar CRUD sets exist for `quests`, `factions`, `recipes`, `deities`, `stances`, `sets`, `affixes`, `passives`, `skills`, `races`, `classes`, `mobs`, and `items`).
+- `list_socials` / `get_social` / `create_social` / `update_social` / `delete_social` — Manages social emotes in `socials.toml` (comment-preserving via `toml_edit`).
+- `get_weather` / `update_weather_condition` / `delete_weather_condition` — Reads and updates weather conditions in `weather.toml`.
+- `update_template` — Updates fields inline on any non-room template while preserving comments and `format_version`.
+- `create_*` and `create_area` refuse to overwrite existing template IDs.
+
+### Staging & Publishing (Online Only)
+
+All `create_*`, `update_*`, and `delete_*` edits in Online Mode write/tombstone into `content/.staging/` on the server without touching committed files or affecting live players. Builders can inspect uncommitted edits in-game using `@preview enter`.
+
+- `content_status` — Shows staged additions, modifications, deletions, current `revision`, `pending_restart` flag, and commit classification (`hot_safe` vs `restart_required`).
+- `content_commit` — Validates the merged tree (including SQLite referential integrity on deleted templates) and promotes `.staging/` to committed content (requires `confirm: true`):
+  - **`HotSafe` edits** (areas, rooms, items, mobs, shops, recipes, quests, factions, deities, dialogues, socials, weather, etc.; no deletes or structural files): any `Immortal+` key can commit and reconcile changes live into `WORLD`/`TEMPLATES` without restart.
+  - **`RestartRequired` edits** (any template deletion, or additions/edits to `races`, `classes`, `skills`, `passives`, `sets`, `affixes`, `stances`): requires `Admin` access, promotes files to disk, sets `pending_restart = true`, and optionally triggers graceful shutdown when `auto_restart: true` (with optional `delay_mins`).
+- `content_discard` — Reverts all uncommitted changes in `.staging/` (requires `confirm: true`).
 
 ### Template Lists & Inspect
 
@@ -92,7 +106,7 @@ AI agents can execute the following tools via JSON-RPC calls:
 
 ### Simulation Tools
 
-All simulation tools run entirely inside the MCP server against the local content registry (`content/` TOML files). The OxideMUD API/WebSocket bridge is a data provider only — agents read content from the server and send content updates/creates to it, but simulation never round-trips through the server.
+All simulation tools execute real `oxide-core` game systems directly against the active content registry (local `content/` files offline, or the merged `committed + .staging/` `content.snapshot` online). The OxideMUD WebSocket bridge is used only for content/player state retrieval — simulation loops run locally inside `oxide-mcp`.
 
 - `simulate_combat` — Simulates `N` combat rounds between two mob templates (or a mob and a player-level character). Returns round-by-round hit/miss/damage results and aggregate stats.
 - `simulate_loot <mob_id> <iterations>` — Rolls loot drops from a mob template across multiple iterations and returns drop rate percentages.
@@ -115,6 +129,7 @@ When configured with `--ws` (or `--online`) and `--key`, the MCP server connects
 - `imm_put_item` — Spawns an item template directly into an online player's inventory.
 - `imm_teleport` — Teleports an online player to a target room key.
 - `imm_force_command` — Forces an online player entity to execute a command string (requires `confirm: true`).
+- `imm_kick` — Disconnects (kicks) an online player with an optional message (requires `confirm: true`).
 - `imm_set_stat` — Sets character attributes, HP/mana/stamina pools, level, or XP.
 - `imm_load_mob` — Spawns an NPC template directly into a specified room.
 - `imm_load_item` — Spawns an item template directly into a specified room.
@@ -134,29 +149,26 @@ When configured with `--ws` (or `--online`) and `--key`, the MCP server connects
 
 ## Resources Schema URIs
 
-The MCP server exposes the game templates as read-only resources using custom URI schemas:
+The MCP server exposes read-only resources and resource templates under `oxide://`:
 
-- `content://areas/` — Index of all areas.
-- `content://areas/{area_id}` — Raw area template content.
-- `content://areas/{area_id}/rooms/{room_id}` — Raw room template content.
-- `content://mobs/{mob_id}` — Mob template content.
-- `content://items/{item_id}` — Item template content.
-- `content://skills/{skill_id}` — Skill template content.
-- `content://races/{race_id}` — Race template content.
-- `content://classes/{class_id}` — Class template content.
-- `content://validation/` — Current validation diagnostics list.
-- `content://stats/` — Summary count metrics.
+- `oxide://stats` — Content counts across all template categories.
+- `oxide://validation` — Current parse and cross-reference validation diagnostics.
+- `oxide://staging/status` — Uncommitted `.staging/` diff, revision, commit classification, and `pending_restart` status.
+- `oxide://weather` — Configured weather conditions, seasons, and zones from `weather.toml`.
+- `oxide://socials` — Configured social emotes from `socials.toml`.
+- `oxide://areas/{area_id}` — Area metadata, spawns, and room list.
+- `oxide://rooms/{area_id}/{room_id}` — Room description, exits, portals, and spawns.
+- `oxide://templates/{category}/{id}` — Raw TOML content for any template category and ID.
 
 ---
 
 ## Guided Prompts (Workflows)
 
-Prompts provide structured, interactive templates for AI assistants:
+Prompts provide structured workflow checklists for AI assistants:
 
-- `create_area_flow` — Guided area design prompting for name, level ranges, theme, and room structures.
-- `review_content` — Evaluates template files and provides balancing feedback.
-- `balance_encounter` — Analyzes a room's spawned mob attributes against the target area level and suggests stat adjustments.
-- `design_quest_chain` — Generates TOML structures for quest lines, ensuring prerequisites and objective rewards are linked correctly.
+- `design_area` (`theme`, optional `level_range`) — Inspects existing content, guides staged room/mob/item authoring, validates integrity, and simulates combat/drops before commit.
+- `balance_encounter` (`mob_id`, optional `player_level`) — Runs `simulate_combat`, `simulate_loot`, and `simulate_death_penalty` against a mob template to tune encounters safely.
+- `review_staged_changes` — Inspects `content_status`, validates templates and skill DAGs, and prepares a `HotSafe` vs `RestartRequired` commit summary.
 
 ---
 

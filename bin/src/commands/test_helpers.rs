@@ -2,7 +2,7 @@
 
 use oxide_core as core;
 use oxide_core::{Direction, Exit, Name, Position, Room, RoomExits, VoidRoom, World};
-use oxide_server::{Connection, ConnectionFlags, ConnectionRegistry};
+use oxide_server::{Connection, ConnectionFlags, ConnectionRegistry, PreviewAction};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 
@@ -14,6 +14,8 @@ pub struct MockConnection {
     pub flags: RefCell<ConnectionFlags>,
     pub screen_width: RefCell<u16>,
     pub access_level: RefCell<core::AccessLevel>,
+    pub in_preview: RefCell<bool>,
+    pub pending_preview_action: RefCell<Option<PreviewAction>>,
 }
 
 impl MockConnection {
@@ -25,6 +27,8 @@ impl MockConnection {
             flags: RefCell::new(ConnectionFlags::new()),
             screen_width: RefCell::new(0),
             access_level: RefCell::new(core::AccessLevel::Player),
+            in_preview: RefCell::new(false),
+            pending_preview_action: RefCell::new(None),
         }
     }
 
@@ -88,6 +92,21 @@ impl Connection for MockConnection {
     }
     fn output_sender(&self) -> Option<tokio::sync::mpsc::UnboundedSender<Vec<u8>>> {
         None
+    }
+    fn is_in_preview(&self) -> bool {
+        *self.in_preview.borrow()
+    }
+    fn set_in_preview(&mut self, in_preview: bool) {
+        *self.in_preview.borrow_mut() = in_preview;
+    }
+    fn request_preview_action(&mut self, action: PreviewAction) {
+        *self.pending_preview_action.borrow_mut() = Some(action);
+    }
+    fn take_preview_action(&mut self) -> Option<PreviewAction> {
+        self.pending_preview_action.borrow_mut().take()
+    }
+    fn has_pending_preview_action(&self) -> bool {
+        self.pending_preview_action.borrow().is_some()
     }
 }
 

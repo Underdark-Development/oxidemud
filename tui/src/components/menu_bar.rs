@@ -269,9 +269,10 @@ impl MenuBar {
         }
 
         let used = x - area.x;
-        let remaining = area.width.saturating_sub(used);
-        if remaining > screen_name.len() as u16 {
-            let sx = used + (remaining - screen_name.len() as u16) / 2;
+        let name_w = screen_name.chars().count() as u16;
+        let min_x = used.saturating_add(1);
+        let sx = (area.width.saturating_sub(name_w) / 2).max(min_x);
+        if sx + name_w <= area.width {
             buf.set_string(
                 area.x + sx,
                 area.y,
@@ -790,5 +791,46 @@ impl MenuBar {
         }
 
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn top_bar_centers_screen_name_on_full_terminal_width() {
+        let mut menu_bar = MenuBar::new();
+        let area = Rect::new(0, 0, 100, 1);
+        let mut buf = Buffer::empty(area);
+        let title = "Live Dashboard";
+        menu_bar.render_top_bar(&mut buf, area, title);
+
+        let line: String = (0..area.width)
+            .map(|x| buf[(x, 0)].symbol().to_string())
+            .collect();
+        let byte_idx = line.find(title).expect("screen title should render");
+        let start_col = line[..byte_idx].chars().count() as u16;
+        assert_eq!(start_col, (100 - title.chars().count() as u16) / 2);
+
+        // Clamped bar clamps after menu items without overlapping "Help"
+        let clamped = Rect::new(0, 0, 44, 1);
+        let mut clamped_buf = Buffer::empty(clamped);
+        menu_bar.render_top_bar(&mut clamped_buf, clamped, title);
+        let clamped_line: String = (0..clamped.width)
+            .map(|x| clamped_buf[(x, 0)].symbol().to_string())
+            .collect();
+        assert!(clamped_line.contains("Help"));
+        assert!(clamped_line.contains(title));
+
+        // Ultra-narrow bar omits the title instead of overlapping menu items
+        let ultra_narrow = Rect::new(0, 0, 35, 1);
+        let mut ultra_buf = Buffer::empty(ultra_narrow);
+        menu_bar.render_top_bar(&mut ultra_buf, ultra_narrow, title);
+        let ultra_line: String = (0..ultra_narrow.width)
+            .map(|x| ultra_buf[(x, 0)].symbol().to_string())
+            .collect();
+        assert!(ultra_line.contains("Help"));
+        assert!(!ultra_line.contains(title));
     }
 }

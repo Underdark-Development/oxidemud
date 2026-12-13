@@ -1,13 +1,26 @@
-use oxide_core::systems::combat::{calculate_damage, calculate_hit};
+use oxide_core::systems::ai::run_ai_pulse;
+use oxide_core::systems::combat::{calculate_ac, calculate_damage, calculate_hit, handle_death};
+use oxide_core::systems::crafting::{can_craft_recipe, craft_recipe};
+use oxide_core::systems::group::run_formation_effects;
 use oxide_core::systems::loot::roll_loot;
+use oxide_core::systems::multi_class::satisfies_prestige_gate;
 use oxide_core::systems::passive::apply_all_passives;
+use oxide_core::systems::prayer::{apply_prayer_effect, check_deity_eligibility};
 use oxide_core::systems::set_bonus::evaluate_set_bonuses;
-use oxide_core::templates::{DeityPolicy, TemplateRegistry};
+use oxide_core::templates::TemplateRegistry;
 use oxide_core::{
-    apply_skill_effect, can_use_skill, deduct_resource_cost, ActiveEffect, Armor, Attributes,
-    Energy, Equipment, EquipmentSlot, Health, LearnedSkills, Level, Mana, PlayerState, Position,
-    Psi, RestState, SetMembership, SetTracker, SkillCooldowns, Stamina, Weapon, World,
+    apply_skill_effect, can_use_skill, deduct_resource_cost, spawn_room_mob, ActiveEffect, AiState,
+    Alignment, Armor, Attributes, Class, Corpse, Direction, Energy, Equipment, EquipmentSlot, Exit,
+    FactionStanding, Formation, Group, GroupMemberInfo, Health, Inventory, Item, LearnedRecipes,
+    LearnedSkills, Level, LootMode, Mana, MultiClassInfo, Name, Player, PlayerState, Position, Psi,
+    QuestLog, Race, RestState, Room, RoomAllowRevive, RoomExits, RoomKey, RoomTags, SetTracker,
+    SkillCooldowns, Stamina, Weapon, World,
 };
+
+const MAX_SIM_ITERATIONS: u32 = 10_000;
+const MAX_DETAILED_LOOT_ITERATIONS: u32 = 200;
+const MAX_SIM_ROUNDS: u32 = 10_000;
+const MAX_SIM_TICKS: u32 = 10_000;
 
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -84,8 +97,6 @@ pub struct SimulateSkillUseParams {
     pub target_level: Option<u8>,
 }
 use std::collections::{HashMap, HashSet};
-use std::fs;
-use std::path::Path;
 use std::str::FromStr;
 
 // --- Loot Simulator ---
@@ -95,6 +106,16 @@ pub fn simulate_loot(
     iterations: u32,
     detailed: bool,
 ) -> Result<String, String> {
+    if iterations == 0 || iterations > MAX_SIM_ITERATIONS {
+        return Err(format!(
+            "iterations must be between 1 and {MAX_SIM_ITERATIONS}"
+        ));
+    }
+    if detailed && iterations > MAX_DETAILED_LOOT_ITERATIONS {
+        return Err(format!(
+            "detailed loot simulation is capped at {MAX_DETAILED_LOOT_ITERATIONS} iterations"
+        ));
+    }
     let mob = registry
         .mobs
         .get(mob_id)
@@ -192,6 +213,9 @@ pub fn simulate_combat(
     registry: &TemplateRegistry,
     params: &SimulateCombatParams,
 ) -> Result<String, String> {
+    if params.rounds == 0 || params.rounds > MAX_SIM_ROUNDS {
+        return Err(format!("rounds must be between 1 and {MAX_SIM_ROUNDS}"));
+    }
     let mut world = World::new();
     let room = world.spawn(());
 
@@ -433,8 +457,9 @@ pub fn simulate_progression(
         }
 
         if level >= start_level {
-            let max_mana = level as u16 * 4 + base_int as u16 * 2 + base_wis as u16 * 2;
-            let max_stamina = level as u16 * 4 + base_str as u16 * 2 + base_dex as u16 * 2;
+            let max_mana = Mana::from_formula(level as u16, base_int as u16, base_wis as u16).max;
+            let max_stamina =
+                Stamina::from_formula(level as u16, base_str as u16, base_dex as u16).max;
 
             let combat_stats = class.calculate_combat_stats(level);
 
@@ -516,66 +541,7 @@ pub fn simulate_gear_loadout(
             .get(item_id)
             .ok_or_else(|| format!("Item template '{}' not found", item_id))?;
 
-        let item_entity = world.spawn((
-            oxide_core::Item::new(item_id),
-            oxide_core::Name::new(&item_tmpl.name),
-        ));
-
-        if let Some(set) = &item_tmpl.set {
-            world
-                .insert(item_entity, (SetMembership::from(set.clone()),))
-                .unwrap();
-        }
-
-        if !item_tmpl.triggers.is_empty() {
-            world
-                .insert(
-                    item_entity,
-                    (oxide_core::ItemTriggers(item_tmpl.triggers.clone()),),
-                )
-                .unwrap();
-        }
-
-        if let Some(wep_def) = &item_tmpl.weapon {
-            let dice = wep_def
-                .damage
-                .as_str()
-                .parse()
-                .map_err(|_| format!("Invalid damage dice '{}'", wep_def.damage.as_str()))?;
-            let damage_type = wep_def
-                .damage_type
-                .parse()
-                .map_err(|_| format!("Invalid damage type '{}'", wep_def.damage_type))?;
-            let hands = match wep_def.hands.to_lowercase().as_str() {
-                "twohand" | "twohanded" | "two_hand" | "two_handed" => {
-                    oxide_core::WeaponHands::TwoHand
-                }
-                _ => {
-                    if item_tmpl
-                        .requires_skill
-                        .as_ref()
-                        .map(|s| s.id == "two_handed")
-                        .unwrap_or(false)
-                    {
-                        oxide_core::WeaponHands::TwoHand
-                    } else {
-                        oxide_core::WeaponHands::OneHand
-                    }
-                }
-            };
-            world
-                .insert(
-                    item_entity,
-                    (Weapon {
-                        damage_dice: dice,
-                        damage_type,
-                        speed: wep_def.speed,
-                        range: oxide_core::WeaponRange::Melee,
-                        hands,
-                    },),
-                )
-                .unwrap();
-        }
+        let item_entity = item_tmpl.spawn(&mut world);
 
         let slot = if let Some(eq_def) = &item_tmpl.equipment {
             EquipmentSlot::from_str(&eq_def.slot)
@@ -641,7 +607,22 @@ pub fn simulate_gear_loadout(
             bonus: bonus_ac,
         },),
     );
-    let final_ac = oxide_core::systems::combat::calculate_ac(&world, char_entity);
+    let final_ac = calculate_ac(&world, char_entity);
+    let max_hp = world
+        .query_one::<&Health>(char_entity)
+        .ok()
+        .and_then(|mut q| q.get().map(|h| h.max))
+        .unwrap_or(0);
+    let max_mana = world
+        .query_one::<&Mana>(char_entity)
+        .ok()
+        .and_then(|mut q| q.get().map(|m| m.max))
+        .unwrap_or(0);
+    let max_stamina = world
+        .query_one::<&Stamina>(char_entity)
+        .ok()
+        .and_then(|mut q| q.get().map(|s| s.max))
+        .unwrap_or(0);
 
     let mut out = format!(
         "### Gear Loadout Simulation for `{} {}` (Level {})\n\n",
@@ -659,33 +640,9 @@ pub fn simulate_gear_loadout(
 
     out.push_str("\n**Final Stats**:\n");
     out.push_str(&format!("*   **Armor Class (AC)**: {}\n", final_ac));
-    out.push_str(&format!(
-        "*   **Max Health**: {}\n",
-        world
-            .query_one::<&Health>(char_entity)
-            .unwrap()
-            .get()
-            .unwrap()
-            .max
-    ));
-    out.push_str(&format!(
-        "*   **Max Mana**: {}\n",
-        world
-            .query_one::<&oxide_core::Mana>(char_entity)
-            .unwrap()
-            .get()
-            .unwrap()
-            .max
-    ));
-    out.push_str(&format!(
-        "*   **Max Stamina**: {}\n",
-        world
-            .query_one::<&oxide_core::Stamina>(char_entity)
-            .unwrap()
-            .get()
-            .unwrap()
-            .max
-    ));
+    out.push_str(&format!("*   **Max Health**: {}\n", max_hp));
+    out.push_str(&format!("*   **Max Mana**: {}\n", max_mana));
+    out.push_str(&format!("*   **Max Stamina**: {}\n", max_stamina));
     out.push_str(&format!(
         "*   **Attributes**: STR: {}, DEX: {}, INT: {}, WIS: {}, CON: {}, CHA: {}\n",
         final_str, final_dex, final_int, final_wis, final_con, final_cha
@@ -750,13 +707,16 @@ pub fn simulate_ai_wander(
     start_room_str: &str,
     ticks: u32,
 ) -> Result<String, String> {
+    if ticks == 0 || ticks > MAX_SIM_TICKS {
+        return Err(format!("ticks must be between 1 and {MAX_SIM_TICKS}"));
+    }
+
     let mob = registry
         .mobs
         .get(mob_id)
         .ok_or_else(|| format!("Mob template '{}' not found", mob_id))?;
 
-    let (mut current_area, mut current_room) = if let Some((a, r)) = start_room_str.split_once(':')
-    {
+    let (start_area, start_room) = if let Some((a, r)) = start_room_str.split_once(':') {
         (a.to_string(), r.to_string())
     } else if let Some((a, r)) = start_room_str.split_once('.') {
         (a.to_string(), r.to_string())
@@ -764,74 +724,109 @@ pub fn simulate_ai_wander(
         return Err("Start room must be in area_id:room_id or area_id.room_id format".to_string());
     };
 
-    if !registry.room_exists(&current_area, &current_room) {
+    if !registry.room_exists(&start_area, &start_room) {
         return Err(format!(
             "Start room '{}:{}' not found in registry",
-            current_area, current_room
+            start_area, start_room
         ));
     }
 
-    let mut path = Vec::new();
-    path.push(format!("{}:{}", current_area, current_room));
+    let area_tmpl = registry
+        .areas
+        .get(&start_area)
+        .ok_or_else(|| format!("Area '{}' not found in registry", start_area))?;
 
-    let mut visitation: HashMap<String, u32> = HashMap::new();
-    *visitation
-        .entry(format!("{}:{}", current_area, current_room))
-        .or_insert(0) += 1;
+    // Spawn all rooms from the registry into a throwaway World and wire exits so
+    // `run_ai_pulse` executes genuine ECS AI state transitions and `WanderBounds`.
+    let mut world = World::new();
+    let mut room_map: HashMap<String, oxide_core::Entity> = HashMap::new();
+    let mut entity_to_key: HashMap<oxide_core::Entity, String> = HashMap::new();
 
-    for _ in 0..ticks {
-        let room_tmpl = registry.get_room(&current_area, &current_room).unwrap();
+    for area in registry.areas.values() {
+        for (room_id, room_tpl) in &area.rooms {
+            let key = format!("{}:{room_id}", area.id);
+            let ent = world.spawn((
+                Room::new(&room_tpl.name, &room_tpl.description),
+                RoomKey(key.clone()),
+            ));
+            let _ = world.insert(ent, (Position::new(ent),));
+            room_map.insert(key.clone(), ent);
+            entity_to_key.insert(ent, key);
+        }
+    }
 
-        let mut valid_destinations = Vec::new();
-        for dest_tpl in room_tmpl.exits.values() {
-            let dest_str = dest_tpl.dest();
-            let (dest_area, dest_room) = if let Some((a, r)) = dest_str.split_once(':') {
-                (a.to_string(), r.to_string())
-            } else if let Some((a, r)) = dest_str.split_once('.') {
-                (a.to_string(), r.to_string())
-            } else {
-                (current_area.clone(), dest_str.to_string())
-            };
-
-            if !registry.room_exists(&dest_area, &dest_room) {
+    for area in registry.areas.values() {
+        for (room_id, room_tpl) in &area.rooms {
+            let Some(&room_ent) = room_map.get(&format!("{}:{room_id}", area.id)) else {
                 continue;
-            }
-
-            if !mob.wander_rooms.is_empty() {
-                let matches_wander_list = mob.wander_rooms.iter().any(|wr| {
-                    if let Some((wa, wr_room)) = wr.split_once(':') {
-                        wa == dest_area && wr_room == dest_room
-                    } else if let Some((wa, wr_room)) = wr.split_once('.') {
-                        wa == dest_area && wr_room == dest_room
-                    } else {
-                        wr == &dest_room
-                    }
-                });
-                if !matches_wander_list {
+            };
+            let mut exits = Vec::new();
+            for (dir_str, exit_tpl) in &room_tpl.exits {
+                let Some(direction) = Direction::try_from(dir_str) else {
                     continue;
+                };
+                let dest_str = exit_tpl.dest();
+                let dest_key = if dest_str.contains(':') {
+                    dest_str.to_string()
+                } else {
+                    format!("{}:{dest_str}", area.id)
+                };
+                if let Some(&dest_ent) = room_map.get(&dest_key) {
+                    exits.push(Exit::new(direction, dest_ent));
                 }
             }
-
-            if mob.wander_area && dest_area != current_area {
-                continue;
+            if !exits.is_empty() {
+                let _ = world.insert(room_ent, (RoomExits(exits),));
             }
-
-            valid_destinations.push((dest_area, dest_room));
         }
+    }
 
-        if valid_destinations.is_empty() {
-            *visitation
-                .entry(format!("{}:{}", current_area, current_room))
-                .or_insert(0) += 1;
-        } else {
-            let idx = fastrand::usize(0..valid_destinations.len());
-            let (next_area, next_room) = valid_destinations[idx].clone();
-            current_area = next_area;
-            current_room = next_room;
-            let room_key = format!("{}:{}", current_area, current_room);
-            path.push(room_key.clone());
-            *visitation.entry(room_key).or_insert(0) += 1;
+    let start_key = format!("{start_area}:{start_room}");
+    let start_room_ent = *room_map
+        .get(&start_key)
+        .ok_or_else(|| format!("Start room '{start_key}' not found in world"))?;
+
+    let area_room_map: HashMap<&str, oxide_core::Entity> = area_tmpl
+        .rooms
+        .keys()
+        .filter_map(|rid| {
+            room_map
+                .get(&format!("{}:{rid}", area_tmpl.id))
+                .map(|&ent| (rid.as_str(), ent))
+        })
+        .collect();
+
+    let npc_entity = spawn_room_mob(
+        &mut world,
+        area_tmpl,
+        start_room_ent,
+        mob,
+        &area_room_map,
+        registry,
+    );
+    // Ensure the wander simulator always exercises `AiState::Wander` even if the
+    // template's default `ai_mode` is e.g. `"idle"`.
+    let _ = world.insert(npc_entity, (AiState::Wander { counter: 0 },));
+
+    let mut path = Vec::new();
+    path.push(start_key.clone());
+
+    let mut visitation: HashMap<String, u32> = HashMap::new();
+    *visitation.entry(start_key.clone()).or_insert(0) += 1;
+
+    let mut last_room_key = start_key;
+    for _ in 0..ticks {
+        run_ai_pulse(&mut world);
+        let cur_key = world
+            .query_one::<&Position>(npc_entity)
+            .ok()
+            .and_then(|mut q| q.get().and_then(|p| entity_to_key.get(&p.room)).cloned())
+            .unwrap_or_else(|| last_room_key.clone());
+        if cur_key != last_room_key {
+            path.push(cur_key.clone());
+            last_room_key = cur_key.clone();
         }
+        *visitation.entry(cur_key).or_insert(0) += 1;
     }
 
     let mut out = format!("### AI Wander Simulation for `{}`\n", mob_id);
@@ -854,7 +849,7 @@ pub fn simulate_ai_wander(
     out.push_str("|---|---|---|\n");
 
     let mut visit_entries: Vec<(&String, &u32)> = visitation.iter().collect();
-    visit_entries.sort_by(|a, b| b.1.cmp(a.1));
+    visit_entries.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
     for (room_key, count) in visit_entries {
         let rate = (*count as f64 / (ticks + 1) as f64) * 100.0;
         out.push_str(&format!("| `{}` | {} | {:.2}% |\n", room_key, count, rate));
@@ -970,31 +965,13 @@ pub fn simulate_shop_transaction(
 }
 
 // --- Content Cycle Validator ---
-#[derive(Deserialize)]
-struct RawSkillTemplate {
-    id: String,
-    requires_skill: Option<String>,
-}
-
-pub fn validate_content_dag(content_path: &Path) -> Result<String, String> {
-    let mut skill_deps = HashMap::new();
-
-    let skills_dir = content_path.join("skills");
-    if skills_dir.exists() && skills_dir.is_dir() {
-        if let Ok(entries) = fs::read_dir(skills_dir) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.extension().is_some_and(|e| e == "toml") {
-                    if let Ok(content) = fs::read_to_string(&path) {
-                        if let Ok(skill) = toml::from_str::<RawSkillTemplate>(&content) {
-                            if let Some(ref req) = skill.requires_skill {
-                                if !req.trim().is_empty() {
-                                    skill_deps.insert(skill.id.clone(), req.trim().to_string());
-                                }
-                            }
-                        }
-                    }
-                }
+pub fn validate_content_dag(registry: &TemplateRegistry) -> Result<String, String> {
+    let mut skill_deps: HashMap<String, String> = HashMap::new();
+    for (id, skill) in &registry.skills {
+        if let Some(ref req) = skill.requires_skill {
+            let trimmed = req.trim();
+            if !trimmed.is_empty() {
+                skill_deps.insert(id.clone(), trimmed.to_string());
             }
         }
     }
@@ -1003,40 +980,38 @@ pub fn validate_content_dag(content_path: &Path) -> Result<String, String> {
     let mut stack = HashSet::new();
     let mut cycles = Vec::new();
 
-    fn has_cycle(
+    fn detect_cycles(
         node: &str,
         graph: &HashMap<String, String>,
         visited: &mut HashSet<String>,
         stack: &mut HashSet<String>,
         path: &mut Vec<String>,
         cycles: &mut Vec<String>,
-    ) -> bool {
+    ) {
         visited.insert(node.to_string());
         stack.insert(node.to_string());
         path.push(node.to_string());
 
         if let Some(next) = graph.get(node) {
             if !visited.contains(next) {
-                if has_cycle(next, graph, visited, stack, path, cycles) {
-                    return true;
-                }
+                detect_cycles(next, graph, visited, stack, path, cycles);
             } else if stack.contains(next) {
                 let start_idx = path.iter().position(|x| x == next).unwrap_or(0);
                 let cycle = path[start_idx..].join(" ➔ ") + " ➔ " + next;
                 cycles.push(cycle);
-                return true;
             }
         }
 
         path.pop();
         stack.remove(node);
-        false
     }
 
-    for skill_id in skill_deps.keys() {
+    let mut skill_ids: Vec<&String> = skill_deps.keys().collect();
+    skill_ids.sort();
+    for skill_id in skill_ids {
         if !visited.contains(skill_id) {
             let mut path = Vec::new();
-            has_cycle(
+            detect_cycles(
                 skill_id,
                 &skill_deps,
                 &mut visited,
@@ -1060,9 +1035,10 @@ pub fn validate_content_dag(content_path: &Path) -> Result<String, String> {
     }
 
     let mut broken = Vec::new();
-    for (skill, req) in &skill_deps {
-        let req_file = content_path.join("skills").join(format!("{}.toml", req));
-        if !req_file.exists() {
+    let mut deps_sorted: Vec<(&String, &String)> = skill_deps.iter().collect();
+    deps_sorted.sort_by(|a, b| a.0.cmp(b.0));
+    for (skill, req) in deps_sorted {
+        if !registry.skills.contains_key(req) {
             broken.push(format!(
                 "Skill `{}` requires non-existent skill `{}`",
                 skill, req
@@ -1272,35 +1248,48 @@ pub fn simulate_crafting(
             )
         })?;
 
-    let station_ok = if let Some(_req_station) = &recipe.station {
-        has_station
-    } else {
-        true
-    };
-
-    if !station_ok {
-        return Ok(format!(
-            "### Crafting Simulation Failed\n\n*   **Reason**: Missing required crafting station: `{}`\n",
-            recipe.station.as_deref().unwrap_or("")
-        ));
-    }
-
-    if let Some(req) = &recipe.skill_requirement {
-        if skill_rank < req.rank as u16 {
-            return Ok(format!(
-                "### Crafting Simulation Failed\n\n*   **Reason**: Crafting skill too low. Required: `{}`, Current: `{}`\n",
-                req.rank, skill_rank
-            ));
+    let mut world = World::new();
+    let room = world.spawn(());
+    if has_station {
+        if let Some(ref req_station) = recipe.station {
+            let _ = world.insert(room, (RoomTags::new(vec![req_station.clone()]),));
         }
     }
 
-    let base_chance = recipe.success_chance as i32;
-    let stat_bonus = ((dexterity as i32 + intelligence as i32) / 2 - 10) / 2;
-    let final_chance = (base_chance + stat_bonus).clamp(5, 95);
+    let mut learned_recipes = LearnedRecipes::new();
+    learned_recipes.learn(recipe_id);
 
-    let roll = fastrand::i32(1..=100);
-    let success = roll <= final_chance;
-    let is_critical_failure = roll == 100;
+    let mut learned_skills = LearnedSkills::new();
+    if let Some(ref req) = recipe.skill_requirement {
+        learned_skills.skills.insert(req.id.clone(), skill_rank);
+    }
+
+    let mut inventory = Inventory::default();
+    for mat in &recipe.materials {
+        for _ in 0..mat.quantity {
+            let ent = if let Some(tmpl) = registry.items.get(&mat.template_id) {
+                tmpl.spawn(&mut world)
+            } else {
+                world.spawn((Item::new(&mat.template_id), Name::new(&mat.template_id)))
+            };
+            inventory.0.push(ent);
+        }
+    }
+
+    let player = world.spawn((
+        Name::new("Crafter"),
+        Position::new(room),
+        learned_recipes,
+        learned_skills,
+        Attributes::new(10, dexterity, intelligence, 10, 10, 10),
+        inventory,
+    ));
+
+    if let Err(reason) = can_craft_recipe(&world, player, recipe_id, registry) {
+        return Ok(format!(
+            "### Crafting Simulation Failed\n\n*   **Reason**: {reason}\n"
+        ));
+    }
 
     let mut out = format!("### Crafting Simulation: Recipe = `{}`\n\n", recipe.name);
     out.push_str(&format!(
@@ -1309,61 +1298,25 @@ pub fn simulate_crafting(
     ));
     out.push_str(&format!("*   **Skill Rank**: {}\n", skill_rank));
     out.push_str(&format!(
-        "*   **Success Chance**: {}% (Base: {}%, Stat Bonus: {})\n",
-        final_chance, base_chance, stat_bonus
+        "*   **Base Success Chance**: {}%\n\n",
+        recipe.success_chance
     ));
-    out.push_str(&format!(
-        "*   **Roll**: {} ➔ {}\n\n",
-        roll,
-        if success {
-            "SUCCESS"
-        } else if is_critical_failure {
-            "CRITICAL FAILURE"
-        } else {
-            "FAILURE"
+
+    match craft_recipe(&mut world, player, recipe_id, registry) {
+        Ok(msg) => {
+            let inv_count = world
+                .query_one::<&Inventory>(player)
+                .ok()
+                .and_then(|mut q| q.get().map(|inv| inv.0.len()))
+                .unwrap_or(0);
+            out.push_str("#### Outcome: SUCCESS\n");
+            out.push_str(&format!("*   **Core Result**: {msg}\n"));
+            out.push_str(&format!("*   **Resulting Inventory Items**: {inv_count}\n"));
         }
-    ));
-
-    if success {
-        let diff = recipe.difficulty as i32;
-        let margin = (skill_rank as i32 - diff).max(0);
-        let quality_roll = fastrand::i32(1..=100) + margin;
-
-        let quality = if quality_roll >= 120 {
-            "legendary"
-        } else if quality_roll >= 100 {
-            "epic"
-        } else if quality_roll >= 80 {
-            "rare"
-        } else if quality_roll >= 50 {
-            "uncommon"
-        } else {
-            "common"
-        };
-
-        let xp_gained = recipe.difficulty.pow(2) * 10;
-
-        out.push_str("#### Success Details:\n");
-        out.push_str(&format!(
-            "*   **Quantity Crafted**: {}\n",
-            recipe.result.quantity
-        ));
-        out.push_str(&format!(
-            "*   **Result Quality Tier**: `{:?}` (Quality Roll: {})\n",
-            quality, quality_roll
-        ));
-        out.push_str(&format!("*   **Experience Gained**: {} XP\n", xp_gained));
-        out.push_str("*   **Materials Consumed**: All materials consumed successfully.\n");
-    } else if is_critical_failure {
-        out.push_str("#### Failure Details:\n");
-        out.push_str(
-            "*   **Outcome**: Critical Failure! All crafting materials were completely lost.\n",
-        );
-    } else {
-        out.push_str("#### Failure Details:\n");
-        out.push_str(
-            "*   **Outcome**: Failed. 50% of the crafting materials were salvaged/recovered.\n",
-        );
+        Err(msg) => {
+            out.push_str("#### Outcome: FAILURE\n");
+            out.push_str(&format!("*   **Core Result**: {msg}\n"));
+        }
     }
 
     Ok(out)
@@ -1496,8 +1449,8 @@ pub fn simulate_prayer(
     player_race: &str,
     player_class: &str,
     player_alignment: &str,
-    cleric_level: Option<u8>,
-    wisdom: u8,
+    _cleric_level: Option<u8>,
+    _wisdom: u8,
 ) -> Result<String, String> {
     let deity = registry
         .deities
@@ -1514,43 +1467,15 @@ pub fn simulate_prayer(
         .get(player_class)
         .ok_or_else(|| format!("Class '{}' not found", player_class))?;
 
-    let policy_ok = match &class.deity_policy {
-        DeityPolicy::None => false,
-        DeityPolicy::Any => true,
-        DeityPolicy::Required => true,
-        DeityPolicy::Subset(allowed_list) => allowed_list
-            .iter()
-            .any(|id| id.to_lowercase() == deity_id.to_lowercase()),
-    };
-
-    let race_ok = if deity.allowed_races.is_empty() {
-        true
-    } else {
-        deity
-            .allowed_races
-            .iter()
-            .any(|r| r.to_lowercase() == player_race.to_lowercase())
-    };
-
-    let class_ok = if deity.allowed_classes.is_empty() {
-        true
-    } else {
-        deity
-            .allowed_classes
-            .iter()
-            .any(|c| c.to_lowercase() == player_class.to_lowercase())
-    };
-
-    let align_ok = if deity.allowed_alignments.is_empty() {
-        true
-    } else {
-        deity
-            .allowed_alignments
-            .iter()
-            .any(|a| a.to_lowercase() == player_alignment.to_lowercase())
-    };
-
-    let eligible = policy_ok && race_ok && class_ok && align_ok;
+    let elig = check_deity_eligibility(
+        deity_id,
+        deity,
+        class,
+        player_race,
+        player_class,
+        player_alignment,
+    );
+    let eligible = elig.is_eligible();
 
     let mut out = format!(
         "### Deity Adoption & Prayer Simulation: Deity = `{}`\n\n",
@@ -1559,19 +1484,19 @@ pub fn simulate_prayer(
     out.push_str("#### Eligibility Matrix:\n");
     out.push_str(&format!(
         "*   Class Deity Policy check: {}\n",
-        if policy_ok { "PASSED" } else { "FAILED" }
+        if elig.policy_ok { "PASSED" } else { "FAILED" }
     ));
     out.push_str(&format!(
-        "*   Race alignment check: {}\n",
-        if race_ok { "PASSED" } else { "FAILED" }
+        "*   Race restriction check: {}\n",
+        if elig.race_ok { "PASSED" } else { "FAILED" }
     ));
     out.push_str(&format!(
-        "*   Class restrictions check: {}\n",
-        if class_ok { "PASSED" } else { "FAILED" }
+        "*   Class restriction check: {}\n",
+        if elig.class_ok { "PASSED" } else { "FAILED" }
     ));
     out.push_str(&format!(
-        "*   Alignment restrictions check: {}\n\n",
-        if align_ok { "PASSED" } else { "FAILED" }
+        "*   Alignment restriction check: {}\n\n",
+        if elig.align_ok { "PASSED" } else { "FAILED" }
     ));
     out.push_str(&format!(
         "*   **Overall Eligibility**: {}\n\n",
@@ -1584,21 +1509,72 @@ pub fn simulate_prayer(
 
     if eligible {
         if let Some(effect) = &deity.prayer_effect {
-            let base_duration = effect.duration_secs;
-            let cooldown = effect.cooldown_secs;
+            let mut world = World::new();
+            let player = world.spawn((
+                Health {
+                    current: 50,
+                    max: 100,
+                },
+                Mana {
+                    current: 50,
+                    max: 100,
+                },
+                Stamina {
+                    current: 50,
+                    max: 100,
+                },
+                Vec::<ActiveEffect>::new(),
+            ));
 
-            let wis_mod = ((wisdom as i32 - 10) / 2).max(0) as u64;
-            let level_mult = cleric_level.unwrap_or(1) as u64;
-            let final_duration = base_duration + (wis_mod * 10) + (level_mult * 5);
+            let messages = apply_prayer_effect(&mut world, player, deity_id, effect);
 
-            out.push_str("#### Prayer Simulation (Cast Outcomes):\n");
+            let hp_after = world
+                .query_one::<&Health>(player)
+                .ok()
+                .and_then(|mut q| q.get().map(|h| h.current))
+                .unwrap_or(50);
+            let mana_after = world
+                .query_one::<&Mana>(player)
+                .ok()
+                .and_then(|mut q| q.get().map(|m| m.current))
+                .unwrap_or(50);
+            let stam_after = world
+                .query_one::<&Stamina>(player)
+                .ok()
+                .and_then(|mut q| q.get().map(|s| s.current))
+                .unwrap_or(50);
+            let active_effects = world
+                .query_one::<&Vec<ActiveEffect>>(player)
+                .ok()
+                .and_then(|mut q| q.get().cloned())
+                .unwrap_or_default();
+
+            out.push_str("#### Prayer Simulation (Core Execution):\n");
             out.push_str(&format!("*   **Buff / Effect ID**: `{}`\n", effect.buff_id));
             out.push_str(&format!(
                 "*   **Base Duration**: {} seconds\n",
-                base_duration
+                effect.duration_secs
             ));
-            out.push_str(&format!("*   **Final Duration (Scaled)**: {} seconds (Wis bonus: +{}s, Level bonus: +{}s)\n", final_duration, wis_mod * 10, level_mult * 5));
-            out.push_str(&format!("*   **Cooldown**: {} seconds\n", cooldown));
+            out.push_str(&format!(
+                "*   **Cooldown**: {} seconds\n",
+                effect.cooldown_secs
+            ));
+            out.push_str(&format!(
+                "*   **Resource Restoration (from 50/100 baseline)**: HP +{}, Mana +{}, Stamina +{}\n",
+                hp_after - 50,
+                mana_after - 50,
+                stam_after - 50
+            ));
+            if let Some(eff) = active_effects.first() {
+                out.push_str(&format!(
+                    "*   **Applied ActiveEffect**: `source={}`, `stat={}`\n",
+                    eff.source,
+                    eff.stat.as_deref().unwrap_or("none")
+                ));
+            }
+            for m in messages {
+                out.push_str(&format!("*   **Message**: {m}\n"));
+            }
             out.push_str(&format!(
                 "*   **Flavor Description**: *\"{}\"*\n",
                 effect.description
@@ -1612,6 +1588,7 @@ pub fn simulate_prayer(
     Ok(out)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn simulate_prestige_eligibility(
     registry: &TemplateRegistry,
     prestige_class_id: &str,
@@ -1619,148 +1596,144 @@ pub fn simulate_prestige_eligibility(
     skill_ranks: &HashMap<String, u16>,
     completed_quests: &[String],
     faction_standings: &HashMap<String, i32>,
+    player_race: Option<&str>,
+    player_alignment: Option<&str>,
 ) -> Result<String, String> {
     let p_class = registry
         .classes
         .get(prestige_class_id)
         .ok_or_else(|| format!("Prestige class '{}' not found", prestige_class_id))?;
 
-    let is_prestige = p_class
-        .params
-        .get("prestige")
-        .map(|v| v.to_lowercase() == "true")
-        .unwrap_or(false);
-
-    if !is_prestige {
-        return Err(format!(
-            "Class '{}' is not configured as a prestige class (params.prestige is not true)",
+    let gate = p_class.prestige_gate.as_ref().ok_or_else(|| {
+        format!(
+            "Class '{}' is not configured as a prestige class (missing prestige_gate)",
             prestige_class_id
-        ));
+        )
+    })?;
+
+    let mut world = World::new();
+    let total_level = base_classes
+        .values()
+        .copied()
+        .fold(0u8, u8::saturating_add)
+        .max(1);
+    let mc_info = MultiClassInfo {
+        classes: base_classes
+            .iter()
+            .map(
+                |(id, &level)| oxide_core::components::character::ClassEntry {
+                    id: id.clone(),
+                    level,
+                    is_favored: false,
+                },
+            )
+            .collect(),
+    };
+    let mut learned_skills = LearnedSkills::new();
+    learned_skills.skills = skill_ranks.clone();
+    let quest_log = QuestLog {
+        active: HashMap::new(),
+        completed: completed_quests.iter().cloned().collect(),
+    };
+    let faction_standing = FactionStanding {
+        standings: faction_standings.clone(),
+    };
+
+    let player = world.spawn((
+        Level(total_level),
+        mc_info.clone(),
+        learned_skills,
+        quest_log,
+        faction_standing,
+    ));
+    if let Some(r) = player_race {
+        let _ = world.insert(player, (Race(r.to_string()),));
     }
+    if let Some(a) = player_alignment {
+        let _ = world.insert(player, (Alignment(a.to_string()),));
+    }
+
+    let gate_result = satisfies_prestige_gate(&world, player, gate, registry);
 
     let mut out = format!("### Prestige Class Eligibility: `{}`\n\n", p_class.name);
     out.push_str("#### Requirements Checklist:\n");
 
-    let mut eligible = true;
-
-    if let Some(req_lvl_str) = p_class.params.get("requires_level") {
-        if let Ok(req_lvl) = req_lvl_str.parse::<u8>() {
-            let total_level: u8 = base_classes.values().sum();
-            let met = total_level >= req_lvl;
-            if !met {
-                eligible = false;
-            }
-            out.push_str(&format!(
-                "*   [{}] Total character level >= {} (Current: {})\n",
-                if met { "x" } else { " " },
-                req_lvl,
-                total_level
-            ));
-        }
-    }
-
-    if let Some(req_class_str) = p_class.params.get("requires_class") {
-        let parts: Vec<&str> = req_class_str.split(':').collect();
-        if parts.len() == 2 {
-            if let Ok(req_lvl) = parts[1].trim().parse::<u8>() {
-                let class_id = parts[0].trim().to_lowercase();
-                let current_lvl = base_classes.get(&class_id).copied().unwrap_or(0);
-                let met = current_lvl >= req_lvl;
-                if !met {
-                    eligible = false;
-                }
-                out.push_str(&format!(
-                    "*   [{}] Level in class `{}` >= {} (Current: {})\n",
-                    if met { "x" } else { " " },
-                    class_id,
-                    req_lvl,
-                    current_lvl
-                ));
-            }
-        }
-    }
-
-    if let Some(req_skill_str) = p_class.params.get("requires_skills") {
-        let parts: Vec<&str> = req_skill_str.split(':').collect();
-        if parts.len() == 2 {
-            if let Ok(req_rank) = parts[1].trim().parse::<u16>() {
-                let skill_id = parts[0].trim().to_lowercase();
-                let current_rank = skill_ranks.get(&skill_id).copied().unwrap_or(0);
-                let met = current_rank >= req_rank;
-                if !met {
-                    eligible = false;
-                }
-                out.push_str(&format!(
-                    "*   [{}] Rank in skill `{}` >= {} (Current: {})\n",
-                    if met { "x" } else { " " },
-                    skill_id,
-                    req_rank,
-                    current_rank
-                ));
-            }
-        }
-    }
-
-    if let Some(req_race) = p_class.params.get("requires_race") {
-        let allowed = p_class.allowed_races.is_empty()
-            || p_class
-                .allowed_races
-                .iter()
-                .any(|r| r.to_lowercase() == req_race.to_lowercase());
-        if !allowed {
-            eligible = false;
-        }
+    if let Some(req_lvl) = gate.requires_level {
+        let met = total_level >= req_lvl;
         out.push_str(&format!(
-            "*   [{}] Race allowed: `{}`\n",
-            if allowed { "x" } else { " " },
-            req_race
+            "*   [{}] Total character level >= {} (Current: {})\n",
+            if met { "x" } else { " " },
+            req_lvl,
+            total_level
         ));
     }
-
-    if let Some(req_align) = p_class.params.get("requires_alignment") {
-        let allowed = p_class.allowed_alignments.is_empty()
-            || p_class
-                .allowed_alignments
-                .iter()
-                .any(|a| a.to_lowercase() == req_align.to_lowercase());
-        if !allowed {
-            eligible = false;
-        }
+    for (class_id, req_lvl) in &gate.requires_class {
+        let current_lvl = mc_info.class_level(class_id);
+        let met = current_lvl >= *req_lvl;
         out.push_str(&format!(
-            "*   [{}] Alignment allowed: `{}`\n",
-            if allowed { "x" } else { " " },
-            req_align
+            "*   [{}] Level in class `{}` >= {} (Current: {})\n",
+            if met { "x" } else { " " },
+            class_id,
+            req_lvl,
+            current_lvl
         ));
     }
-
-    if let Some(req_quest) = p_class.params.get("requires_quest") {
-        let met = completed_quests
-            .iter()
-            .any(|q| q.to_lowercase() == req_quest.to_lowercase());
-        if !met {
-            eligible = false;
-        }
+    for (skill_id, req_rank) in &gate.requires_skills {
+        let current_rank = skill_ranks.get(skill_id).copied().unwrap_or(0);
+        let met = current_rank >= *req_rank;
+        out.push_str(&format!(
+            "*   [{}] Rank in skill `{}` >= {} (Current: {})\n",
+            if met { "x" } else { " " },
+            skill_id,
+            req_rank,
+            current_rank
+        ));
+    }
+    if let Some(ref req_race) = gate.requires_race {
+        let actual = player_race.unwrap_or("");
+        let met = actual.eq_ignore_ascii_case(req_race);
+        out.push_str(&format!(
+            "*   [{}] Race is `{}` (Current: `{}`)\n",
+            if met { "x" } else { " " },
+            req_race,
+            if actual.is_empty() {
+                "unspecified"
+            } else {
+                actual
+            }
+        ));
+    }
+    if let Some(ref req_align) = gate.requires_alignment {
+        let actual = player_alignment.unwrap_or("");
+        let met = actual.eq_ignore_ascii_case(req_align);
+        out.push_str(&format!(
+            "*   [{}] Alignment is `{}` (Current: `{}`)\n",
+            if met { "x" } else { " " },
+            req_align,
+            if actual.is_empty() {
+                "unspecified"
+            } else {
+                actual
+            }
+        ));
+    }
+    if let Some(ref req_quest) = gate.requires_quest {
+        let met = completed_quests.iter().any(|q| q == req_quest);
         out.push_str(&format!(
             "*   [{}] Completed quest: `{}`\n",
             if met { "x" } else { " " },
             req_quest
         ));
     }
-
-    if let Some(req_faction_str) = p_class.params.get("requires_faction") {
-        let parts: Vec<&str> = req_faction_str.split(':').collect();
-        if parts.len() == 2 {
-            if let Ok(req_val) = parts[1].trim().parse::<i32>() {
-                let faction_id = parts[0].trim().to_lowercase();
-                let current_val = faction_standings.get(&faction_id).copied().unwrap_or(0);
+    if let Some(ref req_faction) = gate.requires_faction {
+        if let Some((fac_id, req_str)) = req_faction.split_once(':') {
+            if let Ok(req_val) = req_str.parse::<i32>() {
+                let current_val = faction_standings.get(fac_id).copied().unwrap_or(0);
                 let met = current_val >= req_val;
-                if !met {
-                    eligible = false;
-                }
                 out.push_str(&format!(
                     "*   [{}] Standing with faction `{}` >= {} (Current: {})\n",
                     if met { "x" } else { " " },
-                    faction_id,
+                    fac_id,
                     req_val,
                     current_val
                 ));
@@ -1768,14 +1741,15 @@ pub fn simulate_prestige_eligibility(
         }
     }
 
-    out.push_str(&format!(
-        "\n*   **Final Status**: {}\n",
-        if eligible {
-            "**ELIGIBLE TO ADOPT**"
-        } else {
-            "**NOT ELIGIBLE**"
+    match gate_result {
+        Ok(()) => {
+            out.push_str("\n*   **Final Status**: **ELIGIBLE TO ADOPT**\n");
         }
-    ));
+        Err(reason) => {
+            out.push_str("\n*   **Final Status**: **NOT ELIGIBLE**\n");
+            out.push_str(&format!("*   **Reason**: {reason}\n"));
+        }
+    }
 
     Ok(out)
 }
@@ -1787,78 +1761,117 @@ pub struct MockMember {
 }
 
 pub fn simulate_group_formation(formation: &str, members: &[MockMember]) -> Result<String, String> {
-    let size = members.len();
-    let fmt_lower = formation.to_lowercase();
+    if members.is_empty() {
+        return Err("Group must have at least 1 member".to_string());
+    }
 
-    let mut out = format!("### Group Formation Simulation: `{}`\n\n", formation);
-    out.push_str(&format!("*   **Total Members**: {}\n", size));
-
-    let (min_size, detail) = match fmt_lower.as_str() {
-        "line" => (2, "Line: requires min 2 members. Modifiers: +1 AC front, -1 AC back."),
-        "scattered" => (2, "Scattered: requires min 2 members. Modifiers: -2 AC, +10% dodge."),
-        "column" => (3, "Column: requires min 3 members. Modifiers: +1 damage first hit."),
-        "wedge" => (3, "Wedge: requires min 3 members. Modifiers: +2 attack, -4 AC leader."),
-        "shield wall" => (2, "Shield Wall: requires min 2 members. Modifiers: +2 AC, -2 attack. Shields required for all members."),
-        _ => return Err(format!("Unknown formation '{}'. Valid options: Line, Scattered, Column, Wedge, Shield Wall", formation)),
+    let fmt = match formation.trim().to_lowercase().as_str() {
+        "default" => Formation::Default,
+        "line" => Formation::Line,
+        "scattered" => Formation::Scattered,
+        "column" => Formation::Column,
+        "wedge" => Formation::Wedge,
+        "shield wall" | "shield_wall" | "shieldwall" => Formation::ShieldWall,
+        _ => return Err(format!("Unknown formation '{formation}'")),
     };
 
-    out.push_str(&format!("*   **Rules**: {}\n\n", detail));
+    let mut world = World::new();
+    let room = world.spawn(());
+    let now = std::time::Instant::now();
+    let mut member_entities = Vec::with_capacity(members.len());
+    let mut group_members = Vec::with_capacity(members.len());
 
-    if size < min_size {
-        out.push_str(&format!("*   **Status**: **INVALID FORMATION** (Requires at least {} members, but only has {})\n", min_size, size));
+    for (idx, m) in members.iter().enumerate() {
+        let mut eq = Equipment::new();
+        if m.has_shield {
+            let shield = world.spawn((
+                Item::new("sim_shield"),
+                Name::new("Shield"),
+                Armor { base: 2, bonus: 0 },
+            ));
+            eq.equip(EquipmentSlot::Shield, shield);
+        }
+        let ent = world.spawn((
+            Position::new(room),
+            Class(m.class_id.clone()),
+            eq,
+            Vec::<ActiveEffect>::new(),
+        ));
+        member_entities.push(ent);
+        group_members.push(GroupMemberInfo {
+            entity: Some(ent),
+            db_id: (idx + 1) as i64,
+            name: format!("Member{}", idx + 1),
+            joined_at: now,
+            disconnected_at: None,
+        });
+    }
+
+    let leader = member_entities[0];
+    world.spawn((Group {
+        leader,
+        members: group_members,
+        loot_mode: LootMode::FreeForAll,
+        formation: fmt,
+    },));
+
+    run_formation_effects(&mut world);
+
+    let mut out = format!("### Group Formation Simulation: `{}`\n\n", formation);
+    out.push_str(&format!("*   **Party Size**: {}\n", members.len()));
+
+    let mut any_effects = false;
+    let member_effects: Vec<Vec<ActiveEffect>> = member_entities
+        .iter()
+        .map(|&ent| {
+            let effs = world
+                .query_one::<&Vec<ActiveEffect>>(ent)
+                .ok()
+                .and_then(|mut q| q.get().cloned())
+                .unwrap_or_default();
+            if !effs.is_empty() {
+                any_effects = true;
+            }
+            effs
+        })
+        .collect();
+
+    if fmt != Formation::Default && !any_effects {
+        out.push_str(
+            "*   **Status**: **INVALID FORMATION** (Party size or shield requirements not met by core rules)\n",
+        );
         return Ok(out);
     }
 
-    if fmt_lower == "shield wall" {
-        let missing_shield = members.iter().any(|m| !m.has_shield);
-        if missing_shield {
-            out.push_str("*   **Status**: **INVALID FORMATION** (All members must equip a shield for Shield Wall)\n");
-            return Ok(out);
-        }
-    }
-
-    out.push_str("| Member # | Class | Position | Shield? | Modifiers Applied |\n");
+    out.push_str("| Member # | Class | Role | Shield? | Modifiers Applied |\n");
     out.push_str("|---|---|---|---|---|\n");
 
-    for (idx, m) in members.iter().enumerate() {
-        let is_leader = idx == 0;
-        let pos_str = if is_leader { "Leader" } else { "Member" };
+    for (idx, (m, effs)) in members.iter().zip(member_effects.iter()).enumerate() {
+        let role = if idx == 0 { "Leader" } else { "Member" };
         let shield_str = if m.has_shield { "Yes" } else { "No" };
-
-        let modifiers = match fmt_lower.as_str() {
-            "line" => {
-                if m.is_front_row {
-                    "+1 AC (Front Row)"
-                } else {
-                    "-1 AC (Back Row)"
-                }
-            }
-            "scattered" => "-2 AC, +10% Dodge",
-            "column" if is_leader => "+1 Damage on First Hit (Lead)",
-            "column" => "None",
-            "wedge" => {
-                if is_leader {
-                    "+2 Attack, -4 AC (Leader Penalty)"
-                } else {
-                    "+2 Attack"
-                }
-            }
-            "shield wall" => "+2 AC, -2 Attack",
-            _ => "None",
+        let modifiers = if effs.is_empty() {
+            "None".to_string()
+        } else {
+            effs.iter()
+                .map(|e| match (&e.stat, e.amount) {
+                    (Some(s), Some(a)) => format!("{a:+} {s}"),
+                    (Some(s), None) => s.clone(),
+                    _ => e.source.clone(),
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
         };
-
         out.push_str(&format!(
             "| #{} | {} | {} | {} | {} |\n",
             idx + 1,
             m.class_id,
-            pos_str,
+            role,
             shield_str,
             modifiers
         ));
     }
 
     out.push_str("\n*   **Status**: **ACTIVE & VALID**\n");
-
     Ok(out)
 }
 
@@ -1871,16 +1884,59 @@ pub fn simulate_death_penalty(
         return Err("Level must be between 1 and 100".to_string());
     }
 
-    let _xp_floor = (current_level as u64).pow(3) * 100;
-    let penalty = (current_xp as f64 * 0.10) as u64;
+    let mut world = World::new();
+    let room = world.spawn((Room::new("Sim Room", ""),));
+    if allow_revive_room {
+        let _ = world.insert(room, (RoomAllowRevive,));
+    }
 
-    let min_level = current_level.saturating_sub(5).max(1);
+    let victim = world.spawn((
+        Name::new("Player"),
+        Player {
+            account_id: 1,
+            prompt: None,
+            screen_width: 80,
+            no_resurrect: false,
+        },
+        Level(current_level),
+        oxide_core::Experience(current_xp),
+        Health::new(100),
+        Position::new(room),
+        PlayerState::Resting(RestState::Standing),
+        Inventory::default(),
+        Equipment::new(),
+    ));
+
+    let corpse_ent = handle_death(&mut world, victim);
+
+    let actual_xp = world
+        .query_one::<&oxide_core::Experience>(victim)
+        .ok()
+        .and_then(|mut q| q.get().map(|x| x.0))
+        .unwrap_or(current_xp);
+    let actual_penalty = current_xp.saturating_sub(actual_xp);
+    let post_hp = world
+        .query_one::<&Health>(victim)
+        .ok()
+        .and_then(|mut q| q.get().map(|h| h.current))
+        .unwrap_or(1);
+    let post_state = world
+        .query_one::<&PlayerState>(victim)
+        .ok()
+        .and_then(|mut q| q.get().cloned())
+        .unwrap_or(PlayerState::Dead);
+    let decay_secs = world
+        .query_one::<&Corpse>(corpse_ent)
+        .ok()
+        .and_then(|mut q| q.get().map(|c| c.decay_secs))
+        .unwrap_or(1800);
+
+    let min_level = if current_level > 5 {
+        current_level - 5
+    } else {
+        1
+    };
     let min_xp_floor = (min_level as u64).pow(3) * 100;
-
-    let final_xp = current_xp.saturating_sub(penalty);
-    let capped = final_xp < min_xp_floor;
-    let actual_xp = if capped { min_xp_floor } else { final_xp };
-    let actual_penalty = current_xp - actual_xp;
 
     let mut out = format!(
         "### Player Death & Ghost Simulation: Level {}\n\n",
@@ -1888,19 +1944,13 @@ pub fn simulate_death_penalty(
     );
     out.push_str("#### Experience Penalty:\n");
     out.push_str(&format!("*   **Current Experience**: {} XP\n", current_xp));
-    out.push_str(&format!("*   **Raw 10% Penalty**: -{} XP\n", penalty));
     out.push_str(&format!(
         "*   **De-level Protection Floor (Level {} Floor)**: {} XP\n",
         min_level, min_xp_floor
     ));
     out.push_str(&format!(
-        "*   **Actual Penalty Applied**: -{} XP {}\n",
-        actual_penalty,
-        if capped {
-            "(CAPPED by de-level protection)"
-        } else {
-            ""
-        }
+        "*   **Actual Penalty Applied**: -{} XP\n",
+        actual_penalty
     ));
     out.push_str(&format!(
         "*   **Post-Death Experience**: {} XP\n\n",
@@ -1908,10 +1958,13 @@ pub fn simulate_death_penalty(
     ));
 
     out.push_str("#### State & Resurrect Changes:\n");
-    out.push_str("*   **Health Restored**: `1` HP (Unconscious threshold is -10 HP)\n");
-    out.push_str("*   **Rest State**: `PlayerState::Dead` (Ghost State)\n");
-    out.push_str("*   **Inventory & Equipment**: Completely cleared (dropped into a player corpse entity in room)\n");
-    out.push_str("*   **Corpse Decay Duration**: 30 minutes (1800 seconds)\n");
+    out.push_str(&format!("*   **Health Restored**: `{}` HP\n", post_hp));
+    out.push_str(&format!("*   **Post-Death State**: `{:?}`\n", post_state));
+    out.push_str(&format!(
+        "*   **Corpse Decay Duration**: {} minutes ({} seconds)\n",
+        decay_secs / 60,
+        decay_secs
+    ));
     out.push_str(&format!(
         "*   **Revive Room allowed**: {}\n",
         if allow_revive_room {
@@ -1920,10 +1973,6 @@ pub fn simulate_death_penalty(
             "No (Must walk back to corpse to reclaim)"
         }
     ));
-
-    out.push_str("\n#### Ghost Speech Constraints:\n");
-    out.push_str("*   All normal speech is filtered through `format_ghost_text()`.\n");
-    out.push_str("*   **Example translation**: `\"hello world\"` ➔ rendered as alternating cyan and blue characters.\n");
 
     Ok(out)
 }
@@ -2392,34 +2441,31 @@ mod tests {
 
     #[test]
     fn test_validate_content_dag() {
-        let temp_dir = std::env::temp_dir().join(format!("mud_test_skills_{}", fastrand::u64(..)));
-        let skills_dir = temp_dir.join("skills");
-        std::fs::create_dir_all(&skills_dir).unwrap();
+        let mut registry = TemplateRegistry::new();
+        let mut s1 = SkillDef::new("skill1", "Skill 1", "", SkillType::Magic);
+        s1.requires_skill = Some("skill2".to_string());
+        let mut s2 = SkillDef::new("skill2", "Skill 2", "", SkillType::Magic);
+        s2.requires_skill = Some("skill1".to_string());
 
-        std::fs::write(
-            skills_dir.join("skill1.toml"),
-            r#"
-            id = "skill1"
-            requires_skill = "skill2"
-            "#,
-        )
-        .unwrap();
-        std::fs::write(
-            skills_dir.join("skill2.toml"),
-            r#"
-            id = "skill2"
-            requires_skill = "skill1"
-            "#,
-        )
-        .unwrap();
+        let mut s3 = SkillDef::new("skill3", "Skill 3", "", SkillType::Magic);
+        s3.requires_skill = Some("skill4".to_string());
+        let mut s4 = SkillDef::new("skill4", "Skill 4", "", SkillType::Magic);
+        s4.requires_skill = Some("skill3".to_string());
 
-        let res = validate_content_dag(&temp_dir).unwrap();
+        let mut s5 = SkillDef::new("skill5", "Skill 5", "", SkillType::Magic);
+        s5.requires_skill = Some("missing_skill".to_string());
+
+        registry.skills.insert("skill1".to_string(), s1);
+        registry.skills.insert("skill2".to_string(), s2);
+        registry.skills.insert("skill3".to_string(), s3);
+        registry.skills.insert("skill4".to_string(), s4);
+        registry.skills.insert("skill5".to_string(), s5);
+
+        let res = validate_content_dag(&registry).unwrap();
         assert!(res.contains("Circular dependency loops detected"));
-        assert!(
-            res.contains("skill1 ➔ skill2 ➔ skill1") || res.contains("skill2 ➔ skill1 ➔ skill2")
-        );
-
-        std::fs::remove_dir_all(&temp_dir).unwrap();
+        assert!(res.contains("skill1 ➔ skill2 ➔ skill1"));
+        assert!(res.contains("skill3 ➔ skill4 ➔ skill3"));
+        assert!(res.contains("non-existent skill `missing_skill`"));
     }
 
     #[test]
@@ -2470,10 +2516,16 @@ mod tests {
         registry.items.insert("red_potion".to_string(), item);
 
         let res_no_station = simulate_crafting(&registry, "potion", 1, 10, 10, 5, false).unwrap();
-        assert!(res_no_station.contains("Missing required crafting station"));
+        assert!(
+            res_no_station.contains("requires a alchemy_lab to craft"),
+            "got: {res_no_station}"
+        );
 
         let res_low_skill = simulate_crafting(&registry, "potion", 1, 10, 10, 2, true).unwrap();
-        assert!(res_low_skill.contains("Crafting skill too low"));
+        assert!(
+            res_low_skill.contains("need rank 5 in 'alchemy'"),
+            "got: {res_low_skill}"
+        );
 
         let res_success = simulate_crafting(&registry, "potion", 1, 10, 10, 6, true).unwrap();
         assert!(res_success.contains("Crafting Simulation: Recipe = `Healing Potion`"));
@@ -2656,11 +2708,26 @@ mod tests {
             &skill_ranks,
             &[],
             &HashMap::new(),
+            None,
+            None,
         )
         .unwrap();
 
         assert!(res.contains("Prestige Class Eligibility: `Paladin`"));
         assert!(res.contains("Final Status**: **ELIGIBLE TO ADOPT**"));
+
+        let res_fail = simulate_prestige_eligibility(
+            &registry,
+            "paladin",
+            &HashMap::from([("warrior".to_string(), 2)]),
+            &skill_ranks,
+            &[],
+            &HashMap::new(),
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(res_fail.contains("Final Status**: **NOT ELIGIBLE**"));
     }
 
     #[test]
@@ -2681,6 +2748,12 @@ mod tests {
         let res = simulate_group_formation("shield wall", &members).unwrap();
         assert!(res.contains("Group Formation Simulation: `shield wall`"));
         assert!(res.contains("Status**: **ACTIVE & VALID**"));
+        assert!(res.contains("+2 ac"));
+
+        let res_scattered = simulate_group_formation("scattered", &members).unwrap();
+        assert!(res_scattered.contains("-2 ac"));
+        assert!(res_scattered.contains("+2 dodge"));
+        assert!(!res_scattered.contains("10%"));
     }
 
     #[test]
@@ -2688,5 +2761,76 @@ mod tests {
         let res = simulate_death_penalty(10, 20000, true).unwrap();
         assert!(res.contains("Player Death & Ghost Simulation: Level 10"));
         assert!(res.contains("Actual Penalty Applied**: -2000 XP"));
+
+        // High-XP cap check: level 10 -> floor L5 (12500), base_L10 (100000), max_loss = 87500.
+        // With 1_000_000 XP, 10% = 100_000, which core caps at 87_500 (not floored to 12_500!).
+        let res_high = simulate_death_penalty(10, 1_000_000, false).unwrap();
+        assert!(
+            res_high.contains("Actual Penalty Applied**: -87500 XP"),
+            "got: {res_high}"
+        );
+    }
+
+    #[test]
+    fn test_simulator_loop_caps() {
+        let mut registry = TemplateRegistry::new();
+        let mob = MobTemplate {
+            id: "goblin".to_string(),
+            name: "Goblin".to_string(),
+            description: String::new(),
+            short_desc: String::new(),
+            level: 1,
+            attributes: RaceAttributes::default(),
+            health: HealthBounds {
+                current: 10,
+                max: 10,
+            },
+            armor: 0,
+            damage: None,
+            damage_type: None,
+            race: None,
+            size: "medium".to_string(),
+            equipment: vec![],
+            xp_value: 0,
+            loot: LootTable::default(),
+            ai_mode: "wander".to_string(),
+            patrol_route: vec![],
+            wander_rooms: vec![],
+            wander_area: false,
+            aggro_range: 0,
+            aggro_players: false,
+            aggro_mobs: false,
+            aggro_race: vec![],
+            faction: None,
+            faction_standing: 0,
+            trainer_types: vec![],
+            languages: vec![],
+            skills: vec![],
+            shop: None,
+            friendly: false,
+            banker: false,
+            scripts: vec![],
+            params: HashMap::new(),
+        };
+        registry.mobs.insert("goblin".to_string(), mob);
+
+        assert!(simulate_loot(&registry, "goblin", MAX_SIM_ITERATIONS + 1, false).is_err());
+        assert!(
+            simulate_loot(&registry, "goblin", MAX_DETAILED_LOOT_ITERATIONS + 1, true).is_err()
+        );
+        assert!(simulate_combat(
+            &registry,
+            &SimulateCombatParams {
+                attacker_template: None,
+                attacker_weapon: None,
+                attacker_level: None,
+                defender_template: None,
+                defender_level: None,
+                defender_ac_override: None,
+                rounds: MAX_SIM_ROUNDS + 1,
+            }
+        )
+        .is_err());
+        assert!(simulate_ai_wander(&registry, "goblin", "a:b", MAX_SIM_TICKS + 1).is_err());
     }
 }

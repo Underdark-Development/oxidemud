@@ -5,3 +5,5 @@
 .env
 mcp_config.toml
 .hermes/
+content/.staging/
+**/.staging/

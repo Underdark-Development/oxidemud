@@ -10,5 +10,7 @@ argon2 = "0.5"
 oxide-core = { path = "../core" }
 rand_core = { version = "0.6", features = ["getrandom"] }
 rusqlite = { version = "0.40", features = ["bundled", "backup"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 tracing = "0.1"
 chrono = "0.4"

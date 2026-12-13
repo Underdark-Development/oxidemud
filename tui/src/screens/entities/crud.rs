@@ -1257,12 +1257,16 @@ pub(super) fn construct_fallback_path(cat: &str, id: &str, area_id: &str) -> Str
     match cat {
         "rooms" => {
             if !area_id.is_empty() {
-                format!("areas/{area_id}/rooms/{id}.toml")
+                let area_path = area_id.replace('.', "/areas/");
+                format!("areas/{area_path}/rooms/{id}.toml")
             } else {
                 format!("rooms/{id}.toml")
             }
         }
-        "areas" => format!("areas/{id}/area.toml"),
+        "areas" => {
+            let id_path = id.replace('.', "/areas/");
+            format!("areas/{id_path}/area.toml")
+        }
         "socials" => "socials.toml".to_string(),
         "weather" => "weather.toml".to_string(),
         "motd" => "motd.txt".to_string(),

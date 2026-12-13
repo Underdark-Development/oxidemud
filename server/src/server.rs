@@ -35,6 +35,7 @@ static PEAK_CPU_TENTHS: std::sync::atomic::AtomicU64 = std::sync::atomic::Atomic
 static PEAK_PLAYERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 static LOGINS_SINCE_BOOT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static COMMANDS_TOTAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static PENDING_RESTART: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static MOTD: OnceLock<std::sync::RwLock<Option<String>>> = OnceLock::new();
 static BANNER: OnceLock<std::sync::RwLock<Option<String>>> = OnceLock::new();
 pub(crate) static DB: OnceLock<Arc<Mutex<oxide_data::Database>>> = OnceLock::new();
@@ -187,6 +188,13 @@ pub fn spawn_hot_reload_processor(
                 std::collections::HashSet::new();
 
             let mut process_path = |path: std::path::PathBuf| {
+                // Staging overlay changes are never auto-reloaded into live TEMPLATES.
+                if path
+                    .components()
+                    .any(|c| c.as_os_str() == std::ffi::OsStr::new(".staging"))
+                {
+                    return;
+                }
                 if let Some(path_str) = path.to_str() {
                     if path_str.contains("/scripts/") {
                         has_scripts_change = true;
@@ -234,34 +242,9 @@ pub fn spawn_hot_reload_processor(
             }
 
             if has_templates_change {
-                let (new_registry, _) = oxide_core::content::load_registry(&watcher_content_path);
-                let errors = new_registry.validate();
-                if !errors.is_empty() {
-                    for err in &errors {
-                        tracing::error!(
-                            "Validation error in {} '{}' during hot-reload: {}",
-                            err.template_type,
-                            err.template_id,
-                            err.message
-                        );
-                    }
-                    tracing::error!("Template validation failed — keeping previous templates");
-                } else {
-                    let swap_res = crate::server::update_templates(|registry| {
-                        *registry = new_registry;
-                    });
-                    match swap_res {
-                        Ok(_) => {
-                            tracing::info!("Hot-reloaded content templates");
-                        }
-                        Err(e) => {
-                            tracing::error!(
-                                "Failed to update template registry during hot-reload: {}",
-                                e
-                            );
-                        }
-                    }
-                }
+                tracing::info!(
+                    "Local content template modified on disk; restart the server to apply local template edits."
+                );
             }
         }
     });
@@ -720,24 +703,108 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
                     if let Some(tx) = conn.output_sender() {
                         let _ = tx.send(b"\x00\xFFRESET\x00".to_vec());
                     }
-                    let mut world_lock = world.lock().await;
-                    let reg = registry.lock().await;
                     let rewritten = apply_channel_shortcuts(trimmed);
-                    commands.execute(&mut world_lock, &mut conn, &rewritten, &reg);
-                    drop(reg);
-                    if conn.is_disconnected() {
-                        tracing::info!(
-                            "Connection ({conn_id}) closed: command requested disconnect"
-                        );
-                        drop(world_lock);
-                        break;
-                    }
-                    if let Some(entity) = conn.entity() {
+                    if conn.is_in_preview() {
+                        if let Err(e) = crate::preview::execute_preview_command(
+                            &commands, &mut conn, &rewritten,
+                        ) {
+                            conn.send_line(&format!("Error: {e}"));
+                        }
+                        if conn.is_disconnected() {
+                            tracing::info!(
+                                "Connection ({conn_id}) closed: command requested disconnect"
+                            );
+                            break;
+                        }
+                    } else {
+                        let mut world_lock = world.lock().await;
                         let reg = registry.lock().await;
-                        crate::prompt::send_player_prompt(&world_lock, entity, &reg);
+                        commands.execute(&mut world_lock, &mut conn, &rewritten, &reg);
                         drop(reg);
+                        if conn.is_disconnected() {
+                            tracing::info!(
+                                "Connection ({conn_id}) closed: command requested disconnect"
+                            );
+                            drop(world_lock);
+                            break;
+                        }
+                        drop(world_lock);
                     }
-                    drop(world_lock);
+
+                    // Lock order invariant: preview transitions acquire world -> registry -> PREVIEW;
+                    // preview execution/reload never lock world or registry.
+                    if let Some(action) = conn.take_preview_action() {
+                        match action {
+                            crate::PreviewAction::Enter => {
+                                if let Some(content_dir) = get_content_path() {
+                                    let res = {
+                                        let mut world_lock = world.lock().await;
+                                        let mut reg = registry.lock().await;
+                                        crate::preview::enter_preview(
+                                            &mut world_lock,
+                                            &mut reg,
+                                            &mut conn,
+                                            &content_dir,
+                                        )
+                                    };
+                                    match res {
+                                        Ok(msg) => {
+                                            conn.send_line(&msg);
+                                            let _ = crate::preview::execute_preview_command(
+                                                &commands, &mut conn, "look",
+                                            );
+                                        }
+                                        Err(e) => conn.send_line(&format!("Error: {e}")),
+                                    }
+                                } else {
+                                    conn.send_line(
+                                        "Error: content path is not configured on this server.",
+                                    );
+                                }
+                            }
+                            crate::PreviewAction::Exit => {
+                                let mut world_lock = world.lock().await;
+                                let mut reg = registry.lock().await;
+                                match crate::preview::exit_preview(
+                                    &mut world_lock,
+                                    &mut reg,
+                                    &mut conn,
+                                    true,
+                                ) {
+                                    Ok(msg) => {
+                                        conn.send_line(&msg);
+                                        commands.execute(&mut world_lock, &mut conn, "look", &reg);
+                                    }
+                                    Err(e) => conn.send_line(&format!("Error: {e}")),
+                                }
+                            }
+                            crate::PreviewAction::Reload => {
+                                if let Some(content_dir) = get_content_path() {
+                                    match crate::preview::reload_preview(&mut conn, &content_dir) {
+                                        Ok(msg) => {
+                                            conn.send_line(&msg);
+                                            let _ = crate::preview::execute_preview_command(
+                                                &commands, &mut conn, "look",
+                                            );
+                                        }
+                                        Err(e) => conn.send_line(&format!("Error: {e}")),
+                                    }
+                                } else {
+                                    conn.send_line(
+                                        "Error: content path is not configured on this server.",
+                                    );
+                                }
+                            }
+                        }
+                    }
+
+                    if !conn.is_in_preview() && !conn.is_disconnected() {
+                        if let Some(entity) = conn.entity() {
+                            let world_lock = world.lock().await;
+                            let reg = registry.lock().await;
+                            crate::prompt::send_player_prompt(&world_lock, entity, &reg);
+                        }
+                    }
                 } else {
                     let db_clone = db.clone();
 
@@ -870,6 +937,14 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
                 break;
             }
         }
+    }
+
+    // If the player disconnects while inside Builder Preview World, return their
+    // connection back to their parked live entity before saving and despawning.
+    if conn.is_in_preview() {
+        let mut w = world.lock().await;
+        let mut reg = registry.lock().await;
+        let _ = crate::preview::exit_preview(&mut w, &mut reg, &mut conn, false);
     }
 
     // Player cleanup: save progress, broadcast departure, unregister, despawn
@@ -1743,6 +1818,193 @@ pub fn get_content_path() -> Option<std::path::PathBuf> {
     CONTENT_PATH.get().cloned()
 }
 
+/// Returns whether a committed structural content change requires a server restart.
+pub fn is_pending_restart() -> bool {
+    PENDING_RESTART.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Set or clear the `pending_restart` flag.
+pub fn set_pending_restart(val: bool) {
+    PENDING_RESTART.store(val, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct ReconcileSummary {
+    pub rooms_added: usize,
+    pub rooms_updated: usize,
+}
+
+fn room_flag_bits(flags: &[String]) -> oxide_core::RoomFlagBits {
+    let mut f_bits = 0;
+    for f in flags {
+        match f.as_str() {
+            "portal_in" => f_bits |= oxide_core::ROOM_PORTAL_IN,
+            "portal_out" => f_bits |= oxide_core::ROOM_PORTAL_OUT,
+            "no_teleport" => {
+                f_bits |= oxide_core::ROOM_NO_TELEPORT_IN | oxide_core::ROOM_NO_TELEPORT_OUT
+            }
+            "no_teleport_in" => f_bits |= oxide_core::ROOM_NO_TELEPORT_IN,
+            "no_teleport_out" => f_bits |= oxide_core::ROOM_NO_TELEPORT_OUT,
+            "safe" => f_bits |= oxide_core::ROOM_SAFE,
+            "no_recall" => f_bits |= oxide_core::ROOM_NO_RECALL,
+            _ => {}
+        }
+    }
+    f_bits
+}
+
+/// Apply hot-safe committed template updates (new/updated rooms, descriptions,
+/// flags, exits, portals) directly to the live ECS `World`.
+pub fn reconcile_hot_safe_world(world: &mut World, new_reg: &TemplateRegistry) -> ReconcileSummary {
+    let mut summary = ReconcileSummary::default();
+    let mut live_room_map: std::collections::HashMap<String, Entity> = {
+        let mut q = world.query::<&RoomKey>();
+        q.iter().map(|(e, rk)| (rk.0.clone(), e)).collect()
+    };
+
+    for (area_id, area) in &new_reg.areas {
+        for (room_id, room_tpl) in &area.rooms {
+            let key = format!("{area_id}:{room_id}");
+            let f_bits = room_flag_bits(&room_tpl.flags);
+            if let Some(&ent) = live_room_map.get(&key) {
+                let mut changed = false;
+                if let Ok(mut q) = world.query_one::<&mut oxide_core::Room>(ent) {
+                    if let Some(r) = q.get() {
+                        if r.name != room_tpl.name
+                            || r.description != room_tpl.description
+                            || r.script != room_tpl.script
+                        {
+                            r.name = room_tpl.name.clone();
+                            r.description = room_tpl.description.clone();
+                            r.script = room_tpl.script.clone();
+                            changed = true;
+                        }
+                    }
+                }
+                if let Ok(mut q) = world.query_one::<&mut oxide_core::RoomFlags>(ent) {
+                    if let Some(rf) = q.get() {
+                        if rf.0 != f_bits {
+                            rf.0 = f_bits;
+                            changed = true;
+                        }
+                    }
+                }
+                let _ = world.insert(
+                    ent,
+                    (
+                        oxide_core::ScriptParams(room_tpl.params.clone()),
+                        oxide_core::RoomTags::new(room_tpl.flags.clone()),
+                    ),
+                );
+                if room_tpl.allow_revive {
+                    let _ = world.insert(ent, (oxide_core::RoomAllowRevive,));
+                } else {
+                    let _ = world.remove_one::<oxide_core::RoomAllowRevive>(ent);
+                }
+                if changed {
+                    summary.rooms_updated += 1;
+                }
+            } else {
+                let ent = world.spawn((
+                    oxide_core::Room::new(&room_tpl.name, &room_tpl.description)
+                        .with_script(room_tpl.script.clone()),
+                    oxide_core::RoomFlags(f_bits),
+                    RoomKey(key.clone()),
+                    oxide_core::ScriptParams(room_tpl.params.clone()),
+                    oxide_core::RoomTags::new(room_tpl.flags.clone()),
+                    oxide_core::WeatherState::default(),
+                    oxide_core::FloorItems::default(),
+                ));
+                let _ = world.insert(ent, (Position::new(ent),));
+                if room_tpl.allow_revive {
+                    let _ = world.insert(ent, (oxide_core::RoomAllowRevive,));
+                }
+                live_room_map.insert(key, ent);
+                summary.rooms_added += 1;
+            }
+        }
+    }
+
+    // Second pass: rebuild exits and portals on all rooms using the updated map.
+    for (area_id, area) in &new_reg.areas {
+        for (room_id, room_tpl) in &area.rooms {
+            let Some(&room_ent) = live_room_map.get(&format!("{area_id}:{room_id}")) else {
+                continue;
+            };
+            let mut exits = Vec::new();
+            for (dir_str, exit_tpl) in &room_tpl.exits {
+                let Some(direction) = oxide_core::Direction::try_from(dir_str) else {
+                    continue;
+                };
+                let dest_str = exit_tpl.dest();
+                let dest_key = if dest_str.contains(':') {
+                    dest_str.to_string()
+                } else {
+                    format!("{area_id}:{dest_str}")
+                };
+                if let Some(&dest_ent) = live_room_map.get(&dest_key) {
+                    let mut exit = oxide_core::Exit::new(direction, dest_ent);
+                    if let oxide_core::ExitTemplate::Detailed {
+                        door,
+                        closed,
+                        locked,
+                        key_id,
+                        ..
+                    } = exit_tpl
+                    {
+                        if *door {
+                            exit.flags |= oxide_core::EXIT_IS_DOOR;
+                        }
+                        if *closed {
+                            exit.flags |= oxide_core::EXIT_IS_CLOSED;
+                        }
+                        if *locked {
+                            exit.flags |= oxide_core::EXIT_IS_LOCKED;
+                        }
+                        exit.key_id = key_id.clone();
+                    }
+                    exits.push(exit);
+                }
+            }
+            if exits.is_empty() {
+                let _ = world.remove_one::<oxide_core::RoomExits>(room_ent);
+            } else {
+                exits.sort_by_key(|e| e.direction as u8);
+                let _ = world.insert(room_ent, (oxide_core::RoomExits(exits),));
+            }
+
+            let mut portals = Vec::new();
+            for portal_tpl in &room_tpl.portals {
+                let dest_key = if portal_tpl.dest.contains(':') {
+                    portal_tpl.dest.clone()
+                } else {
+                    format!("{area_id}:{}", portal_tpl.dest)
+                };
+                if let Some(&dest_ent) = live_room_map.get(&dest_key) {
+                    let mut portal = oxide_core::PortalExit::new(
+                        &portal_tpl.keyword,
+                        dest_ent,
+                        &portal_tpl.description,
+                    );
+                    for flag in &portal_tpl.flags {
+                        if flag == "hidden" {
+                            portal.flags |= oxide_core::PORTAL_HIDDEN;
+                        }
+                    }
+                    portals.push(portal);
+                }
+            }
+            if portals.is_empty() {
+                let _ = world.remove_one::<oxide_core::RoomPortals>(room_ent);
+            } else {
+                let _ = world.insert(room_ent, (oxide_core::RoomPortals(portals),));
+            }
+        }
+    }
+
+    summary
+}
+
 /// Broadcast a message to all connected players from the server console.
 pub async fn console_broadcast(message: &str) -> usize {
     let registry = match REGISTRY.get() {
@@ -2273,7 +2535,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_template_hot_reloading() {
+    async fn test_template_hot_reload_disabled() {
         let _lock_guard = TEMPLATE_TEST_LOCK.lock().unwrap();
         crate::config::init(std::path::Path::new("nonexistent.toml"));
         let temp_dir =
@@ -2323,10 +2585,9 @@ description = "Center of Midgaard"
             assert_eq!(area.name, "Midgaard");
         }
 
-        // Spawn hot-reload processor directly to bypass OS file-watcher latency
         let tx = spawn_hot_reload_processor(temp_dir.clone());
 
-        // 2. Modify area.toml to trigger hot-reload
+        // 2. Modify area.toml on disk — must NOT hot-reload into live TEMPLATES
         let updated_area_toml = r#"
 id = "midgaard"
 name = "Midgaard Plaza"
@@ -2340,25 +2601,15 @@ description = "Default spawn point"
         let updated_area_path = temp_dir.join("areas/midgaard/area.toml");
         std::fs::write(&updated_area_path, updated_area_toml).unwrap();
 
-        // Send path update event directly to processor channel
         tx.send(updated_area_path).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(250)).await;
 
-        // Wait for reload (which is debounced by 100ms)
-        let start = Instant::now();
-        let mut reloaded = false;
-        while start.elapsed() < Duration::from_secs(2) {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-            if let Some(templates) = get_templates() {
-                if let Some(area) = templates.areas.get("midgaard") {
-                    if area.name == "Midgaard Plaza" {
-                        reloaded = true;
-                        break;
-                    }
-                }
-            }
-        }
-
-        assert!(reloaded, "Template was not hot-reloaded within timeout");
+        let templates = get_templates().unwrap();
+        let area = templates.areas.get("midgaard").unwrap();
+        assert_eq!(
+            area.name, "Midgaard",
+            "Local template edits must require a restart instead of hot-reloading"
+        );
     }
 
     #[test]

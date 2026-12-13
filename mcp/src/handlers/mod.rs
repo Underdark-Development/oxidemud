@@ -8,3 +8,4 @@ pub mod entities;
 pub mod immortal;
 pub mod simulation;
 pub mod tools;
+pub mod world_config;

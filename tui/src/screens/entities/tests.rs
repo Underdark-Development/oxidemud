@@ -1245,3 +1245,174 @@ fn test_net_zero_revert_across_entity_switch_clears_unsaved() {
         .unsaved
         .contains(&("items".to_string(), "sword".to_string())));
 }
+
+#[test]
+fn test_areas_tree_mirrors_file_hierarchy_and_filters_subareas() {
+    let mut screen = EntitiesScreen::new_shared(
+        PathBuf::from("/mock/content"),
+        TemplateRegistry::new(),
+        FileMap::new(),
+    );
+
+    screen.apply_remote_content(vec![
+        (
+            "areas/starting_vale/area.toml".to_string(),
+            r#"
+id = "starting_vale"
+name = "Starting Vale"
+description = "Starter zone."
+"#
+            .to_string(),
+        ),
+        (
+            "areas/starting_vale/rooms/town_square.toml".to_string(),
+            r#"
+name = "Town Square"
+description = "The central square."
+"#
+            .to_string(),
+        ),
+        (
+            "areas/starting_vale/areas/sewers/area.toml".to_string(),
+            r#"
+id = "sewers"
+name = "The Sewers"
+description = "Below the vale."
+"#
+            .to_string(),
+        ),
+        (
+            "areas/starting_vale/areas/sewers/rooms/sewer_entrance.toml".to_string(),
+            r#"
+name = "Sewer Entrance"
+description = "Damp grate."
+"#
+            .to_string(),
+        ),
+    ]);
+
+    // Inspect nested hierarchy:
+    // Areas (1) -> Starting Vale -> [area.toml, Rooms (1) -> Town Square, Areas (1) -> The Sewers -> [area.toml, Rooms (1) -> Sewer Entrance]]
+    let flat = screen.tree.flatten();
+    let labels: Vec<(u16, String, String, String)> = flat
+        .iter()
+        .map(|(depth, node)| {
+            (
+                *depth,
+                node.label.clone(),
+                node.data.category.clone(),
+                node.data.id.clone(),
+            )
+        })
+        .collect();
+
+    assert_eq!(
+        labels,
+        vec![
+            (0, "Areas (1)".into(), "areas".into(), "".into()),
+            (
+                1,
+                "Starting Vale".into(),
+                "areas_folder".into(),
+                "starting_vale".into()
+            ),
+            (
+                2,
+                "area.toml".into(),
+                "areas".into(),
+                "starting_vale".into()
+            ),
+            (
+                2,
+                "Rooms (1)".into(),
+                "rooms_folder".into(),
+                "starting_vale".into()
+            ),
+            (
+                3,
+                "Town Square".into(),
+                "rooms".into(),
+                "town_square".into()
+            ),
+            (
+                2,
+                "Areas (1)".into(),
+                "subareas_folder".into(),
+                "starting_vale".into()
+            ),
+            (
+                3,
+                "The Sewers".into(),
+                "areas_folder".into(),
+                "starting_vale.sewers".into()
+            ),
+            (
+                4,
+                "area.toml".into(),
+                "areas".into(),
+                "starting_vale.sewers".into()
+            ),
+            (
+                4,
+                "Rooms (1)".into(),
+                "rooms_folder".into(),
+                "starting_vale.sewers".into()
+            ),
+            (
+                5,
+                "Sewer Entrance".into(),
+                "rooms".into(),
+                "sewer_entrance".into()
+            ),
+        ]
+    );
+
+    // Search filtering into sub-area keeps full ancestor chain without unrelated rooms
+    screen.search = Some("sewer entrance".into());
+    screen.rebuild_tree();
+    let filtered_labels: Vec<String> = screen
+        .tree
+        .flatten()
+        .into_iter()
+        .map(|(_, n)| n.label.clone())
+        .collect();
+    assert_eq!(
+        filtered_labels,
+        vec![
+            "Areas (1)",
+            "Starting Vale",
+            "Areas (1)",
+            "The Sewers",
+            "Rooms (1)",
+            "Sewer Entrance",
+        ]
+    );
+
+    // Clear search, select Rooms (1) folder under Starting Vale, press Enter -> toggles collapse instead of opening detail
+    screen.search = None;
+    screen.rebuild_tree();
+    screen.detail = None;
+    let rooms_idx = screen
+        .tree
+        .flatten()
+        .iter()
+        .position(|(_, n)| n.data.category == "rooms_folder" && n.data.id == "starting_vale")
+        .expect("rooms_folder row");
+    screen.tree.selected = Some(rooms_idx);
+    screen.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert!(
+        screen.detail.is_none(),
+        "Enter on rooms_folder must toggle collapse rather than opening inspector"
+    );
+    assert!(screen.tree.flatten()[rooms_idx].1.collapsed);
+
+    // Sub-area fallback path expansion
+    assert_eq!(
+        super::crud::construct_fallback_path("rooms", "sewer_entrance", "starting_vale.sewers"),
+        "areas/starting_vale/areas/sewers/rooms/sewer_entrance.toml"
+    );
+    assert_eq!(
+        super::crud::construct_fallback_path("areas", "starting_vale.sewers", ""),
+        "areas/starting_vale/areas/sewers/area.toml"
+    );
+}

@@ -27,16 +27,24 @@ impl EntitiesScreen {
             .filter(|s| !s.is_empty())
             .map(|s| s.to_lowercase());
 
-        let matches = |name: &str, id: &str| -> bool {
-            filter.as_ref().is_none_or(|f| {
-                name.to_lowercase().contains(f.as_str()) || id.to_lowercase().contains(f.as_str())
-            })
-        };
-
         let mut roots = Vec::new();
 
         if !self.working_registry.areas.is_empty() {
-            let mut area_count = 0usize;
+            let mut children_by_parent: HashMap<Option<String>, Vec<String>> = HashMap::new();
+            for id in self.working_registry.areas.keys() {
+                let parent = id
+                    .rsplit_once('.')
+                    .map(|(p, _)| p.to_string())
+                    .filter(|p| self.working_registry.areas.contains_key(p));
+                children_by_parent
+                    .entry(parent)
+                    .or_default()
+                    .push(id.clone());
+            }
+            for child_ids in children_by_parent.values_mut() {
+                child_ids.sort();
+            }
+
             let mut area_node = TreeNode::new(
                 "Areas".to_string(),
                 NodeInfo {
@@ -44,58 +52,23 @@ impl EntitiesScreen {
                     id: String::new(),
                 },
             );
-            let mut ids: Vec<&String> = self.working_registry.areas.keys().collect();
-            ids.sort();
-            for id in ids {
-                let area = &self.working_registry.areas[id];
-                let area_matches = matches(&area.name, id) || filter.is_none();
-                let mut area_child = TreeNode::new(
-                    area.name.clone(),
-                    NodeInfo {
-                        category: "areas_folder".into(),
-                        id: id.clone(),
-                    },
-                );
-                if area_matches {
-                    let area_dirty = self.unsaved.contains(&("areas".into(), id.clone()));
-                    area_child.add_child(TreeNode {
-                        label: "area.toml".to_string(),
-                        data: NodeInfo {
-                            category: "areas".into(),
-                            id: id.clone(),
-                        },
-                        children: Vec::new(),
-                        collapsed: false,
-                        dirty: area_dirty,
-                    });
-                }
-                let mut room_count = 0usize;
-                let mut room_ids: Vec<&String> = area.rooms.keys().collect();
-                room_ids.sort();
-                for room_id in room_ids {
-                    let room = &area.rooms[room_id];
-                    if matches(&room.name, room_id) {
-                        let room_dirty = self.unsaved.contains(&("rooms".into(), room_id.clone()));
-                        area_child.add_child(TreeNode {
-                            label: room.name.clone(),
-                            data: NodeInfo {
-                                category: "rooms".into(),
-                                id: room_id.clone(),
-                            },
-                            children: Vec::new(),
-                            collapsed: false,
-                            dirty: room_dirty,
-                        });
-                        room_count += 1;
+            let mut top_count = 0usize;
+            if let Some(top_ids) = children_by_parent.get(&None) {
+                for id in top_ids {
+                    if let Some(child) = build_area_node(
+                        id,
+                        &self.working_registry.areas,
+                        &children_by_parent,
+                        filter.as_deref(),
+                        &self.unsaved,
+                    ) {
+                        area_node.add_child(child);
+                        top_count += 1;
                     }
                 }
-                if area_matches || room_count > 0 {
-                    area_node.add_child(area_child);
-                    area_count += 1;
-                }
             }
-            if area_count > 0 {
-                area_node.label = format!("Areas ({area_count})");
+            if top_count > 0 {
+                area_node.label = format!("Areas ({top_count})");
                 roots.push(area_node);
             }
         }
@@ -266,6 +239,108 @@ impl EntitiesScreen {
         new_tree.ensure_selected_visible();
         self.tree = new_tree;
     }
+}
+
+fn matches_filter(name: &str, id: &str, filter: Option<&str>) -> bool {
+    filter.is_none_or(|f| name.to_lowercase().contains(f) || id.to_lowercase().contains(f))
+}
+
+fn build_area_node(
+    area_id: &str,
+    areas: &HashMap<String, oxide_core::templates::AreaTemplate>,
+    children_by_parent: &HashMap<Option<String>, Vec<String>>,
+    filter: Option<&str>,
+    unsaved: &HashSet<(String, String)>,
+) -> Option<TreeNode<NodeInfo>> {
+    let area = areas.get(area_id)?;
+    let area_matches = filter.is_none() || matches_filter(&area.name, area_id, filter);
+
+    let mut room_ids: Vec<&String> = area.rooms.keys().collect();
+    room_ids.sort();
+    let mut room_nodes = Vec::new();
+    for room_id in room_ids {
+        let room = &area.rooms[room_id];
+        if matches_filter(&room.name, room_id, filter) {
+            let room_dirty = unsaved.contains(&("rooms".into(), room_id.clone()));
+            room_nodes.push(TreeNode {
+                label: room.name.clone(),
+                data: NodeInfo {
+                    category: "rooms".into(),
+                    id: room_id.clone(),
+                },
+                children: Vec::new(),
+                collapsed: false,
+                dirty: room_dirty,
+            });
+        }
+    }
+
+    let mut sub_area_nodes = Vec::new();
+    if let Some(child_ids) = children_by_parent.get(&Some(area_id.to_string())) {
+        for child_id in child_ids {
+            if let Some(child_node) =
+                build_area_node(child_id, areas, children_by_parent, filter, unsaved)
+            {
+                sub_area_nodes.push(child_node);
+            }
+        }
+    }
+
+    if !area_matches && room_nodes.is_empty() && sub_area_nodes.is_empty() {
+        return None;
+    }
+
+    let mut area_node = TreeNode::new(
+        area.name.clone(),
+        NodeInfo {
+            category: "areas_folder".into(),
+            id: area_id.to_string(),
+        },
+    );
+
+    if area_matches {
+        let area_dirty = unsaved.contains(&("areas".into(), area_id.to_string()));
+        area_node.add_child(TreeNode {
+            label: "area.toml".to_string(),
+            data: NodeInfo {
+                category: "areas".into(),
+                id: area_id.to_string(),
+            },
+            children: Vec::new(),
+            collapsed: false,
+            dirty: area_dirty,
+        });
+    }
+
+    if !room_nodes.is_empty() {
+        let mut rooms_folder = TreeNode::new(
+            format!("Rooms ({})", room_nodes.len()),
+            NodeInfo {
+                category: "rooms_folder".into(),
+                id: area_id.to_string(),
+            },
+        );
+        for rn in room_nodes {
+            rooms_folder.add_child(rn);
+        }
+        area_node.add_child(rooms_folder);
+    }
+
+    if !sub_area_nodes.is_empty() {
+        let mut subareas_folder = TreeNode::new(
+            format!("Areas ({})", sub_area_nodes.len()),
+            NodeInfo {
+                category: "subareas_folder".into(),
+                id: area_id.to_string(),
+            },
+        );
+        for sn in sub_area_nodes {
+            subareas_folder.add_child(sn);
+        }
+        area_node.add_child(subareas_folder);
+    }
+
+    Some(area_node)
 }
 
 fn add_group<T, F>(

@@ -16,6 +16,10 @@ use super::*;
 use crate::components::{CommandAction, ContextMenu, ContextMenuAction};
 use oxide_core::format::preview;
 
+fn is_folder_category(cat: &str) -> bool {
+    matches!(cat, "areas_folder" | "rooms_folder" | "subareas_folder")
+}
+
 impl EntitiesScreen {
     pub(super) fn handle_search_key(&mut self, key: KeyEvent) {
         if key.modifiers.contains(KeyModifiers::CONTROL)
@@ -54,7 +58,7 @@ impl EntitiesScreen {
             KeyCode::Down => self.tree.select_next(),
             KeyCode::Enter => {
                 if let Some(data) = self.tree.selected_data() {
-                    if !data.id.is_empty() && data.category != "areas_folder" {
+                    if !data.id.is_empty() && !is_folder_category(&data.category) {
                         self.open_detail(data.category.clone(), data.id.clone());
                     } else if let Some(idx) = self.tree.selected {
                         if let Some((_, node)) = self.tree.flatten().get(idx) {
@@ -124,11 +128,17 @@ impl EntitiesScreen {
                 &info.category
             };
             self.create_new_entity(cat, None);
+        } else if info.category == "subareas_folder" {
+            self.create_new_entity("areas", None);
         } else if info.category == "areas"
             || info.category == "areas_folder"
+            || info.category == "rooms_folder"
             || info.category == "rooms"
         {
-            let area_id = if info.category == "areas" || info.category == "areas_folder" {
+            let area_id = if matches!(
+                info.category.as_str(),
+                "areas" | "areas_folder" | "rooms_folder"
+            ) {
                 Some(info.id.clone())
             } else {
                 self.working_registry
@@ -149,7 +159,7 @@ impl EntitiesScreen {
         match action {
             "open" => {
                 if let Some(data) = self.tree.selected_data().cloned() {
-                    if !data.id.is_empty() && data.category != "areas_folder" {
+                    if !data.id.is_empty() && !is_folder_category(&data.category) {
                         self.open_detail(data.category, data.id);
                     }
                 }
@@ -186,7 +196,7 @@ impl EntitiesScreen {
                     self.last_click = Some((Instant::now(), idx));
                     self.tree.selected = Some(idx);
                     if let Some(data) = self.tree.selected_data() {
-                        if !data.id.is_empty() && data.category != "areas_folder" {
+                        if !data.id.is_empty() && !is_folder_category(&data.category) {
                             self.open_detail(data.category.clone(), data.id.clone());
                         }
                     }
@@ -199,7 +209,7 @@ impl EntitiesScreen {
                     self.tree.selected = Some(idx);
                     if let Some(data) = self.tree.selected_data() {
                         let mut items = Vec::new();
-                        if !data.id.is_empty() && data.category != "areas_folder" {
+                        if !data.id.is_empty() && !is_folder_category(&data.category) {
                             items.push(("Open / Edit".to_string(), "open".to_string()));
                             if !crate::screens::entity_inspector::is_raw_content_category(
                                 &data.category,
@@ -208,7 +218,7 @@ impl EntitiesScreen {
                                 items.push(("New Entity".to_string(), "new".to_string()));
                                 items.push(("Delete".to_string(), "delete".to_string()));
                             }
-                        } else if data.category == "areas_folder"
+                        } else if is_folder_category(&data.category)
                             || (!data.category.is_empty()
                                 && !crate::screens::entity_inspector::is_raw_content_category(
                                     &data.category,
@@ -570,7 +580,10 @@ impl EntitiesScreen {
                     "rooms" => {
                         match ctx {
                             Some(ref c)
-                                if c.category == "areas" || c.category == "areas_folder" =>
+                                if matches!(
+                                    c.category.as_str(),
+                                    "areas" | "areas_folder" | "rooms_folder"
+                                ) =>
                             {
                                 Some(c.id.clone())
                             }

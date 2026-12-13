@@ -257,3 +257,19 @@ pub async fn imm_shutdown(ctx: &HandlerContext<'_>, params: Parameters<ShutdownP
 
     ctx.call_imm("imm.shutdown", payload).await
 }
+
+pub async fn imm_kick(ctx: &HandlerContext<'_>, params: Parameters<KickParams>) -> String {
+    let p = params.0;
+    if !p.confirm {
+        return "Error: This is a destructive operation. Set `confirm` to true to proceed."
+            .to_string();
+    }
+
+    let payload = serde_json::json!({
+        "player_name": p.player_name,
+        "message": p.message,
+        "confirm": p.confirm
+    });
+
+    ctx.call_imm("imm.kick", payload).await
+}

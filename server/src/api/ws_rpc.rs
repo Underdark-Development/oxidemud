@@ -143,6 +143,38 @@ pub(super) async fn handle_request(req: &RpcRequest, user: &AuthedUser) -> RpcRe
                 content_delete_method(user, req).await
             }
         }
+        "content.snapshot" => {
+            if let Err(e) = require_immortal(user) {
+                Err(e)
+            } else {
+                content_snapshot_method(user, req).await
+            }
+        }
+        "content.status" | "content.diff" => {
+            if let Err(e) = require_immortal(user) {
+                Err(e)
+            } else {
+                content_status_method(user, req).await
+            }
+        }
+        "content.commit" => {
+            if let Err(e) = require_immortal(user) {
+                Err(e)
+            } else if let Err(e) = require_confirm(&req.params) {
+                Err(e)
+            } else {
+                content_commit_method(user, req).await
+            }
+        }
+        "content.discard" => {
+            if let Err(e) = require_immortal(user) {
+                Err(e)
+            } else if let Err(e) = require_confirm(&req.params) {
+                Err(e)
+            } else {
+                content_discard_method(user, req).await
+            }
+        }
         _ => {
             if let Some(op) = req.method.strip_prefix("imm.") {
                 // The shutdown op is admin-only; all other imm.* methods require

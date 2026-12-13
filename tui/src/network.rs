@@ -536,6 +536,27 @@ impl SpadeNetworkClient {
         }
     }
 
+    #[doc(hidden)]
+    pub fn mock_connected(ping_ms: u64) -> Self {
+        let (_telemetry_tx, telemetry_rx) = mpsc::unbounded_channel();
+        let (_log_tx, log_rx) = mpsc::unbounded_channel();
+        let (_client_log_tx, client_log_rx) = mpsc::unbounded_channel();
+        let (cmd_tx, _cmd_rx) = mpsc::unbounded_channel();
+        let task_handle = tokio::spawn(std::future::pending::<()>());
+        Self {
+            status: Arc::new(std::sync::Mutex::new(ConnectionStatus::Connected)),
+            ping_ms: Arc::new(std::sync::Mutex::new(ping_ms)),
+            last_reason: Arc::new(std::sync::Mutex::new(None)),
+            telemetry_rx,
+            log_rx,
+            client_log_rx,
+            cmd_tx,
+            shutdown_flag: Arc::new(AtomicBool::new(false)),
+            task_abort: task_handle.abort_handle(),
+            rpc: Arc::new(std::sync::RwLock::new(None)),
+        }
+    }
+
     pub fn status(&self) -> ConnectionStatus {
         *self.status.lock().unwrap_or_else(|e| e.into_inner())
     }

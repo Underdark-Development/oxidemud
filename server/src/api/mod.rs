@@ -14,6 +14,7 @@ use crate::config::ApiConfig;
 
 mod content_rpc;
 mod rest;
+pub mod staging;
 mod ws_rpc;
 mod ws_spade;
 
@@ -21,7 +22,8 @@ mod ws_spade;
 mod tests;
 
 use content_rpc::{
-    content_delete_method, content_list_method, content_read_method, content_write_method,
+    content_commit_method, content_delete_method, content_discard_method, content_list_method,
+    content_read_method, content_snapshot_method, content_status_method, content_write_method,
 };
 #[cfg(test)]
 use content_rpc::{

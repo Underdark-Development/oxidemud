@@ -7,6 +7,7 @@ pub mod game_loop;
 pub mod logging;
 pub mod login;
 pub mod persistence;
+pub mod preview;
 pub mod prompt;
 pub mod registry;
 mod server;

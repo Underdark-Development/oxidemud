@@ -4,22 +4,35 @@
 //! not simulation or single-entity-category behavior, so they live in their own
 //! module rather than `simulation.rs` / `entities.rs`.
 
-use std::fs;
-
 use rmcp::handler::server::wrapper::Parameters;
 
-use crate::content;
-use crate::context::HandlerContext;
+use crate::context::{rpc_call_error_string, HandlerContext};
 use crate::params::*;
 
-pub fn validate(ctx: &HandlerContext<'_>) -> String {
-    let (registry, _file_map) = ctx.load();
-    let errors = registry.validate();
-    if errors.is_empty() {
+pub async fn validate(ctx: &HandlerContext<'_>) -> String {
+    let snap = match ctx.load_snapshot().await {
+        Ok(s) => s,
+        Err(e) => return format!("Error: {e}"),
+    };
+    let validation_errors = snap.registry.validate();
+    if snap.errors.is_empty() && validation_errors.is_empty() {
         return "All templates valid.".to_string();
     }
-    let mut out = format!("{} validation issue(s):\n", errors.len());
-    for err in &errors {
+    let total = snap.errors.len() + validation_errors.len();
+    let mut out = format!("{total} validation issue(s):\n");
+    for err in &snap.errors {
+        let display_path = err
+            .path
+            .strip_prefix(ctx.content_path())
+            .unwrap_or(&err.path);
+        out.push_str(&format!(
+            "  [parse/{}] {}: {}\n",
+            err.category,
+            display_path.display(),
+            err.message
+        ));
+    }
+    for err in &validation_errors {
         out.push_str(&format!(
             "  [{}/{}] {}: {}\n",
             err.template_type, err.template_id, err.field, err.message
@@ -28,8 +41,11 @@ pub fn validate(ctx: &HandlerContext<'_>) -> String {
     out.trim().to_string()
 }
 
-pub fn get_stats(ctx: &HandlerContext<'_>) -> String {
-    let (registry, _file_map) = ctx.load();
+pub async fn get_stats(ctx: &HandlerContext<'_>) -> String {
+    let (registry, _file_map) = match ctx.load().await {
+        Ok(v) => v,
+        Err(e) => return format!("Error: {e}"),
+    };
     let r = &registry;
     let room_count: usize = r.areas.values().map(|a| a.rooms.len()).sum();
     format!(
@@ -53,9 +69,12 @@ pub fn get_stats(ctx: &HandlerContext<'_>) -> String {
         )
 }
 
-pub fn search(ctx: &HandlerContext<'_>, params: Parameters<SearchParams>) -> String {
+pub async fn search(ctx: &HandlerContext<'_>, params: Parameters<SearchParams>) -> String {
     let q = params.0.query.to_lowercase();
-    let (registry, _file_map) = ctx.load();
+    let (registry, _file_map) = match ctx.load().await {
+        Ok(v) => v,
+        Err(e) => return format!("Error: {e}"),
+    };
     let r = &registry;
     let mut results: Vec<String> = Vec::new();
 
@@ -155,19 +174,129 @@ pub fn search(ctx: &HandlerContext<'_>, params: Parameters<SearchParams>) -> Str
     results.join("\n")
 }
 
-pub fn get_template_raw(
+pub async fn get_template_raw(
     ctx: &HandlerContext<'_>,
-    params: Parameters<UpdateFieldsParams>,
+    params: Parameters<GetTemplateRawParams>,
 ) -> String {
     let p = params.0;
-    let (_registry, file_map) = ctx.load();
-    let field = if p.id.is_empty() { &p.category } else { &p.id };
-    let path = match content::find_file(&file_map, &p.category, field) {
-        Ok(p) => p,
-        Err(e) => return format!("Error: {e}"),
-    };
-    match fs::read_to_string(&path) {
+    match crate::store::read_raw(ctx, &p.category, &p.id).await {
         Ok(c) => c,
-        Err(e) => format!("Error: failed to read {}: {e}", path.display()),
+        Err(e) => format!("Error: {e}"),
+    }
+}
+
+pub async fn content_status(ctx: &HandlerContext<'_>) -> String {
+    match ctx
+        .call_rpc_raw("content.status", serde_json::json!({}))
+        .await
+    {
+        Ok(val) => serde_json::to_string_pretty(&val).unwrap_or_else(|e| format!("Error: {e}")),
+        Err(e) => format!("Error: {}", rpc_call_error_string(e)),
+    }
+}
+
+pub async fn content_commit(
+    ctx: &HandlerContext<'_>,
+    params: Parameters<ContentCommitParams>,
+) -> String {
+    let p = params.0;
+    if !p.confirm {
+        return "Error: This operation promotes staged content to live. Set `confirm` to true to proceed.".to_string();
+    }
+    let payload = serde_json::json!({
+        "confirm": p.confirm,
+        "auto_restart": p.auto_restart.unwrap_or(false),
+        "delay_mins": p.delay_mins,
+    });
+    match ctx.call_rpc_raw("content.commit", payload).await {
+        Ok(val) => {
+            ctx.invalidate_snapshot().await;
+            serde_json::to_string_pretty(&val).unwrap_or_else(|e| format!("Error: {e}"))
+        }
+        Err(e) => format!("Error: {}", rpc_call_error_string(e)),
+    }
+}
+
+pub async fn content_discard(
+    ctx: &HandlerContext<'_>,
+    params: Parameters<ContentDiscardParams>,
+) -> String {
+    let p = params.0;
+    if !p.confirm {
+        return "Error: This operation discards all staged edits. Set `confirm` to true to proceed.".to_string();
+    }
+    match ctx
+        .call_rpc_raw("content.discard", serde_json::json!({ "confirm": true }))
+        .await
+    {
+        Ok(val) => {
+            ctx.invalidate_snapshot().await;
+            serde_json::to_string_pretty(&val).unwrap_or_else(|e| format!("Error: {e}"))
+        }
+        Err(e) => format!("Error: {}", rpc_call_error_string(e)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "oxide_mcp_tools_test_{tag}_{}_{}",
+            std::process::id(),
+            fastrand::u64(..)
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[tokio::test]
+    async fn validate_reports_malformed_toml_parse_errors() {
+        let dir = temp_dir("validate_parse_err");
+        let mobs_dir = dir.join("mobs");
+        fs::create_dir_all(&mobs_dir).unwrap();
+        fs::write(mobs_dir.join("broken.toml"), "this is = [not valid toml").unwrap();
+
+        let pool = Arc::new(tokio::sync::Mutex::new(None));
+        let url = None;
+        let key = None;
+        let ctx = HandlerContext::new(&dir, &url, &key, &pool);
+
+        let report = validate(&ctx).await;
+        assert_ne!(report, "All templates valid.");
+        assert!(report.contains("[parse/mobs]"), "got: {report}");
+        assert!(report.contains("broken.toml"), "got: {report}");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn get_template_raw_reads_template_by_category_and_id() {
+        let dir = temp_dir("get_raw");
+        let mobs_dir = dir.join("mobs");
+        fs::create_dir_all(&mobs_dir).unwrap();
+        let raw_content = "format_version = 1\nid = \"rat\"\nname = \"Rat\"\ndescription = \"\"\nhealth = { current = 5, max = 5 }\n";
+        fs::write(mobs_dir.join("rat.toml"), raw_content).unwrap();
+
+        let pool = Arc::new(tokio::sync::Mutex::new(None));
+        let url = None;
+        let key = None;
+        let ctx = HandlerContext::new(&dir, &url, &key, &pool);
+
+        let got = get_template_raw(
+            &ctx,
+            Parameters(GetTemplateRawParams {
+                category: "mobs".to_string(),
+                id: "rat".to_string(),
+            }),
+        )
+        .await;
+        assert_eq!(got, raw_content);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

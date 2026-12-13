@@ -10,6 +10,139 @@ fn void_guard_message() -> &'static str {
     "That action is not allowed here: the Void is disconnected from the world."
 }
 
+#[cfg(test)]
+thread_local! {
+    static TEST_CONTENT_DIR: std::cell::RefCell<Option<std::path::PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+fn active_content_dir() -> Option<std::path::PathBuf> {
+    #[cfg(test)]
+    if let Some(dir) = TEST_CONTENT_DIR.with(|c| c.borrow().clone()) {
+        return Some(dir);
+    }
+    oxide_server::get_content_path()
+}
+
+fn area_rel_dir(area_id: &str) -> String {
+    let joined = area_id.split('.').collect::<Vec<_>>().join("/areas/");
+    format!("areas/{joined}")
+}
+
+fn require_preview_for_olc(conn: &mut dyn Connection) -> bool {
+    if active_content_dir().is_some() && !conn.is_in_preview() {
+        conn.send_line(
+            "OLC content edits are disabled in the live world. Run '@preview enter' first to edit in the Builder Preview World (changes stage to .staging/ until committed).",
+        );
+        return false;
+    }
+    true
+}
+
+fn stage_toml_write(conn: &mut dyn Connection, rel: &str, toml_str: &str) -> bool {
+    if !conn.is_in_preview() {
+        return true;
+    }
+    let Some(dir) = active_content_dir() else {
+        return true;
+    };
+    match oxide_server::api::staging::stage_write_public(&dir, rel, toml_str) {
+        Ok(rev) => {
+            conn.send_line(&format!("Staged '{rel}' (rev {rev})."));
+            true
+        }
+        Err(e) => {
+            conn.send_line(&format!("Warning: failed to stage '{rel}': {e}"));
+            false
+        }
+    }
+}
+
+fn stage_room_by_key(conn: &mut dyn Connection, room_key: &str) {
+    if !conn.is_in_preview() || active_content_dir().is_none() {
+        return;
+    }
+    let Some((area_id, room_id)) = room_key.split_once(':') else {
+        return;
+    };
+    let Some(templates) = oxide_server::preview::active_templates(conn) else {
+        return;
+    };
+    let Some(room_tpl) = templates
+        .areas
+        .get(area_id)
+        .and_then(|a| a.rooms.get(room_id))
+    else {
+        return;
+    };
+    match toml::to_string_pretty(room_tpl) {
+        Ok(s) => {
+            let rel = format!("{}/rooms/{room_id}.toml", area_rel_dir(area_id));
+            let _ = stage_toml_write(conn, &rel, &s);
+        }
+        Err(e) => conn.send_line(&format!("Error serializing room '{room_key}': {e}")),
+    }
+}
+
+fn stage_area_meta(conn: &mut dyn Connection, area_id: &str) {
+    if !conn.is_in_preview() || active_content_dir().is_none() {
+        return;
+    }
+    let Some(templates) = oxide_server::preview::active_templates(conn) else {
+        return;
+    };
+    let Some(area) = templates.areas.get(area_id) else {
+        return;
+    };
+    let mut area_meta = area.clone();
+    area_meta.rooms.clear();
+    match toml::to_string_pretty(&area_meta) {
+        Ok(s) => {
+            let rel = format!("{}/area.toml", area_rel_dir(area_id));
+            let _ = stage_toml_write(conn, &rel, &s);
+        }
+        Err(e) => conn.send_line(&format!("Error serializing area '{area_id}': {e}")),
+    }
+}
+
+fn stage_item_tpl(conn: &mut dyn Connection, item_id: &str) {
+    if !conn.is_in_preview() || active_content_dir().is_none() {
+        return;
+    }
+    let Some(templates) = oxide_server::preview::active_templates(conn) else {
+        return;
+    };
+    let Some(item) = templates.items.get(item_id) else {
+        return;
+    };
+    match toml::to_string_pretty(item) {
+        Ok(s) => {
+            let rel = format!("items/{item_id}.toml");
+            let _ = stage_toml_write(conn, &rel, &s);
+        }
+        Err(e) => conn.send_line(&format!("Error serializing item '{item_id}': {e}")),
+    }
+}
+
+fn stage_mob_tpl(conn: &mut dyn Connection, mob_id: &str) {
+    if !conn.is_in_preview() || active_content_dir().is_none() {
+        return;
+    }
+    let Some(templates) = oxide_server::preview::active_templates(conn) else {
+        return;
+    };
+    let Some(mob) = templates.mobs.get(mob_id) else {
+        return;
+    };
+    match toml::to_string_pretty(mob) {
+        Ok(s) => {
+            let rel = format!("mobs/{mob_id}.toml");
+            let _ = stage_toml_write(conn, &rel, &s);
+        }
+        Err(e) => conn.send_line(&format!("Error serializing mob '{mob_id}': {e}")),
+    }
+}
+
 pub fn register(server: &mut Server) {
     server.register_command(Command {
         name: "@award",
@@ -153,6 +286,19 @@ pub fn register(server: &mut Server) {
             body: None,
         },
         handler: cmd_validate,
+    });
+    server.register_command(Command {
+        name: "@preview",
+        aliases: &[],
+        access: AccessLevel::Builder,
+        topic: "Builder",
+        help: CommandHelp {
+            short: "Enter, exit, reload, or inspect Builder Preview mode",
+            body: Some(
+                "Usage:\n  @preview enter\n  @preview exit\n  @preview reload\n  @preview status",
+            ),
+        },
+        handler: cmd_preview,
     });
     server.register_command(Command {
         name: "goto",
@@ -434,7 +580,7 @@ pub fn cmd_goto(
             .ok()
             .and_then(|mut q| q.get().map(|p| p.room))
     } else {
-        oxide_server::get_templates().and_then(|t| t.find_room_by_key(world, arg))
+        oxide_server::preview::active_templates(conn).and_then(|t| t.find_room_by_key(world, arg))
     };
 
     let Some(dest_room) = target_room else {
@@ -474,7 +620,8 @@ pub fn cmd_at(
             .ok()
             .and_then(|mut q| q.get().map(|p| p.room))
     } else {
-        oxide_server::get_templates().and_then(|t| t.find_room_by_key(world, target))
+        oxide_server::preview::active_templates(conn)
+            .and_then(|t| t.find_room_by_key(world, target))
     };
 
     let Some(dest_room) = target_room else {
@@ -932,7 +1079,8 @@ pub fn cmd_teleport(
             .ok()
             .and_then(|mut q| q.get().map(|p| p.room))
     } else {
-        oxide_server::get_templates().and_then(|t| t.find_room_by_key(world, dest_name))
+        oxide_server::preview::active_templates(conn)
+            .and_then(|t| t.find_room_by_key(world, dest_name))
     };
 
     let Some(dest) = dest_room else {
@@ -1022,6 +1170,72 @@ pub fn cmd_return(
     cmd_look(world, conn, "look", "", _registry);
 }
 
+pub fn cmd_preview(
+    _world: &mut World,
+    conn: &mut dyn Connection,
+    _name: &str,
+    args: &str,
+    _registry: &ConnectionRegistry,
+) {
+    let sub = args.trim().to_lowercase();
+    match sub.as_str() {
+        "enter" => {
+            if conn.is_in_preview() {
+                conn.send_line("You are already in the Builder Preview World.");
+                return;
+            }
+            if active_content_dir().is_none() {
+                conn.send_line("Preview mode requires a configured content directory.");
+                return;
+            }
+            conn.request_preview_action(oxide_server::PreviewAction::Enter);
+        }
+        "exit" => {
+            if !conn.is_in_preview() {
+                conn.send_line("You are not currently in Builder Preview mode.");
+                return;
+            }
+            conn.request_preview_action(oxide_server::PreviewAction::Exit);
+        }
+        "reload" => {
+            if !conn.is_in_preview() {
+                conn.send_line("You must be in Builder Preview mode to reload ('@preview enter').");
+                return;
+            }
+            conn.request_preview_action(oxide_server::PreviewAction::Reload);
+        }
+        "status" => {
+            let mode = if conn.is_in_preview() {
+                "PREVIEW (isolated from live world and players)"
+            } else {
+                "LIVE"
+            };
+            conn.send_line(&format!("Builder mode: {mode}"));
+            if let Some(rev) = oxide_server::preview::preview_revision() {
+                conn.send_line(&format!("PreviewWorld loaded revision: {rev}"));
+            }
+            if let Some(dir) = active_content_dir() {
+                let st = oxide_server::api::staging::staging_status_public(&dir);
+                let dirty = st["dirty"].as_bool().unwrap_or(false);
+                let rev = st["revision"].as_u64().unwrap_or(0);
+                let added = st["added"].as_array().map_or(0, Vec::len);
+                let modified = st["modified"].as_array().map_or(0, Vec::len);
+                let deleted = st["deleted"].as_array().map_or(0, Vec::len);
+                let class = st["classification"].as_str().unwrap_or("none");
+                let pending_restart = st["pending_restart"].as_bool().unwrap_or(false);
+                conn.send_line(&format!(
+                    "Staging status: rev={rev}, dirty={dirty}, classification={class} (+{added}/~{modified}/-{deleted}), pending_restart={pending_restart}"
+                ));
+            } else {
+                conn.send_line("Staging status: unavailable (no content path configured).");
+            }
+        }
+        _ => {
+            conn.send_line("Usage: @preview <enter|exit|reload|status>");
+        }
+    }
+}
+
 pub fn cmd_desc(
     world: &mut World,
     conn: &mut dyn Connection,
@@ -1036,6 +1250,9 @@ pub fn cmd_desc(
     let desc = args.trim();
     if desc.is_empty() {
         conn.send_line("Usage: @desc <room description>");
+        return;
+    }
+    if !require_preview_for_olc(conn) {
         return;
     }
 
@@ -1057,20 +1274,23 @@ pub fn cmd_desc(
         }
     }
 
-    if let Ok(mut q) = world.query_one::<&core::RoomKey>(room_entity) {
-        if let Some(key) = q.get() {
-            if let Some((area_id, room_id)) = key.0.split_once(':') {
-                let area_id = area_id.to_string();
-                let room_id = room_id.to_string();
-                let desc_clone = desc.to_string();
-                let _ = oxide_server::update_templates(move |reg| {
-                    if let Some(area) = reg.areas.get_mut(&area_id) {
-                        if let Some(room) = area.rooms.get_mut(&room_id) {
-                            room.description = desc_clone;
-                        }
+    let room_key_str = world
+        .query_one::<&core::RoomKey>(room_entity)
+        .ok()
+        .and_then(|mut q| q.get().map(|k| k.0.clone()));
+    if let Some(ref key_str) = room_key_str {
+        if let Some((area_id, room_id)) = key_str.split_once(':') {
+            let area_id = area_id.to_string();
+            let room_id = room_id.to_string();
+            let desc_clone = desc.to_string();
+            let _ = oxide_server::preview::update_active_templates(conn, move |reg| {
+                if let Some(area) = reg.areas.get_mut(&area_id) {
+                    if let Some(room) = area.rooms.get_mut(&room_id) {
+                        room.description = desc_clone;
                     }
-                });
-            }
+                }
+            });
+            stage_room_by_key(conn, key_str);
         }
     }
 
@@ -1119,6 +1339,9 @@ pub fn cmd_dig(
 
     if core::is_void_room(world, current_room) {
         conn.send_line(void_guard_message());
+        return;
+    }
+    if !require_preview_for_olc(conn) {
         return;
     }
 
@@ -1175,7 +1398,7 @@ pub fn cmd_dig(
         let new_room_key_clone = new_room_key.clone();
         let current_room_key_clone = current_room_key.clone();
 
-        let _ = oxide_server::update_templates(move |reg| {
+        let _ = oxide_server::preview::update_active_templates(conn, move |reg| {
             if let Some(area) = reg.areas.get_mut(&current_area_id_clone) {
                 let mut exits = std::collections::HashMap::new();
                 exits.insert(
@@ -1212,6 +1435,9 @@ pub fn cmd_dig(
                 }
             }
         });
+        // Stage the newly created room first so the exit reference from current_room validates.
+        stage_room_by_key(conn, &new_room_key);
+        stage_room_by_key(conn, &current_room_key);
     }
 
     conn.send_line(&format!(
@@ -1262,9 +1488,12 @@ pub fn cmd_link(
         conn.send_line(void_guard_message());
         return;
     }
+    if !require_preview_for_olc(conn) {
+        return;
+    }
 
-    let target_room =
-        oxide_server::get_templates().and_then(|t| t.find_room_by_key(world, dest_name));
+    let target_room = oxide_server::preview::active_templates(conn)
+        .and_then(|t| t.find_room_by_key(world, dest_name));
     let Some(dest) = target_room else {
         conn.send_line("Target room not found.");
         return;
@@ -1293,7 +1522,7 @@ pub fn cmd_link(
         let dest_name_clone = dest_name.to_string();
         let dir_long_str = direction.long_name().to_string();
 
-        let _ = oxide_server::update_templates(move |reg| {
+        let _ = oxide_server::preview::update_active_templates(conn, move |reg| {
             if let Some(area) = reg.areas.get_mut(&current_area_id) {
                 if let Some(current_room_template) = area.rooms.get_mut(&current_room_id) {
                     current_room_template.exits.insert(
@@ -1303,6 +1532,7 @@ pub fn cmd_link(
                 }
             }
         });
+        stage_room_by_key(conn, &current_room_key);
     }
 
     conn.send_line(&format!(
@@ -1349,6 +1579,9 @@ pub fn cmd_unlink(
         conn.send_line(void_guard_message());
         return;
     }
+    if !require_preview_for_olc(conn) {
+        return;
+    }
 
     let mut current_exits = world
         .query_one::<&mut core::RoomExits>(current_room)
@@ -1375,13 +1608,14 @@ pub fn cmd_unlink(
             .unwrap_or_default();
         let dir_long_str = direction.long_name().to_string();
 
-        let _ = oxide_server::update_templates(move |reg| {
+        let _ = oxide_server::preview::update_active_templates(conn, move |reg| {
             if let Some(area) = reg.areas.get_mut(&current_area_id) {
                 if let Some(current_room_template) = area.rooms.get_mut(&current_room_id) {
                     current_room_template.exits.remove(&dir_long_str);
                 }
             }
         });
+        stage_room_by_key(conn, &current_room_key);
     }
 
     conn.send_line(&format!("Exit link in direction '{}' removed.", args));
@@ -1403,6 +1637,9 @@ pub fn cmd_room(
 
     match parts[0] {
         "delete" => {
+            if !require_preview_for_olc(conn) {
+                return;
+            }
             let entity = match conn.entity() {
                 Some(e) => e,
                 None => return,
@@ -1417,7 +1654,7 @@ pub fn cmd_room(
             };
 
             let target_room = if parts.len() > 1 {
-                match oxide_server::get_templates()
+                match oxide_server::preview::active_templates(conn)
                     .and_then(|t| t.find_room_by_key(world, parts[1]))
                 {
                     Some(r) => r,
@@ -1438,6 +1675,35 @@ pub fn cmd_room(
             if target_room == current_room {
                 conn.send_line("You cannot delete the room you are currently standing in. Move somewhere else first.");
                 return;
+            }
+
+            let target_key = world
+                .query_one::<&core::RoomKey>(target_room)
+                .ok()
+                .and_then(|mut q| q.get().map(|k| k.0.clone()));
+
+            if let (Some(dir), Some(key_str)) = (active_content_dir(), target_key.as_deref()) {
+                if conn.is_in_preview() {
+                    if let Some((area_id, room_id)) = key_str.split_once(':') {
+                        let rel = format!("{}/rooms/{room_id}.toml", area_rel_dir(area_id));
+                        if let Err(e) = oxide_server::api::staging::stage_delete_public(&dir, &rel)
+                        {
+                            conn.send_line(&format!("Error staging room delete: {e}"));
+                            return;
+                        }
+                    }
+                }
+            }
+
+            if let Some((area_id, room_id)) = target_key.as_deref().and_then(|k| k.split_once(':'))
+            {
+                let area_id = area_id.to_string();
+                let room_id = room_id.to_string();
+                let _ = oxide_server::preview::update_active_templates(conn, move |reg| {
+                    if let Some(area) = reg.areas.get_mut(&area_id) {
+                        area.rooms.remove(&room_id);
+                    }
+                });
             }
 
             {
@@ -1510,6 +1776,9 @@ pub fn cmd_portal(
         conn.send_line(void_guard_message());
         return;
     }
+    if !require_preview_for_olc(conn) {
+        return;
+    }
 
     match parts[0] {
         "add" => {
@@ -1526,7 +1795,7 @@ pub fn cmd_portal(
                 return;
             }
 
-            let dest = match oxide_server::get_templates()
+            let dest = match oxide_server::preview::active_templates(conn)
                 .and_then(|t| t.find_room_by_key(world, target_key))
             {
                 Some(r) => r,
@@ -1566,7 +1835,7 @@ pub fn cmd_portal(
                 let target_key_str = target_key.to_string();
                 let portal_name_str = portal_name.to_string();
                 let is_hidden = hide;
-                let _ = oxide_server::update_templates(move |reg| {
+                let _ = oxide_server::preview::update_active_templates(conn, move |reg| {
                     if let Some(area) = reg.areas.get_mut(&current_area_id) {
                         if let Some(room) = area.rooms.get_mut(&current_room_id) {
                             room.portals.retain(|p| p.keyword != portal_name_str);
@@ -1583,6 +1852,7 @@ pub fn cmd_portal(
                         }
                     }
                 });
+                stage_room_by_key(conn, &current_room_key);
             }
 
             conn.send_line(&format!(
@@ -1619,13 +1889,14 @@ pub fn cmd_portal(
                     .map(|(a, r)| (a.to_string(), r.to_string()))
                     .unwrap_or_default();
                 let portal_name_str = portal_name.to_string();
-                let _ = oxide_server::update_templates(move |reg| {
+                let _ = oxide_server::preview::update_active_templates(conn, move |reg| {
                     if let Some(area) = reg.areas.get_mut(&current_area_id) {
                         if let Some(room) = area.rooms.get_mut(&current_room_id) {
                             room.portals.retain(|p| p.keyword != portal_name_str);
                         }
                     }
                 });
+                stage_room_by_key(conn, &current_room_key);
             }
 
             conn.send_line(&format!("Portal '{}' removed.", portal_name));
@@ -1664,7 +1935,7 @@ pub fn cmd_portal(
                     .map(|(a, r)| (a.to_string(), r.to_string()))
                     .unwrap_or_default();
                 let portal_name_str = portal_name.to_string();
-                let _ = oxide_server::update_templates(move |reg| {
+                let _ = oxide_server::preview::update_active_templates(conn, move |reg| {
                     if let Some(area) = reg.areas.get_mut(&current_area_id) {
                         if let Some(room) = area.rooms.get_mut(&current_room_id) {
                             for p in &mut room.portals {
@@ -1677,6 +1948,7 @@ pub fn cmd_portal(
                         }
                     }
                 });
+                stage_room_by_key(conn, &current_room_key);
             }
 
             conn.send_line(&format!("Portal '{}' is now hidden.", portal_name));
@@ -1724,7 +1996,7 @@ pub fn cmd_mob(
                 return;
             }
             let template_id = parts[1];
-            let templates = match oxide_server::get_templates() {
+            let templates = match oxide_server::preview::active_templates(conn) {
                 Some(t) => t,
                 None => return,
             };
@@ -1778,6 +2050,9 @@ pub fn cmd_mob(
                 conn.send_line("Usage: @mob edit <template_id> <field> <value>");
                 return;
             }
+            if !require_preview_for_olc(conn) {
+                return;
+            }
             let template_id = parts[1].to_string();
             let field = parts[2].to_lowercase();
             let value = parts[3..].join(" ");
@@ -1786,7 +2061,7 @@ pub fn cmd_mob(
             let field_clone = field.clone();
             let value_clone = value.clone();
 
-            let found = oxide_server::update_templates(move |reg| {
+            let found = oxide_server::preview::update_active_templates(conn, move |reg| {
                 if let Some(mob) = reg.mobs.get_mut(&template_id_clone) {
                     match field_clone.as_str() {
                         "name" => mob.name = value_clone,
@@ -1825,6 +2100,7 @@ pub fn cmd_mob(
                     "Mob template '{}' field '{}' set to '{}'.",
                     template_id, field, value
                 ));
+                stage_mob_tpl(conn, &template_id);
             } else {
                 conn.send_line(&format!("Mob template '{}' not found.", template_id));
             }
@@ -1858,21 +2134,34 @@ pub fn cmd_item(
                 conn.send_line("Usage: @item create <template_id> <name>");
                 return;
             }
+            if !require_preview_for_olc(conn) {
+                return;
+            }
             let template_id = parts[1].to_string();
             let name = parts[2..].join(" ");
+            if oxide_server::preview::active_templates(conn)
+                .is_some_and(|t| t.items.contains_key(&template_id))
+            {
+                conn.send_line(&format!(
+                    "Error: Item template '{}' already exists. Use '@item edit' instead.",
+                    template_id
+                ));
+                return;
+            }
             let template_id_clone = template_id.clone();
             let name_clone = name.clone();
 
-            let _ = oxide_server::update_templates(move |reg| {
+            let _ = oxide_server::preview::update_active_templates(conn, move |reg| {
                 reg.items.insert(
                     template_id_clone.clone(),
                     core::templates::ItemTemplate {
                         id: template_id_clone,
                         name: name_clone,
                         description: "A newly created item.".to_string(),
-                        item_type: "trash".to_string(),
+                        item_type: "misc".to_string(),
                         subtype: String::new(),
-                        quality: "common".to_string(),
+                        rarity: "common".to_string(),
+                        quality: "standard".to_string(),
                         level_requirement: 0,
                         weight: 1.0,
                         value: 0,
@@ -1894,10 +2183,14 @@ pub fn cmd_item(
                 "Item template '{}' created in-memory.",
                 template_id
             ));
+            stage_item_tpl(conn, &template_id);
         }
         "edit" => {
             if parts.len() < 4 {
                 conn.send_line("Usage: @item edit <template_id> <field> <value>");
+                return;
+            }
+            if !require_preview_for_olc(conn) {
                 return;
             }
             let template_id = parts[1].to_string();
@@ -1908,7 +2201,7 @@ pub fn cmd_item(
             let field_clone = field.clone();
             let value_clone = value.clone();
 
-            let found = oxide_server::update_templates(move |reg| {
+            let found = oxide_server::preview::update_active_templates(conn, move |reg| {
                 if let Some(item) = reg.items.get_mut(&template_id_clone) {
                     match field_clone.as_str() {
                         "name" => item.name = value_clone,
@@ -1945,6 +2238,7 @@ pub fn cmd_item(
                     "Item template '{}' field '{}' set to '{}'.",
                     template_id, field, value
                 ));
+                stage_item_tpl(conn, &template_id);
             } else {
                 conn.send_line(&format!("Item template '{}' not found.", template_id));
             }
@@ -1954,21 +2248,26 @@ pub fn cmd_item(
                 conn.send_line("Usage: @item delete <template_id>");
                 return;
             }
+            if !require_preview_for_olc(conn) {
+                return;
+            }
             let template_id = parts[1].to_string();
+            let rel = format!("items/{template_id}.toml");
+            if conn.is_in_preview() {
+                if let Some(dir) = active_content_dir() {
+                    if let Err(e) = oxide_server::api::staging::stage_delete_public(&dir, &rel) {
+                        conn.send_line(&format!("Error staging item delete '{rel}': {e}"));
+                        return;
+                    }
+                }
+            }
             let template_id_clone = template_id.clone();
-
-            let found = oxide_server::update_templates(move |reg| {
+            let found = oxide_server::preview::update_active_templates(conn, move |reg| {
                 reg.items.remove(&template_id_clone).is_some()
             })
             .unwrap_or(false);
 
             if found {
-                let path = std::path::PathBuf::from("content")
-                    .join("items")
-                    .join(format!("{template_id}.toml"));
-                if path.exists() {
-                    let _ = std::fs::remove_file(&path);
-                }
                 conn.send_line(&format!("Item template '{}' deleted.", template_id));
             } else {
                 conn.send_line(&format!("Item template '{}' not found.", template_id));
@@ -1988,7 +2287,7 @@ pub fn cmd_validate(
     _registry: &ConnectionRegistry,
 ) {
     let args = args.trim();
-    let templates = match oxide_server::get_templates() {
+    let templates = match oxide_server::preview::active_templates(conn) {
         Some(t) => t,
         None => {
             conn.send_line("Error: Template registry not initialized.");
@@ -2061,7 +2360,7 @@ pub fn cmd_load(
 
     let load_type = parts[0];
     let template_id = parts[1];
-    let templates = match oxide_server::get_templates() {
+    let templates = match oxide_server::preview::active_templates(conn) {
         Some(t) => t,
         None => return,
     };
@@ -2159,12 +2458,21 @@ pub fn cmd_area(
                 conn.send_line("Usage: @area create <id> <name>");
                 return;
             }
+            if !require_preview_for_olc(conn) {
+                return;
+            }
             let id = parts[1].to_string();
             let name = parts[2..].join(" ");
+            if oxide_server::preview::active_templates(conn)
+                .is_some_and(|t| t.areas.contains_key(&id))
+            {
+                conn.send_line(&format!("Error: Area '{}' already exists.", id));
+                return;
+            }
             let id_clone = id.clone();
             let name_clone = name.clone();
 
-            let _ = oxide_server::update_templates(move |reg| {
+            let _ = oxide_server::preview::update_active_templates(conn, move |reg| {
                 reg.areas.insert(
                     id_clone.clone(),
                     core::templates::AreaTemplate {
@@ -2184,10 +2492,11 @@ pub fn cmd_area(
                 );
             });
             conn.send_line(&format!("Area '{}' created in-memory.", id));
+            stage_area_meta(conn, &id);
         }
         "list" => {
             conn.send_line("Areas in registry:");
-            if let Some(templates) = oxide_server::get_templates() {
+            if let Some(templates) = oxide_server::preview::active_templates(conn) {
                 for (id, area) in &templates.areas {
                     conn.send_line(&format!("  {} — {}", id, area.name));
                 }
@@ -2198,6 +2507,9 @@ pub fn cmd_area(
                 conn.send_line("Usage: @area edit <id> <field> <value>");
                 return;
             }
+            if !require_preview_for_olc(conn) {
+                return;
+            }
             let id = parts[1].to_string();
             let field = parts[2].to_lowercase();
             let value = parts[3..].join(" ");
@@ -2206,7 +2518,7 @@ pub fn cmd_area(
             let field_clone = field.clone();
             let value_clone = value.clone();
 
-            let found = oxide_server::update_templates(move |reg| {
+            let found = oxide_server::preview::update_active_templates(conn, move |reg| {
                 if let Some(area) = reg.areas.get_mut(&id_clone) {
                     match field_clone.as_str() {
                         "name" => area.name = value_clone,
@@ -2245,6 +2557,7 @@ pub fn cmd_area(
                     "Area '{}' field '{}' updated to '{}'.",
                     id, field, value
                 ));
+                stage_area_meta(conn, &id);
             } else {
                 conn.send_line(&format!("Area '{}' not found.", id));
             }
@@ -2254,16 +2567,42 @@ pub fn cmd_area(
                 conn.send_line("Usage: @area delete <id>");
                 return;
             }
+            if !require_preview_for_olc(conn) {
+                return;
+            }
             let id = parts[1].to_string();
+
+            if conn.is_in_preview() {
+                if let Some(dir) = active_content_dir() {
+                    let base = area_rel_dir(&id);
+                    let mut candidates = Vec::new();
+                    if let Some(templates) = oxide_server::preview::active_templates(conn) {
+                        if let Some(area) = templates.areas.get(&id) {
+                            for room_id in area.rooms.keys() {
+                                candidates.push(format!("{base}/rooms/{room_id}.toml"));
+                            }
+                        }
+                    }
+                    candidates.push(format!("{base}/area.toml"));
+                    let existing: Vec<String> = candidates
+                        .into_iter()
+                        .filter(|rel| {
+                            dir.join(rel).is_file() || dir.join(".staging").join(rel).is_file()
+                        })
+                        .collect();
+                    if let Err(e) =
+                        oxide_server::api::staging::stage_delete_batch_public(&dir, &existing)
+                    {
+                        conn.send_line(&format!("Error staging area delete '{id}': {e}"));
+                        return;
+                    }
+                }
+            }
+
             let id_clone = id.clone();
-            let _ = oxide_server::update_templates(move |reg| {
+            let _ = oxide_server::preview::update_active_templates(conn, move |reg| {
                 reg.areas.remove(&id_clone);
             });
-
-            let path = std::path::PathBuf::from("content").join("areas").join(&id);
-            if path.exists() {
-                let _ = std::fs::remove_dir_all(&path);
-            }
 
             conn.send_line(&format!("Area '{}' deleted.", id));
         }
@@ -2274,7 +2613,7 @@ pub fn cmd_area(
             }
             let area_id = parts[1];
 
-            let templates = match oxide_server::get_templates() {
+            let templates = match oxide_server::preview::active_templates(conn) {
                 Some(t) => t,
                 None => return,
             };
@@ -2338,9 +2677,16 @@ pub fn cmd_area(
                 conn.send_line("Usage: @area save <id>");
                 return;
             }
+            if !require_preview_for_olc(conn) {
+                return;
+            }
+            if active_content_dir().is_none() {
+                conn.send_line("Error: Content path is not configured.");
+                return;
+            }
             let area_id = parts[1];
 
-            let templates = match oxide_server::get_templates() {
+            let templates = match oxide_server::preview::active_templates(conn) {
                 Some(t) => t,
                 None => {
                     conn.send_line("Error: Template registry not initialized.");
@@ -2353,55 +2699,13 @@ pub fn cmd_area(
                 return;
             };
 
-            let area_dir = std::path::PathBuf::from("content")
-                .join("areas")
-                .join(area_id);
-            if let Err(e) = std::fs::create_dir_all(&area_dir) {
-                conn.send_line(&format!("Error: failed to create area directory: {e}"));
-                return;
-            }
-            let rooms_dir = area_dir.join("rooms");
-            if let Err(e) = std::fs::create_dir_all(&rooms_dir) {
-                conn.send_line(&format!("Error: failed to create rooms directory: {e}"));
-                return;
-            }
-
-            let mut area_meta = area.clone();
-            area_meta.rooms.clear();
-
-            let area_str = match toml::to_string_pretty(&area_meta) {
-                Ok(s) => s,
-                Err(e) => {
-                    conn.send_line(&format!("Error: failed to serialize area: {e}"));
-                    return;
-                }
-            };
-            if let Err(e) = std::fs::write(area_dir.join("area.toml"), area_str) {
-                conn.send_line(&format!("Error: failed to write area.toml: {e}"));
-                return;
-            }
-
-            for (room_id, room_tpl) in &area.rooms {
-                let room_path = rooms_dir.join(format!("{room_id}.toml"));
-                let room_str = match toml::to_string_pretty(room_tpl) {
-                    Ok(s) => s,
-                    Err(e) => {
-                        conn.send_line(&format!(
-                            "Error: failed to serialize room '{room_id}': {e}"
-                        ));
-                        return;
-                    }
-                };
-                if let Err(e) = std::fs::write(&room_path, room_str) {
-                    conn.send_line(&format!(
-                        "Error: failed to write room file for '{room_id}': {e}"
-                    ));
-                    return;
-                }
+            stage_area_meta(conn, area_id);
+            for room_id in area.rooms.keys() {
+                stage_room_by_key(conn, &format!("{area_id}:{room_id}"));
             }
 
             conn.send_line(&format!(
-                "Area '{}' template and {} rooms successfully saved to disk.",
+                "Area '{}' template and {} rooms staged in .staging/.",
                 area_id,
                 area.rooms.len()
             ));
@@ -2466,6 +2770,13 @@ pub fn cmd_set(
     }
 
     if is_room {
+        if !require_preview_for_olc(conn) {
+            return;
+        }
+        let room_key_str = world
+            .query_one::<&core::RoomKey>(target)
+            .ok()
+            .and_then(|mut q| q.get().map(|k| k.0.clone()));
         match field.to_lowercase().as_str() {
             "name" => {
                 if let Ok(mut q) = world.query_one::<&mut core::Room>(target) {
@@ -2473,20 +2784,19 @@ pub fn cmd_set(
                         r.name = full_value.clone();
                     }
                 }
-                if let Ok(mut q) = world.query_one::<&core::RoomKey>(target) {
-                    if let Some(key) = q.get() {
-                        if let Some((area_id, room_id)) = key.0.split_once(':') {
-                            let area_id = area_id.to_string();
-                            let room_id = room_id.to_string();
-                            let name_clone = full_value.clone();
-                            let _ = oxide_server::update_templates(move |reg| {
-                                if let Some(area) = reg.areas.get_mut(&area_id) {
-                                    if let Some(room) = area.rooms.get_mut(&room_id) {
-                                        room.name = name_clone;
-                                    }
+                if let Some(ref key_str) = room_key_str {
+                    if let Some((area_id, room_id)) = key_str.split_once(':') {
+                        let area_id = area_id.to_string();
+                        let room_id = room_id.to_string();
+                        let name_clone = full_value.clone();
+                        let _ = oxide_server::preview::update_active_templates(conn, move |reg| {
+                            if let Some(area) = reg.areas.get_mut(&area_id) {
+                                if let Some(room) = area.rooms.get_mut(&room_id) {
+                                    room.name = name_clone;
                                 }
-                            });
-                        }
+                            }
+                        });
+                        stage_room_by_key(conn, key_str);
                     }
                 }
                 conn.send_line(&format!("Set room name to '{}'.", full_value));
@@ -2497,20 +2807,19 @@ pub fn cmd_set(
                         r.description = full_value.clone();
                     }
                 }
-                if let Ok(mut q) = world.query_one::<&core::RoomKey>(target) {
-                    if let Some(key) = q.get() {
-                        if let Some((area_id, room_id)) = key.0.split_once(':') {
-                            let area_id = area_id.to_string();
-                            let room_id = room_id.to_string();
-                            let desc_clone = full_value.clone();
-                            let _ = oxide_server::update_templates(move |reg| {
-                                if let Some(area) = reg.areas.get_mut(&area_id) {
-                                    if let Some(room) = area.rooms.get_mut(&room_id) {
-                                        room.description = desc_clone;
-                                    }
+                if let Some(ref key_str) = room_key_str {
+                    if let Some((area_id, room_id)) = key_str.split_once(':') {
+                        let area_id = area_id.to_string();
+                        let room_id = room_id.to_string();
+                        let desc_clone = full_value.clone();
+                        let _ = oxide_server::preview::update_active_templates(conn, move |reg| {
+                            if let Some(area) = reg.areas.get_mut(&area_id) {
+                                if let Some(room) = area.rooms.get_mut(&room_id) {
+                                    room.description = desc_clone;
                                 }
-                            });
-                        }
+                            }
+                        });
+                        stage_room_by_key(conn, key_str);
                     }
                 }
                 conn.send_line(&format!("Set room description to '{}'.", full_value));
@@ -2538,14 +2847,14 @@ pub fn cmd_set(
                             }
                         }
                     }
-                    if let Ok(mut q_key) = world.query_one::<&core::RoomKey>(target) {
-                        if let Some(key) = q_key.get() {
-                            if let Some((area_id, room_id)) = key.0.split_once(':') {
-                                let area_id = area_id.to_string();
-                                let room_id = room_id.to_string();
-                                let flag_clone = flag_name.clone();
-                                let add = added;
-                                let _ = oxide_server::update_templates(move |reg| {
+                    if let Some(ref key_str) = room_key_str {
+                        if let Some((area_id, room_id)) = key_str.split_once(':') {
+                            let area_id = area_id.to_string();
+                            let room_id = room_id.to_string();
+                            let flag_clone = flag_name.clone();
+                            let add = added;
+                            let _ =
+                                oxide_server::preview::update_active_templates(conn, move |reg| {
                                     if let Some(area) = reg.areas.get_mut(&area_id) {
                                         if let Some(room) = area.rooms.get_mut(&room_id) {
                                             if add {
@@ -2558,7 +2867,7 @@ pub fn cmd_set(
                                         }
                                     }
                                 });
-                            }
+                            stage_room_by_key(conn, key_str);
                         }
                     }
                     if added {
@@ -2583,27 +2892,26 @@ pub fn cmd_set(
                         }
                     }
                 }
-                if let Ok(mut q_key) = world.query_one::<&core::RoomKey>(target) {
-                    if let Some(key) = q_key.get() {
-                        if let Some((area_id, room_id)) = key.0.split_once(':') {
-                            let area_id = area_id.to_string();
-                            let room_id = room_id.to_string();
-                            let tag_clone = tag_name.clone();
-                            let add = added;
-                            let _ = oxide_server::update_templates(move |reg| {
-                                if let Some(area) = reg.areas.get_mut(&area_id) {
-                                    if let Some(room) = area.rooms.get_mut(&room_id) {
-                                        if add {
-                                            if !room.flags.contains(&tag_clone) {
-                                                room.flags.push(tag_clone);
-                                            }
-                                        } else {
-                                            room.flags.retain(|f| f != &tag_clone);
+                if let Some(ref key_str) = room_key_str {
+                    if let Some((area_id, room_id)) = key_str.split_once(':') {
+                        let area_id = area_id.to_string();
+                        let room_id = room_id.to_string();
+                        let tag_clone = tag_name.clone();
+                        let add = added;
+                        let _ = oxide_server::preview::update_active_templates(conn, move |reg| {
+                            if let Some(area) = reg.areas.get_mut(&area_id) {
+                                if let Some(room) = area.rooms.get_mut(&room_id) {
+                                    if add {
+                                        if !room.flags.contains(&tag_clone) {
+                                            room.flags.push(tag_clone);
                                         }
+                                    } else {
+                                        room.flags.retain(|f| f != &tag_clone);
                                     }
                                 }
-                            });
-                        }
+                            }
+                        });
+                        stage_room_by_key(conn, key_str);
                     }
                 }
                 if added {
@@ -3362,5 +3670,181 @@ mod tests {
 
         let templates = oxide_server::get_templates().unwrap();
         assert!(!templates.areas.contains_key("test_area"));
+    }
+
+    #[test]
+    fn test_olc_requires_preview_and_stages_edits() {
+        let _guard = init_test_templates();
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "oxide_olc_staging_{}_{}",
+            std::process::id(),
+            unique
+        ));
+        std::fs::create_dir_all(dir.join("areas/vale/rooms")).unwrap();
+        std::fs::create_dir_all(dir.join("items")).unwrap();
+        std::fs::write(
+            dir.join("areas/vale/area.toml"),
+            "id = \"vale\"\nname = \"Vale\"\ndescription = \"\"\n[[spawns]]\nroom = \"square\"\nlabel = \"Square\"\ndescription = \"Start\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("areas/vale/rooms/square.toml"),
+            "id = \"square\"\narea = \"vale\"\nname = \"Town Square\"\ndescription = \"Committed desc\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("items/mug.toml"),
+            "id = \"mug\"\nname = \"Wooden Mug\"\ndescription = \"A mug\"\nitem_type = \"misc\"\n",
+        )
+        .unwrap();
+
+        struct TestDirCleanup(std::path::PathBuf);
+        impl Drop for TestDirCleanup {
+            fn drop(&mut self) {
+                TEST_CONTENT_DIR.with(|c| *c.borrow_mut() = None);
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = TestDirCleanup(dir.clone());
+        TEST_CONTENT_DIR.with(|c| *c.borrow_mut() = Some(dir.clone()));
+
+        let mut live_world = World::new();
+        let void_room = core::ensure_void_room(&mut live_world);
+        let live_square = live_world.spawn((
+            Room::new("Town Square", "Committed desc"),
+            core::RoomFlags::default(),
+            core::RoomKey("vale:square".into()),
+            core::Position::new(void_room),
+        ));
+        let (reg, _) = core::content::load_registry(&dir);
+        oxide_server::init_templates_for_test(reg);
+
+        let live_player = live_world.spawn((
+            core::Position::new(live_square),
+            core::Name::new("BuilderOne"),
+            core::Player::new(1),
+            AccessLevel::Builder,
+        ));
+        let mut live_reg = ConnectionRegistry::new();
+        let mut conn = MockConnection::new();
+        conn.set_access_level(AccessLevel::Builder);
+        conn.set_entity(live_player);
+
+        // 1. Live mode refuses OLC content edits cleanly.
+        cmd_desc(
+            &mut live_world,
+            &mut conn,
+            "@desc",
+            "Should not edit live",
+            &live_reg,
+        );
+        let lines = conn.take_lines();
+        assert!(lines.iter().any(|l| l.contains("@preview enter")));
+        assert!(
+            std::fs::read_to_string(dir.join("areas/vale/rooms/square.toml"))
+                .unwrap()
+                .contains("Committed desc")
+        );
+
+        // 2. `@preview enter` queues action and transitions into isolated PreviewWorld.
+        cmd_preview(&mut live_world, &mut conn, "@preview", "enter", &live_reg);
+        assert_eq!(
+            conn.take_preview_action(),
+            Some(oxide_server::PreviewAction::Enter)
+        );
+        oxide_server::preview::enter_preview(&mut live_world, &mut live_reg, &mut conn, &dir)
+            .unwrap();
+        assert!(conn.is_in_preview());
+
+        // 3. In preview mode, `@desc`, `@dig`, `@item create`, `@item delete` stage into `.staging/`.
+        let mut dummy_world = World::new();
+        let dummy_reg = ConnectionRegistry::new();
+        // Run OLC mutations using a temporary preview world snapshot & matching `world` for `@desc` / `@dig`.
+        let (prev_reg, _) = oxide_server::api::staging::load_merged_registry_sync(&dir).unwrap();
+        let prev_square = prev_reg
+            .find_room_by_key(&mut dummy_world, "vale:square")
+            .unwrap_or_else(|| {
+                dummy_world.spawn((
+                    Room::new("Town Square", "Committed desc"),
+                    core::RoomFlags::default(),
+                    core::RoomKey("vale:square".into()),
+                    core::ScriptParams::default(),
+                    core::RoomTags::new(Vec::new()),
+                    core::RoomExits(Vec::new()),
+                ))
+            });
+        let prev_player = dummy_world.spawn((
+            core::Position::new(prev_square),
+            core::Name::new("BuilderOne"),
+            AccessLevel::Builder,
+        ));
+        let saved_preview_ent = conn.entity().unwrap();
+        conn.set_entity(prev_player);
+
+        cmd_desc(
+            &mut dummy_world,
+            &mut conn,
+            "@desc",
+            "Staged preview desc",
+            &dummy_reg,
+        );
+        assert!(
+            std::fs::read_to_string(dir.join(".staging/areas/vale/rooms/square.toml"))
+                .unwrap()
+                .contains("Staged preview desc")
+        );
+        assert!(
+            std::fs::read_to_string(dir.join("areas/vale/rooms/square.toml"))
+                .unwrap()
+                .contains("Committed desc")
+        );
+
+        cmd_dig(
+            &mut dummy_world,
+            &mut conn,
+            "@dig",
+            "north garden North Garden",
+            &dummy_reg,
+        );
+        assert!(dir.join(".staging/areas/vale/rooms/garden.toml").is_file());
+        assert!(!dir.join("areas/vale/rooms/garden.toml").exists());
+
+        cmd_item(
+            &mut dummy_world,
+            &mut conn,
+            "@item",
+            "create lantern Brass Lantern",
+            &dummy_reg,
+        );
+        assert!(dir.join(".staging/items/lantern.toml").is_file());
+        assert!(!dir.join("items/lantern.toml").exists());
+
+        cmd_item(
+            &mut dummy_world,
+            &mut conn,
+            "@item",
+            "delete mug",
+            &dummy_reg,
+        );
+        assert!(dir.join("items/mug.toml").is_file());
+        assert!(
+            std::fs::read_to_string(dir.join(".staging/tombstones.json"))
+                .unwrap()
+                .contains("items/mug.toml")
+        );
+
+        // Live TEMPLATES remained untouched by preview edits.
+        let live_tpls = oxide_server::get_templates().unwrap();
+        assert!(!live_tpls.items.contains_key("lantern"));
+        assert!(live_tpls.items.contains_key("mug"));
+        drop(live_tpls);
+
+        conn.set_entity(saved_preview_ent);
+        oxide_server::preview::exit_preview(&mut live_world, &mut live_reg, &mut conn, false)
+            .unwrap();
     }
 }

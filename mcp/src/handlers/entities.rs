@@ -14,18 +14,22 @@ use rmcp::handler::server::wrapper::Parameters;
 use crate::context::HandlerContext;
 use crate::params::*;
 
-pub fn list_mobs(ctx: &HandlerContext<'_>) -> String {
+pub async fn list_mobs(ctx: &HandlerContext<'_>) -> String {
     crate::crud::list(ctx, "Mobs", |r| {
         r.mobs
             .iter()
             .map(|(k, v)| (k.clone(), v.name.clone()))
             .collect()
     })
+    .await
 }
 
-pub fn get_mob(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -> String {
+pub async fn get_mob(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -> String {
     let p = params.0;
-    let (registry, _file_map) = ctx.load();
+    let (registry, _file_map) = match ctx.load().await {
+        Ok(v) => v,
+        Err(e) => return format!("Error: {e}"),
+    };
     match registry.get_mob(&p.id) {
         Some(mob) => {
             let route = if mob.patrol_route.is_empty() {
@@ -112,18 +116,22 @@ pub async fn delete_mob(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -
     crate::crud::delete(ctx, &p.id, "mobs", "mob").await
 }
 
-pub fn list_items(ctx: &HandlerContext<'_>) -> String {
+pub async fn list_items(ctx: &HandlerContext<'_>) -> String {
     crate::crud::list(ctx, "Items", |r| {
         r.items
             .iter()
             .map(|(k, v)| (k.clone(), v.name.clone()))
             .collect()
     })
+    .await
 }
 
-pub fn get_item(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -> String {
+pub async fn get_item(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -> String {
     let p = params.0;
-    let (registry, _file_map) = ctx.load();
+    let (registry, _file_map) = match ctx.load().await {
+        Ok(v) => v,
+        Err(e) => return format!("Error: {e}"),
+    };
     match registry.get_item(&p.id) {
         Some(item) => format!(
             "id: {}\nname: {}\ntype: {}\nrarity: {}\nquality: {}\ndescription: {}",
@@ -170,18 +178,22 @@ pub async fn delete_item(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) 
     crate::crud::delete(ctx, &p.id, "items", "item").await
 }
 
-pub fn list_quests(ctx: &HandlerContext<'_>) -> String {
+pub async fn list_quests(ctx: &HandlerContext<'_>) -> String {
     crate::crud::list(ctx, "Quests", |r| {
         r.quests
             .iter()
             .map(|(k, v)| (k.clone(), v.name.clone()))
             .collect()
     })
+    .await
 }
 
-pub fn get_quest(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -> String {
+pub async fn get_quest(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -> String {
     let p = params.0;
-    let (registry, _file_map) = ctx.load();
+    let (registry, _file_map) = match ctx.load().await {
+        Ok(v) => v,
+        Err(e) => return format!("Error: {e}"),
+    };
     match registry.quests.get(&p.id) {
         Some(q) => {
             let objectives: Vec<String> = q.objectives.iter().map(|o| format!("{:?}", o)).collect();
@@ -253,18 +265,22 @@ pub async fn delete_quest(ctx: &HandlerContext<'_>, params: Parameters<IdParam>)
     crate::crud::delete(ctx, &p.id, "quests", "quest").await
 }
 
-pub fn list_factions(ctx: &HandlerContext<'_>) -> String {
+pub async fn list_factions(ctx: &HandlerContext<'_>) -> String {
     crate::crud::list(ctx, "Factions", |r| {
         r.factions
             .iter()
             .map(|(k, v)| (k.clone(), v.name.clone()))
             .collect()
     })
+    .await
 }
 
-pub fn get_faction(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -> String {
+pub async fn get_faction(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -> String {
     let p = params.0;
-    let (registry, _file_map) = ctx.load();
+    let (registry, _file_map) = match ctx.load().await {
+        Ok(v) => v,
+        Err(e) => return format!("Error: {e}"),
+    };
     match registry.factions.get(&p.id) {
         Some(f) => {
             let ranks: Vec<String> = f
@@ -308,18 +324,22 @@ pub async fn delete_faction(ctx: &HandlerContext<'_>, params: Parameters<IdParam
     crate::crud::delete(ctx, &p.id, "factions", "faction").await
 }
 
-pub fn list_recipes(ctx: &HandlerContext<'_>) -> String {
+pub async fn list_recipes(ctx: &HandlerContext<'_>) -> String {
     crate::crud::list(ctx, "Recipes", |r| {
         r.recipes
             .iter()
             .map(|(k, v)| (k.clone(), v.name.clone()))
             .collect()
     })
+    .await
 }
 
-pub fn get_recipe(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -> String {
+pub async fn get_recipe(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -> String {
     let p = params.0;
-    let (registry, _file_map) = ctx.load();
+    let (registry, _file_map) = match ctx.load().await {
+        Ok(v) => v,
+        Err(e) => return format!("Error: {e}"),
+    };
     match registry.recipes.get(&p.id) {
         Some(r) => {
             let materials: Vec<String> = r
@@ -376,18 +396,22 @@ pub async fn delete_recipe(ctx: &HandlerContext<'_>, params: Parameters<IdParam>
     crate::crud::delete(ctx, &p.id, "recipes", "recipe").await
 }
 
-pub fn list_shops(ctx: &HandlerContext<'_>) -> String {
+pub async fn list_shops(ctx: &HandlerContext<'_>) -> String {
     crate::crud::list(ctx, "Shops", |r| {
         r.shops
             .iter()
             .map(|(k, v)| (k.clone(), v.name.clone()))
             .collect()
     })
+    .await
 }
 
-pub fn get_shop(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -> String {
+pub async fn get_shop(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -> String {
     let p = params.0;
-    let (registry, _file_map) = ctx.load();
+    let (registry, _file_map) = match ctx.load().await {
+        Ok(v) => v,
+        Err(e) => return format!("Error: {e}"),
+    };
     match registry.shops.get(&p.id) {
         Some(s) => {
             let inv: Vec<String> = s
@@ -444,18 +468,22 @@ pub async fn delete_shop(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) 
     crate::crud::delete(ctx, &p.id, "shops", "shop").await
 }
 
-pub fn list_deities(ctx: &HandlerContext<'_>) -> String {
+pub async fn list_deities(ctx: &HandlerContext<'_>) -> String {
     crate::crud::list(ctx, "Deities", |r| {
         r.deities
             .iter()
             .map(|(k, v)| (k.clone(), v.name.clone()))
             .collect()
     })
+    .await
 }
 
-pub fn get_deity(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -> String {
+pub async fn get_deity(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -> String {
     let p = params.0;
-    let (registry, _file_map) = ctx.load();
+    let (registry, _file_map) = match ctx.load().await {
+        Ok(v) => v,
+        Err(e) => return format!("Error: {e}"),
+    };
     match registry.deities.get(&p.id) {
         Some(d) => {
             let prayer = d
@@ -511,18 +539,22 @@ pub async fn delete_deity(ctx: &HandlerContext<'_>, params: Parameters<IdParam>)
     crate::crud::delete(ctx, &p.id, "deities", "deity").await
 }
 
-pub fn list_stances(ctx: &HandlerContext<'_>) -> String {
+pub async fn list_stances(ctx: &HandlerContext<'_>) -> String {
     crate::crud::list(ctx, "Stances", |r| {
         r.stances
             .iter()
             .map(|(k, v)| (k.clone(), v.name.clone()))
             .collect()
     })
+    .await
 }
 
-pub fn get_stance(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -> String {
+pub async fn get_stance(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -> String {
     let p = params.0;
-    let (registry, _file_map) = ctx.load();
+    let (registry, _file_map) = match ctx.load().await {
+        Ok(v) => v,
+        Err(e) => return format!("Error: {e}"),
+    };
     match registry.stances.get(&p.id) {
             Some(s) => format!(
                 "id: {}\nname: {}\nac_bonus: {}\nattack_penalty: {}\ndamage_bonus: {}\nac_penalty: {}\nmin_level: {}",
@@ -556,18 +588,22 @@ pub async fn delete_stance(ctx: &HandlerContext<'_>, params: Parameters<IdParam>
     crate::crud::delete(ctx, &p.id, "stances", "stance").await
 }
 
-pub fn list_sets(ctx: &HandlerContext<'_>) -> String {
+pub async fn list_sets(ctx: &HandlerContext<'_>) -> String {
     crate::crud::list(ctx, "Sets", |r| {
         r.sets
             .iter()
             .map(|(k, v)| (k.clone(), v.name.clone()))
             .collect()
     })
+    .await
 }
 
-pub fn get_set(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -> String {
+pub async fn get_set(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -> String {
     let p = params.0;
-    let (registry, _file_map) = ctx.load();
+    let (registry, _file_map) = match ctx.load().await {
+        Ok(v) => v,
+        Err(e) => return format!("Error: {e}"),
+    };
     match registry.sets.get(&p.id) {
         Some(s) => {
             let bonuses: Vec<String> = s
@@ -620,18 +656,22 @@ pub async fn delete_set(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -
     crate::crud::delete(ctx, &p.id, "sets", "set").await
 }
 
-pub fn list_affixes(ctx: &HandlerContext<'_>) -> String {
+pub async fn list_affixes(ctx: &HandlerContext<'_>) -> String {
     crate::crud::list(ctx, "Affixes", |r| {
         r.affixes
             .iter()
             .map(|(k, v)| (k.clone(), v.name.clone()))
             .collect()
     })
+    .await
 }
 
-pub fn get_affix(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -> String {
+pub async fn get_affix(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -> String {
     let p = params.0;
-    let (registry, _file_map) = ctx.load();
+    let (registry, _file_map) = match ctx.load().await {
+        Ok(v) => v,
+        Err(e) => return format!("Error: {e}"),
+    };
     match registry.affixes.get(&p.id) {
             Some(a) => format!(
                 "id: {}\nname: {}\ndescription: {}\ntype: {}\nelement: {}\namount: {}\nstat: {}\nquality_min: {}\nslot: {:?}\nweight: {}",
@@ -672,18 +712,22 @@ pub async fn delete_affix(ctx: &HandlerContext<'_>, params: Parameters<IdParam>)
     crate::crud::delete(ctx, &p.id, "affixes", "affix").await
 }
 
-pub fn list_passives(ctx: &HandlerContext<'_>) -> String {
+pub async fn list_passives(ctx: &HandlerContext<'_>) -> String {
     crate::crud::list(ctx, "Passives", |r| {
         r.passives
             .iter()
             .map(|(k, v)| (k.clone(), v.name.clone()))
             .collect()
     })
+    .await
 }
 
-pub fn get_passive(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -> String {
+pub async fn get_passive(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -> String {
     let p = params.0;
-    let (registry, _file_map) = ctx.load();
+    let (registry, _file_map) = match ctx.load().await {
+        Ok(v) => v,
+        Err(e) => return format!("Error: {e}"),
+    };
     match registry.passives.get(&p.id) {
         Some(pas) => {
             let effects: Vec<String> = pas
@@ -724,18 +768,22 @@ pub async fn delete_passive(ctx: &HandlerContext<'_>, params: Parameters<IdParam
     crate::crud::delete(ctx, &p.id, "passives", "passive").await
 }
 
-pub fn list_skills(ctx: &HandlerContext<'_>) -> String {
+pub async fn list_skills(ctx: &HandlerContext<'_>) -> String {
     crate::crud::list(ctx, "Skills", |r| {
         r.skills
             .iter()
             .map(|(k, v)| (k.clone(), v.name.clone()))
             .collect()
     })
+    .await
 }
 
-pub fn get_skill(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -> String {
+pub async fn get_skill(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -> String {
     let p = params.0;
-    let (registry, _file_map) = ctx.load();
+    let (registry, _file_map) = match ctx.load().await {
+        Ok(v) => v,
+        Err(e) => return format!("Error: {e}"),
+    };
     match registry.skills.get(&p.id) {
             Some(s) => format!(
                 "id: {}\nname: {}\ndescription: {}\nskill_type: {:?}\nmax_rank: {}\nlevel_requirement: {}\ncooldown_secs: {}\ntargeting: {:?}\ncost: {:?}\nallowed_classes: {:?}\nallowed_races: {:?}\nrequires_skill: {}\nmust_train: {}",
@@ -768,18 +816,22 @@ pub async fn delete_skill(ctx: &HandlerContext<'_>, params: Parameters<IdParam>)
     crate::crud::delete(ctx, &p.id, "skills", "skill").await
 }
 
-pub fn list_races(ctx: &HandlerContext<'_>) -> String {
+pub async fn list_races(ctx: &HandlerContext<'_>) -> String {
     crate::crud::list(ctx, "Races", |r| {
         r.races
             .iter()
             .map(|(k, v)| (k.clone(), v.name.clone()))
             .collect()
     })
+    .await
 }
 
-pub fn get_race(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -> String {
+pub async fn get_race(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -> String {
     let p = params.0;
-    let (registry, _file_map) = ctx.load();
+    let (registry, _file_map) = match ctx.load().await {
+        Ok(v) => v,
+        Err(e) => return format!("Error: {e}"),
+    };
     match registry.races.get(&p.id) {
             Some(r) => format!(
                 "id: {}\nname: {}\ndescription: {}\nattributes: STR={} DEX={} INT={} WIS={} CON={} CHA={}\nallowed_classes: {:?}\nallowed_alignments: {:?}\nracial_abilities: {:?}\nage_default: {}\nage_max: {}",
@@ -821,18 +873,22 @@ pub async fn delete_race(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) 
     crate::crud::delete(ctx, &p.id, "races", "race").await
 }
 
-pub fn list_classes(ctx: &HandlerContext<'_>) -> String {
+pub async fn list_classes(ctx: &HandlerContext<'_>) -> String {
     crate::crud::list(ctx, "Classes", |r| {
         r.classes
             .iter()
             .map(|(k, v)| (k.clone(), v.name.clone()))
             .collect()
     })
+    .await
 }
 
-pub fn get_class(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -> String {
+pub async fn get_class(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -> String {
     let p = params.0;
-    let (registry, _file_map) = ctx.load();
+    let (registry, _file_map) = match ctx.load().await {
+        Ok(v) => v,
+        Err(e) => return format!("Error: {e}"),
+    };
     match registry.classes.get(&p.id) {
             Some(c) => format!(
                 "id: {}\nname: {}\ndescription: {}\nprestige: {}\nhit_die: {}\nbab: {}\nfort_save: {}\nref_save: {}\nwill_save: {}\nallowed_races: {:?}\nallowed_alignments: {:?}\nauto_skills: {:?}\nstarting_skill_slots: {}\ndeity_policy: {:?}",

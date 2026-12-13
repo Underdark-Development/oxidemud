@@ -58,6 +58,15 @@ impl Default for ConnectionFlags {
     }
 }
 
+/// Requested preview transition triggered by a command (executed cleanly after
+/// world/registry locks are released in the connection loop).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreviewAction {
+    Enter,
+    Exit,
+    Reload,
+}
+
 // ---------------------------------------------------------------------------
 // Connection Trait — pure transport
 // ---------------------------------------------------------------------------
@@ -111,6 +120,23 @@ pub trait Connection: Send {
 
     /// Returns a clone of the output sender, if available.
     fn output_sender(&self) -> Option<mpsc::UnboundedSender<Vec<u8>>>;
+
+    /// Whether this connection is currently inside the isolated Builder Preview world.
+    fn is_in_preview(&self) -> bool {
+        false
+    }
+
+    fn set_in_preview(&mut self, _in_preview: bool) {}
+
+    fn request_preview_action(&mut self, _action: PreviewAction) {}
+
+    fn take_preview_action(&mut self) -> Option<PreviewAction> {
+        None
+    }
+
+    fn has_pending_preview_action(&self) -> bool {
+        false
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -127,6 +153,8 @@ pub struct TelnetConnection {
     screen_width: u16,
     access_level: AccessLevel,
     terminal_type: Option<String>,
+    in_preview: bool,
+    pending_preview_action: Option<PreviewAction>,
 }
 
 impl TelnetConnection {
@@ -140,6 +168,8 @@ impl TelnetConnection {
             screen_width: 80,
             access_level: AccessLevel::Player,
             terminal_type: None,
+            in_preview: false,
+            pending_preview_action: None,
         };
         (conn, rx)
     }
@@ -153,6 +183,8 @@ impl TelnetConnection {
             screen_width: 80,
             access_level: AccessLevel::Player,
             terminal_type: None,
+            in_preview: false,
+            pending_preview_action: None,
         }
     }
 }
@@ -237,6 +269,26 @@ impl Connection for TelnetConnection {
     fn output_sender(&self) -> Option<mpsc::UnboundedSender<Vec<u8>>> {
         self.tx.clone()
     }
+
+    fn is_in_preview(&self) -> bool {
+        self.in_preview
+    }
+
+    fn set_in_preview(&mut self, in_preview: bool) {
+        self.in_preview = in_preview;
+    }
+
+    fn request_preview_action(&mut self, action: PreviewAction) {
+        self.pending_preview_action = Some(action);
+    }
+
+    fn take_preview_action(&mut self) -> Option<PreviewAction> {
+        self.pending_preview_action.take()
+    }
+
+    fn has_pending_preview_action(&self) -> bool {
+        self.pending_preview_action.is_some()
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -251,6 +303,8 @@ pub struct WsConnection {
     screen_width: u16,
     access_level: AccessLevel,
     terminal_type: Option<String>,
+    in_preview: bool,
+    pending_preview_action: Option<PreviewAction>,
 }
 
 impl WsConnection {
@@ -264,6 +318,8 @@ impl WsConnection {
             screen_width: 80,
             access_level: AccessLevel::Player,
             terminal_type: Some("websocket".to_string()),
+            in_preview: false,
+            pending_preview_action: None,
         };
         (conn, rx)
     }
@@ -277,6 +333,8 @@ impl WsConnection {
             screen_width: 80,
             access_level: AccessLevel::Player,
             terminal_type: Some("websocket".to_string()),
+            in_preview: false,
+            pending_preview_action: None,
         }
     }
 }
@@ -360,6 +418,26 @@ impl Connection for WsConnection {
 
     fn output_sender(&self) -> Option<mpsc::UnboundedSender<Vec<u8>>> {
         self.tx.clone()
+    }
+
+    fn is_in_preview(&self) -> bool {
+        self.in_preview
+    }
+
+    fn set_in_preview(&mut self, in_preview: bool) {
+        self.in_preview = in_preview;
+    }
+
+    fn request_preview_action(&mut self, action: PreviewAction) {
+        self.pending_preview_action = Some(action);
+    }
+
+    fn take_preview_action(&mut self) -> Option<PreviewAction> {
+        self.pending_preview_action.take()
+    }
+
+    fn has_pending_preview_action(&self) -> bool {
+        self.pending_preview_action.is_some()
     }
 }
 

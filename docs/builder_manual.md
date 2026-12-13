@@ -791,25 +791,22 @@ weight = 5                     # relative selection weight
 
 When loot drops, the system selects random affixes compatible with the item's slot and rolls them up. Prefix names prepend to the item name, and suffix names append (prefixed with "of"). For example, a "steel shortsword" might roll "Keen steel shortsword of Might". Affix modifiers are applied directly to the item's stat profile.
 
-Builders can modify the world dynamically using in-game OLC commands.
+Builders (`AccessLevel::Builder` and above) inspect and edit the world in-game using OLC commands. On a running server, **all content-mutating OLC commands require entering Builder Preview mode first** (`@preview enter`) and write exclusively to `content/.staging/` without affecting live players, live `WORLD`, live `TEMPLATES`, or SQLite persistence until committed.
 
-> **Note:** Full OLC commands are planned. The following are partially or not yet implemented in code — documented here as the target API.
-
-- `@area create <id> <name>` — Creates a new zone.
-- `@area reset <id>` — Forces an immediate area reset.
-- `@area save <id>` — Writes all current in-memory edits for a zone back to its TOML files.
-- `@dig <direction> <dest_room_id> [name]` — Digs an exit from the current room to a new room. If the target room doesn't exist, it creates it. Refused when standing in the Void.
-- `@link <direction> <dest_room_id>` — Creates a one-way exit from the current room in the specified direction. Refused when standing in the Void or linking to the Void.
-- `@unlink <direction>` — Removes an exit in the specified direction. Refused when standing in the Void.
-- `@set <field> <value>` — Modifies properties of the current room, target mob, or item (e.g., `@set name The Grand Altar`, `@set flag dark`). The Void cannot be renamed, re-described, or flagged.
-- `@desc` — Opens a multi-line text editor to set the current room description.
-- `@portal add <keyword> <dest_room_id>` — Adds a portal connection. Refused when standing in the Void or targeting the Void.
-- `@portal remove <keyword>` — Deletes a portal. Refused when standing in the Void.
-- `@mob add <mob_id>` — Spawns a mobile template into the current room.
-- `@mob remove <entity_id>` — Despawns a mobile.
-- `@item load <item_id>` — Loads a copy of an item template into your inventory.
-- `@validate [area_id]` — Runs full cross-reference validation on all templates, or a single area.
-- `@award <xp_amount>` — Grants XP to the current player (for testing).
+- `@preview <enter|exit|reload|status>` — Enter or exit the isolated Builder Preview realm (shows a `[PREVIEW]` prompt), reload the preview world from committed + `.staging/` after external/MCP edits, or inspect current staging diff/revision status.
+- `@area <create|list|edit|delete|reset|save>` — Manage area templates (`create`/`edit`/`delete`/`save` require preview mode and stage into `.staging/`).
+- `@dig <direction> <room_id> <room_name>` — Digs a new room and bidirectional exit (requires preview mode; stages new room and updated current room). Refused when standing in the Void.
+- `@link <direction> <target_room_key>` — Creates an exit link from the current room (requires preview mode; refused in or to the Void).
+- `@unlink <direction>` — Removes an exit in the specified direction (requires preview mode; refused in the Void).
+- `@set <self|room|target> <field> <value>` — Modifies properties; room property edits (`name`, `desc`, `flag`, `tag`) require preview mode and stage the room TOML. The Void cannot be modified.
+- `@desc <room description>` — Sets the current room description (requires preview mode and stages the room TOML).
+- `@room delete [room_key]` — Deletes a room (requires preview mode and stages deletion).
+- `@portal <add|remove|hide> ...` — Manages room portals (requires preview mode; refused in or targeting the Void).
+- `@mob <add|remove|edit> ...` — Spawns/despawns test NPCs (`add`/`remove`) or edits mob templates (`edit`, requires preview mode and stages `mobs/<id>.toml`).
+- `@item <create|edit|delete> ...` — Creates, edits, or deletes item templates in preview mode, staging into `.staging/items/`.
+- `@load <item|mob> <template_id>` — Spawns an item into your inventory or a mob into the current room (uses preview templates when in preview mode).
+- `@validate [area_id]` — Runs full cross-reference validation on the active registry (preview or live), or a single area.
+- `@award <xp_amount>` — Grants XP to yourself (Admin).
 
 ---
 
@@ -828,12 +825,12 @@ Validation checks verify:
 
 ---
 
-## Hot-Reloading
+## Hot-Reloading & Publishing Changes
 
-Hot-reloading is planned. Currently, content templates are loaded at server startup. To apply template changes:
+Local `.toml` template hot-reloading is **disabled** so live player state, items, and room entities never drift out of sync with disk edits. Instead, publishing follows two paths:
 
-- **MCP offline mode**: The MCP server reads/writes TOML files directly and validates them. Changes are visible on next game server restart.
-- **MCP online mode** (planned): A REST bridge will push validated template changes to a running game server without restart.
-- **`notify` file-watcher** (planned): Automatic reload of templates and scripts on file save.
-
-For now, edit TOML files and restart the server to pick up changes.
+- **Local disk edits / MCP offline mode**: Edit TOML files under `content/`, validate (`oxide-mcp` `validate` or `oxide-server --validate-content`), and **restart the game server** to load the updated templates. (Rhai scripts, `content/motd.txt`, and `content/banner.txt` still hot-reload automatically when saved.)
+- **Live server workflow (MCP online mode & in-game `@preview`)**:
+  1. Both MCP writes (`content.write` / `content.delete`) and in-game `@preview` OLC edits write into `content/.staging/` rather than committed files or live memory.
+  2. Builders walk and test uncommitted changes in-game via `@preview enter` / `@preview reload`.
+  3. An Immortal+ commits `HotSafe` changes (or an Admin commits `RestartRequired` deletions/structural template edits) via MCP `content_commit` (or `/ws/rpc` `content.commit`). `HotSafe` edits reconcile live without a restart; `RestartRequired` edits promote to disk and mark the server `pending_restart`.

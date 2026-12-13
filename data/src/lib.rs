@@ -1,7 +1,9 @@
+mod integrity;
 mod password;
 mod queries;
 mod schema;
 
+pub use integrity::*;
 pub use password::*;
 pub use queries::*;
 pub use schema::*;

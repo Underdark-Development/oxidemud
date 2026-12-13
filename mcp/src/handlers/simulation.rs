@@ -9,9 +9,15 @@ use crate::simulator::{
     SimulateCharacterCreationParams, SimulateCombatParams, SimulateSkillUseParams,
 };
 
-pub fn simulate_loot(ctx: &HandlerContext<'_>, params: Parameters<SimulateLootParams>) -> String {
+pub async fn simulate_loot(
+    ctx: &HandlerContext<'_>,
+    params: Parameters<SimulateLootParams>,
+) -> String {
     let p = params.0;
-    let (registry, _) = ctx.load();
+    let (registry, _) = match ctx.load().await {
+        Ok(v) => v,
+        Err(e) => return format!("Error: {e}"),
+    };
     match simulator::simulate_loot(
         &registry,
         &p.mob_id,
@@ -23,24 +29,30 @@ pub fn simulate_loot(ctx: &HandlerContext<'_>, params: Parameters<SimulateLootPa
     }
 }
 
-pub fn simulate_combat(
+pub async fn simulate_combat(
     ctx: &HandlerContext<'_>,
     params: Parameters<SimulateCombatParams>,
 ) -> String {
     let p = params.0;
-    let (registry, _) = ctx.load();
+    let (registry, _) = match ctx.load().await {
+        Ok(v) => v,
+        Err(e) => return format!("Error: {e}"),
+    };
     match simulator::simulate_combat(&registry, &p) {
         Ok(result) => result,
         Err(e) => format!("Error simulating combat: {e}"),
     }
 }
 
-pub fn simulate_progression(
+pub async fn simulate_progression(
     ctx: &HandlerContext<'_>,
     params: Parameters<SimulateProgressionParams>,
 ) -> String {
     let p = params.0;
-    let (registry, _) = ctx.load();
+    let (registry, _) = match ctx.load().await {
+        Ok(v) => v,
+        Err(e) => return format!("Error: {e}"),
+    };
     match simulator::simulate_progression(
         &registry,
         &p.race_id,
@@ -53,12 +65,15 @@ pub fn simulate_progression(
     }
 }
 
-pub fn simulate_gear_loadout(
+pub async fn simulate_gear_loadout(
     ctx: &HandlerContext<'_>,
     params: Parameters<SimulateGearLoadoutParams>,
 ) -> String {
     let p = params.0;
-    let (registry, _) = ctx.load();
+    let (registry, _) = match ctx.load().await {
+        Ok(v) => v,
+        Err(e) => return format!("Error: {e}"),
+    };
     match simulator::simulate_gear_loadout(
         &registry,
         &p.race_id,
@@ -71,32 +86,42 @@ pub fn simulate_gear_loadout(
     }
 }
 
-pub fn simulate_ai_wander(
+pub async fn simulate_ai_wander(
     ctx: &HandlerContext<'_>,
     params: Parameters<SimulateAiWanderParams>,
 ) -> String {
     let p = params.0;
-    let (registry, _) = ctx.load();
+    let (registry, _) = match ctx.load().await {
+        Ok(v) => v,
+        Err(e) => return format!("Error: {e}"),
+    };
     match simulator::simulate_ai_wander(&registry, &p.mob_id, &p.start_room_str, p.ticks) {
         Ok(result) => result,
         Err(e) => format!("Error simulating AI wander: {e}"),
     }
 }
 
-pub fn simulate_shop_transaction(
+pub async fn simulate_shop_transaction(
     ctx: &HandlerContext<'_>,
     params: Parameters<SimulateShopTransactionParams>,
 ) -> String {
     let p = params.0;
-    let (registry, _) = ctx.load();
+    let (registry, _) = match ctx.load().await {
+        Ok(v) => v,
+        Err(e) => return format!("Error: {e}"),
+    };
     match simulator::simulate_shop_transaction(&registry, &p.shop_id, &p.item_id) {
         Ok(result) => result,
         Err(e) => format!("Error simulating shop transaction: {e}"),
     }
 }
 
-pub fn validate_content_dag(ctx: &HandlerContext<'_>) -> String {
-    match simulator::validate_content_dag(ctx.content_path()) {
+pub async fn validate_content_dag(ctx: &HandlerContext<'_>) -> String {
+    let (registry, _) = match ctx.load().await {
+        Ok(v) => v,
+        Err(e) => return format!("Error: {e}"),
+    };
+    match simulator::validate_content_dag(&registry) {
         Ok(result) => result,
         Err(e) => format!("Error validating content DAG: {e}"),
     }
@@ -107,7 +132,10 @@ pub async fn simulate_crafting(
     params: Parameters<SimulateCraftingParams>,
 ) -> String {
     let p = params.0;
-    let (registry, _) = ctx.load();
+    let (registry, _) = match ctx.load().await {
+        Ok(v) => v,
+        Err(e) => return format!("Error: {e}"),
+    };
 
     let mut player_level = p.player_level.unwrap_or(1);
     let mut dexterity = p.dexterity.unwrap_or(10);
@@ -160,7 +188,10 @@ pub async fn simulate_skill_use(
     params: Parameters<SimulateSkillUseParams>,
 ) -> String {
     let p = params.0;
-    let (registry, _) = ctx.load();
+    let (registry, _) = match ctx.load().await {
+        Ok(v) => v,
+        Err(e) => return format!("Error: {e}"),
+    };
 
     let mut actor_level = p.actor_level.unwrap_or(1);
     let mut actor_class = p.actor_class.clone();
@@ -230,7 +261,10 @@ pub async fn simulate_prayer(
     params: Parameters<SimulatePrayerParams>,
 ) -> String {
     let p = params.0;
-    let (registry, _) = ctx.load();
+    let (registry, _) = match ctx.load().await {
+        Ok(v) => v,
+        Err(e) => return format!("Error: {e}"),
+    };
 
     let mut player_race = p.player_race.unwrap_or_else(|| "human".to_string());
     let mut player_class = p.player_class.unwrap_or_else(|| "cleric".to_string());
@@ -285,12 +319,17 @@ pub async fn simulate_prestige_eligibility(
     params: Parameters<SimulatePrestigeParams>,
 ) -> String {
     let p = params.0;
-    let (registry, _) = ctx.load();
+    let (registry, _) = match ctx.load().await {
+        Ok(v) => v,
+        Err(e) => return format!("Error: {e}"),
+    };
 
     let mut base_classes = p.base_classes.unwrap_or_default();
     let mut skill_ranks = p.skill_ranks.unwrap_or_default();
     let mut completed_quests = p.completed_quests.unwrap_or_default();
     let mut faction_standings = p.faction_standings.unwrap_or_default();
+    let mut player_race = p.player_race;
+    let mut player_alignment = p.player_alignment;
     let mut loaded_msg = String::new();
 
     if let Some(ref name) = p.player_name {
@@ -301,6 +340,8 @@ pub async fn simulate_prestige_eligibility(
                 skill_ranks = player.skills;
                 completed_quests = player.completed_quests;
                 faction_standings = player.faction_standings;
+                player_race = Some(player.race_id);
+                player_alignment = Some(player.alignment);
                 loaded_msg = format!(
                     "*   **Simulation Actor**: Loaded from Database (`{}` - Level {} {})\n\n",
                     player.name, player.level, player.class_id
@@ -317,6 +358,8 @@ pub async fn simulate_prestige_eligibility(
         &skill_ranks,
         &completed_quests,
         &faction_standings,
+        player_race.as_deref(),
+        player_alignment.as_deref(),
     ) {
         Ok(result) => {
             if !loaded_msg.is_empty() {
@@ -392,9 +435,12 @@ pub async fn simulate_character_creation(
 ) -> String {
     let p = params.0;
 
-    // Simulation runs entirely in the MCP against the local content registry.
-    // The API/websocket is a data provider only — it does not host simulators.
-    let (registry, _) = ctx.load();
+    // Simulation runs entirely in the MCP against the active content registry
+    // (local disk offline, or server snapshot online).
+    let (registry, _) = match ctx.load().await {
+        Ok(v) => v,
+        Err(e) => return format!("Error: {e}"),
+    };
     match simulator::simulate_character_creation(
         &registry,
         &crate::simulator::SimulateCharacterCreationParams {

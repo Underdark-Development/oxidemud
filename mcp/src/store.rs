@@ -1,0 +1,103 @@
+use std::collections::HashMap;
+use std::fs;
+use std::sync::Arc;
+
+use oxide_core::content::{ContentLoadError, FileMap};
+use oxide_core::templates::TemplateRegistry;
+
+use crate::content;
+use crate::context::{rpc_call_error_string, HandlerContext};
+
+#[derive(Clone)]
+pub(crate) struct CachedSnapshot {
+    pub(crate) revision: u64,
+    pub(crate) registry: TemplateRegistry,
+    pub(crate) file_map: FileMap,
+    pub(crate) errors: Vec<ContentLoadError>,
+    pub(crate) raw_files: HashMap<String, String>,
+}
+
+pub(crate) type SnapshotCache = Arc<tokio::sync::Mutex<Option<CachedSnapshot>>>;
+
+pub(crate) async fn load_snapshot(ctx: &HandlerContext<'_>) -> Result<CachedSnapshot, String> {
+    if !ctx.has_creds() {
+        let report = oxide_core::content::load_registry_report(ctx.content_path());
+        return Ok(CachedSnapshot {
+            revision: 0,
+            registry: report.registry,
+            file_map: report.file_map,
+            errors: report.errors,
+            raw_files: HashMap::new(),
+        });
+    }
+
+    if let Some(cache_lock) = ctx.snapshot_cache() {
+        let cached_opt = cache_lock.lock().await.clone();
+        if let Some(cached) = cached_opt {
+            if let Ok(status) = ctx
+                .call_rpc_raw("content.status", serde_json::json!({}))
+                .await
+            {
+                if status.get("revision").and_then(|v| v.as_u64()) == Some(cached.revision) {
+                    return Ok(cached);
+                }
+            }
+        }
+    }
+
+    let val = ctx
+        .call_rpc_raw("content.snapshot", serde_json::json!({}))
+        .await
+        .map_err(rpc_call_error_string)?;
+
+    let revision = val.get("revision").and_then(|v| v.as_u64()).unwrap_or(0);
+    let files = val
+        .get("files")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| "content.snapshot response missing 'files' array".to_string())?;
+
+    let mut pairs = Vec::with_capacity(files.len());
+    let mut raw_files = HashMap::with_capacity(files.len());
+    for entry in files {
+        let Some(path) = entry.get("path").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let Some(content) = entry.get("content").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let norm = path.replace('\\', "/");
+        raw_files.insert(norm.clone(), content.to_string());
+        pairs.push((norm, content.to_string()));
+    }
+
+    let load = oxide_core::content::load_registry_from_memory(&pairs);
+    let snap = CachedSnapshot {
+        revision,
+        registry: load.registry,
+        file_map: load.file_map,
+        errors: load.errors,
+        raw_files,
+    };
+
+    if let Some(cache_lock) = ctx.snapshot_cache() {
+        *cache_lock.lock().await = Some(snap.clone());
+    }
+    Ok(snap)
+}
+
+pub(crate) async fn read_raw(
+    ctx: &HandlerContext<'_>,
+    category: &str,
+    id: &str,
+) -> Result<String, String> {
+    let snap = load_snapshot(ctx).await?;
+    let path = content::find_file(&snap.file_map, category, id)?;
+    if ctx.has_creds() {
+        let rel = path.to_string_lossy().replace('\\', "/");
+        if let Some(raw) = snap.raw_files.get(&rel) {
+            return Ok(raw.clone());
+        }
+        return ctx.read_online_file(&rel).await;
+    }
+    fs::read_to_string(&path).map_err(|e| format!("failed to read {}: {e}", path.display()))
+}

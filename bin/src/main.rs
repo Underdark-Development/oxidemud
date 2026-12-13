@@ -205,6 +205,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Spawn all areas into the ECS world in global passes (so cross-area exits/portals resolve)
     init::spawn_all_areas(&mut world, &templates);
+    oxide_server::preview::set_preview_world_builder(|reg| {
+        let mut w = init::init_world();
+        init::spawn_all_areas(&mut w, reg);
+        w
+    });
     oxide_server::persistence::load_weather_states(&mut world, &db, templates.weather.as_ref());
     for area in templates.areas.values() {
         let sub_count = templates
