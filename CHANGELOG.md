@@ -2,6 +2,14 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## 0.16.1 - 2026-12-13
+#### Bug Fixes
+- (**spade**) exclude prototype gallery from release builds - (4b45569) - Kevin Lanni
+#### Documentation
+- (**spade**) rewrite spade manual for users and update screen captures - (1d30a6e) - Kevin Lanni
+
+- - -
+
 ## 0.16.0 - 2026-12-13
 #### Features
 - (**spade**) center menu bar title on terminal width and nest Areas tree hierarchy - (c8e6750) - Kevin Lanni
