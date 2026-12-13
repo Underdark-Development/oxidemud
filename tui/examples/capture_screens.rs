@@ -337,7 +337,7 @@ fn capture_entities_editor(out_dir: &Path) {
         app.active_screen_mut()
             .handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
     }
-    let svg = render_to_svg(&mut app, "Spade F1 Entities Editor");
+    let svg = render_to_svg(&mut app, "Spade Entities Editor");
     fs::write(out_dir.join("entities-editor.svg"), svg).expect("write entities-editor.svg");
 }
 
@@ -709,7 +709,7 @@ fn capture_map_view(out_dir: &Path) {
     app.active_screen_mut()
         .handle_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE));
 
-    let svg = render_to_svg(&mut app, "Spade F2 Map View");
+    let svg = render_to_svg(&mut app, "Spade Map View");
     fs::write(out_dir.join("map-view.svg"), svg).expect("write map-view.svg");
 }
 
@@ -890,7 +890,7 @@ fn capture_live_dashboard(out_dir: &Path) {
         dash.logs = VecDeque::from(sample_logs);
     }
 
-    let svg = render_to_svg(&mut app, "Spade F5 Live Dashboard");
+    let svg = render_to_svg(&mut app, "Spade Live Dashboard");
     fs::write(out_dir.join("live-dashboard.svg"), svg).expect("write live-dashboard.svg");
 }
 
@@ -903,7 +903,7 @@ fn capture_command_palette(out_dir: &Path) {
     // Pre-select the 2nd command so the highlight row and shortcut column stand out clearly.
     app.command_palette.selected_index = 1;
 
-    let svg = render_to_svg(&mut app, "Spade Ctrl+P Command Palette");
+    let svg = render_to_svg(&mut app, "Spade Command Palette");
     fs::write(out_dir.join("command-palette.svg"), svg).expect("write command-palette.svg");
 }
 
