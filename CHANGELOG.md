@@ -2,6 +2,15 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## 0.16.0 - 2026-12-13
+#### Features
+- (**spade**) center menu bar title on terminal width and nest Areas tree hierarchy - (c8e6750) - Kevin Lanni
+- (**spade,core**) redesign Map View, add shared UI components, and polish TUI UX - (6e96e17) - Kevin Lanni
+#### Documentation
+- (**meta**) add learned workspace and Spade TUI agent rules - (080ced3) - Kevin Lanni
+
+- - -
+
 ## 0.15.0 - 2026-12-11
 #### Features
 - (**spade,server,ws-rpc**) add imm.kick, RPC keepalives, enriched telemetry, table chips, and dashboard fixes - (ba44de0) - Kevin Lanni
