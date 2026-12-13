@@ -7,7 +7,7 @@ use ratatui::{
 
 use super::super::Screen;
 use super::*;
-use crate::components::{HintBar, ScrollState};
+use crate::components::{Chip, HintBar, ScrollState};
 use crate::theme;
 use oxide_core::format::RichText;
 
@@ -269,19 +269,17 @@ impl EntitiesScreen {
             );
             // Sync badge + Sync (Ctrl+R) chip, right-aligned in the header row
             if area.width >= 32 {
-                const CHIP_TXT: &str = " Sync (Ctrl+R) ";
-                let chip_w = CHIP_TXT.chars().count() as u16;
+                let chip = Chip::new("Sync (Ctrl+R)").variant(theme::ButtonVariant::Default);
+                let chip_w = chip.width();
                 let right = area.x + area.width;
-                buf.set_string(
-                    right.saturating_sub(chip_w),
-                    area.y,
-                    CHIP_TXT,
-                    theme::chip_style(theme::ButtonVariant::Default, false),
-                );
+                let chip_x = right.saturating_sub(chip_w);
+                let is_hovered = mouse_pos
+                    .is_some_and(|(c, r)| r == area.y && c >= chip_x && c < chip_x + chip_w);
+                chip.active(is_hovered).render(buf, chip_x, area.y);
                 let (badge_txt, badge_color) = self.sync_badge_text();
                 if !badge_txt.is_empty() {
                     let badge_w = badge_txt.chars().count() as u16;
-                    let badge_x = right.saturating_sub(chip_w).saturating_sub(badge_w);
+                    let badge_x = chip_x.saturating_sub(badge_w);
                     buf.set_string(
                         badge_x,
                         area.y,

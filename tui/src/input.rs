@@ -217,9 +217,9 @@ mod tests {
         let app = App::new(cli.clone(), config.clone());
         assert_eq!(app.active_screen, ScreenId::LiveDashboard);
 
-        cli.screen = Some("room".to_string());
+        cli.screen = Some("map".to_string());
         let app2 = App::new(cli, config);
-        assert_eq!(app2.active_screen, ScreenId::RoomGrid);
+        assert_eq!(app2.active_screen, ScreenId::MapView);
     }
 
     #[test]
@@ -288,7 +288,7 @@ mod tests {
         assert!(!app.command_palette_open);
 
         handle_key(&mut app, key(KeyCode::F(2)));
-        assert_eq!(app.active_screen, ScreenId::RoomGrid);
+        assert_eq!(app.active_screen, ScreenId::MapView);
     }
 
     #[test]
@@ -379,7 +379,7 @@ mod tests {
         assert!(!app.active_screen().modal_overlay_active());
 
         handle_key(&mut app, key(KeyCode::F(2)));
-        assert_eq!(app.active_screen, ScreenId::RoomGrid);
+        assert_eq!(app.active_screen, ScreenId::MapView);
     }
 
     #[test]

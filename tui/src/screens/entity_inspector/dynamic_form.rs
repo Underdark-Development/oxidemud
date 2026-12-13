@@ -1180,6 +1180,7 @@ fn inject_missing_fields(rows: &mut Vec<FlattenedRow>, category: &str) {
             "scripts",
         ],
         "rooms" => &[
+            "z",
             "exits.north",
             "exits.south",
             "exits.east",

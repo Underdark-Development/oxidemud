@@ -15,11 +15,17 @@ pub async fn validate(ctx: &HandlerContext<'_>) -> String {
         Err(e) => return format!("Error: {e}"),
     };
     let validation_errors = snap.registry.validate();
-    if snap.errors.is_empty() && validation_errors.is_empty() {
+    let validation_warnings = snap.registry.validate_warnings();
+    if snap.errors.is_empty() && validation_errors.is_empty() && validation_warnings.is_empty() {
         return "All templates valid.".to_string();
     }
-    let total = snap.errors.len() + validation_errors.len();
-    let mut out = format!("{total} validation issue(s):\n");
+    let error_count = snap.errors.len() + validation_errors.len();
+    let warning_count = validation_warnings.len();
+    let mut out = if warning_count == 0 {
+        format!("{error_count} validation issue(s):\n")
+    } else {
+        format!("{error_count} validation error(s), {warning_count} warning(s):\n")
+    };
     for err in &snap.errors {
         let display_path = err
             .path
@@ -36,6 +42,12 @@ pub async fn validate(ctx: &HandlerContext<'_>) -> String {
         out.push_str(&format!(
             "  [{}/{}] {}: {}\n",
             err.template_type, err.template_id, err.field, err.message
+        ));
+    }
+    for warn in &validation_warnings {
+        out.push_str(&format!(
+            "  [warn/{}/{}] {}: {}\n",
+            warn.template_type, warn.template_id, warn.field, warn.message
         ));
     }
     out.trim().to_string()

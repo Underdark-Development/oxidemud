@@ -456,7 +456,7 @@ impl DesignPrototypeScreen {
         table.custom_col1.insert(
             1,
             Line::from(vec![Span::styled(
-                "[✓] true",
+                "☑",
                 Style::default().fg(theme::POSITIVE),
             )]),
         );

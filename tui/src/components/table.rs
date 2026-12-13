@@ -353,7 +353,7 @@ impl Table {
             let row_style = if let Some(ref err) = err_info {
                 if is_selected {
                     Style::default()
-                        .fg(theme::BG)
+                        .fg(theme::FG_ON_ACCENT)
                         .bg(error_fg(err))
                         .add_modifier(Modifier::BOLD)
                 } else {
@@ -373,14 +373,18 @@ impl Table {
 
             let symbol_style = if let Some(ref err) = err_info {
                 if is_selected {
-                    Style::default().fg(theme::BG).add_modifier(Modifier::BOLD)
+                    Style::default()
+                        .fg(theme::FG_ON_ACCENT)
+                        .add_modifier(Modifier::BOLD)
                 } else {
                     Style::default()
                         .fg(error_fg(err))
                         .add_modifier(Modifier::BOLD)
                 }
             } else if is_selected {
-                Style::default().fg(theme::BG).add_modifier(Modifier::BOLD)
+                Style::default()
+                    .fg(theme::FG_ON_ACCENT)
+                    .add_modifier(Modifier::BOLD)
             } else if is_hovered {
                 Style::default().fg(theme::FG_MUTED)
             } else {
@@ -481,7 +485,7 @@ impl Table {
                 let is_editing = self.editing_cell == Some((idx, col));
                 let cell_style = if is_editing {
                     theme::edit_cell()
-                } else if col == 0 && is_array_header {
+                } else if col == 0 && is_array_header && row_style.bg != Some(theme::PRIMARY) {
                     row_style.fg(theme::PRIMARY).add_modifier(Modifier::BOLD)
                 } else {
                     row_style

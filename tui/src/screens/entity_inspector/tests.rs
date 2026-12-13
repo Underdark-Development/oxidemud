@@ -56,6 +56,7 @@ fn make_test_inspector(rooms: Vec<RoomTemplate>, target_room_id: &str) -> Entity
             exclude_weather: Vec::new(),
             additional_weather: HashMap::new(),
             script: None,
+            z: None,
             params: HashMap::new(),
         },
     );
@@ -87,6 +88,7 @@ fn test_validate_room_exits_unqualified_and_qualified() {
         exclude_weather: Vec::new(),
         additional_weather: HashMap::new(),
         script: None,
+        z: None,
         params: HashMap::new(),
     };
     room1.exits.insert(
@@ -116,6 +118,7 @@ fn test_validate_room_exits_unqualified_and_qualified() {
         exclude_weather: Vec::new(),
         additional_weather: HashMap::new(),
         script: None,
+        z: None,
         params: HashMap::new(),
     };
 
@@ -140,6 +143,7 @@ fn test_validate_room_exits_invalid_destinations() {
         exclude_weather: Vec::new(),
         additional_weather: HashMap::new(),
         script: None,
+        z: None,
         params: HashMap::new(),
     };
     room1.exits.insert(
@@ -198,6 +202,7 @@ fn test_validate_room_portals() {
         exclude_weather: Vec::new(),
         additional_weather: HashMap::new(),
         script: None,
+        z: None,
         params: HashMap::new(),
     };
 
@@ -226,6 +231,7 @@ fn ctrl_c_does_not_insert_inline_char_but_bare_c_still_does() {
         exclude_weather: Vec::new(),
         additional_weather: HashMap::new(),
         script: None,
+        z: None,
         params: HashMap::new(),
     };
     let mut inspector = make_test_inspector(vec![room1], "room1");
@@ -544,6 +550,7 @@ fn test_object_array_summary_navigation_and_collapsible_header() {
         exclude_weather: Vec::new(),
         additional_weather: HashMap::new(),
         script: None,
+        z: None,
         params: HashMap::new(),
     };
 
@@ -628,6 +635,7 @@ fn test_object_array_add_opens_record_modal_and_cancel_rolls_back() {
         exclude_weather: Vec::new(),
         additional_weather: HashMap::new(),
         script: None,
+        z: None,
         params: HashMap::new(),
     };
 
@@ -718,6 +726,7 @@ fn test_primitive_array_chip_rendering_and_tag_modal_editing() {
         exclude_weather: Vec::new(),
         additional_weather: HashMap::new(),
         script: None,
+        z: None,
         params: HashMap::new(),
     };
 
@@ -795,6 +804,7 @@ fn test_inline_edit_cell_styling_and_cursor() {
         exclude_weather: Vec::new(),
         additional_weather: HashMap::new(),
         script: None,
+        z: None,
         params: HashMap::new(),
     };
 
@@ -1054,6 +1064,7 @@ fn test_spacebar_toggles_boolean_scalar_row() {
         exclude_weather: Vec::new(),
         additional_weather: HashMap::new(),
         script: None,
+        z: None,
         params: HashMap::new(),
     };
 
@@ -1121,6 +1132,7 @@ fn test_record_modal_opens_and_renders() {
         exclude_weather: Vec::new(),
         additional_weather: HashMap::new(),
         script: None,
+        z: None,
         params: HashMap::new(),
     };
 
@@ -1174,6 +1186,7 @@ fn test_mode_button_chips_and_mouse_click() {
         exclude_weather: Vec::new(),
         additional_weather: HashMap::new(),
         script: None,
+        z: None,
         params: HashMap::new(),
     };
 
@@ -1237,6 +1250,7 @@ fn test_validation_tooltip_does_not_appear_on_table_border() {
         exclude_weather: Vec::new(),
         additional_weather: HashMap::new(),
         script: None,
+        z: None,
         params: HashMap::new(),
     };
 
@@ -1323,6 +1337,7 @@ fn test_duplicate_rewrites_internal_id_and_raw_toml_serializes_active_mode() {
             exclude_weather: Vec::new(),
             additional_weather: HashMap::new(),
             script: None,
+            z: None,
             params: HashMap::new(),
         }],
         "town_square",
@@ -1369,6 +1384,7 @@ fn test_sectioned_form_collapsing_empty_toggle_and_widgets() {
         exclude_weather: Vec::new(),
         additional_weather: HashMap::new(),
         script: None,
+        z: None,
         params: HashMap::new(),
     };
     room.exits.insert(
@@ -1421,7 +1437,7 @@ fn test_sectioned_form_collapsing_empty_toggle_and_widgets() {
         .iter()
         .any(|m| matches!(m, dynamic_form::RowMeta::Scalar { field, .. } if field == "id")));
 
-    // Humanized labels + boolean [✓] widget + exit section humanized prefix removal
+    // Humanized labels + boolean ☑ widget + exit section humanized prefix removal
     let north_row = inspector
         .row_metadata
         .iter()
@@ -1447,7 +1463,8 @@ fn test_sectioned_form_collapsing_empty_toggle_and_widgets() {
         .iter()
         .map(|s| s.content.as_ref())
         .collect();
-    assert!(widget_text.contains("[✓] true"));
+    assert!(widget_text.contains('☑'));
+    assert!(!widget_text.contains("true"));
 
     // Pressing 'o' reveals empty optional fields (such as exits.south & portals)
     inspector.handle_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::NONE));
@@ -1550,6 +1567,7 @@ fn test_live_form_filter_matches_and_esc_clears() {
         exclude_weather: Vec::new(),
         additional_weather: HashMap::new(),
         script: None,
+        z: None,
         params: HashMap::new(),
     };
     let mut inspector = make_test_inspector(vec![room1], "room1");
@@ -1667,6 +1685,7 @@ fn test_mouse_click_away_commits_inline_and_blurs_filter() {
         exclude_weather: Vec::new(),
         additional_weather: HashMap::new(),
         script: None,
+        z: None,
         params: HashMap::new(),
     };
     let mut inspector = make_test_inspector(vec![room], "click_room");
@@ -1740,6 +1759,7 @@ fn test_net_zero_edits_in_form_and_raw_mode_clear_dirty() {
         exclude_weather: Vec::new(),
         additional_weather: HashMap::new(),
         script: None,
+        z: None,
         params: HashMap::new(),
     };
     let mut inspector = make_test_inspector(vec![room], "net_zero_room");

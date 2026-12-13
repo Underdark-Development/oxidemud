@@ -5,7 +5,7 @@ use ratatui::{
 
 use super::super::{has_action_modifier, ScreenAction};
 use super::*;
-use crate::components::{BadgeKind, CommandAction, Dialog, TextInput};
+use crate::components::{BadgeKind, CommandAction, Dialog, DropdownAction, TextInput};
 
 impl EntityInspectorScreen {
     pub(super) fn start_edit(&mut self, row: usize) {
@@ -643,89 +643,35 @@ impl EntityInspectorScreen {
     }
 
     pub(super) fn handle_key_dropdown(&mut self, key: KeyEvent) {
-        match key.code {
-            KeyCode::Esc => self.cancel_edit(),
-            KeyCode::Enter => self.commit_edit(),
-            KeyCode::Up | KeyCode::Char('k') => {
-                if let EditMode::Dropdown { selection, .. } = &mut self.edit_mode {
-                    *selection = selection.saturating_sub(1);
-                }
-            }
-            KeyCode::Down | KeyCode::Char('j') => {
-                if let EditMode::Dropdown {
-                    selection, options, ..
-                } = &mut self.edit_mode
-                {
-                    let max = options.len().saturating_sub(1);
-                    *selection = (*selection + 1).min(max);
-                }
-            }
-            KeyCode::Char(c) if c.is_ascii_alphanumeric() => {
-                if let EditMode::Dropdown {
-                    selection, options, ..
-                } = &mut self.edit_mode
-                {
-                    if let Some(pos) = options
-                        .iter()
-                        .position(|o| o.starts_with(c))
-                        .filter(|&p| p != *selection)
-                    {
-                        *selection = pos;
-                    }
-                }
-            }
-            _ => {}
+        let action = if let EditMode::Dropdown { dropdown, .. } = &mut self.edit_mode {
+            dropdown.handle_key(key)
+        } else {
+            return;
+        };
+        match action {
+            DropdownAction::Selected(_) => self.commit_edit(),
+            DropdownAction::Dismiss => self.cancel_edit(),
+            DropdownAction::Handled => {}
         }
     }
 
     pub(super) fn handle_mouse_dropdown(&mut self, mouse: MouseEvent, area: Rect) {
-        let rect = match self.dropdown_rect {
-            Some(r) => r,
-            None => return,
+        let action = if let EditMode::Dropdown { dropdown, .. } = &mut self.edit_mode {
+            dropdown.handle_mouse(mouse)
+        } else {
+            return;
         };
-
-        let col = mouse.column;
-        let row = mouse.row;
-        let inside_inner = col > rect.x
-            && col < rect.x + rect.width - 1
-            && row > rect.y
-            && row < rect.y + rect.height - 1;
-
-        match mouse.kind {
-            MouseEventKind::Down(MouseButton::Left) => {
-                if inside_inner {
-                    if let EditMode::Dropdown {
-                        selection, options, ..
-                    } = &mut self.edit_mode
-                    {
-                        let clicked_idx = self.dropdown_scroll + (row - (rect.y + 1)) as usize;
-                        if clicked_idx < options.len() {
-                            *selection = clicked_idx;
-                            self.commit_edit();
-                        }
-                    }
-                } else {
-                    self.cancel_edit();
-                    if mouse.row > area.y {
-                        self.handle_mouse_idle(mouse, area);
-                    }
-                }
-            }
-            MouseEventKind::ScrollUp => {
-                if let EditMode::Dropdown { selection, .. } = &mut self.edit_mode {
-                    *selection = selection.saturating_sub(1);
-                }
-            }
-            MouseEventKind::ScrollDown => {
-                if let EditMode::Dropdown {
-                    selection, options, ..
-                } = &mut self.edit_mode
+        match action {
+            DropdownAction::Selected(_) => self.commit_edit(),
+            DropdownAction::Dismiss => {
+                self.cancel_edit();
+                if matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left))
+                    && mouse.row > area.y
                 {
-                    let max = options.len().saturating_sub(1);
-                    *selection = (*selection + 1).min(max);
+                    self.handle_mouse_idle(mouse, area);
                 }
             }
-            _ => {}
+            DropdownAction::Handled => {}
         }
     }
 

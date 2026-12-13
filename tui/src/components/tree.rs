@@ -273,7 +273,9 @@ impl<T> Widget for &Tree<T> {
                 Style::default().fg(theme::FG_MUTED)
             };
 
-            let marker_style = if self.muted {
+            let marker_style = if is_selected {
+                label_style
+            } else if self.muted {
                 Style::default().fg(theme::FG_FAINT)
             } else {
                 Style::default().fg(theme::FG_MUTED)

@@ -161,7 +161,7 @@ impl<T> Widget for &Tabs<T> {
                     let is_active = i == self.active;
                     let style = if is_active {
                         Style::default()
-                            .fg(theme::BG)
+                            .fg(theme::FG_ON_ACCENT)
                             .bg(theme::PRIMARY)
                             .add_modifier(Modifier::BOLD)
                     } else {

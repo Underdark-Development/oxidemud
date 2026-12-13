@@ -232,6 +232,86 @@ impl EntitiesScreen {
         Ok(true)
     }
 
+    /// Returns all room IDs currently buffered as unsaved edits or drafts.
+    pub fn unsaved_room_ids(&self) -> std::collections::HashSet<String> {
+        self.unsaved
+            .iter()
+            .chain(self.draft_data.keys())
+            .filter(|(cat, _)| cat == "rooms")
+            .map(|(_, id)| id.clone())
+            .collect()
+    }
+
+    /// Stage room creations/modifications originating from Map View into the
+    /// Entities unsaved buffer and draft store without writing to disk yet.
+    pub fn stage_room_edits(&mut self, edits: Vec<crate::screens::StagedRoomEdit>) {
+        self.sync_detail_changes();
+
+        for edit in edits {
+            if let Some(area) = self.working_registry.areas.get_mut(&edit.area_id) {
+                area.rooms.insert(edit.room_id.clone(), edit.room.clone());
+            } else {
+                continue;
+            }
+
+            let key = ("rooms".to_string(), edit.room_id.clone());
+            self.unsaved.insert(key.clone());
+
+            if edit.is_new || self.draft_data.contains_key(&key) {
+                if let Ok(toml_str) = toml::to_string_pretty(&edit.room) {
+                    self.insert_draft("rooms".to_string(), edit.room_id.clone(), toml_str);
+                }
+            }
+
+            if edit.is_new {
+                let lookup_key = format!("{}:{}", edit.area_id, edit.room_id);
+                let has_path = self
+                    .file_map
+                    .get("rooms")
+                    .is_some_and(|m| m.contains_key(&lookup_key));
+                if !has_path {
+                    let room_path = if let Ok(area_dir) =
+                        oxide_core::content::area_dir_from_file(&self.file_map, &edit.area_id)
+                    {
+                        area_dir
+                            .join("rooms")
+                            .join(format!("{}.toml", edit.room_id))
+                    } else {
+                        self.content_path.join(construct_fallback_path(
+                            "rooms",
+                            &edit.room_id,
+                            &edit.area_id,
+                        ))
+                    };
+                    self.file_map
+                        .entry("rooms".to_string())
+                        .or_default()
+                        .insert(lookup_key, room_path);
+                }
+            }
+
+            let matches_open_detail = self
+                .detail
+                .as_ref()
+                .is_some_and(|d| d.category == "rooms" && d.template_id == edit.room_id);
+            if matches_open_detail {
+                let is_draft = self.draft_data.contains_key(&key);
+                let mut new_detail = EntityInspectorScreen::new(
+                    self.working_registry.clone(),
+                    "rooms".to_string(),
+                    edit.room_id.clone(),
+                    self.file_map.clone(),
+                    Some(self.content_path.clone()),
+                    is_draft,
+                );
+                self.apply_clean_baseline(&mut new_detail, true);
+                self.detail = Some(new_detail);
+            }
+        }
+
+        self.rebuild_tree();
+    }
+
     pub fn commit_saved_entity(&mut self, cat: &str, id: &str) {
         let mut prev_id = None;
         let mut saved_raw: Option<String> = None;
@@ -378,7 +458,7 @@ impl EntitiesScreen {
         }
     }
 
-    pub(super) fn sync_detail_changes(&mut self) {
+    pub fn sync_detail_changes(&mut self) {
         if let Some(ref mut detail) = self.detail {
             if detail.dirty {
                 let old_id = detail.template_id.clone();
@@ -930,6 +1010,7 @@ pub(super) fn generate_default_content(
             no_weather: false,
             exclude_weather: Vec::new(),
             additional_weather: HashMap::new(),
+            z: None,
             script: None,
             params: HashMap::new(),
         })?,

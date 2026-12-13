@@ -69,6 +69,14 @@ pub fn run_preflight(content_path: &Path, config_path: &Path) -> i32 {
         );
     }
 
+    let validation_warnings = report.registry.validate_warnings();
+    for warn in &validation_warnings {
+        println!(
+            "  [warn] {} '{}': {} ({})",
+            warn.template_type, warn.template_id, warn.message, warn.field
+        );
+    }
+
     // A world with no spawn points is not an error: new characters fall back
     // to the Void room. Surface it through the logging layer so operators see
     // a real WARN record.

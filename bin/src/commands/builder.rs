@@ -1422,6 +1422,7 @@ pub fn cmd_dig(
                     no_weather: false,
                     exclude_weather: Vec::new(),
                     additional_weather: std::collections::HashMap::new(),
+                    z: None,
                     script: None,
                     params: std::collections::HashMap::new(),
                 };
@@ -3586,6 +3587,7 @@ mod tests {
                         no_weather: false,
                         exclude_weather: Vec::new(),
                         additional_weather: std::collections::HashMap::new(),
+                        z: None,
                         script: None,
                         params: std::collections::HashMap::new(),
                     },

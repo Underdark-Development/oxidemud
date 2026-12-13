@@ -45,9 +45,9 @@ impl CommandPalette {
                 CommandAction::SwitchScreen(ScreenId::Entities.as_index()),
             ),
             PaletteItem::new(
-                "Switch to Room Grid",
+                "Switch to Map View",
                 Some("F2"),
-                CommandAction::SwitchScreen(ScreenId::RoomGrid.as_index()),
+                CommandAction::SwitchScreen(ScreenId::MapView.as_index()),
             ),
             PaletteItem::new(
                 "Switch to Validation Panel",

@@ -35,7 +35,7 @@ pub(crate) fn has_action_modifier(key: &KeyEvent) -> bool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScreenId {
     Entities = 0,
-    RoomGrid = 1,
+    MapView = 1,
     Validation = 2,
     ScriptConsole = 3,
     LiveDashboard = 4,
@@ -50,7 +50,7 @@ impl ScreenId {
     pub fn name(self) -> &'static str {
         match self {
             Self::Entities => "Entities Editor",
-            Self::RoomGrid => "Room Grid",
+            Self::MapView => "Map View",
             Self::Validation => "Validation Panel",
             Self::ScriptConsole => "Script Console",
             Self::LiveDashboard => "Live Dashboard",
@@ -70,7 +70,7 @@ impl ScreenId {
     pub fn from_fkey(n: u8) -> Option<Self> {
         match n {
             1 => Some(Self::Entities),
-            2 => Some(Self::RoomGrid),
+            2 => Some(Self::MapView),
             3 => Some(Self::Validation),
             4 => Some(Self::ScriptConsole),
             5 => Some(Self::LiveDashboard),
@@ -82,7 +82,7 @@ impl ScreenId {
     pub fn from_index(i: usize) -> Option<Self> {
         match i {
             0 => Some(Self::Entities),
-            1 => Some(Self::RoomGrid),
+            1 => Some(Self::MapView),
             2 => Some(Self::Validation),
             3 => Some(Self::ScriptConsole),
             4 => Some(Self::LiveDashboard),
@@ -94,7 +94,7 @@ impl ScreenId {
     pub fn all() -> &'static [ScreenId] {
         &[
             Self::Entities,
-            Self::RoomGrid,
+            Self::MapView,
             Self::Validation,
             Self::ScriptConsole,
             Self::LiveDashboard,
@@ -129,8 +129,17 @@ impl ScreenId {
                 &["entities", "entity", "entities_editor", "editor"],
             ),
             (
-                Self::RoomGrid,
-                &["room_grid", "rooms", "room", "grid", "roomgrid"],
+                Self::MapView,
+                &[
+                    "map_view",
+                    "map",
+                    "mapview",
+                    "room_grid",
+                    "rooms",
+                    "room",
+                    "grid",
+                    "roomgrid",
+                ],
             ),
             (
                 Self::Validation,
@@ -207,10 +216,24 @@ impl ScreenId {
 }
 
 #[derive(Debug, Clone)]
+pub struct StagedRoomEdit {
+    pub area_id: String,
+    pub room_id: String,
+    pub room: oxide_core::templates::RoomTemplate,
+    pub is_new: bool,
+}
+
+#[derive(Debug, Clone)]
 pub enum ScreenAction {
     None,
     Inspect(String, String),
-    JumpToRoomGrid(String),
+    JumpToMapView(String),
+    StageRoomEdits {
+        edits: Vec<StagedRoomEdit>,
+        inspect_after: Option<(String, String)>,
+    },
+    ReloadContent,
+    ReloadAndInspect(String, String),
     LoadScript(std::path::PathBuf),
     RpcCall {
         method: String,
@@ -292,6 +315,11 @@ pub trait Screen {
         ScreenAction::None
     }
 
+    /// Drains a transient status message emitted by this screen for the app's bottom status bar.
+    fn take_status_message(&mut self) -> Option<String> {
+        None
+    }
+
     fn registry(&self) -> Option<&TemplateRegistry> {
         None
     }
@@ -316,7 +344,7 @@ pub trait Screen {
 }
 
 pub mod live_dashboard;
-pub mod room_grid;
+pub mod map_view;
 pub mod script_console;
 
 #[cfg(test)]
@@ -362,13 +390,13 @@ mod tests {
         assert_eq!(ScreenId::from_pattern("1"), Some(ScreenId::Entities));
         assert_eq!(ScreenId::from_pattern("f1"), Some(ScreenId::Entities));
 
-        assert_eq!(ScreenId::from_pattern("room"), Some(ScreenId::RoomGrid));
-        assert_eq!(ScreenId::from_pattern("rooms"), Some(ScreenId::RoomGrid));
-        assert_eq!(ScreenId::from_pattern("grid"), Some(ScreenId::RoomGrid));
-        assert_eq!(
-            ScreenId::from_pattern("room-grid"),
-            Some(ScreenId::RoomGrid)
-        );
+        assert_eq!(ScreenId::from_pattern("map"), Some(ScreenId::MapView));
+        assert_eq!(ScreenId::from_pattern("map-view"), Some(ScreenId::MapView));
+        assert_eq!(ScreenId::from_pattern("map_view"), Some(ScreenId::MapView));
+        assert_eq!(ScreenId::from_pattern("room"), Some(ScreenId::MapView));
+        assert_eq!(ScreenId::from_pattern("rooms"), Some(ScreenId::MapView));
+        assert_eq!(ScreenId::from_pattern("grid"), Some(ScreenId::MapView));
+        assert_eq!(ScreenId::from_pattern("room-grid"), Some(ScreenId::MapView));
 
         assert_eq!(ScreenId::from_pattern("val"), Some(ScreenId::Validation));
         assert_eq!(

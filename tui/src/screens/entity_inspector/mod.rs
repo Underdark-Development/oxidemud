@@ -15,8 +15,8 @@ use unicode_width::UnicodeWidthStr;
 
 use super::Screen;
 use crate::components::{
-    CatalogContext, Chip, CommandAction, Dialog, InputFilter, RecordModal, ScrollState, Table,
-    Tabs, TabsStyle, TextEditorAction, TextEditorModal, TextInput,
+    CatalogContext, Checkbox, Chip, CommandAction, Dialog, DropdownList, InputFilter, RecordModal,
+    ScrollState, Table, Tabs, TabsStyle, TextEditorAction, TextEditorModal, TextInput,
 };
 use crate::content::FileMap;
 
@@ -57,8 +57,7 @@ pub(super) enum EditMode {
     },
     Dropdown {
         row: usize,
-        selection: usize,
-        options: Vec<String>,
+        dropdown: DropdownList,
         original: String,
     },
     MultiSelect {
@@ -553,7 +552,7 @@ impl EntityInspectorScreen {
     ) -> Option<Line<'static>> {
         let trimmed = value.trim();
         let base_fg = if is_selected {
-            crate::theme::BG
+            crate::theme::FG_ON_ACCENT
         } else {
             crate::theme::FG
         };
@@ -573,25 +572,19 @@ impl EntityInspectorScreen {
         let lower = trimmed.to_lowercase();
         if lower == "true" || lower == "false" {
             let checked = lower == "true";
-            let (mark, mark_style, label_style) = if checked {
-                (
-                    "[✓] ",
-                    if is_selected {
-                        crate::theme::selected_row()
-                    } else {
-                        Style::default()
-                            .fg(crate::theme::POSITIVE)
-                            .add_modifier(Modifier::BOLD)
-                    },
-                    Style::default().fg(base_fg),
-                )
+            let glyph = Checkbox::glyph(checked);
+            let glyph_style = if is_selected {
+                crate::theme::selected_row()
+            } else if checked {
+                Style::default()
+                    .fg(crate::theme::POSITIVE)
+                    .add_modifier(Modifier::BOLD)
             } else {
-                ("[ ] ", muted_style, muted_style)
+                muted_style
             };
             return Some(Line::from(vec![
                 Span::raw(" "),
-                Span::styled(mark, mark_style),
-                Span::styled(lower, label_style),
+                Span::styled(glyph, glyph_style),
             ]));
         }
 
@@ -690,8 +683,7 @@ impl EntityInspectorScreen {
             let sel = options.iter().position(|o| o == value).unwrap_or(0);
             return EditMode::Dropdown {
                 row,
-                selection: sel,
-                options,
+                dropdown: DropdownList::new(options, sel, Rect::default()),
                 original: value.clone(),
             };
         }
@@ -797,14 +789,10 @@ impl EntityInspectorScreen {
             EditMode::Idle | EditMode::RecordModal(_) | EditMode::TagModal { .. } => return,
             EditMode::Inline { row, input, .. } => (*row, Some(input.text.clone())),
             EditMode::Multiline { row, modal, .. } => (*row, Some(modal.text.clone())),
-            EditMode::Dropdown {
-                row,
-                selection,
-                options,
-                ..
-            } => {
-                let value = options
-                    .get(*selection)
+            EditMode::Dropdown { row, dropdown, .. } => {
+                let value = dropdown
+                    .options
+                    .get(dropdown.selected)
                     .cloned()
                     .unwrap_or_else(|| self.table.rows[*row][1].clone());
                 self.table.rows[*row][1] = value.clone();

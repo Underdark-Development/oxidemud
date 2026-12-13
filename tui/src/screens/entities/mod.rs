@@ -168,7 +168,7 @@ impl Screen for EntitiesScreen {
     }
 
     fn registry(&self) -> Option<&TemplateRegistry> {
-        Some(&self.registry)
+        Some(&self.working_registry)
     }
 
     fn update_registry(&mut self, registry: &TemplateRegistry) {

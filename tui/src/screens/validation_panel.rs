@@ -23,10 +23,43 @@ pub struct ValidationPanelScreen {
     table: Table,
     scrollbar: ScrollState,
     error_count: usize,
+    warning_count: usize,
     last_click: Option<(Instant, usize)>,
     pending_action: ScreenAction,
     sort_column: usize,
     sort_ascending: bool,
+}
+
+fn map_issue_location(template_type: &str, template_id: &str, field: &str) -> (String, String) {
+    if template_type == "area" && field.starts_with("rooms.") {
+        let room_id = field.split('.').nth(1).unwrap_or("");
+        if room_id.is_empty() {
+            ("rooms".to_string(), template_id.to_string())
+        } else {
+            ("rooms".to_string(), format!("{template_id}:{room_id}"))
+        }
+    } else {
+        let cat = match template_type {
+            "area" => "areas".to_string(),
+            "room" => "rooms".to_string(),
+            "mob" => "mobs".to_string(),
+            "item" => "items".to_string(),
+            "quest" => "quests".to_string(),
+            "recipe" => "recipes".to_string(),
+            "faction" => "factions".to_string(),
+            "race" => "races".to_string(),
+            "class" => "classes".to_string(),
+            "deity" => "deities".to_string(),
+            "affix" => "affixes".to_string(),
+            "passive" => "passives".to_string(),
+            "stance" => "stances".to_string(),
+            "set" => "sets".to_string(),
+            "shop" => "shops".to_string(),
+            "skill" => "skills".to_string(),
+            other => format!("{other}s"),
+        };
+        (cat, template_id.to_string())
+    }
 }
 
 fn classify_error_kind(msg: &str, field: &str) -> &'static str {
@@ -64,17 +97,25 @@ fn classify_error_kind(msg: &str, field: &str) -> &'static str {
 
 impl ValidationPanelScreen {
     pub fn new(registry: TemplateRegistry) -> Self {
-        Self::new_inner(None, registry)
+        Self::new_inner(None, registry, false)
     }
 
     pub fn with_content_path(content_path: PathBuf, registry: TemplateRegistry) -> Self {
-        Self::new_inner(Some(content_path), registry)
+        Self::new_inner(Some(content_path), registry, false)
     }
 
-    fn new_inner(content_path: Option<PathBuf>, registry: TemplateRegistry) -> Self {
+    pub fn with_content_path_online(
+        content_path: PathBuf,
+        registry: TemplateRegistry,
+        online: bool,
+    ) -> Self {
+        Self::new_inner(Some(content_path), registry, online)
+    }
+
+    fn new_inner(content_path: Option<PathBuf>, registry: TemplateRegistry, online: bool) -> Self {
         let mut screen = ValidationPanelScreen {
             content_path,
-            is_online: false,
+            is_online: online,
             registry,
             load_errors: Vec::new(),
             table: Table::new(vec![
@@ -86,6 +127,7 @@ impl ValidationPanelScreen {
             ]),
             scrollbar: ScrollState::new(),
             error_count: 0,
+            warning_count: 0,
             last_click: None,
             pending_action: ScreenAction::None,
             sort_column: 0,
@@ -108,7 +150,9 @@ impl ValidationPanelScreen {
         }
 
         let errors = self.registry.validate();
+        let warnings = self.registry.validate_warnings();
         self.error_count = errors.len() + self.load_errors.len();
+        self.warning_count = warnings.len();
 
         let mut headers = vec![
             "Category".to_string(),
@@ -142,38 +186,7 @@ impl ValidationPanelScreen {
 
         for err in &errors {
             let (category, entity_id) =
-                if err.template_type == "area" && err.field.starts_with("rooms.") {
-                    let room_id = err.field.split('.').nth(1).unwrap_or("");
-                    if room_id.is_empty() {
-                        ("rooms".to_string(), err.template_id.clone())
-                    } else {
-                        (
-                            "rooms".to_string(),
-                            format!("{}:{}", err.template_id, room_id),
-                        )
-                    }
-                } else {
-                    let cat = match err.template_type {
-                        "area" => "areas".to_string(),
-                        "room" => "rooms".to_string(),
-                        "mob" => "mobs".to_string(),
-                        "item" => "items".to_string(),
-                        "quest" => "quests".to_string(),
-                        "recipe" => "recipes".to_string(),
-                        "faction" => "factions".to_string(),
-                        "race" => "races".to_string(),
-                        "class" => "classes".to_string(),
-                        "deity" => "deities".to_string(),
-                        "affix" => "affixes".to_string(),
-                        "passive" => "passives".to_string(),
-                        "stance" => "stances".to_string(),
-                        "set" => "sets".to_string(),
-                        "shop" => "shops".to_string(),
-                        "skill" => "skills".to_string(),
-                        other => format!("{}s", other),
-                    };
-                    (cat, err.template_id.clone())
-                };
+                map_issue_location(err.template_type, &err.template_id, &err.field);
             let kind = classify_error_kind(&err.message, &err.field).to_string();
 
             row_data.push([
@@ -182,6 +195,18 @@ impl ValidationPanelScreen {
                 kind,
                 err.field.clone(),
                 err.message.clone(),
+            ]);
+        }
+
+        for warn in &warnings {
+            let (category, entity_id) =
+                map_issue_location(warn.template_type, &warn.template_id, &warn.field);
+            row_data.push([
+                category,
+                entity_id,
+                "Warning".to_string(),
+                warn.field.clone(),
+                warn.message.clone(),
             ]);
         }
 
@@ -243,7 +268,7 @@ impl ValidationPanelScreen {
             table.add_row(row.to_vec());
         }
 
-        if self.error_count == 0 {
+        if self.error_count == 0 && self.warning_count == 0 {
             table.add_row(vec![
                 "✓".into(),
                 "All good".into(),
@@ -257,7 +282,7 @@ impl ValidationPanelScreen {
     }
 
     fn inspect_selected_error(&mut self) {
-        if self.error_count == 0 {
+        if self.error_count == 0 && self.warning_count == 0 {
             return;
         }
         if let Some(idx) = self.table.selected {
@@ -364,18 +389,24 @@ impl Screen for ValidationPanelScreen {
             return;
         }
 
-        let color = if self.error_count == 0 {
-            theme::POSITIVE
-        } else {
+        let color = if self.error_count > 0 {
             theme::DANGER
-        };
-        let status = if self.error_count == 0 {
-            " validation passed — no errors ".to_string()
+        } else if self.warning_count > 0 {
+            theme::WARNING
         } else {
-            format!(
-                " {} error(s) found  │  Click header to sort, Enter/double-click error to edit ",
-                self.error_count
-            )
+            theme::POSITIVE
+        };
+        let status = match (self.error_count, self.warning_count) {
+            (0, 0) => " validation passed — no errors ".to_string(),
+            (0, w) => format!(
+                " 0 errors, {w} warning(s)  │  Click header to sort, Enter/double-click to edit "
+            ),
+            (e, 0) => format!(
+                " {e} error(s) found  │  Click header to sort, Enter/double-click error to edit "
+            ),
+            (e, w) => format!(
+                " {e} error(s), {w} warning(s)  │  Click header to sort, Enter/double-click to edit "
+            ),
         };
         buf.set_string(area.x, area.y, &status, Style::default().fg(color));
 
@@ -439,5 +470,84 @@ mod tests {
         let panel = ValidationPanelScreen::new(reg);
         assert_eq!(panel.validation_error_count(), 1);
         assert_eq!(panel.table.rows[0][2], "Reference");
+    }
+
+    #[test]
+    fn test_exit_distance_mismatch_reported_as_warning() {
+        use oxide_core::templates::{AreaTemplate, ExitTemplate, RoomContent, RoomTemplate};
+        use std::collections::HashMap;
+
+        let make_room = |id: &str| RoomTemplate {
+            id: id.into(),
+            area: "vale".into(),
+            name: id.into(),
+            description: String::new(),
+            exits: HashMap::new(),
+            portals: Vec::new(),
+            flags: Vec::new(),
+            content: RoomContent::default(),
+            allow_revive: false,
+            no_weather: false,
+            exclude_weather: Vec::new(),
+            additional_weather: HashMap::new(),
+            z: None,
+            script: None,
+            params: HashMap::new(),
+        };
+
+        let mut reg = TemplateRegistry::default();
+        let mut a = make_room("a");
+        a.exits.insert(
+            "north".into(),
+            ExitTemplate::Detailed {
+                dest: "b".into(),
+                door: false,
+                closed: false,
+                locked: false,
+                key_id: None,
+                distance: Some(3),
+            },
+        );
+        let mut b = make_room("b");
+        b.exits
+            .insert("south".into(), ExitTemplate::Simple("a".into()));
+        let mut rooms = HashMap::new();
+        rooms.insert("a".into(), a);
+        rooms.insert("b".into(), b);
+        reg.areas.insert(
+            "vale".into(),
+            AreaTemplate {
+                id: "vale".into(),
+                name: "Vale".into(),
+                description: String::new(),
+                level_range: None,
+                flags: Vec::new(),
+                weather_zone: None,
+                no_weather: false,
+                weather_matrix: HashMap::new(),
+                reset_interval: None,
+                credits: None,
+                spawns: Vec::new(),
+                rooms,
+            },
+        );
+
+        let mut panel = ValidationPanelScreen::new(reg);
+        assert_eq!(panel.validation_error_count(), 0);
+        assert_eq!(panel.warning_count, 1);
+        assert_eq!(panel.table.rows.len(), 1);
+        assert_eq!(panel.table.rows[0][0], "rooms");
+        assert_eq!(panel.table.rows[0][1], "vale:a");
+        assert_eq!(panel.table.rows[0][2], "Warning");
+
+        panel.table.selected = Some(0);
+        panel.inspect_selected_error();
+        match panel.take_action() {
+            ScreenAction::Inspect(cat, id) => {
+                assert_eq!(cat, "rooms");
+                assert_eq!(id, "vale:a");
+            }
+            other => panic!("expected ScreenAction::Inspect, got {other:?}"),
+        }
     }
 }

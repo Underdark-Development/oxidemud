@@ -612,6 +612,107 @@ impl TemplateRegistry {
         errors
     }
 
+    /// Find the connecting return exit on the destination room of `(area_id, room_id, dir, exit_tpl)`.
+    ///
+    /// Returns `(target_area, target_room, rev_key, rev_exit_tpl)` when the destination room
+    /// has an exit whose destination resolves back to `(area_id, room_id)`.
+    pub fn find_connecting_return_exit<'a>(
+        &'a self,
+        area_id: &str,
+        room_id: &str,
+        dir: &str,
+        exit_tpl: &ExitTemplate,
+    ) -> Option<(&'a str, &'a str, &'a str, &'a ExitTemplate)> {
+        let dest = exit_tpl.dest();
+        let (target_area, target_room) = dest.split_once(':').unwrap_or((area_id, dest));
+        let (target_area_key, area) = self.areas.get_key_value(target_area)?;
+        let (target_room_key, target_room_tpl) = area.rooms.get_key_value(target_room)?;
+        let target_area = target_area_key.as_str();
+        let target_room = target_room_key.as_str();
+
+        let is_self_loop = target_area == area_id && target_room == room_id;
+        let expected_rev = reverse_exit_dir(dir);
+
+        let mut matches: Vec<(&'a str, &'a ExitTemplate)> = target_room_tpl
+            .exits
+            .iter()
+            .filter(|(k, rev_tpl)| {
+                if is_self_loop && k.as_str() == dir {
+                    return false;
+                }
+                let (ra, rr) = rev_tpl
+                    .dest()
+                    .split_once(':')
+                    .unwrap_or((target_area, rev_tpl.dest()));
+                ra == area_id && rr == room_id
+            })
+            .map(|(k, v)| (k.as_str(), v))
+            .collect();
+
+        matches.sort_by(|a, b| a.0.cmp(b.0));
+
+        let (rev_key, rev_tpl) = matches
+            .iter()
+            .copied()
+            .find(|(k, _)| normalize_exit_dir(k) == expected_rev)
+            .or_else(|| matches.into_iter().next())?;
+
+        Some((target_area, target_room, rev_key, rev_tpl))
+    }
+
+    /// Validate non-fatal template consistency warnings (e.g. mismatched bidirectional exit distances).
+    pub fn validate_warnings(&self) -> Vec<ValidationWarning> {
+        let mut warnings = Vec::new();
+
+        for (area_id, area) in &self.areas {
+            for (room_id, room) in &area.rooms {
+                for (dir, exit_tpl) in &room.exits {
+                    let Some((target_area, target_room, rev_key, rev_tpl)) =
+                        self.find_connecting_return_exit(area_id, room_id, dir, exit_tpl)
+                    else {
+                        continue;
+                    };
+
+                    // Deduplicate unordered exit pairs so each mismatch is reported once.
+                    if (area_id.as_str(), room_id.as_str(), dir.as_str())
+                        >= (target_area, target_room, rev_key)
+                    {
+                        continue;
+                    }
+
+                    let d1 = exit_tpl.distance();
+                    let d2 = rev_tpl.distance();
+                    if d1 != d2 {
+                        let target_display = if target_area == area_id {
+                            target_room.to_string()
+                        } else {
+                            format!("{target_area}:{target_room}")
+                        };
+                        warnings.push(ValidationWarning {
+                            template_type: "area",
+                            template_id: area_id.clone(),
+                            field: format!("rooms.{room_id}.exits.{dir}.distance"),
+                            message: format!(
+                                "exit '{dir}' to '{target_display}' has distance {d1}, but return exit '{rev_key}' has distance {d2}"
+                            ),
+                        });
+                    }
+                }
+            }
+        }
+
+        warnings.sort_by(|a, b| {
+            (a.template_type, &a.template_id, &a.field, &a.message).cmp(&(
+                b.template_type,
+                &b.template_id,
+                &b.field,
+                &b.message,
+            ))
+        });
+
+        warnings
+    }
+
     /// Build derived indices from all loaded templates.
     pub fn build_indices(&mut self) {
         let mut items_by_set: HashMap<String, Vec<String>> = HashMap::new();
@@ -880,6 +981,38 @@ impl TemplateRegistry {
     }
 }
 
+fn normalize_exit_dir(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "n" | "north" => "north".to_string(),
+        "s" | "south" => "south".to_string(),
+        "e" | "east" => "east".to_string(),
+        "w" | "west" => "west".to_string(),
+        "ne" | "northeast" => "northeast".to_string(),
+        "nw" | "northwest" => "northwest".to_string(),
+        "se" | "southeast" => "southeast".to_string(),
+        "sw" | "southwest" => "southwest".to_string(),
+        "u" | "up" => "up".to_string(),
+        "d" | "down" => "down".to_string(),
+        other => other.to_string(),
+    }
+}
+
+fn reverse_exit_dir(dir: &str) -> String {
+    match normalize_exit_dir(dir).as_str() {
+        "north" => "south".to_string(),
+        "south" => "north".to_string(),
+        "east" => "west".to_string(),
+        "west" => "east".to_string(),
+        "northeast" => "southwest".to_string(),
+        "northwest" => "southeast".to_string(),
+        "southeast" => "northwest".to_string(),
+        "southwest" => "northeast".to_string(),
+        "up" => "down".to_string(),
+        "down" => "up".to_string(),
+        other => other.to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1095,5 +1228,118 @@ effects = [{ effect_type = "stat", stat = "constitution", amount = 2 }]
         let available = reg.available_races_for_class("warrior");
         assert_eq!(available.len(), 1);
         assert_eq!(available[0].id, "human");
+    }
+
+    fn make_test_room(area: &str, id: &str) -> RoomTemplate {
+        RoomTemplate {
+            id: id.into(),
+            area: area.into(),
+            name: id.into(),
+            description: String::new(),
+            exits: HashMap::new(),
+            portals: Vec::new(),
+            flags: Vec::new(),
+            content: RoomContent::default(),
+            allow_revive: false,
+            no_weather: false,
+            exclude_weather: Vec::new(),
+            additional_weather: HashMap::new(),
+            z: None,
+            script: None,
+            params: HashMap::new(),
+        }
+    }
+
+    fn make_test_area(id: &str, rooms: HashMap<String, RoomTemplate>) -> AreaTemplate {
+        AreaTemplate {
+            id: id.into(),
+            name: id.into(),
+            description: String::new(),
+            level_range: None,
+            flags: Vec::new(),
+            weather_zone: None,
+            no_weather: false,
+            weather_matrix: HashMap::new(),
+            reset_interval: None,
+            credits: None,
+            spawns: Vec::new(),
+            rooms,
+        }
+    }
+
+    fn detailed_exit(dest: &str, distance: u8) -> ExitTemplate {
+        ExitTemplate::Detailed {
+            dest: dest.into(),
+            door: false,
+            closed: false,
+            locked: false,
+            key_id: None,
+            distance: Some(distance),
+        }
+    }
+
+    #[test]
+    fn test_validate_warnings_exit_distance_mismatch() {
+        // (a) Mismatched same-area bidirectional distances -> 1 warning (and 0 fatal errors)
+        let mut reg = TemplateRegistry::new();
+        let mut a = make_test_room("vale", "a");
+        a.exits.insert("north".into(), detailed_exit("b", 3));
+        let mut b = make_test_room("vale", "b");
+        b.exits
+            .insert("south".into(), ExitTemplate::Simple("a".into()));
+        let mut rooms = HashMap::new();
+        rooms.insert("a".into(), a);
+        rooms.insert("b".into(), b);
+        reg.areas
+            .insert("vale".into(), make_test_area("vale", rooms));
+
+        assert!(reg.validate().is_empty());
+        let warnings = reg.validate_warnings();
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(warnings[0].field, "rooms.a.exits.north.distance");
+        assert!(warnings[0].message.contains("distance 3"));
+        assert!(warnings[0].message.contains("distance 1"));
+
+        // (b) Matching distances -> 0 warnings
+        reg.areas
+            .get_mut("vale")
+            .unwrap()
+            .rooms
+            .get_mut("b")
+            .unwrap()
+            .exits
+            .insert("south".into(), detailed_exit("a", 3));
+        assert!(reg.validate_warnings().is_empty());
+
+        // (c) One-way exit with distance > 1 -> 0 warnings
+        let mut c = make_test_room("vale", "c");
+        c.exits.insert("east".into(), detailed_exit("b", 4));
+        reg.areas
+            .get_mut("vale")
+            .unwrap()
+            .rooms
+            .insert("c".into(), c);
+        assert!(reg.validate_warnings().is_empty());
+
+        // (d) Cross-area mismatch -> 1 warning
+        let mut d = make_test_room("other", "d");
+        d.exits.insert("west".into(), detailed_exit("vale:c", 2));
+        reg.areas
+            .get_mut("vale")
+            .unwrap()
+            .rooms
+            .get_mut("c")
+            .unwrap()
+            .exits
+            .insert("east".into(), detailed_exit("other:d", 5));
+        let mut other_rooms = HashMap::new();
+        other_rooms.insert("d".into(), d);
+        reg.areas
+            .insert("other".into(), make_test_area("other", other_rooms));
+
+        let cross_warnings = reg.validate_warnings();
+        assert_eq!(cross_warnings.len(), 1);
+        assert!(cross_warnings[0].message.contains("distance 2"));
+        assert!(cross_warnings[0].message.contains("distance 5"));
     }
 }

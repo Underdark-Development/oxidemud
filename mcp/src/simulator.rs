@@ -2364,6 +2364,7 @@ mod tests {
             no_weather: false,
             exclude_weather: vec![],
             additional_weather: HashMap::new(),
+            z: None,
             script: None,
             params: HashMap::new(),
         };
@@ -2384,6 +2385,7 @@ mod tests {
             no_weather: false,
             exclude_weather: vec![],
             additional_weather: HashMap::new(),
+            z: None,
             script: None,
             params: HashMap::new(),
         };

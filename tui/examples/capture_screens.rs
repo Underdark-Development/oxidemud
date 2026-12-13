@@ -1,8 +1,12 @@
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use oxide_core::templates::{
+    AreaTemplate, ExitTemplate, ItemSpawnEntry, MobSpawnEntry, RoomContent, RoomPortalTemplate,
+    RoomTemplate, SpawnEntry,
+};
 use ratatui::{
     backend::TestBackend,
     buffer::Buffer,
@@ -337,6 +341,378 @@ fn capture_entities_editor(out_dir: &Path) {
     fs::write(out_dir.join("entities-editor.svg"), svg).expect("write entities-editor.svg");
 }
 
+fn make_room(
+    area: &str,
+    id: &str,
+    name: &str,
+    description: &str,
+    exits: Vec<(&str, &str)>,
+    z: Option<i32>,
+) -> (String, RoomTemplate) {
+    let mut exit_map = HashMap::new();
+    for (dir, dest) in exits {
+        exit_map.insert(dir.to_string(), ExitTemplate::Simple(dest.to_string()));
+    }
+    (
+        id.to_string(),
+        RoomTemplate {
+            id: id.to_string(),
+            area: area.to_string(),
+            name: name.to_string(),
+            description: description.to_string(),
+            exits: exit_map,
+            portals: Vec::new(),
+            flags: Vec::new(),
+            content: RoomContent::default(),
+            allow_revive: false,
+            no_weather: false,
+            exclude_weather: Vec::new(),
+            additional_weather: HashMap::new(),
+            z,
+            script: None,
+            params: HashMap::new(),
+        },
+    )
+}
+
+fn capture_map_view(out_dir: &Path) {
+    let mut app = build_offline_app(Some("map"));
+    let mut registry = app.registry.clone();
+
+    let area_id = "starting_vale";
+    let mut rooms = HashMap::new();
+
+    // Central Village Square (0, 0, 0) with rich inspector metadata, portal, and diagonal exit
+    let (_, mut town_square) = make_room(
+        area_id,
+        "town_square",
+        "Village Square",
+        "Cobblestone streets converge around an ancient carved stone fountain shaded by flowering linden trees.",
+        vec![
+            ("north", "market_stall"),
+            ("south", "town_gate"),
+            ("east", "temple_of_light"),
+            ("west", "guard_post"),
+            ("southeast", "courtyard_well"),
+        ],
+        Some(0),
+    );
+    town_square.flags = vec!["safe".into(), "portal_in".into()];
+    town_square.allow_revive = true;
+    town_square.portals = vec![RoomPortalTemplate {
+        keyword: "archway".into(),
+        dest: "astral_spire:observatory".into(),
+        description: "A shimmering rune-carved archway hums quietly.".into(),
+        flags: Vec::new(),
+    }];
+    town_square.content = RoomContent {
+        mobs: vec![
+            MobSpawnEntry {
+                template_id: "town_guard".into(),
+                count: 2,
+                respawn_secs: None,
+            },
+            MobSpawnEntry {
+                template_id: "trainer".into(),
+                count: 1,
+                respawn_secs: None,
+            },
+        ],
+        items: vec![ItemSpawnEntry {
+            template_id: "marble_fountain".into(),
+            count: 1,
+        }],
+    };
+    rooms.insert("town_square".to_string(), town_square);
+
+    let extra_rooms = vec![
+        make_room(
+            area_id,
+            "market_stall",
+            "Market Row",
+            "Colorful merchant canopies line the northern promenade.",
+            vec![
+                ("south", "town_square"),
+                ("north", "guild_hall"),
+                ("east", "blacksmith"),
+                ("west", "tavern"),
+            ],
+            Some(0),
+        ),
+        make_room(
+            area_id,
+            "guild_hall",
+            "Guild Hall",
+            "Banners and quest boards hang along timbered walls.",
+            vec![("south", "market_stall"), ("up", "guild_loft")],
+            Some(0),
+        ),
+        make_room(
+            area_id,
+            "guild_loft",
+            "Tactics Loft",
+            "Strategy tables overlook the main guild hall below.",
+            vec![("down", "guild_hall")],
+            Some(1),
+        ),
+        make_room(
+            area_id,
+            "blacksmith",
+            "Anvil & Forge",
+            "Glowing coals cast warm light across racks of forged steel.",
+            vec![("west", "market_stall"), ("east", "herb_sanctuary")],
+            Some(0),
+        ),
+        make_room(
+            area_id,
+            "tavern",
+            "Sleeping Boar",
+            "Warm hearthfire and lively chatter fill the tavern.",
+            vec![("east", "market_stall"), ("down", "tavern_cellar")],
+            Some(0),
+        ),
+        make_room(
+            area_id,
+            "tavern_cellar",
+            "Ale Cellar",
+            "Rows of oak casks rest in the cool stone cellar.",
+            vec![("up", "tavern")],
+            Some(-1),
+        ),
+        make_room(
+            area_id,
+            "guard_post",
+            "West Watchpost",
+            "Sentries keep watch over the western bridge approach.",
+            vec![("east", "town_square"), ("west", "river_docks")],
+            Some(0),
+        ),
+        make_room(
+            area_id,
+            "river_docks",
+            "River Docks",
+            "Weathered pilings groan gently against the silver current.",
+            vec![
+                ("east", "guard_post"),
+                ("north", "ferry_pier"),
+                ("down", "sewers:sewer_entrance"),
+            ],
+            Some(0),
+        ),
+        make_room(
+            area_id,
+            "ferry_pier",
+            "Old Ferry Pier",
+            "Lanterns sway beside a moored wooden river skiff.",
+            vec![("south", "river_docks")],
+            Some(0),
+        ),
+        make_room(
+            area_id,
+            "temple_of_light",
+            "Temple of Light",
+            "Sunbeams stream through tall stained-glass lancets.",
+            vec![
+                ("west", "town_square"),
+                ("east", "cloister_garden"),
+                ("down", "temple_undercroft"),
+            ],
+            Some(0),
+        ),
+        make_room(
+            area_id,
+            "temple_undercroft",
+            "Sunken Crypt",
+            "Quiet stone alcoves guard ancient relics beneath the altar.",
+            vec![("up", "temple_of_light")],
+            Some(-1),
+        ),
+        make_room(
+            area_id,
+            "cloister_garden",
+            "Cloister Garden",
+            "Fragrant lavender borders a quiet stone walkway.",
+            vec![("west", "temple_of_light"), ("north", "herb_sanctuary")],
+            Some(0),
+        ),
+        make_room(
+            area_id,
+            "herb_sanctuary",
+            "Apothecary",
+            "Glass panes shelter rare medicinal blooms and drying herbs.",
+            vec![("south", "cloister_garden"), ("west", "blacksmith")],
+            Some(0),
+        ),
+        make_room(
+            area_id,
+            "town_gate",
+            "South Gate",
+            "Iron-banded oak gates guard the southern road.",
+            vec![
+                ("north", "town_square"),
+                ("south", "forest_path"),
+                ("east", "courtyard_well"),
+            ],
+            Some(0),
+        ),
+        make_room(
+            area_id,
+            "courtyard_well",
+            "South Courtyard",
+            "Mossy flagstones surround an old stone wishing well.",
+            vec![("northwest", "town_square"), ("west", "town_gate")],
+            Some(0),
+        ),
+        make_room(
+            area_id,
+            "forest_path",
+            "Forest Road",
+            "Tall oaks arch overhead along the winding southern trail.",
+            vec![("north", "town_gate"), ("south", "forest_crossing")],
+            Some(0),
+        ),
+        make_room(
+            area_id,
+            "forest_crossing",
+            "Forest Crossing",
+            "A weathered signpost marks paths deep into the vale.",
+            vec![
+                ("north", "forest_path"),
+                ("northwest", "old_mill"),
+                ("northeast", "goblin_encampment"),
+            ],
+            Some(0),
+        ),
+        make_room(
+            area_id,
+            "old_mill",
+            "Abandoned Mill",
+            "A broken waterwheel creaks beside the rushing stream.",
+            vec![("southeast", "forest_crossing"), ("west", "dark_thicket")],
+            Some(0),
+        ),
+        make_room(
+            area_id,
+            "dark_thicket",
+            "Dark Thicket",
+            "Twisted briars choke the narrow trail beneath dark pines.",
+            vec![("east", "old_mill")],
+            Some(0),
+        ),
+        make_room(
+            area_id,
+            "goblin_encampment",
+            "Goblin Camp",
+            "Crude hide tents surround a smoking campfire.",
+            vec![
+                ("southwest", "forest_crossing"),
+                ("east", "ruined_watchtower"),
+            ],
+            Some(0),
+        ),
+        make_room(
+            area_id,
+            "ruined_watchtower",
+            "Watchtower",
+            "Crumbling stonework overlooks the eastern borderlands.",
+            vec![
+                ("west", "goblin_encampment"),
+                ("up", "watchtower_spire"),
+                ("east", "ironhold:citadel_gate"),
+            ],
+            Some(0),
+        ),
+        make_room(
+            area_id,
+            "watchtower_spire",
+            "Spire Lookout",
+            "Wind sweeps across the open battlements above the vale.",
+            vec![("down", "ruined_watchtower")],
+            Some(1),
+        ),
+    ];
+
+    for (rid, rtmpl) in extra_rooms {
+        rooms.insert(rid, rtmpl);
+    }
+
+    let area = AreaTemplate {
+        id: area_id.to_string(),
+        name: "The Starting Vale".to_string(),
+        description: "A lush frontier valley centered around Riverside Village.".to_string(),
+        level_range: Some([1, 10]),
+        flags: Vec::new(),
+        weather_zone: None,
+        no_weather: false,
+        weather_matrix: HashMap::new(),
+        reset_interval: None,
+        credits: None,
+        spawns: vec![SpawnEntry {
+            room: "town_square".to_string(),
+            label: "Riverside Village".to_string(),
+            description: "Default starter spawn".to_string(),
+            allowed_races: Vec::new(),
+            allowed_classes: Vec::new(),
+            allowed_alignments: Vec::new(),
+        }],
+        rooms,
+    };
+    registry.areas.insert(area_id.to_string(), area);
+
+    // Add valid target stub areas so cross-area exits and portals resolve without broken-exit warnings.
+    for (ext_area_id, ext_area_name, ext_room_id, ext_room_name) in [
+        (
+            "sewers",
+            "Underdark Sewers",
+            "sewer_entrance",
+            "Sewer Entrance",
+        ),
+        ("ironhold", "Ironhold Keep", "citadel_gate", "Citadel Gate"),
+        (
+            "astral_spire",
+            "Astral Spire",
+            "observatory",
+            "Starlight Observatory",
+        ),
+    ] {
+        let mut ext_rooms = HashMap::new();
+        let (rid, rtmpl) = make_room(
+            ext_area_id,
+            ext_room_id,
+            ext_room_name,
+            "Connecting chamber in an adjacent region.",
+            Vec::new(),
+            Some(0),
+        );
+        ext_rooms.insert(rid, rtmpl);
+        registry.areas.insert(
+            ext_area_id.to_string(),
+            AreaTemplate {
+                id: ext_area_id.to_string(),
+                name: ext_area_name.to_string(),
+                description: ext_area_name.to_string(),
+                level_range: None,
+                flags: Vec::new(),
+                weather_zone: None,
+                no_weather: false,
+                weather_matrix: HashMap::new(),
+                reset_interval: None,
+                credits: None,
+                spawns: Vec::new(),
+                rooms: ext_rooms,
+            },
+        );
+    }
+
+    app.active_screen_mut().update_registry(&registry);
+    // Re-center the map camera cleanly on the central Village Square room.
+    app.active_screen_mut()
+        .handle_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE));
+
+    let svg = render_to_svg(&mut app, "Spade F2 Map View");
+    fs::write(out_dir.join("map-view.svg"), svg).expect("write map-view.svg");
+}
+
 fn capture_live_dashboard(out_dir: &Path) {
     let mut app = build_offline_app(Some("dash"));
     app.mode = Mode::Online;
@@ -537,6 +913,7 @@ async fn main() {
     fs::create_dir_all(&out_dir).expect("create output directory");
 
     capture_entities_editor(&out_dir);
+    capture_map_view(&out_dir);
     capture_live_dashboard(&out_dir);
     capture_command_palette(&out_dir);
 

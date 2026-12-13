@@ -1702,7 +1702,7 @@ fn test_player_action_menu_contextual_items_studio_bridge_and_teleport() {
     assert!(!ghost_menu.items.iter().any(|(_, id)| id == "heal"));
     assert!(ghost_menu.items.iter().any(|(_, id)| id == "revive"));
 
-    // Drive Enter -> Jump to Room (Grid), Edit Room Template, and Teleport modal
+    // Drive Enter -> Jump to Room (Map), Edit Room Template, and Teleport modal
     let mut screen = LiveDashboardScreen::new();
     screen.update_telemetry(
         SpadeTelemetry {
@@ -1716,14 +1716,14 @@ fn test_player_action_menu_contextual_items_studio_bridge_and_teleport() {
     screen.focused_pane = DashboardPane::Players;
     screen.players_rect = Rect::new(50, 3, 60, 15);
 
-    // Enter opens menu; Down + Enter selects "Jump to Room (Grid)"
+    // Enter opens menu; Down + Enter selects "Jump to Room (Map)"
     assert!(screen.handle_key(make_key(KeyCode::Enter)));
     assert!(screen.context_menu.is_some());
     assert!(screen.handle_key(make_key(KeyCode::Down)));
     assert!(screen.handle_key(make_key(KeyCode::Enter)));
     match screen.take_action() {
-        ScreenAction::JumpToRoomGrid(rk) => assert_eq!(rk, "starting_vale:town_square"),
-        other => panic!("expected JumpToRoomGrid, got {other:?}"),
+        ScreenAction::JumpToMapView(rk) => assert_eq!(rk, "starting_vale:town_square"),
+        other => panic!("expected JumpToMapView, got {other:?}"),
     }
 
     // Enter + Down x2 + Enter selects "Edit Room Template"

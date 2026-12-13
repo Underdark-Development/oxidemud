@@ -65,6 +65,22 @@ impl EntityInspectorScreen {
                     for (dir, exit) in &room.exits {
                         let dest = exit.dest();
                         validate_destination(dest, &format!("exit.{dir}"), &mut errors);
+                        if let Some((_target_area, target_room, rev_key, rev_exit)) =
+                            self.registry.find_connecting_return_exit(
+                                current_area_id,
+                                &self.template_id,
+                                dir,
+                                exit,
+                            )
+                        {
+                            if exit.distance() != rev_exit.distance() {
+                                errors.push(format!(
+                                    "Warning: exit.{dir}.distance is {}, but return exit '{rev_key}' on '{target_room}' has distance {}",
+                                    exit.distance(),
+                                    rev_exit.distance()
+                                ));
+                            }
+                        }
                     }
                     // Validate portals
                     for (i, portal) in room.portals.iter().enumerate() {

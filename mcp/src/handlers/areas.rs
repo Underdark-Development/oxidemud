@@ -142,6 +142,7 @@ pub async fn create_area(ctx: &HandlerContext<'_>, params: Parameters<CreateArea
         no_weather: false,
         exclude_weather: Vec::new(),
         additional_weather: HashMap::new(),
+        z: None,
         script: None,
         params: HashMap::new(),
     };
@@ -382,6 +383,7 @@ pub async fn create_room(ctx: &HandlerContext<'_>, params: Parameters<CreateRoom
         no_weather: false,
         exclude_weather: Vec::new(),
         additional_weather: HashMap::new(),
+        z: None,
         script: None,
         params: HashMap::new(),
     };

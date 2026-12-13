@@ -1,9 +1,11 @@
 mod actions;
 pub mod button;
+pub mod checkbox;
 pub mod chip;
 pub mod command_palette;
 pub mod context_menu;
 pub mod dialog;
+pub mod diff_view;
 pub mod dropdown;
 pub mod hint_bar;
 pub mod log_stream;
@@ -20,10 +22,13 @@ mod tree;
 
 pub use actions::CommandAction;
 pub use button::{Button, ButtonRow, ButtonRowAlign};
+pub use checkbox::Checkbox;
 pub use chip::Chip;
 pub use command_palette::{CommandPalette, PaletteItem};
 pub use context_menu::{ContextMenu, ContextMenuAction};
 pub use dialog::Dialog;
+pub use diff_view::{compute_line_diff, DiffLine, DiffLineKind, DiffView};
+pub use dropdown::{DropdownAction, DropdownList};
 pub use hint_bar::HintBar;
 pub use log_stream::{split_highlight_utf8, LogStream};
 pub use modal::{dim_backdrop, Modal, ModalKeyAction};

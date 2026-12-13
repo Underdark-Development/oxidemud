@@ -7,9 +7,9 @@ use ratatui::{
     widgets::{Block, BorderType, Borders, List, ListItem, Widget},
 };
 
-use crate::components::{split_highlight_utf8, HintBar, LogStream};
+use crate::components::{split_highlight_utf8, Chip, HintBar, LogStream};
 use crate::screens::{has_action_modifier, Screen, ScreenAction};
-use crate::theme;
+use crate::theme::{self, ButtonVariant};
 
 pub struct SpadeLogsScreen {
     pub stream: LogStream,
@@ -352,63 +352,45 @@ impl Screen for SpadeLogsScreen {
 
         // Pause / Resume Chip
         let pause_label = if self.stream.paused {
-            " [ Resume ] "
+            "Resume"
         } else {
-            " [ Pause ] "
+            "Pause"
         };
-        let pause_w = pause_label.len() as u16;
+        let mut pause_chip = Chip::new(pause_label).variant(if self.stream.paused {
+            ButtonVariant::Warning
+        } else {
+            ButtonVariant::Neutral
+        });
+        let pause_w = pause_chip.width();
         let is_pause_hover =
             mouse_pos.is_some_and(|(c, r)| r == chip_y && c >= curr_x && c < curr_x + pause_w);
-        let pause_style = if is_pause_hover {
-            Style::default()
-                .bg(theme::SURFACE)
-                .fg(theme::PRIMARY)
-                .add_modifier(Modifier::BOLD)
-        } else {
-            Style::default().fg(theme::FG_MUTED)
-        };
-        buf.set_string(curr_x, chip_y, pause_label, pause_style);
-        self.pause_chip_rect = Rect::new(curr_x, chip_y, pause_w, 1);
+        pause_chip = pause_chip.active(is_pause_hover);
+        self.pause_chip_rect = pause_chip.render(buf, curr_x, chip_y);
         curr_x += pause_w + 1;
 
         // Clear Chip
-        let clear_label = " [ Clear ] ";
-        let clear_w = clear_label.len() as u16;
+        let mut clear_chip = Chip::new("Clear").variant(ButtonVariant::Destructive);
+        let clear_w = clear_chip.width();
         let is_clear_hover =
             mouse_pos.is_some_and(|(c, r)| r == chip_y && c >= curr_x && c < curr_x + clear_w);
-        let clear_style = if is_clear_hover {
-            Style::default()
-                .bg(theme::SURFACE)
-                .fg(theme::DANGER)
-                .add_modifier(Modifier::BOLD)
-        } else {
-            Style::default().fg(theme::FG_MUTED)
-        };
-        buf.set_string(curr_x, chip_y, clear_label, clear_style);
-        self.clear_chip_rect = Rect::new(curr_x, chip_y, clear_w, 1);
+        clear_chip = clear_chip.active(is_clear_hover);
+        self.clear_chip_rect = clear_chip.render(buf, curr_x, chip_y);
         curr_x += clear_w + 1;
 
         // Export Chip
-        let export_label = " [ Export ] ";
-        let export_w = export_label.len() as u16;
+        let mut export_chip = Chip::new("Export").variant(ButtonVariant::Neutral);
+        let export_w = export_chip.width();
         let is_export_hover =
             mouse_pos.is_some_and(|(c, r)| r == chip_y && c >= curr_x && c < curr_x + export_w);
-        let export_style = if is_export_hover {
-            Style::default()
-                .bg(theme::SURFACE)
-                .fg(theme::PRIMARY)
-                .add_modifier(Modifier::BOLD)
-        } else {
-            Style::default().fg(theme::FG_MUTED)
-        };
-        buf.set_string(curr_x, chip_y, export_label, export_style);
-        self.export_chip_rect = Rect::new(curr_x, chip_y, export_w, 1);
+        export_chip = export_chip.active(is_export_hover);
+        self.export_chip_rect = export_chip.render(buf, curr_x, chip_y);
+        curr_x += export_w + 1;
 
         // Toast message or filter prompt on the right of header
         if self.stream.filter_active || !self.stream.filter_query().is_empty() {
             let q_preview = format!(" Filter: {} ", self.stream.filter_input.text);
             let qw = q_preview.chars().count() as u16;
-            if header_inner.x + header_inner.width > curr_x + export_w + qw + 2 {
+            if header_inner.x + header_inner.width > curr_x + qw + 1 {
                 let qx = header_inner.x + header_inner.width - qw;
                 buf.set_string(
                     qx,

@@ -15,7 +15,10 @@ use ratatui::{
 use toml::Value;
 
 use crate::components::modal::{Modal, ModalKeyAction};
-use crate::components::{humanize_key, Button, Chip, InputFilter, ScrollState, TextInput};
+use crate::components::{
+    humanize_key, Button, Checkbox, Chip, DropdownAction, DropdownList, InputFilter, ScrollState,
+    TextInput,
+};
 use crate::theme::{self, ButtonVariant};
 
 /// Catalog options supplied to populate multi-select and dropdown fields.
@@ -112,6 +115,8 @@ pub struct RecordModal {
     pub field_rects: Vec<(usize, Rect)>,
     pub chip_rects: Vec<(usize, usize, Rect)>, // (field_idx, option_or_tag_idx, rect)
     pub tag_input_rects: Vec<(usize, Rect)>,   // (field_idx, permanent tag input rect)
+    pub select_rects: Vec<(usize, Rect)>,
+    pub open_select: Option<(usize, DropdownList)>,
     content_height_cached: usize,
 }
 
@@ -133,6 +138,8 @@ impl RecordModal {
             field_rects: Vec::new(),
             chip_rects: Vec::new(),
             tag_input_rects: Vec::new(),
+            select_rects: Vec::new(),
+            open_select: None,
             content_height_cached: 0,
         }
     }
@@ -383,12 +390,18 @@ impl RecordModal {
         let approx_h = (total_fields_h + 6).clamp(12, 30);
         self.modal.buttons_focused = self.focused_index >= self.fields.len();
 
+        let underlying_mouse = if self.open_select.is_some() {
+            None
+        } else {
+            mouse_pos
+        };
         let layout = self
             .modal
-            .render_shell(area, buf, mouse_pos, desired_w, approx_h);
+            .render_shell(area, buf, underlying_mouse, desired_w, approx_h);
         self.field_rects.clear();
         self.chip_rects.clear();
         self.tag_input_rects.clear();
+        self.select_rects.clear();
 
         let content_h = layout.content_area.height as usize;
         let inner_x = layout.content_area.x + 1;
@@ -437,6 +450,7 @@ impl RecordModal {
         for (f_idx, field) in self.fields.iter_mut().enumerate() {
             let mut vy = field_starts[f_idx];
             let is_focused = self.focused_index == f_idx;
+            let is_bool = matches!(field.value, RecordFieldValue::Bool(_));
 
             if let Some(sy) = to_screen_y(vy) {
                 self.field_rects
@@ -452,15 +466,17 @@ impl RecordModal {
                 };
                 buf.set_string(inner_x, sy, indicator, ind_style);
 
-                let label_str: String = format!("{}:", field.label).chars().take(18).collect();
-                let label_style = if is_focused {
-                    Style::default()
-                        .fg(theme::PRIMARY)
-                        .add_modifier(Modifier::BOLD)
-                } else {
-                    Style::default().fg(theme::FG_BRIGHT)
-                };
-                buf.set_string(inner_x + 2, sy, &label_str, label_style);
+                if !is_bool {
+                    let label_str: String = format!("{}:", field.label).chars().take(18).collect();
+                    let label_style = if is_focused {
+                        Style::default()
+                            .fg(theme::PRIMARY)
+                            .add_modifier(Modifier::BOLD)
+                    } else {
+                        Style::default().fg(theme::FG_BRIGHT)
+                    };
+                    buf.set_string(inner_x + 2, sy, &label_str, label_style);
+                }
             }
 
             let input_x = inner_x + 20.min(inner_w.saturating_sub(6));
@@ -493,20 +509,13 @@ impl RecordModal {
                 }
                 RecordFieldValue::Bool(b) => {
                     if let Some(sy) = to_screen_y(vy) {
-                        let (symbol, text) = if *b {
-                            ("●", "True")
-                        } else {
-                            ("○", "False")
-                        };
-                        let chip_style = if is_focused {
-                            theme::selected_row()
-                        } else if *b {
-                            Style::default().fg(theme::POSITIVE).bg(theme::PANEL)
-                        } else {
-                            Style::default().fg(theme::FG_MUTED).bg(theme::PANEL)
-                        };
-                        let label = format!(" [{symbol}] {text} ");
-                        buf.set_string(input_x, sy, &label, chip_style);
+                        let hovered = underlying_mouse.is_some_and(|(c, r)| {
+                            r == sy && c >= inner_x + 2 && c < inner_x + inner_w
+                        });
+                        Checkbox::new(&field.label, *b)
+                            .focused(is_focused)
+                            .hovered(hovered)
+                            .render(buf, inner_x + 2, sy, inner_w.saturating_sub(2));
                     }
                 }
                 RecordFieldValue::Select { options, selected } => {
@@ -525,12 +534,14 @@ impl RecordModal {
                         };
                         let label = format!(" {current}  ▾ ");
                         buf.set_stringn(input_x, sy, &label, input_w as usize, style);
-                        let label_w = label.chars().count() as u16;
-                        if is_focused && input_w > label_w + 14 {
+                        let label_w = (label.chars().count() as u16).min(input_w);
+                        self.select_rects
+                            .push((f_idx, Rect::new(input_x, sy, label_w.max(6), 1)));
+                        if is_focused && input_w > label_w + 18 {
                             buf.set_stringn(
                                 input_x + label_w + 2,
                                 sy,
-                                "←/→/Space: cycle",
+                                "Space/Enter: list",
                                 input_w.saturating_sub(label_w + 2) as usize,
                                 Style::default().fg(theme::FG_MUTED),
                             );
@@ -628,10 +639,31 @@ impl RecordModal {
             );
             (&scroll).render(sb_area, buf);
         }
+
+        if let Some((_, ref mut dd)) = self.open_select {
+            dd.render(area, buf, mouse_pos);
+        }
     }
 
     /// Dispatches key event. Returns `Some(true)` if Save was confirmed, `Some(false)` if Cancelled.
     pub fn handle_key(&mut self, key: KeyEvent) -> Option<bool> {
+        if let Some((f_idx, mut dd)) = self.open_select.take() {
+            match dd.handle_key(key) {
+                DropdownAction::Selected(idx) => {
+                    if let Some(field) = self.fields.get_mut(f_idx) {
+                        if let RecordFieldValue::Select { selected, .. } = &mut field.value {
+                            *selected = idx;
+                        }
+                    }
+                }
+                DropdownAction::Dismiss => {}
+                DropdownAction::Handled => {
+                    self.open_select = Some((f_idx, dd));
+                }
+            }
+            return None;
+        }
+
         let is_button_focused = self.focused_index >= self.fields.len();
 
         // Global Ctrl+S or Ctrl+Enter always commits the modal cleanly.
@@ -745,6 +777,23 @@ impl RecordModal {
                 None
             }
             KeyCode::Enter => {
+                if let Some(field) = self.fields.get(self.focused_index) {
+                    if let RecordFieldValue::Select { options, selected } = &field.value {
+                        if !options.is_empty() {
+                            let anchor = self
+                                .select_rects
+                                .iter()
+                                .find(|(idx, _)| *idx == self.focused_index)
+                                .map(|(_, r)| *r)
+                                .unwrap_or_else(|| Rect::new(24, 8, 20, 1));
+                            self.open_select = Some((
+                                self.focused_index,
+                                DropdownList::new(options.clone(), *selected, anchor),
+                            ));
+                            return None;
+                        }
+                    }
+                }
                 self.flush_all_tag_inputs();
                 Some(true)
             }
@@ -754,7 +803,16 @@ impl RecordModal {
                         RecordFieldValue::Bool(b) => *b = !*b,
                         RecordFieldValue::Select { options, selected } => {
                             if !options.is_empty() {
-                                *selected = (*selected + 1) % options.len();
+                                let anchor = self
+                                    .select_rects
+                                    .iter()
+                                    .find(|(idx, _)| *idx == self.focused_index)
+                                    .map(|(_, r)| *r)
+                                    .unwrap_or_else(|| Rect::new(24, 8, 20, 1));
+                                self.open_select = Some((
+                                    self.focused_index,
+                                    DropdownList::new(options.clone(), *selected, anchor),
+                                ));
                             }
                         }
                         RecordFieldValue::MultiSelect {
@@ -870,6 +928,23 @@ impl RecordModal {
 
     /// Handles mouse clicks inside the record modal.
     pub fn handle_mouse(&mut self, mouse: MouseEvent) -> Option<bool> {
+        if let Some((f_idx, mut dd)) = self.open_select.take() {
+            match dd.handle_mouse(mouse) {
+                DropdownAction::Selected(idx) => {
+                    if let Some(field) = self.fields.get_mut(f_idx) {
+                        if let RecordFieldValue::Select { selected, .. } = &mut field.value {
+                            *selected = idx;
+                        }
+                    }
+                }
+                DropdownAction::Dismiss => {}
+                DropdownAction::Handled => {
+                    self.open_select = Some((f_idx, dd));
+                }
+            }
+            return None;
+        }
+
         match mouse.kind {
             MouseEventKind::ScrollUp => {
                 self.scroll_offset = self.scroll_offset.saturating_sub(2);
@@ -951,7 +1026,16 @@ impl RecordModal {
                     match &mut field.value {
                         RecordFieldValue::Bool(b) => *b = !*b,
                         RecordFieldValue::Select { options, selected } if !options.is_empty() => {
-                            *selected = (*selected + 1) % options.len();
+                            let anchor = self
+                                .select_rects
+                                .iter()
+                                .find(|(idx, _)| *idx == f_idx)
+                                .map(|(_, r)| *r)
+                                .unwrap_or(rect);
+                            self.open_select = Some((
+                                f_idx,
+                                DropdownList::new(options.clone(), *selected, anchor),
+                            ));
                         }
                         _ => {}
                     }
@@ -1203,6 +1287,52 @@ mod tests {
         assert_eq!(
             exported.get("event"),
             Some(&Value::String("on_equip".to_string()))
+        );
+    }
+
+    #[test]
+    fn select_field_opens_dropdown_and_selects_option() {
+        let modal_fields = vec![
+            RecordField::new(
+                "dir",
+                "Direction",
+                RecordFieldValue::Select {
+                    options: vec!["north".into(), "northeast".into(), "south".into()],
+                    selected: 0,
+                },
+            ),
+            RecordField::new("two_way", "Two-Way Exit", RecordFieldValue::Bool(true)),
+        ];
+        let mut modal = RecordModal::from_fields(
+            "Test",
+            modal_fields,
+            vec![
+                Button::new("Cancel", ButtonVariant::Neutral),
+                Button::new("Save", ButtonVariant::Default),
+            ],
+        );
+
+        let mut buf = Buffer::empty(Rect::new(0, 0, 80, 24));
+        modal.render(Rect::new(0, 0, 80, 24), &mut buf, None);
+
+        // Space opens dropdown list
+        assert_eq!(
+            modal.handle_key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE)),
+            None
+        );
+        assert!(modal.open_select.is_some());
+
+        // Down + Enter picks "northeast" without closing the modal
+        modal.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        assert_eq!(
+            modal.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            None
+        );
+        assert!(modal.open_select.is_none());
+        let exported = modal.to_toml_table();
+        assert_eq!(
+            exported.get("dir"),
+            Some(&Value::String("northeast".to_string()))
         );
     }
 

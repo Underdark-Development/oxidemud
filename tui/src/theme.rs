@@ -26,6 +26,8 @@ pub const SURFACE: Color = Color::Indexed(238);
 
 /// Primary foreground text.
 pub const FG: Color = Color::White;
+/// High-contrast 256-palette pure black text on bright/accent fills (avoids bold-as-bright gray).
+pub const FG_ON_ACCENT: Color = Color::Indexed(16);
 /// Secondary/muted foreground text.
 pub const FG_MUTED: Color = Color::Indexed(245);
 /// De-emphasized foreground text (e.g. dimmed overlay content).
@@ -43,6 +45,8 @@ pub const DANGER_BG: Color = Color::Indexed(52);
 pub const WARNING: Color = Color::Yellow;
 /// Success states and connected indicators.
 pub const POSITIVE: Color = Color::Green;
+/// Positive-tinted surface background (e.g. added lines in inline diffs).
+pub const POSITIVE_BG: Color = Color::Indexed(22);
 
 /// Hover / dim highlight background.
 pub const HOVER: Color = Color::Indexed(240);
@@ -89,7 +93,7 @@ pub fn text_bright() -> Style {
 /// Focused/selected row treatment: dark text on the primary fill.
 pub fn selected_row() -> Style {
     Style::default()
-        .fg(BG)
+        .fg(FG_ON_ACCENT)
         .bg(PRIMARY)
         .add_modifier(Modifier::BOLD)
 }
@@ -152,7 +156,7 @@ pub fn button_style(variant: ButtonVariant, state: ButtonState) -> Style {
     match variant {
         ButtonVariant::Default => match state {
             ButtonState::Active => Style::default()
-                .fg(BG)
+                .fg(FG_ON_ACCENT)
                 .bg(PRIMARY)
                 .add_modifier(Modifier::BOLD),
             ButtonState::Inactive => Style::default().fg(PRIMARY).bg(BG),
@@ -166,14 +170,14 @@ pub fn button_style(variant: ButtonVariant, state: ButtonState) -> Style {
         },
         ButtonVariant::Neutral => match state {
             ButtonState::Active => Style::default()
-                .fg(BG)
+                .fg(FG_ON_ACCENT)
                 .bg(FG_MUTED)
                 .add_modifier(Modifier::BOLD),
             ButtonState::Inactive => Style::default().fg(FG_MUTED).bg(BG),
         },
         ButtonVariant::Warning => match state {
             ButtonState::Active => Style::default()
-                .fg(BG)
+                .fg(FG_ON_ACCENT)
                 .bg(WARNING)
                 .add_modifier(Modifier::BOLD),
             ButtonState::Inactive => Style::default().fg(WARNING).bg(BG),
@@ -256,7 +260,12 @@ mod tests {
     #[test]
     fn button_style_fills_only_active_state() {
         let cases = [
-            (ButtonVariant::Default, ButtonState::Active, BG, PRIMARY),
+            (
+                ButtonVariant::Default,
+                ButtonState::Active,
+                FG_ON_ACCENT,
+                PRIMARY,
+            ),
             (ButtonVariant::Default, ButtonState::Inactive, PRIMARY, BG),
             (ButtonVariant::Destructive, ButtonState::Active, FG, DANGER),
             (
@@ -265,9 +274,19 @@ mod tests {
                 DANGER,
                 BG,
             ),
-            (ButtonVariant::Neutral, ButtonState::Active, BG, FG_MUTED),
+            (
+                ButtonVariant::Neutral,
+                ButtonState::Active,
+                FG_ON_ACCENT,
+                FG_MUTED,
+            ),
             (ButtonVariant::Neutral, ButtonState::Inactive, FG_MUTED, BG),
-            (ButtonVariant::Warning, ButtonState::Active, BG, WARNING),
+            (
+                ButtonVariant::Warning,
+                ButtonState::Active,
+                FG_ON_ACCENT,
+                WARNING,
+            ),
             (ButtonVariant::Warning, ButtonState::Inactive, WARNING, BG),
         ];
         for (variant, state, expect_fg, expect_bg) in cases {
@@ -312,7 +331,7 @@ mod tests {
     #[test]
     fn selected_row_uses_primary_fill() {
         let style = selected_row();
-        assert_eq!(style.fg, Some(BG));
+        assert_eq!(style.fg, Some(FG_ON_ACCENT));
         assert_eq!(style.bg, Some(PRIMARY));
         assert!(style.add_modifier.contains(Modifier::BOLD));
     }

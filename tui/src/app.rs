@@ -6,7 +6,7 @@ use crate::content::{self, FileMap};
 use crate::network::ConnectionStatus;
 use crate::screens::entities::EntitiesScreen;
 use crate::screens::live_dashboard::LiveDashboardScreen;
-use crate::screens::room_grid::RoomGridScreen;
+use crate::screens::map_view::MapViewScreen;
 use crate::screens::script_console::ScriptConsoleScreen;
 use crate::screens::spade_logs::SpadeLogsScreen;
 use crate::screens::validation_panel::ValidationPanelScreen;
@@ -112,14 +112,23 @@ impl App {
         let api_key = cli.api_key.or(file_config.connection.api_key);
         let content_path = PathBuf::from(file_config.content_path.clone());
 
-        let (registry, file_map) = content::load_templates(&content_path);
+        let (registry, file_map) = if mode == Mode::Online {
+            (TemplateRegistry::default(), FileMap::new())
+        } else {
+            content::load_templates(&content_path)
+        };
         let mut entities =
             EntitiesScreen::new_shared(content_path.clone(), registry.clone(), file_map.clone());
         entities.restore_drafts(crate::config_file::drafts::load());
-        let room_grid =
-            RoomGridScreen::new(content_path.clone(), registry.clone(), file_map.clone());
+        let mut map_view =
+            MapViewScreen::new(content_path.clone(), registry.clone(), file_map.clone());
         let script_console = ScriptConsoleScreen::with_content_path(content_path.clone());
         let mut live_dashboard = LiveDashboardScreen::new();
+
+        if mode == Mode::Online {
+            entities.set_online_status(true);
+            map_view.set_online(true);
+        }
 
         let default_target = if let Some(ref u) = url {
             u.clone()
@@ -137,10 +146,11 @@ impl App {
 
         let screens: Vec<Box<dyn Screen>> = vec![
             Box::new(entities),
-            Box::new(room_grid),
-            Box::new(ValidationPanelScreen::with_content_path(
+            Box::new(map_view),
+            Box::new(ValidationPanelScreen::with_content_path_online(
                 content_path.clone(),
                 registry.clone(),
+                mode == Mode::Online,
             )),
             Box::new(script_console),
             Box::new(live_dashboard),
@@ -302,6 +312,9 @@ impl App {
                 }
             }
         }
+        if target == ScreenId::MapView {
+            self.sync_map_unsaved_state();
+        }
     }
 
     pub fn refresh_remote_content(&mut self) {
@@ -343,11 +356,32 @@ impl App {
     /// Clones the Entities screen's registry into `self.registry` and returns
     /// the snapshot so callers can fan it out to other screens.
     fn snapshot_entities_registry(&mut self) -> Option<TemplateRegistry> {
-        let registry = self.screens[ScreenId::Entities.as_index()]
-            .registry()?
-            .clone();
+        let entities_idx = ScreenId::Entities.as_index();
+        if let Some(entities) = self.screens[entities_idx]
+            .as_any_mut()
+            .downcast_mut::<EntitiesScreen>()
+        {
+            entities.sync_detail_changes();
+        }
+        let registry = self.screens[entities_idx].registry()?.clone();
         self.registry = registry.clone();
         Some(registry)
+    }
+
+    /// Syncs unsaved room IDs and the saved baseline registry from EntitiesScreen into MapViewScreen.
+    fn sync_map_unsaved_state(&mut self) {
+        let (unsaved, baseline) = self.screens[ScreenId::Entities.as_index()]
+            .as_any_mut()
+            .downcast_ref::<EntitiesScreen>()
+            .map(|e| (e.unsaved_room_ids(), e.registry.clone()))
+            .unwrap_or_default();
+        if let Some(map_view) = self.screens[ScreenId::MapView.as_index()]
+            .as_any_mut()
+            .downcast_mut::<MapViewScreen>()
+        {
+            map_view.set_unsaved_rooms(unsaved);
+            map_view.set_baseline_registry(&baseline);
+        }
     }
 
     /// Pushes the current Entities screen registry snapshot to every other
@@ -358,6 +392,7 @@ impl App {
                 self.screens[i].update_registry(&registry);
             }
         }
+        self.sync_map_unsaved_state();
     }
 
     pub fn set_status(&mut self, msg: impl Into<String>) {
@@ -515,21 +550,25 @@ impl App {
                 self.reload_content();
             }
             ref action => {
+                let is_map_save = matches!(action, CommandAction::SaveEntity)
+                    && self.active_screen == ScreenId::MapView;
                 let target_screen = match action {
                     CommandAction::SaveAllEntities => ScreenId::Entities.as_index(),
+                    _ if is_map_save => ScreenId::Entities.as_index(),
                     _ => self.active_screen.as_index(),
                 };
-                match self.screens[target_screen].handle_command_action(action) {
+                let effective_action = if is_map_save {
+                    CommandAction::SaveAllEntities
+                } else {
+                    action.clone()
+                };
+                match self.screens[target_screen].handle_command_action(&effective_action) {
                     Ok(true) => {
                         if target_screen == ScreenId::Entities.as_index() {
                             self.propagate_registry();
-                        } else if matches!(action, CommandAction::DigRoom(_))
-                            && self.mode == Mode::Offline
-                        {
-                            self.reload_content();
                         }
 
-                        let msg = match action {
+                        let msg = match effective_action {
                             CommandAction::CreateEntity(cat) => format!("Created new {cat}"),
                             CommandAction::SaveEntity => "Entity saved".into(),
                             CommandAction::SaveAllEntities => "All entities saved".into(),
@@ -575,6 +614,9 @@ impl App {
 
     pub fn handle_action(&mut self) {
         for idx in 0..self.screens.len() {
+            if let Some(msg) = self.screens[idx].take_status_message() {
+                self.set_status(msg);
+            }
             let action = self.screens[idx].take_action();
             match action {
                 crate::screens::ScreenAction::Inspect(category, id) => {
@@ -587,14 +629,51 @@ impl App {
                         entities.inspect_entity(&category, &id);
                     }
                 }
-                crate::screens::ScreenAction::JumpToRoomGrid(room_key) => {
-                    self.switch_screen(ScreenId::RoomGrid);
-                    let grid_screen = &mut self.screens[ScreenId::RoomGrid.as_index()];
-                    if let Some(grid) = grid_screen
+                crate::screens::ScreenAction::JumpToMapView(room_key) => {
+                    self.switch_screen(ScreenId::MapView);
+                    let map_screen = &mut self.screens[ScreenId::MapView.as_index()];
+                    if let Some(map_view) = map_screen
                         .as_any_mut()
-                        .downcast_mut::<crate::screens::room_grid::RoomGridScreen>()
-                    {
-                        grid.focus_room(&room_key);
+                        .downcast_mut::<crate::screens::map_view::MapViewScreen>(
+                    ) {
+                        map_view.focus_room(&room_key);
+                    }
+                }
+                crate::screens::ScreenAction::StageRoomEdits {
+                    edits,
+                    inspect_after,
+                } => {
+                    let entities_screen = &mut self.screens[ScreenId::Entities.as_index()];
+                    if let Some(entities) = entities_screen
+                        .as_any_mut()
+                        .downcast_mut::<crate::screens::entities::EntitiesScreen>(
+                    ) {
+                        entities.stage_room_edits(edits);
+                    }
+                    self.propagate_registry();
+                    if let Some((category, id)) = inspect_after {
+                        self.switch_screen(ScreenId::Entities);
+                        let entities_screen = &mut self.screens[ScreenId::Entities.as_index()];
+                        if let Some(entities) = entities_screen
+                            .as_any_mut()
+                            .downcast_mut::<crate::screens::entities::EntitiesScreen>(
+                        ) {
+                            entities.inspect_entity(&category, &id);
+                        }
+                    }
+                }
+                crate::screens::ScreenAction::ReloadContent => {
+                    self.reload_content();
+                }
+                crate::screens::ScreenAction::ReloadAndInspect(category, id) => {
+                    self.reload_content();
+                    self.switch_screen(ScreenId::Entities);
+                    let entities_screen = &mut self.screens[ScreenId::Entities.as_index()];
+                    if let Some(entities) = entities_screen
+                        .as_any_mut()
+                        .downcast_mut::<crate::screens::entities::EntitiesScreen>(
+                    ) {
+                        entities.inspect_entity(&category, &id);
                     }
                 }
                 crate::screens::ScreenAction::LoadScript(path) => {
@@ -1117,4 +1196,45 @@ pub(crate) fn restore_terminal() -> color_eyre::Result<()> {
     );
     let _ = disable_raw_mode();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn online_startup_skips_local_content_loading() {
+        let file_cfg = SpadeConfig {
+            content_path: PathBuf::from("../content")
+                .canonicalize()
+                .unwrap_or_else(|_| PathBuf::from("content"))
+                .to_string_lossy()
+                .into_owned(),
+            ..Default::default()
+        };
+
+        let cli = crate::config::Config {
+            mode: Some(Mode::Online),
+            url: None,
+            connect_host: Some("127.0.0.1".to_string()),
+            connect_port: Some(1),
+            api_key: None,
+            screen: Some("map".to_string()),
+            prototype: false,
+            subcommand: None,
+        };
+
+        let app = App::new(cli, file_cfg);
+        assert_eq!(app.mode, Mode::Online);
+        assert_eq!(app.active_screen, ScreenId::MapView);
+        assert!(
+            app.registry.areas.is_empty(),
+            "online startup must not preload local content areas"
+        );
+        let map_screen = app.screens[ScreenId::MapView.as_index()]
+            .as_any()
+            .downcast_ref::<MapViewScreen>()
+            .expect("map view screen");
+        assert!(map_screen.registry().is_some_and(|r| r.areas.is_empty()));
+    }
 }

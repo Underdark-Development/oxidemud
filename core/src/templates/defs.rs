@@ -1088,6 +1088,8 @@ pub enum ExitTemplate {
         #[serde(default)]
         locked: bool,
         key_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        distance: Option<u8>,
     },
 }
 
@@ -1096,6 +1098,13 @@ impl ExitTemplate {
         match self {
             ExitTemplate::Simple(d) => d.as_str(),
             ExitTemplate::Detailed { dest, .. } => dest.as_str(),
+        }
+    }
+
+    pub fn distance(&self) -> u8 {
+        match self {
+            ExitTemplate::Simple(_) => 1,
+            ExitTemplate::Detailed { distance, .. } => distance.unwrap_or(1).clamp(1, 10),
         }
     }
 }
@@ -1124,6 +1133,8 @@ pub struct RoomTemplate {
     pub exclude_weather: Vec<String>,
     #[serde(default)]
     pub additional_weather: HashMap<String, u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub z: Option<i32>,
     #[serde(default)]
     pub script: Option<String>,
     #[serde(default)]
@@ -1229,6 +1240,24 @@ pub struct ValidationError {
 }
 
 impl std::fmt::Display for ValidationError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "[{}] {}: {} — {}",
+            self.template_type, self.template_id, self.field, self.message
+        )
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ValidationWarning {
+    pub template_type: &'static str,
+    pub template_id: String,
+    pub field: String,
+    pub message: String,
+}
+
+impl std::fmt::Display for ValidationWarning {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,

@@ -162,7 +162,7 @@ The MCP crate (`mcp/`) exposes 105 tools over stdio (`rmcp`) to bridge AI agent 
 - **Persistence & Content Loading:** Two-tier SQLite persistence in WAL mode with dirty flushing every 5s and automated hot backups. Content is loaded from TOML files into `TemplateRegistry` with hot-reloading via `notify`; files that fail to parse are reported (never silently skipped) via startup warnings and `oxide-server --validate-content` preflight checks. A content library with zero usable spawn points is a startup **warning**, not an error — the Void fallback keeps new characters loadable.
 - **Zone & Area System:** Areas group rooms into directories (`content/areas/<area_id>/`). Handles doors/locks, area flags, room flags, and automated area resets.
 - **spade (Builder TUI):** Terminal tool providing world-building and live-server operations across two implemented modes, with a third planned:
-  - **Offline Mode (Implemented):** Full-screen offline content creation (tree sidebar with substring search highlighting, schema-driven structured form editor with framed sub-tables and modals, raw TOML editor, 5-column sortable validation panel, room grid, cross-category search, script console, and spade logs).
+  - **Offline Mode (Implemented):** Full-screen offline content creation (tree sidebar with substring search highlighting, schema-driven structured form editor with framed sub-tables and modals, raw TOML editor, 5-column sortable validation panel, 2-pane 3D BFS map view, cross-category search, script console, and spade logs).
   - **Online Mode (Implemented):** Full-screen online builder and live dashboard connected to a live server via `/ws/spade` and `/ws/rpc` for real-time area editing, player inspection/moderation, and server log streaming.
   - **Client Mode (Planned — Phase 6):** Standalone player MUD client terminal interface (ANSI streaming, scrollback buffer, macros, command history).
   - Features strict overlay input event isolation, floating error tooltips, and persistent notification history.
@@ -216,7 +216,8 @@ Primary navigation exposes 5 core screens (`F1 Entities`, `F2 Map`, `F3 Validati
 - **Buttons & ButtonRow:** chip style `Label` with one space padding each side, joined horizontally with two-space gaps (`Button` / `ButtonRow`). **Active** = `PRIMARY` background, dark text, bold; **inactive** = `PRIMARY` text on `BG`; **disabled** = faint text. Destructive-confirm buttons fill with `DANGER` and white bold text when selected; warning actions fill with `WARNING`. Keyboard: `←/→`/`Tab` cycle, `Enter`/`Space` activate the currently focused button, `Esc` cancels, and dialogs default focus to the **safe** option (`Cancel`/`No`).
 - **Dialogs & RecordModal:** rounded border, muted (`BORDER`) or tone color (`DANGER` for destructive confirmations), content on `BG`, centered with dimmed backdrop. Title is an **inline bold `PRIMARY` line** (no title-bar strip) above the body/fields, with a right-aligned `ButtonRow` at the bottom. Complex sub-table rows and live-dashboard forms use scrollable `RecordModal`; alerts and confirmations use `Dialog`.
 - **Inputs (`TextInput`):** all single-line inputs share one UTF-8-safe editor widget with `>` prompt (`prompt_style`), horizontal clipping, cursor movement/word editing, and consistent `PRIMARY`/`BG` cursor.
-- **Tabs & ContextMenu:** section switches (log severity tabs, Form/Raw TOML toggle) use `Tabs`; contextual right-click actions across Entities, Room Grid, and Live Dashboard players use `ContextMenu`.
+- **Tabs & ContextMenu:** section switches (log severity tabs, Form/Raw TOML toggle) use `Tabs`; contextual right-click actions across Entities and Live Dashboard players use `ContextMenu` (Map View uses left-click/keyboard-only interactions so terminal right-click interception never gets in the way).
+- **Dropdowns & Checkboxes:** `DropdownList` provides interactive floating select menus (used by `RecordModal` `Select` fields and Map View's Area picker); `Checkbox` renders left-aligned `☑`/`☐` labels without redundant `"True"`/`"False"` text.
 - **LogStream & HintBar:** log viewers share one `VecDeque`-backed `LogStream` widget with true scroll pause/resume, `/` live search highlighting, and `ButtonRow` chips; the bottom chrome displays `HintBar` consistently across screens.
 - **Selection:** focused/hovered list, tree, table, and palette rows fill with `PRIMARY` (dark text, bold) — one treatment everywhere. The old gray-240 highlighted-row style is retired.
 - **Borders:** idle panels use `BORDER`; the pane or field holding focus uses `BORDER_FOCUS`. Rounded corners (`╭─╮`) are required everywhere.
@@ -329,8 +330,8 @@ Outline for an offline transpiler and runner architecture (`lpc-to-oxide`) to co
 
 Future usability and cross-tooling capabilities planned for the Spade Live Dashboard (`F5`):
 
-- **Studio Bridge (Grid & Editor Links):**
-  - **Jump to Room in Grid:** Cross-link from online player rows and the character inspector to **Room Grid (`F2`)**, centering the map viewport on the selected player's current room.
+- **Studio Bridge (Map & Editor Links):**
+  - **Jump to Room in Map View:** Cross-link from online player rows and the character inspector to **Map View**, centering the map viewport on the selected player's current room.
   - **Inspect Room Template:** Cross-link directly to **Entity Editor (`F1`)** with the player's current room template loaded for live inspection or editing.
   - **Interactive Teleport Modal:** In-dashboard modal dialog with target room auto-completion to teleport players via `imm.teleport` RPC without leaving the dashboard.
 - **Integrated Immortal Command Prompt:**

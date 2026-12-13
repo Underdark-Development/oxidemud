@@ -323,6 +323,7 @@ health = { current = 20, max = 20 }
             no_weather: false,
             exclude_weather: vec![],
             additional_weather: HashMap::new(),
+            z: None,
             script: None,
             params: HashMap::new(),
         };

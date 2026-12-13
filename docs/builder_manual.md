@@ -115,6 +115,7 @@ area = "midgaard"
 name = "Temple Square"
 description = "A large open square paved with granite cobblestones. A grand temple stands to the north."
 allow_revive = true    # Ghosts can revive here without their corpse
+z = 0                  # Optional explicit map floor Z-index (inferred if omitted)
 flags = ["portal_in"]
 
 # Exits connect adjacent rooms
@@ -185,16 +186,17 @@ Weather resolution chain: global defaults → area matrix → room exclude → r
 
 Exits support optional door state fields. When `is_door = true`, the exit behaves as a door that can be opened, closed, locked, and unlocked.
 
-| Field         | Type   | Default | Description                                                                                                          |
-| ------------- | ------ | ------- | -------------------------------------------------------------------------------------------------------------------- |
-| `direction`   | String | —       | Direction name (`north`, `south`, `east`, `west`, `up`, `down`, `northeast`, `northwest`, `southeast`, `southwest`). |
-| `dest`        | String | —       | Destination room in `area_id.room_id` format.                                                                        |
-| `is_door`     | Bool   | `false` | Whether this exit has a door.                                                                                        |
-| `is_closed`   | Bool   | `false` | Whether the door starts closed (blocks movement).                                                                    |
-| `is_locked`   | Bool   | `false` | Whether the door starts locked.                                                                                      |
-| `key_id`      | String | —       | Item template ID of the key that locks/unlocks this door.                                                            |
-| `flags`       | Array  | `[]`    | Exit flags: `hidden` (not shown in exit list).                                                                       |
-| `description` | String | —       | Extra description seen when looking in this direction.                                                               |
+| Field         | Type    | Default | Description                                                                                                          |
+| ------------- | ------- | ------- | -------------------------------------------------------------------------------------------------------------------- |
+| `direction`   | String  | —       | Direction name (`north`, `south`, `east`, `west`, `up`, `down`, `northeast`, `northwest`, `southeast`, `southwest`). |
+| `dest`        | String  | —       | Destination room in `area_id.room_id` format.                                                                        |
+| `is_door`     | Bool    | `false` | Whether this exit has a door.                                                                                        |
+| `is_closed`   | Bool    | `false` | Whether the door starts closed (blocks movement).                                                                    |
+| `is_locked`   | Bool    | `false` | Whether the door starts locked.                                                                                      |
+| `key_id`      | String  | —       | Item template ID of the key that locks/unlocks this door.                                                            |
+| `flags`       | Array   | `[]`    | Exit flags: `hidden` (not shown in exit list).                                                                       |
+| `distance`    | Integer | `1`     | Optional map span distance (`1`–`10`) used by Spade's Map View to space non-adjacent rooms cleanly.                  |
+| `description` | String  | —       | Extra description seen when looking in this direction.                                                               |
 
 The `open`, `close`, `lock`, and `unlock` commands operate on door exits. Locking/unlocking requires the matching key item in the player's inventory.
 

@@ -6,7 +6,7 @@ use ratatui::{
 };
 
 use super::*;
-use crate::components::Button;
+use crate::components::{Button, Checkbox};
 use crate::theme::{self};
 
 pub(super) fn clear_and_fill_dialog(
@@ -182,44 +182,10 @@ pub(super) fn render_checkbox(
     checked: bool,
     is_focused: bool,
 ) {
-    let bracket_style = if is_focused {
-        Style::default()
-            .fg(theme::PRIMARY)
-            .add_modifier(Modifier::BOLD)
-    } else {
-        Style::default().fg(theme::HOVER)
-    };
-
-    let bg_color = if is_focused {
-        theme::BG
-    } else {
-        theme::BG_DARK
-    };
-
-    let text_style = if is_focused {
-        Style::default().fg(theme::FG).add_modifier(Modifier::BOLD)
-    } else {
-        Style::default().fg(theme::FG_BRIGHT)
-    };
-
-    buf.set_string(x, y, "[", bracket_style);
-    if let Some(cell) = buf.cell_mut((x + 1, y)) {
-        if checked {
-            cell.set_char('X');
-            cell.set_style(
-                Style::default()
-                    .fg(theme::POSITIVE)
-                    .bg(bg_color)
-                    .add_modifier(Modifier::BOLD),
-            );
-        } else {
-            cell.set_char(' ');
-            cell.set_style(Style::default().bg(bg_color));
-        }
-    }
-    buf.set_string(x + 2, y, "]", bracket_style);
-
-    buf.set_string(x + 4, y, label, text_style);
+    Checkbox::new(label, checked)
+        .focused(is_focused)
+        .bg(theme::BG_DARK)
+        .render(buf, x, y, 40);
 }
 
 pub(super) const CONNECT_BUTTONS: [(&str, theme::ButtonVariant); 2] = [

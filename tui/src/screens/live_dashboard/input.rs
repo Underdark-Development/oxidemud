@@ -253,7 +253,7 @@ impl LiveDashboardScreen {
     ) -> ContextMenu {
         let mut items = vec![
             ("Inspect Player".to_string(), "inspect".to_string()),
-            ("Jump to Room (Grid)".to_string(), "jump_grid".to_string()),
+            ("Jump to Room (Map)".to_string(), "jump_map".to_string()),
             ("Edit Room Template".to_string(), "edit_room".to_string()),
         ];
 
@@ -303,8 +303,8 @@ impl LiveDashboardScreen {
         };
         match action {
             "inspect" => self.open_character_inspector(player),
-            "jump_grid" => {
-                self.action = ScreenAction::JumpToRoomGrid(player.room);
+            "jump_map" => {
+                self.action = ScreenAction::JumpToMapView(player.room);
             }
             "edit_room" => {
                 self.action = ScreenAction::Inspect("rooms".to_string(), player.room);

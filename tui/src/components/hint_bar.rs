@@ -58,8 +58,20 @@ impl<'a> HintBar<'a> {
                 buf.set_string(x, area.y, " · ", sep_style);
                 x += 3;
             }
-            buf.set_string(x, area.y, key, key_style);
-            x += key_w;
+            if key == "/" {
+                buf.set_string(x, area.y, key, key_style);
+                x += key_w;
+            } else {
+                for (part_idx, part) in key.split('/').enumerate() {
+                    if part_idx > 0 {
+                        buf.set_string(x, area.y, "/", desc_style);
+                        x += 1;
+                    }
+                    let pw = part.chars().count() as u16;
+                    buf.set_string(x, area.y, part, key_style);
+                    x += pw;
+                }
+            }
             if !desc.is_empty() {
                 buf.set_string(x, area.y, " ", desc_style);
                 x += 1;
@@ -87,5 +99,31 @@ mod tests {
         assert!(row.contains("Enter Edit"));
         assert!(row.contains("Ctrl+S Save"));
         assert!(!row.contains("Would Clip"));
+    }
+
+    #[test]
+    fn slash_separators_inside_multi_key_hints_render_muted_gray() {
+        let area = Rect::new(0, 0, 40, 1);
+        let mut buf = Buffer::empty(area);
+        let hints = &[("[/]/\\", "Floor"), ("/", "Jump")];
+        HintBar::new(hints).render(&mut buf, area);
+
+        // Layout: " [/]/\\ Floor · / Jump"
+        assert_eq!(buf[(1, 0)].symbol(), "[");
+        assert_eq!(buf[(1, 0)].fg, theme::PRIMARY);
+        assert_eq!(buf[(2, 0)].symbol(), "/");
+        assert_eq!(buf[(2, 0)].fg, theme::FG_MUTED);
+        assert_eq!(buf[(3, 0)].symbol(), "]");
+        assert_eq!(buf[(3, 0)].fg, theme::PRIMARY);
+        assert_eq!(buf[(4, 0)].symbol(), "/");
+        assert_eq!(buf[(4, 0)].fg, theme::FG_MUTED);
+        assert_eq!(buf[(5, 0)].symbol(), "\\");
+        assert_eq!(buf[(5, 0)].fg, theme::PRIMARY);
+
+        // Standalone "/" key stays bold primary
+        let jump_slash_x = (0..40)
+            .find(|&x| buf[(x, 0)].symbol() == "/" && buf[(x + 2, 0)].symbol() == "J")
+            .expect("standalone / before Jump");
+        assert_eq!(buf[(jump_slash_x, 0)].fg, theme::PRIMARY);
     }
 }

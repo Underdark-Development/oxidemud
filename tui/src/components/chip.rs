@@ -91,7 +91,7 @@ impl<'a> Chip<'a> {
     pub fn style(&self) -> Style {
         if self.active {
             Style::default()
-                .fg(theme::BG)
+                .fg(theme::FG_ON_ACCENT)
                 .bg(theme::PRIMARY)
                 .add_modifier(Modifier::BOLD)
         } else if self.on_selected_row {
@@ -145,7 +145,7 @@ mod tests {
 
         let active = Chip::new("tag").active(true);
         assert_eq!(active.style().bg, Some(theme::PRIMARY));
-        assert_eq!(active.style().fg, Some(theme::BG));
+        assert_eq!(active.style().fg, Some(theme::FG_ON_ACCENT));
 
         let checked = Chip::new("opt").checked(true);
         assert_eq!(checked.style().fg, Some(theme::POSITIVE));
