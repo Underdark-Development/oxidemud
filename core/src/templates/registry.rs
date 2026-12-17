@@ -1298,6 +1298,7 @@ effects = [{ effect_type = "stat", stat = "constitution", amount = 2 }]
             locked: false,
             key_id: None,
             distance: Some(distance),
+            hidden: false,
         }
     }
 

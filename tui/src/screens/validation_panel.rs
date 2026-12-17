@@ -506,6 +506,7 @@ mod tests {
                 locked: false,
                 key_id: None,
                 distance: Some(3),
+                hidden: false,
             },
         );
         let mut b = make_room("b");

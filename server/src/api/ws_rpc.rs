@@ -22,6 +22,8 @@ pub(super) const ERR_FORBIDDEN: i64 = -32001;
 pub(super) const ERR_CONTENT_VALIDATION: i64 = -32002;
 pub(super) const ERR_CONTENT_NOT_CONFIGURED: i64 = -32003;
 pub(super) const ERR_CONFIRM_REQUIRED: i64 = -32004;
+pub(super) const ERR_SIM_BUSY: i64 = -32005;
+pub(super) const ERR_SIM_TIMEOUT: i64 = -32006;
 
 /// Upper bound (bytes) on a single `content.write` `content` string. Content
 /// templates/scripts are far smaller; this caps per-message memory/disk use
@@ -199,6 +201,11 @@ pub(super) async fn handle_request(req: &RpcRequest, user: &AuthedUser) -> RpcRe
                     }
                 }
                 imm_dispatch(op, params, user).await
+            } else if let Some(op) = req.method.strip_prefix("simulate.") {
+                if let Err(e) = require_builder(user) {
+                    return rpc_response_error(req.id, e);
+                }
+                sim_rpc::sim_dispatch(op, req.params.clone()).await
             } else {
                 Err(RpcErrorBody {
                     code: ERR_METHOD_NOT_FOUND,
@@ -238,6 +245,24 @@ pub(super) fn rpc_error(
         code,
         message: message.into(),
         data,
+    }
+}
+
+/// Require builder-level access (builder, immortal, god, or admin) for
+/// server-side content simulations.
+pub(super) fn require_builder(user: &AuthedUser) -> Result<(), RpcErrorBody> {
+    let allowed = matches!(
+        user.access_level.to_lowercase().as_str(),
+        "builder" | "immortal" | "god" | "admin"
+    );
+    if allowed {
+        Ok(())
+    } else {
+        Err(rpc_error(
+            ERR_FORBIDDEN,
+            "forbidden: requires builder access",
+            None,
+        ))
     }
 }
 

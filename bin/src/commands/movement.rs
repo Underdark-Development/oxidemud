@@ -503,19 +503,13 @@ fn find_target_in_room(
         }
     }
 
-    let mut player_q = world.query::<&Position>();
-    for (raw, pos) in player_q.iter() {
+    let mut player_q = world.query::<(&Position, &core::Player)>();
+    for (raw, (pos, _)) in player_q.iter() {
         if pos.room != room {
             continue;
         }
         let e = raw;
         if e == player_entity {
-            continue;
-        }
-        if world
-            .query_one::<&Npc>(e)
-            .is_ok_and(|mut q| q.get().is_some())
-        {
             continue;
         }
         if let Some(name) = get_entity_name(world, e) {
@@ -821,7 +815,7 @@ pub fn direction_from_name(name: &str) -> Option<Direction> {
     Direction::from_short(name).or_else(|| Direction::from_long(name))
 }
 
-fn can_player_move(world: &World, conn: &mut dyn Connection, entity: core::Entity) -> bool {
+fn entity_move_block_reason(world: &World, entity: core::Entity) -> Option<&'static str> {
     let in_combat = world
         .query_one::<&core::CombatState>(entity)
         .ok()
@@ -829,8 +823,7 @@ fn can_player_move(world: &World, conn: &mut dyn Connection, entity: core::Entit
         .unwrap_or(false);
 
     if in_combat {
-        conn.send_line("No way! You are fighting for your life!");
-        return false;
+        return Some("No way! You are fighting for your life!");
     }
 
     if let Ok(mut q) = world.query_one::<&core::PlayerState>(entity) {
@@ -840,36 +833,63 @@ fn can_player_move(world: &World, conn: &mut dyn Connection, entity: core::Entit
                 core::PlayerState::Resting(rest) => match rest {
                     core::RestState::Standing => {}
                     core::RestState::Sitting => {
-                        conn.send_line("You cannot move while sitting down.");
-                        return false;
+                        return Some("You cannot move while sitting down.");
                     }
                     core::RestState::Resting => {
-                        conn.send_line("You cannot move while resting.");
-                        return false;
+                        return Some("You cannot move while resting.");
                     }
                     core::RestState::Sleeping => {
-                        conn.send_line("You cannot move while sleeping.");
-                        return false;
+                        return Some("You cannot move while sleeping.");
                     }
                     core::RestState::Unconscious => {
-                        conn.send_line("You cannot move while unconscious.");
-                        return false;
+                        return Some("You cannot move while unconscious.");
                     }
                     core::RestState::Dead => {}
                 },
                 core::PlayerState::Stunned { .. } => {
-                    conn.send_line("You are stunned and cannot move.");
-                    return false;
+                    return Some("You are stunned and cannot move.");
                 }
                 core::PlayerState::Casting { .. } => {
-                    conn.send_line("You are casting and cannot move.");
-                    return false;
+                    return Some("You are casting and cannot move.");
                 }
             }
         }
     }
 
+    None
+}
+
+fn can_player_move(world: &World, conn: &mut dyn Connection, entity: core::Entity) -> bool {
+    if let Some(reason) = entity_move_block_reason(world, entity) {
+        conn.send_line(reason);
+        return false;
+    }
     true
+}
+
+fn reconcile_explore_quests_and_xp(
+    world: &mut World,
+    conn: &mut dyn Connection,
+    entity: core::Entity,
+    dest: core::Entity,
+) {
+    if let Some(room_key) = world
+        .query_one::<&core::RoomKey>(dest)
+        .ok()
+        .and_then(|mut q| q.get().map(|k| k.0.clone()))
+    {
+        if let Some(templates) = oxide_server::get_templates() {
+            let msgs = core::handle_explore_event(world, entity, &room_key, &templates);
+            if !msgs.is_empty() {
+                for msg in msgs {
+                    conn.send_line(&msg);
+                }
+                for msg in oxide_server::award_xp(world, entity) {
+                    conn.send_line(&msg);
+                }
+            }
+        }
+    }
 }
 
 pub fn move_player(
@@ -939,18 +959,7 @@ pub fn move_player(
     let _ = world.insert(entity, (Position::new(dest), core::Dirty));
     let _ = world.remove_one::<core::PendingHaggle>(entity);
 
-    if let Some(room_key) = world
-        .query_one::<&core::RoomKey>(dest)
-        .ok()
-        .and_then(|mut q| q.get().map(|k| k.0.clone()))
-    {
-        if let Some(templates) = oxide_server::get_templates() {
-            let msgs = core::handle_explore_event(world, entity, &room_key, &templates);
-            for msg in msgs {
-                conn.send_line(&msg);
-            }
-        }
-    }
+    reconcile_explore_quests_and_xp(world, conn, entity, dest);
 
     let dir_long = direction.long_name();
     let opposite = direction.opposite();
@@ -1028,18 +1037,7 @@ pub fn cmd_enter(
     let _ = world.insert(entity, (Position::new(dest), core::Dirty));
     let _ = world.remove_one::<core::PendingHaggle>(entity);
 
-    if let Some(room_key) = world
-        .query_one::<&core::RoomKey>(dest)
-        .ok()
-        .and_then(|mut q| q.get().map(|k| k.0.clone()))
-    {
-        if let Some(templates) = oxide_server::get_templates() {
-            let msgs = core::handle_explore_event(world, entity, &room_key, &templates);
-            for msg in msgs {
-                conn.send_line(&msg);
-            }
-        }
-    }
+    reconcile_explore_quests_and_xp(world, conn, entity, dest);
 
     let actor_name = get_name(world, entity)
         .map(|n| n.0)
@@ -1060,6 +1058,110 @@ pub fn cmd_enter(
     );
 
     cmd_look(world, conn, "", "", registry);
+    trigger_portal_follow(world, registry, entity, room, dest, &portal_kw);
+}
+
+struct FollowerConn<'a> {
+    entity: core::Entity,
+    tx: &'a tokio::sync::mpsc::UnboundedSender<Vec<u8>>,
+}
+
+impl<'a> Connection for FollowerConn<'a> {
+    fn send(&mut self, text: &str) {
+        let _ = self.tx.send(text.as_bytes().to_vec());
+    }
+    fn send_line(&mut self, text: &str) {
+        let _ = self.tx.send(format!("{}\r\n", text).into_bytes());
+    }
+    fn send_raw(&mut self, bytes: &[u8]) {
+        let _ = self.tx.send(bytes.to_vec());
+    }
+    fn id(&self) -> &str {
+        "0"
+    }
+    fn entity(&self) -> Option<core::Entity> {
+        Some(self.entity)
+    }
+    fn set_entity(&mut self, _entity: core::Entity) {}
+    fn disconnect(&mut self) {}
+    fn is_disconnected(&self) -> bool {
+        false
+    }
+    fn flags(&self) -> oxide_server::ConnectionFlags {
+        oxide_server::ConnectionFlags::new()
+    }
+    fn set_flags(&mut self, _flags: oxide_server::ConnectionFlags) {}
+    fn output_sender(&self) -> Option<tokio::sync::mpsc::UnboundedSender<Vec<u8>>> {
+        Some(self.tx.clone())
+    }
+}
+
+fn followers_in_room(world: &World, leader: core::Entity, room: core::Entity) -> Vec<core::Entity> {
+    let mut followers = Vec::new();
+    for (f_eid, (pos, following)) in world.query::<(&core::Position, &core::Following)>().iter() {
+        if pos.room == room && following.target == leader {
+            followers.push(f_eid);
+        }
+    }
+    followers
+}
+
+fn trigger_portal_follow(
+    world: &mut World,
+    registry: &ConnectionRegistry,
+    entity: core::Entity,
+    room: core::Entity,
+    dest: core::Entity,
+    portal_kw: &str,
+) {
+    let followers = followers_in_room(world, entity, room);
+    for follower in followers {
+        if core::is_void_room(world, dest) {
+            if let Some(tx) = registry.sender(follower) {
+                let _ = tx.send("You cannot do that right now\r\n".to_string().into_bytes());
+            }
+            continue;
+        }
+        if entity_move_block_reason(world, follower).is_some() {
+            continue;
+        }
+        let _ = world.insert(follower, (Position::new(dest), core::Dirty));
+        let _ = world.remove_one::<core::PendingHaggle>(follower);
+        let f_name = get_name(world, follower)
+            .map(|n| n.0)
+            .unwrap_or_else(|| "Someone".to_string());
+        broadcast_to_room_except(
+            world,
+            registry,
+            room,
+            follower,
+            &format!("{f_name} enters {portal_kw}."),
+        );
+        broadcast_to_room_except(
+            world,
+            registry,
+            dest,
+            follower,
+            &format!("{f_name} arrives through {portal_kw}."),
+        );
+        if let Some(tx) = registry.sender(follower) {
+            let leader_name = get_name(world, entity).unwrap_or(Name::new("Someone"));
+            let _ = tx.send(
+                format!(
+                    "You follow {} through {portal_kw}.\r\n",
+                    leader_name.as_str()
+                )
+                .into_bytes(),
+            );
+            let mut f_conn = FollowerConn {
+                entity: follower,
+                tx,
+            };
+            reconcile_explore_quests_and_xp(world, &mut f_conn, follower, dest);
+            cmd_look(world, &mut f_conn, "", "", registry);
+        }
+        trigger_portal_follow(world, registry, follower, room, dest, portal_kw);
+    }
 }
 
 fn trigger_follow(
@@ -1074,12 +1176,7 @@ fn trigger_follow(
     let opposite = direction.opposite();
     let opp_long = opposite.long_name();
 
-    let mut followers = Vec::new();
-    for (f_eid, (pos, following)) in world.query::<(&core::Position, &core::Following)>().iter() {
-        if pos.room == room && following.target == entity {
-            followers.push(f_eid);
-        }
-    }
+    let followers = followers_in_room(world, entity, room);
 
     for follower in followers {
         // The Void can only be entered by imm teleport. Never drag a follower
@@ -1088,6 +1185,9 @@ fn trigger_follow(
             if let Some(tx) = registry.sender(follower) {
                 let _ = tx.send("You cannot do that right now\r\n".to_string().into_bytes());
             }
+            continue;
+        }
+        if entity_move_block_reason(world, follower).is_some() {
             continue;
         }
         let _ = world.insert(follower, (Position::new(dest), core::Dirty));
@@ -1100,43 +1200,11 @@ fn trigger_follow(
             let _ = tx
                 .send(format!("You follow {} {dir_long}.\r\n", leader_name.as_str()).into_bytes());
 
-            struct FollowerConn<'a> {
-                entity: core::Entity,
-                tx: &'a tokio::sync::mpsc::UnboundedSender<Vec<u8>>,
-            }
-            impl<'a> Connection for FollowerConn<'a> {
-                fn send(&mut self, text: &str) {
-                    let _ = self.tx.send(text.as_bytes().to_vec());
-                }
-                fn send_line(&mut self, text: &str) {
-                    let _ = self.tx.send(format!("{}\r\n", text).into_bytes());
-                }
-                fn send_raw(&mut self, bytes: &[u8]) {
-                    let _ = self.tx.send(bytes.to_vec());
-                }
-                fn id(&self) -> &str {
-                    "0"
-                }
-                fn entity(&self) -> Option<core::Entity> {
-                    Some(self.entity)
-                }
-                fn set_entity(&mut self, _entity: core::Entity) {}
-                fn disconnect(&mut self) {}
-                fn is_disconnected(&self) -> bool {
-                    false
-                }
-                fn flags(&self) -> oxide_server::ConnectionFlags {
-                    oxide_server::ConnectionFlags::new()
-                }
-                fn set_flags(&mut self, _flags: oxide_server::ConnectionFlags) {}
-                fn output_sender(&self) -> Option<tokio::sync::mpsc::UnboundedSender<Vec<u8>>> {
-                    Some(self.tx.clone())
-                }
-            }
             let mut f_conn = FollowerConn {
                 entity: follower,
                 tx,
             };
+            reconcile_explore_quests_and_xp(world, &mut f_conn, follower, dest);
             cmd_look(world, &mut f_conn, "", "", registry);
         }
 
@@ -1783,13 +1851,20 @@ pub fn cmd_follow(
 
     let mut found_target = None;
     for other in core::entities_in_room(world, room) {
-        if other != entity {
-            if let Ok(mut q_name) = world.query_one::<&Name>(other) {
-                if let Some(name) = q_name.get() {
-                    if name.as_str().eq_ignore_ascii_case(target_name) {
-                        found_target = Some(other);
-                        break;
-                    }
+        if other == entity {
+            continue;
+        }
+        let is_player = world
+            .query_one::<&core::Player>(other)
+            .is_ok_and(|mut q| q.get().is_some());
+        if !is_player {
+            continue;
+        }
+        if let Ok(mut q_name) = world.query_one::<&Name>(other) {
+            if let Some(name) = q_name.get() {
+                if name.as_str().eq_ignore_ascii_case(target_name) {
+                    found_target = Some(other);
+                    break;
                 }
             }
         }
@@ -2874,5 +2949,81 @@ mod tests {
             .ok()
             .and_then(|mut q| q.get().cloned())
             .is_none());
+    }
+
+    #[test]
+    fn test_look_corpse_follow_gating_and_portal_follow() {
+        let (mut world, _void_room, room_a, room_b) = test_world();
+        let (leader, mut leader_conn, mut registry) = test_player(&mut world, room_a);
+        world.insert(leader, (core::Stamina::new(100),)).unwrap();
+
+        // Corpse resolves as Corpse (not Player), and cmd_follow rejects corpses
+        let _corpse = world.spawn((
+            core::Position::new(room_a),
+            core::Name::new("Corpse of Goblin"),
+            core::Corpse {
+                owner: None,
+                owner_db_id: None,
+                created_at: std::time::Instant::now(),
+                decay_secs: 300,
+                lootable_by: core::LootRule::Public,
+                faction_id: None,
+            },
+            core::Inventory::new(),
+        ));
+        assert!(matches!(
+            find_target_in_room(&mut world, room_a, leader, "corpse"),
+            Some((TargetKind::Corpse, _))
+        ));
+        cmd_follow(&mut world, &mut leader_conn, "follow", "corpse", &registry);
+        let lines = leader_conn.take_lines();
+        assert!(lines.iter().any(|l| l.contains("don't see them here")));
+
+        // Spawn two followers: awake_follower + sleeping_follower
+        let awake_follower = world.spawn((
+            Position::new(room_a),
+            Name::new("AwakeFollower"),
+            core::Player::new(2),
+            core::Following {
+                target: leader,
+                autofollow: true,
+            },
+        ));
+        let (tx_a, _rx_a) = tokio::sync::mpsc::unbounded_channel();
+        registry.register(awake_follower, tx_a);
+
+        let sleeping_follower = world.spawn((
+            Position::new(room_a),
+            Name::new("SleepingFollower"),
+            core::Player::new(3),
+            core::PlayerState::Resting(core::RestState::Sleeping),
+            core::Following {
+                target: leader,
+                autofollow: true,
+            },
+        ));
+        let (tx_s, _rx_s) = tokio::sync::mpsc::unbounded_channel();
+        registry.register(sleeping_follower, tx_s);
+
+        cmd_move(&mut world, &mut leader_conn, "east", "", &registry);
+        assert_eq!(get_pos_room(&world, leader), Some(room_b));
+        assert_eq!(get_pos_room(&world, awake_follower), Some(room_b));
+        assert_eq!(get_pos_room(&world, sleeping_follower), Some(room_a));
+
+        // Portal follow via cmd_enter: awake_follower follows leader back to room_a
+        world
+            .insert(
+                room_b,
+                (core::RoomPortals(vec![core::PortalExit::new(
+                    "archway",
+                    room_a,
+                    "A shimmering archway.",
+                )]),),
+            )
+            .unwrap();
+        cmd_enter(&mut world, &mut leader_conn, "enter", "archway", &registry);
+        assert_eq!(get_pos_room(&world, leader), Some(room_a));
+        assert_eq!(get_pos_room(&world, awake_follower), Some(room_a));
+        assert_eq!(get_pos_room(&world, sleeping_follower), Some(room_a));
     }
 }

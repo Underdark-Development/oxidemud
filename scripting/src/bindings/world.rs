@@ -494,46 +494,59 @@ pub fn register(engine: &mut Engine) {
     });
 
     // Combat-integrated damage dealing
-    engine.register_fn(
-        "damage",
-        |target: Entity, amount: i64, damage_type_str: String| -> i64 {
-            let dtype = DamageType::from_str(&damage_type_str).unwrap_or(DamageType::Magic);
-            let attacker = current_script_context()
-                .and_then(|ctx| ctx.actor.or(Some(ctx.entity)))
-                .unwrap_or(target);
-
-            with_current_world(|w| {
-                let (final_dmg, _killed, _unconscious, _xp, _corpse) =
-                    oxide_core::systems::combat::apply_damage(
-                        w,
-                        attacker,
-                        target,
-                        amount as i32,
-                        dtype,
-                    );
-                final_dmg as i64
-            })
-            .unwrap_or(0)
-        },
-    );
-
-    engine.register_fn("damage", |target: Entity, amount: i64| -> i64 {
+    fn apply_script_damage(target: Entity, amount: i64, dtype: DamageType) -> i64 {
         let attacker = current_script_context()
             .and_then(|ctx| ctx.actor.or(Some(ctx.entity)))
             .unwrap_or(target);
 
         with_current_world(|w| {
-            let (final_dmg, _killed, _unconscious, _xp, _corpse) =
+            let (final_dmg, killed, _unconscious, _xp, _corpse) =
                 oxide_core::systems::combat::apply_damage(
                     w,
                     attacker,
                     target,
                     amount as i32,
-                    DamageType::True,
+                    dtype,
                 );
+            if killed && attacker != target {
+                let is_player_attacker = w
+                    .query_one::<&oxide_core::Player>(attacker)
+                    .is_ok_and(|mut q| q.get().is_some());
+                if is_player_attacker {
+                    let recipients = oxide_core::eligible_group_members_in_room(w, attacker);
+                    for recipient in recipients {
+                        let is_player = w
+                            .query_one::<&oxide_core::Player>(recipient)
+                            .is_ok_and(|mut q| q.get().is_some());
+                        if !is_player {
+                            continue;
+                        }
+                        let msgs = crate::trigger_award_xp(w, recipient);
+                        if !msgs.is_empty() {
+                            if let Some(bridge) = oxide_core::get_message_bridge() {
+                                for msg in msgs {
+                                    bridge.send_to_entity(recipient, &msg);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             final_dmg as i64
         })
         .unwrap_or(0)
+    }
+
+    engine.register_fn(
+        "damage",
+        |target: Entity, amount: i64, damage_type_str: String| -> i64 {
+            let dtype = DamageType::from_str(&damage_type_str).unwrap_or(DamageType::Magic);
+            apply_script_damage(target, amount, dtype)
+        },
+    );
+
+    engine.register_fn("damage", |target: Entity, amount: i64| -> i64 {
+        apply_script_damage(target, amount, DamageType::True)
     });
 }
 

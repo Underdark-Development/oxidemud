@@ -1,5 +1,5 @@
 use crate::templates::{ClassTemplate, DeityPolicy, DeityTemplate, PrayerEffect};
-use crate::{ActiveEffect, Entity, Health, Mana, Stamina, World};
+use crate::{Entity, Health, Mana, Stamina, World};
 
 /// Breakdown of whether a character satisfies a deity's adoption requirements.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -153,22 +153,39 @@ pub fn apply_prayer_effect(
         }
     }
 
-    let active_effect = ActiveEffect {
-        source: format!("prayer:{deity_id}"),
-        stat: Some(effect.buff_id.clone()),
-        amount: Some(1),
-        aura_id: None,
-        radius: None,
-    };
-    let mut effects = world
-        .query_one::<&Vec<ActiveEffect>>(entity)
+    let mut script_effects = world
+        .query_one::<&crate::ActiveScriptEffects>(entity)
         .ok()
         .and_then(|mut q| q.get().cloned())
         .unwrap_or_default();
-    effects.retain(|e| !e.source.starts_with("prayer:"));
-    effects.push(active_effect);
-    let _ = world.remove_one::<Vec<ActiveEffect>>(entity);
-    let _ = world.insert(entity, (effects,));
+    script_effects
+        .effects
+        .retain(|e| !e.source.starts_with("prayer:"));
+    if effect.duration_secs > 0 {
+        let remaining_secs = u32::try_from(effect.duration_secs).unwrap_or(u32::MAX);
+        script_effects.add_or_replace(crate::ActiveScriptEffect {
+            id: format!("prayer:{deity_id}"),
+            display_name: effect.buff_id.clone(),
+            source: format!("prayer:{deity_id}"),
+            description: effect.description.clone(),
+            remaining_secs,
+            expire_message: Some(format!("Your blessing from {} fades.", deity_id)),
+            affects_display: None,
+            show_remaining_time: true,
+            visible_in_affects: true,
+            name_prefix: None,
+            name_suffix: None,
+            short_desc_override: None,
+            visible_on_look: false,
+            look_aura: None,
+            expire_conditions: vec![crate::EffectExpireCondition::Timer],
+            params: std::collections::HashMap::new(),
+        });
+    }
+    let _ = world.remove_one::<crate::ActiveScriptEffects>(entity);
+    if !script_effects.effects.is_empty() {
+        let _ = world.insert(entity, (script_effects,));
+    }
 
     messages
 }
@@ -275,13 +292,26 @@ mod tests {
                 current: 20,
                 max: 100,
             },
-            vec![ActiveEffect {
-                source: "prayer:luna".to_string(),
-                stat: Some("old".to_string()),
-                amount: Some(1),
-                aura_id: None,
-                radius: None,
-            }],
+            crate::ActiveScriptEffects {
+                effects: vec![crate::ActiveScriptEffect {
+                    id: "prayer:luna".to_string(),
+                    display_name: "old".to_string(),
+                    source: "prayer:luna".to_string(),
+                    description: "Old blessing.".to_string(),
+                    remaining_secs: 30,
+                    expire_message: None,
+                    affects_display: None,
+                    show_remaining_time: true,
+                    visible_in_affects: true,
+                    name_prefix: None,
+                    name_suffix: None,
+                    short_desc_override: None,
+                    visible_on_look: false,
+                    look_aura: None,
+                    expire_conditions: vec![crate::EffectExpireCondition::Timer],
+                    params: std::collections::HashMap::new(),
+                }],
+            },
         ));
 
         let effect = PrayerEffect {
@@ -309,13 +339,15 @@ mod tests {
         assert_eq!(stam, 70);
 
         let effects = world
-            .query_one::<&Vec<ActiveEffect>>(entity)
+            .query_one::<&crate::ActiveScriptEffects>(entity)
             .unwrap()
             .get()
             .unwrap()
+            .effects
             .clone();
         assert_eq!(effects.len(), 1);
         assert_eq!(effects[0].source, "prayer:solaris");
-        assert_eq!(effects[0].stat.as_deref(), Some("solar_blessing"));
+        assert_eq!(effects[0].display_name, "solar_blessing");
+        assert_eq!(effects[0].remaining_secs, 60);
     }
 }

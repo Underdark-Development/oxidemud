@@ -456,6 +456,12 @@ pub fn cmd_shout(
     let target_msg_rendered = target_msg_parsed.render(true, true);
     let target_msg_bytes = format!("{}\r\n", target_msg_rendered).into_bytes();
 
+    let sender_silent = world
+        .query_one::<&core::RoomFlags>(room)
+        .ok()
+        .and_then(|mut q| q.get().map(|f| f.is_silent()))
+        .unwrap_or(false);
+
     for &other in &registry.connected_entities() {
         if other == entity {
             continue;
@@ -465,9 +471,22 @@ pub fn cmd_shout(
             continue;
         }
         if let Some(other_room) = get_pos_room(world, other) {
+            if sender_silent && other_room != room {
+                continue;
+            }
+            if other_room != room
+                && world
+                    .query_one::<&core::RoomFlags>(other_room)
+                    .ok()
+                    .and_then(|mut q| q.get().map(|f| f.is_silent()))
+                    .unwrap_or(false)
+            {
+                continue;
+            }
             if let Ok(mut q) = world.query_one::<&core::RoomKey>(other_room) {
                 if let Some(sk) = q.get() {
-                    if sk.0.starts_with(&area_id) {
+                    let other_area = sk.0.split_once(':').map(|(a, _)| a).unwrap_or(&sk.0);
+                    if other_area == area_id {
                         if let Some(tx) = registry.sender(other) {
                             let _ = tx.send(target_msg_bytes.clone());
                         }
@@ -638,10 +657,16 @@ fn send_to_channel(
         .map(|n| n.0.clone())
         .unwrap_or_else(|| "Someone".to_string());
 
-    let msg_fmt = if ch.is_ooc {
-        message.to_string()
-    } else {
+    let is_ghost = world
+        .query_one::<&core::PlayerState>(entity)
+        .ok()
+        .and_then(|mut q| q.get().map(|s| matches!(s, core::PlayerState::Dead)))
+        .unwrap_or(false);
+
+    let msg_fmt = if !ch.is_ooc && is_ghost {
         format_ghost_text(message)
+    } else {
+        message.to_string()
     };
 
     // Sender message — "You" instead of player name
@@ -1594,5 +1619,66 @@ mod tests {
         cmd_shout(&mut world, &mut conn, "shout", "Hello!", &conn_reg);
         let lines = conn.take_lines();
         assert!(lines.iter().any(|l| l.contains("You shout")));
+    }
+
+    #[test]
+    fn test_phase5_channel_living_not_garbled_and_shout_area_and_silent_room() {
+        let mut world = World::new();
+        let room_vale = world.spawn((
+            core::Room::new("Square", "Town square"),
+            core::RoomKey("vale:square".to_string()),
+            core::RoomFlags(0),
+        ));
+        let room_vale_silent = world.spawn((
+            core::Room::new("Library", "A silent room"),
+            core::RoomKey("vale:library".to_string()),
+            core::RoomFlags(core::ROOM_SILENT),
+        ));
+        let room_vale_east = world.spawn((
+            core::Room::new("Outpost", "Vale East outpost"),
+            core::RoomKey("vale_east:outpost".to_string()),
+            core::RoomFlags(0),
+        ));
+
+        let (sender, mut sender_conn, mut registry) = test_player(&mut world, room_vale);
+        world
+            .insert(
+                sender,
+                (
+                    core::PlayerState::default(),
+                    core::Level(5),
+                    core::ChannelPrefs::default(),
+                ),
+            )
+            .unwrap();
+
+        let silent_listener = world.spawn((
+            core::Position::new(room_vale_silent),
+            core::Name::new("Librarian"),
+            core::Player::new(2),
+            core::ChannelPrefs::default(),
+        ));
+        let (tx_silent, mut rx_silent) = tokio::sync::mpsc::unbounded_channel();
+        registry.register(silent_listener, tx_silent);
+
+        let east_listener = world.spawn((
+            core::Position::new(room_vale_east),
+            core::Name::new("EastGuard"),
+            core::Player::new(3),
+            core::ChannelPrefs::default(),
+        ));
+        let (tx_east, mut rx_east) = tokio::sync::mpsc::unbounded_channel();
+        registry.register(east_listener, tx_east);
+
+        // Non-OOC IC channel must NOT garble a living player
+        send_to_channel(&world, &registry, sender, "gossip", "clear message").unwrap();
+        let east_msg = String::from_utf8_lossy(&rx_east.try_recv().unwrap()).to_string();
+        assert!(east_msg.contains("clear message"), "got: {east_msg}");
+        while rx_silent.try_recv().is_ok() {}
+
+        // Shout from `vale:square` must NOT cross to `vale_east:outpost` OR enter `ROOM_SILENT`
+        cmd_shout(&mut world, &mut sender_conn, "shout", "Hear ye!", &registry);
+        assert!(rx_east.try_recv().is_err());
+        assert!(rx_silent.try_recv().is_err());
     }
 }

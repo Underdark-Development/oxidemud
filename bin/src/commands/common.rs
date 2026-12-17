@@ -163,3 +163,22 @@ pub fn find_item_in_inv_or_room(
 ) -> Option<core::Entity> {
     find_item_in_inventory(world, player, query).or_else(|| find_item_in_room(world, room, query))
 }
+
+/// Reconcile gather quest objectives for `player` and check for level-up XP
+/// rewards if any quest auto-completed.
+pub fn reconcile_quests_and_award_xp(
+    world: &mut core::World,
+    conn: &mut dyn Connection,
+    player: core::Entity,
+    templates: &core::templates::TemplateRegistry,
+) {
+    let msgs = core::reconcile_gather_objectives(world, player, templates);
+    if !msgs.is_empty() {
+        for msg in msgs {
+            conn.send_line(&msg);
+        }
+        for msg in oxide_server::award_xp(world, player) {
+            conn.send_line(&msg);
+        }
+    }
+}

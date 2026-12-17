@@ -7,44 +7,25 @@ use crate::{
 };
 use std::collections::{HashMap, HashSet};
 
-/// Reconciles all gather objectives for a player by scanning their inventory/equipment.
+/// Reconciles all gather objectives for a player by scanning their inventory.
 pub fn reconcile_gather_objectives(
     world: &mut World,
     player: Entity,
     templates: &TemplateRegistry,
 ) -> Vec<String> {
+    reconcile_gather_objectives_inner(world, player, templates, true)
+}
+
+fn reconcile_gather_objectives_inner(
+    world: &mut World,
+    player: Entity,
+    templates: &TemplateRegistry,
+    allow_auto_complete: bool,
+) -> Vec<String> {
     let mut messages = Vec::new();
 
-    // 1. Get the current inventory and equipment item counts
-    let mut item_counts: HashMap<String, u32> = HashMap::new();
-
-    if let Ok(mut q_inv) = world.query_one::<&Inventory>(player) {
-        if let Some(inv) = q_inv.get() {
-            for item_entity in &inv.0 {
-                if let Ok(mut q_item) = world.query_one::<&Item>(*item_entity) {
-                    if let Some(item_comp) = q_item.get() {
-                        *item_counts
-                            .entry(item_comp.template_id.clone())
-                            .or_insert(0) += 1;
-                    }
-                }
-            }
-        }
-    }
-
-    if let Ok(mut q_eq) = world.query_one::<&crate::Equipment>(player) {
-        if let Some(eq) = q_eq.get() {
-            for (_slot, item_entity) in &eq.slots {
-                if let Ok(mut q_item) = world.query_one::<&Item>(*item_entity) {
-                    if let Some(item_comp) = q_item.get() {
-                        *item_counts
-                            .entry(item_comp.template_id.clone())
-                            .or_insert(0) += 1;
-                    }
-                }
-            }
-        }
-    }
+    // 1. Get the current inventory item counts (equipped gear is excluded)
+    let item_counts = count_inventory_items(world, player);
 
     // 2. Query QuestLog
     let mut q_log = match world.query_one::<&mut QuestLog>(player) {
@@ -57,6 +38,7 @@ pub fn reconcile_gather_objectives(
     };
 
     let mut dirty = false;
+    let mut updated_quests = Vec::new();
 
     for (quest_id, progress) in &mut quest_log.active {
         let Some(quest_def) = templates.quests.get(quest_id) else {
@@ -99,6 +81,7 @@ pub fn reconcile_gather_objectives(
         }
 
         if quest_updated {
+            updated_quests.push((quest_id.to_string(), quest_def.auto_complete));
             let all_done = progress.objectives.iter().all(|o| o.completed);
             if all_done && !quest_def.auto_complete {
                 messages.push(format!(
@@ -115,12 +98,34 @@ pub fn reconcile_gather_objectives(
         }
     }
 
+    drop(q_log);
     if dirty {
-        drop(q_log);
         let _ = world.insert(player, (Dirty,));
     }
 
+    if allow_auto_complete && !updated_quests.is_empty() {
+        process_quest_updates(world, player, updated_quests, templates, &mut messages);
+    }
+
     messages
+}
+
+fn count_inventory_items(world: &World, player: Entity) -> HashMap<String, u32> {
+    let mut item_counts: HashMap<String, u32> = HashMap::new();
+    if let Ok(mut q_inv) = world.query_one::<&Inventory>(player) {
+        if let Some(inv) = q_inv.get() {
+            for item_entity in &inv.0 {
+                if let Ok(mut q_item) = world.query_one::<&Item>(*item_entity) {
+                    if let Some(item_comp) = q_item.get() {
+                        *item_counts
+                            .entry(item_comp.template_id.clone())
+                            .or_insert(0) += 1;
+                    }
+                }
+            }
+        }
+    }
+    item_counts
 }
 
 /// Evaluates kill events for the player, advancing matching kill objectives.
@@ -293,19 +298,8 @@ pub fn handle_talk_event(
 ) -> Vec<String> {
     let mut messages = Vec::new();
 
-    // Collect item templates currently in inventory
-    let mut inventory_items = HashSet::new();
-    if let Ok(mut q_inv) = world.query_one::<&Inventory>(player) {
-        if let Some(inv) = q_inv.get() {
-            for item_entity in &inv.0 {
-                if let Ok(mut q_item) = world.query_one::<&Item>(*item_entity) {
-                    if let Some(item_comp) = q_item.get() {
-                        inventory_items.insert(item_comp.template_id.clone());
-                    }
-                }
-            }
-        }
-    }
+    // Collect item template counts currently in inventory
+    let mut inventory_counts = count_inventory_items(world, player);
 
     let mut q_log = match world.query_one::<&mut QuestLog>(player) {
         Ok(q) => q,
@@ -318,6 +312,7 @@ pub fn handle_talk_event(
 
     let mut dirty = false;
     let mut updated_quests = Vec::new();
+    let mut deliver_to_consume: Vec<String> = Vec::new();
 
     for (quest_id, progress) in &mut quest_log.active {
         let Some(quest_def) = templates.quests.get(quest_id) else {
@@ -348,8 +343,13 @@ pub fn handle_talk_event(
                     dirty = true;
                 }
                 QuestObjective::Deliver { item, npc }
-                    if npc == npc_template_id && inventory_items.contains(item) =>
+                    if npc == npc_template_id
+                        && inventory_counts.get(item).copied().unwrap_or(0) > 0 =>
                 {
+                    if let Some(cnt) = inventory_counts.get_mut(item) {
+                        *cnt -= 1;
+                    }
+                    deliver_to_consume.push(item.clone());
                     obj_progress.current = 1;
                     obj_progress.completed = true;
                     let item_name = templates
@@ -392,6 +392,9 @@ pub fn handle_talk_event(
     }
 
     drop(q_log);
+    for item_id in deliver_to_consume {
+        let _ = consume_items(world, player, &item_id, 1);
+    }
     if dirty {
         let _ = world.insert(player, (Dirty,));
     }
@@ -528,8 +531,8 @@ pub fn complete_quest(
         return Err("You are not on that quest.".to_string());
     }
 
-    // Recalculate gather counts to ensure accuracy
-    let _ = reconcile_gather_objectives(world, player, templates);
+    // Recalculate gather counts to ensure accuracy (without triggering recursive auto_complete)
+    let _ = reconcile_gather_objectives_inner(world, player, templates, false);
 
     // Verify all objectives are complete
     {
@@ -548,17 +551,26 @@ pub fn complete_quest(
         }
     }
 
-    // Consume deliverables (Gather and Deliver items are turned in)
+    // Aggregate total required Gather items across all objectives in this quest
+    // (Deliver items are already consumed when delivered to the target NPC in handle_talk_event)
+    let mut required_gather: HashMap<String, u32> = HashMap::new();
     for objective in &quest_def.objectives {
-        match objective {
-            QuestObjective::Gather { item, count } => {
-                consume_items(world, player, item, *count);
-            }
-            QuestObjective::Deliver { item, .. } => {
-                consume_items(world, player, item, 1);
-            }
-            _ => {}
+        if let QuestObjective::Gather { item, count } = objective {
+            *required_gather.entry(item.clone()).or_insert(0) += *count;
         }
+    }
+
+    // Verify inventory holds the full required aggregate counts before consuming any
+    let inv_counts = count_inventory_items(world, player);
+    for (item_id, needed) in &required_gather {
+        let held = inv_counts.get(item_id).copied().unwrap_or(0);
+        if held < *needed {
+            return Err("You do not have all required items in your inventory.".to_string());
+        }
+    }
+
+    for (item_id, needed) in &required_gather {
+        consume_items(world, player, item_id, *needed)?;
     }
 
     // Move from active to completed
@@ -662,33 +674,53 @@ pub fn abandon_quest(
 }
 
 /// Consumes `count` items with the given `template_id` from the player's inventory.
-fn consume_items(world: &mut World, player: Entity, item_template_id: &str, count: u32) {
-    let mut to_despawn = Vec::new();
+/// Verifies at least `count` matching items exist before removing any.
+fn consume_items(
+    world: &mut World,
+    player: Entity,
+    item_template_id: &str,
+    count: u32,
+) -> Result<(), String> {
+    if count == 0 {
+        return Ok(());
+    }
+    let to_despawn;
 
-    if let Ok(mut q_inv) = world.query_one::<&mut Inventory>(player) {
-        if let Some(inv) = q_inv.get() {
-            let mut remaining = count;
-            inv.0.retain(|item_entity| {
-                if remaining == 0 {
-                    return true;
-                }
-                if let Ok(mut q_item) = world.query_one::<&Item>(*item_entity) {
-                    if let Some(item_comp) = q_item.get() {
-                        if item_comp.template_id == item_template_id {
-                            to_despawn.push(*item_entity);
-                            remaining -= 1;
-                            return false;
-                        }
-                    }
-                }
-                true
-            });
+    {
+        let mut q_inv = world
+            .query_one::<&mut Inventory>(player)
+            .map_err(|_| "You do not have an inventory.".to_string())?;
+        let inv = q_inv
+            .get()
+            .ok_or_else(|| "You do not have an inventory.".to_string())?;
+
+        let matching: Vec<Entity> = inv
+            .0
+            .iter()
+            .copied()
+            .filter(|&item_entity| {
+                world
+                    .query_one::<&Item>(item_entity)
+                    .ok()
+                    .and_then(|mut q_item| q_item.get().map(|i| i.template_id == item_template_id))
+                    .unwrap_or(false)
+            })
+            .take(count as usize)
+            .collect();
+
+        if (matching.len() as u32) < count {
+            return Err("You do not have all required items in your inventory.".to_string());
         }
+
+        let consume_set: HashSet<Entity> = matching.iter().copied().collect();
+        inv.0.retain(|e| !consume_set.contains(e));
+        to_despawn = matching;
     }
 
     for item_entity in to_despawn {
         let _ = world.despawn(item_entity);
     }
+    Ok(())
 }
 
 fn process_quest_updates(
@@ -1228,5 +1260,123 @@ mod tests {
         let log = q_log.get().unwrap();
         assert!(log.completed.contains("auto_complete_quest"));
         assert!(!log.active.contains_key("auto_complete_quest"));
+    }
+
+    #[test]
+    fn test_quest_deliver_consumes_on_talk_gather_ignores_equipped_and_auto_completes() {
+        let mut world = World::new();
+        let mut templates = make_templates();
+
+        templates.quests.insert(
+            "auto_gather_quest".to_string(),
+            QuestDef {
+                id: "auto_gather_quest".to_string(),
+                name: "Auto Gather Quest".to_string(),
+                description: "Gather pelts.".to_string(),
+                level_requirement: 1,
+                repeatable: false,
+                auto_complete: true,
+                giver_npc: None,
+                turn_in_npc: None,
+                prerequisites: Vec::new(),
+                objectives: vec![QuestObjective::Gather {
+                    item: "wolf_pelt".to_string(),
+                    count: 1,
+                }],
+                rewards: QuestRewards {
+                    xp: 40,
+                    gold: 5,
+                    items: Vec::new(),
+                    faction: Vec::new(),
+                },
+                scripts: None,
+                params: HashMap::new(),
+            },
+        );
+        templates.quests.insert(
+            "deliver_quest".to_string(),
+            QuestDef {
+                id: "deliver_quest".to_string(),
+                name: "Deliver Quest".to_string(),
+                description: "Deliver parcel.".to_string(),
+                level_requirement: 1,
+                repeatable: false,
+                auto_complete: false,
+                giver_npc: None,
+                turn_in_npc: Some("quest_giver".to_string()),
+                prerequisites: Vec::new(),
+                objectives: vec![QuestObjective::Deliver {
+                    item: "wolf_pelt".to_string(),
+                    npc: "quest_giver".to_string(),
+                }],
+                rewards: QuestRewards {
+                    xp: 25,
+                    gold: 0,
+                    items: Vec::new(),
+                    faction: Vec::new(),
+                },
+                scripts: None,
+                params: HashMap::new(),
+            },
+        );
+
+        let worn_pelt = world.spawn((Item::new("wolf_pelt"), Name::new("Wolf Pelt")));
+        let mut eq = crate::Equipment::new();
+        eq.equip(crate::EquipmentSlot::Back, worn_pelt);
+        let player = world.spawn((
+            QuestLog::new(),
+            Level(1),
+            Experience(0),
+            Wallet::new(0, 0, 0, 0),
+            Inventory::new(),
+            eq,
+        ));
+
+        accept_quest(&mut world, player, "auto_gather_quest", &templates).unwrap();
+        // Equipped pelt must NOT count toward gather objective
+        let msgs = reconcile_gather_objectives(&mut world, player, &templates);
+        assert!(msgs.is_empty());
+
+        // Move pelt to inventory -> auto_complete triggers and consumes pelt
+        let bag_pelt = world.spawn((Item::new("wolf_pelt"), Name::new("Wolf Pelt")));
+        world
+            .query_one::<&mut Inventory>(player)
+            .unwrap()
+            .get()
+            .unwrap()
+            .0
+            .push(bag_pelt);
+        let msgs = reconcile_gather_objectives(&mut world, player, &templates);
+        assert!(msgs
+            .iter()
+            .any(|m| m.contains("completed the quest: Auto Gather Quest")));
+        assert!(world
+            .query_one::<&Inventory>(player)
+            .unwrap()
+            .get()
+            .unwrap()
+            .0
+            .is_empty());
+
+        // Deliver quest consumes delivered item on talk_event and allows turn-in afterward
+        let parcel = world.spawn((Item::new("wolf_pelt"), Name::new("Wolf Pelt")));
+        world
+            .query_one::<&mut Inventory>(player)
+            .unwrap()
+            .get()
+            .unwrap()
+            .0
+            .push(parcel);
+        accept_quest(&mut world, player, "deliver_quest", &templates).unwrap();
+        let talk_msgs = handle_talk_event(&mut world, player, "quest_giver", &templates);
+        assert!(talk_msgs.iter().any(|m| m.contains("Deliver")));
+        assert!(world
+            .query_one::<&Inventory>(player)
+            .unwrap()
+            .get()
+            .unwrap()
+            .0
+            .is_empty());
+        assert!(complete_quest(&mut world, player, "deliver_quest", &templates).is_ok());
     }
 }

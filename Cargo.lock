@@ -1714,6 +1714,7 @@ name = "oxide-ws-rpc"
 version = "0.16.1"
 dependencies = [
  "futures-util",
+ "rustls",
  "serde",
  "serde_json",
  "thiserror 2.0.18",

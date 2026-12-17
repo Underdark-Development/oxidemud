@@ -1,8 +1,71 @@
 use crate::{
     ActiveEffect, Armor, DbId, Entity, Equipment, EquipmentSlot, Formation, Group, GroupInvite,
-    GroupManager, GroupMember, GroupMemberInfo, GroupRole, LootMode, Name, Player, Position, World,
+    GroupManager, GroupMember, GroupMemberInfo, GroupRole, Health, LootMode, Name, Player,
+    PlayerState, Position, RestState, World,
 };
 use std::time::{Duration, Instant};
+
+/// Collect `actor` plus all conscious, non-dead group members standing in `actor`'s room.
+pub fn eligible_group_members_in_room(world: &World, actor: Entity) -> Vec<Entity> {
+    let mut members = vec![actor];
+    let Some(room) = world
+        .query_one::<&Position>(actor)
+        .ok()
+        .and_then(|mut q| q.get().map(|p| p.room))
+    else {
+        return members;
+    };
+
+    let Some(group_entity) = world
+        .query_one::<&GroupMember>(actor)
+        .ok()
+        .and_then(|mut q| q.get().map(|gm| gm.group_id))
+    else {
+        return members;
+    };
+
+    let Ok(mut q_group) = world.query_one::<&Group>(group_entity) else {
+        return members;
+    };
+    let Some(group) = q_group.get() else {
+        return members;
+    };
+
+    for m in &group.members {
+        let Some(m_ent) = m.entity else {
+            continue;
+        };
+        if m_ent == actor {
+            continue;
+        }
+        let m_room = world
+            .query_one::<&Position>(m_ent)
+            .ok()
+            .and_then(|mut q| q.get().map(|p| p.room));
+        let m_conscious = world
+            .query_one::<&Health>(m_ent)
+            .ok()
+            .and_then(|mut q| q.get().map(|h| h.is_conscious()))
+            .unwrap_or(false);
+        let m_dead_state = world
+            .query_one::<&PlayerState>(m_ent)
+            .ok()
+            .and_then(|mut q| {
+                q.get().map(|ps| {
+                    matches!(
+                        ps,
+                        PlayerState::Dead | PlayerState::Resting(RestState::Dead)
+                    )
+                })
+            })
+            .unwrap_or(false);
+        if m_room == Some(room) && m_conscious && !m_dead_state {
+            members.push(m_ent);
+        }
+    }
+
+    members
+}
 
 fn find_player_by_name(world: &World, name: &str) -> Option<Entity> {
     for (ent, (n_comp, _player_comp)) in world.query::<(&Name, &Player)>().iter() {
@@ -340,7 +403,7 @@ pub fn handle_group_kick(
     world: &mut World,
     leader: Entity,
     target_name: &str,
-) -> Result<(Entity, Entity, String), String> {
+) -> Result<(Entity, Option<Entity>, String), String> {
     let gm = world
         .query_one::<&GroupMember>(leader)
         .ok()
@@ -363,17 +426,29 @@ pub fn handle_group_kick(
                 .iter()
                 .position(|m| m.name.eq_ignore_ascii_case(target_name))
             {
+                if group.members[pos].entity == Some(leader) {
+                    return Err(
+                        "You cannot kick yourself. Use 'group disband' or 'group leave'."
+                            .to_string(),
+                    );
+                }
                 let m_info = group.members.remove(pos);
                 kicked_entity = m_info.entity;
 
                 let active_members: Vec<Entity> =
                     group.members.iter().filter_map(|m| m.entity).collect();
 
-                if active_members.is_empty() {
+                if group.members.len() <= 1 || active_members.is_empty() {
                     disbanded = true;
-                } else if active_members.len() == 1 && group.members.len() == 1 {
-                    disbanded = true;
-                    lone_member_to_clean = Some(active_members[0]);
+                    if group.members.len() == 1 && active_members.len() == 1 {
+                        lone_member_to_clean = Some(active_members[0]);
+                    } else if active_members.len() > 1 {
+                        unreachable!();
+                    } else {
+                        for ent in active_members {
+                            lone_member_to_clean = Some(ent);
+                        }
+                    }
                 }
             } else {
                 return Err(format!("{} is not in your group.", target_name));
@@ -381,15 +456,15 @@ pub fn handle_group_kick(
         }
     }
 
-    let kicked = kicked_entity.ok_or_else(|| format!("{} is not in your group.", target_name))?;
-
     if let Some(lone) = lone_member_to_clean {
         let _ = world.remove_one::<GroupMember>(lone);
         let _ = world.insert(lone, (crate::Dirty,));
     }
 
-    let _ = world.remove_one::<GroupMember>(kicked);
-    let _ = world.insert(kicked, (crate::Dirty,));
+    if let Some(kicked) = kicked_entity {
+        let _ = world.remove_one::<GroupMember>(kicked);
+        let _ = world.insert(kicked, (crate::Dirty,));
+    }
 
     if disbanded {
         let _ = world.despawn(group_entity);
@@ -397,7 +472,7 @@ pub fn handle_group_kick(
 
     Ok((
         group_entity,
-        kicked,
+        kicked_entity,
         format!("You have kicked {} from the group.", target_name),
     ))
 }
@@ -675,9 +750,7 @@ pub fn run_group_cleanup(world: &mut World, current_time: Instant) {
             }
         });
 
-        let active_count = members.iter().filter(|m| m.entity.is_some()).count();
-
-        if active_count == 0 || members.len() <= 1 {
+        if members.len() <= 1 {
             groups_to_disband.push(group_entity);
         } else if members.len() != old_len {
             groups_to_update.push((group_entity, members));
@@ -1070,5 +1143,51 @@ mod tests {
         assert!(!world
             .query_one::<&crate::Dirty>(p3)
             .is_ok_and(|mut q| q.get().is_some()));
+    }
+
+    #[test]
+    fn test_group_offline_grace_preserved_and_kick_offline_or_self() {
+        let mut world = World::new();
+        let gm = get_or_create_group_manager(&mut world);
+        let _ = gm;
+
+        let alice = setup_test_player(&mut world, "Alice");
+        let bob = setup_test_player(&mut world, "Bob");
+        let carol = setup_test_player(&mut world, "Carol");
+
+        handle_group_invite(&mut world, alice, "Bob").unwrap();
+        handle_group_accept(&mut world, bob).unwrap();
+        handle_group_invite(&mut world, alice, "Carol").unwrap();
+        handle_group_accept(&mut world, carol).unwrap();
+
+        let group_ent = world
+            .query_one::<&GroupMember>(alice)
+            .unwrap()
+            .get()
+            .unwrap()
+            .group_id;
+
+        // Self-kick must be rejected without corrupting leadership
+        let self_kick = handle_group_kick(&mut world, alice, "Alice");
+        assert!(self_kick.is_err());
+
+        // Bob disconnects, then Carol kicks or disconnects -> offline grace preserves group for 60s
+        handle_player_disconnect_group(&mut world, bob);
+        // Kick offline Bob cleanly
+        let offline_kick = handle_group_kick(&mut world, alice, "Bob").unwrap();
+        assert_eq!(offline_kick.1, None);
+
+        // Now Alice and Carol disconnect within grace -> group stays alive until grace expires
+        handle_player_disconnect_group(&mut world, carol);
+        handle_player_disconnect_group(&mut world, alice);
+
+        let now = Instant::now();
+        run_group_cleanup(&mut world, now + Duration::from_secs(30));
+        assert!(world
+            .query_one::<&Group>(group_ent)
+            .is_ok_and(|mut q| q.get().is_some()));
+
+        run_group_cleanup(&mut world, now + Duration::from_secs(65));
+        assert!(world.query_one::<&Group>(group_ent).is_err());
     }
 }

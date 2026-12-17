@@ -8,6 +8,7 @@ pub mod regen;
 pub mod resources;
 pub mod script_dispatch;
 pub mod scripting;
+pub mod simulator;
 pub mod systems;
 pub mod templates;
 pub mod trie;
@@ -32,9 +33,9 @@ pub use components::{
     RoomFlagBits, RoomFlags, RoomKey, RoomPortals, RoomTags, ScriptParams, SetMembership,
     SetTracker, ShortDesc, SkillCooldowns, SkillDef, SkillType, Switched, Targeting,
     TemporaryEffect, Trainer, VoidRoom, Wallet, WanderBounds, Weapon, WeaponHands, WeaponRange,
-    Wizin, EXIT_IS_CLOSED, EXIT_IS_DOOR, EXIT_IS_LOCKED, PORTAL_HIDDEN, ROOM_NO_RECALL,
-    ROOM_NO_TELEPORT_IN, ROOM_NO_TELEPORT_OUT, ROOM_PORTAL_IN, ROOM_PORTAL_OUT, ROOM_SAFE,
-    ROOM_SILENT,
+    Wizin, EXIT_HIDDEN, EXIT_IS_CLOSED, EXIT_IS_DOOR, EXIT_IS_LOCKED, PORTAL_HIDDEN,
+    ROOM_NO_RECALL, ROOM_NO_TELEPORT_IN, ROOM_NO_TELEPORT_OUT, ROOM_PORTAL_IN, ROOM_PORTAL_OUT,
+    ROOM_SAFE, ROOM_SILENT,
 };
 pub use components::{HaggleCooldown, LastRestock, PendingHaggle, ShopStock, Shopkeeper};
 pub use prompt::PromptVars;
@@ -53,10 +54,10 @@ pub use systems::combat::{roll_saving_throw, transition_combat_state, HitResult,
 pub use systems::crafting::{can_craft_recipe, craft_recipe};
 pub use systems::faction::{adjust_faction_standing, handle_faction_kill};
 pub use systems::group::{
-    handle_group_accept, handle_group_disband, handle_group_formation, handle_group_invite,
-    handle_group_kick, handle_group_leader, handle_group_leave, handle_group_loot,
-    handle_player_disconnect_group, handle_player_login_group, run_formation_effects,
-    run_group_cleanup,
+    eligible_group_members_in_room, handle_group_accept, handle_group_disband,
+    handle_group_formation, handle_group_invite, handle_group_kick, handle_group_leader,
+    handle_group_leave, handle_group_loot, handle_player_disconnect_group,
+    handle_player_login_group, run_formation_effects, run_group_cleanup,
 };
 pub use systems::multi_class::{calculate_multiclass_combat_stats, satisfies_prestige_gate};
 pub use systems::player_state::{

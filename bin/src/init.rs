@@ -90,6 +90,7 @@ fn spawn_area_rooms(
                 "no_teleport_out" => f_bits |= oxide_core::ROOM_NO_TELEPORT_OUT,
                 "safe" => f_bits |= oxide_core::ROOM_SAFE,
                 "no_recall" => f_bits |= oxide_core::ROOM_NO_RECALL,
+                "silent" => f_bits |= oxide_core::ROOM_SILENT,
                 _ => {}
             }
         }
@@ -133,6 +134,7 @@ fn resolve_area_links(
                         closed,
                         locked,
                         key_id,
+                        hidden,
                         ..
                     } = exit_tpl
                     {
@@ -144,6 +146,9 @@ fn resolve_area_links(
                         }
                         if *locked {
                             exit.flags |= oxide_core::EXIT_IS_LOCKED;
+                        }
+                        if *hidden {
+                            exit.flags |= oxide_core::EXIT_HIDDEN;
                         }
                         exit.key_id = key_id.clone();
                     }

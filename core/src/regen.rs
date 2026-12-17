@@ -8,6 +8,9 @@ pub trait PoolRegen {
     fn base_regen() -> u16;
 
     fn regen_amount(&self, rest_mult: f32, tick_duration: Duration) -> u16 {
+        if rest_mult <= 0.0 || tick_duration.is_zero() {
+            return 0;
+        }
         let base = Self::base_regen();
         let ticks = tick_duration.as_secs_f32() / 6.0;
         let amount = (base as f32 * rest_mult * ticks).round() as u16;

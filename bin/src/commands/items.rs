@@ -1212,6 +1212,9 @@ pub fn cmd_get(
         }
 
         let _ = world.insert(container_ent, (item_container,));
+        if let Some(templates) = oxide_server::get_templates() {
+            super::common::reconcile_quests_and_award_xp(world, conn, entity, &templates);
+        }
         let _ = world.insert(entity, (core::Dirty,));
         return;
     }
@@ -1295,10 +1298,7 @@ pub fn cmd_get(
     }
 
     if let Some(templates) = oxide_server::get_templates() {
-        let msgs = core::reconcile_gather_objectives(world, entity, &templates);
-        for msg in msgs {
-            conn.send_line(&msg);
-        }
+        super::common::reconcile_quests_and_award_xp(world, conn, entity, &templates);
     }
     let _ = world.insert(entity, (core::Dirty,));
 }
@@ -1362,10 +1362,7 @@ pub fn cmd_drop(
     }
 
     if let Some(templates) = oxide_server::get_templates() {
-        let msgs = core::reconcile_gather_objectives(world, entity, &templates);
-        for msg in msgs {
-            conn.send_line(&msg);
-        }
+        super::common::reconcile_quests_and_award_xp(world, conn, entity, &templates);
     }
     let _ = world.insert(entity, (core::Dirty,));
 }
@@ -1511,6 +1508,9 @@ pub fn cmd_put(
     }
 
     let _ = world.insert(container_ent, (item_container,));
+    if let Some(templates) = oxide_server::get_templates() {
+        super::common::reconcile_quests_and_award_xp(world, conn, entity, &templates);
+    }
     let _ = world.insert(entity, (core::Dirty,));
 }
 
@@ -1684,11 +1684,15 @@ pub fn cmd_give(
     );
 
     if let Some(templates) = oxide_server::get_templates() {
-        for msg in core::reconcile_gather_objectives(world, entity, &templates) {
-            conn.send_line(&msg);
-        }
-        for msg in core::reconcile_gather_objectives(world, target_ent, &templates) {
-            super::common::send_to_online_player(registry, target_ent, &msg);
+        super::common::reconcile_quests_and_award_xp(world, conn, entity, &templates);
+        let target_msgs = core::reconcile_gather_objectives(world, target_ent, &templates);
+        if !target_msgs.is_empty() {
+            for msg in target_msgs {
+                super::common::send_to_online_player(registry, target_ent, &msg);
+            }
+            for msg in oxide_server::award_xp(world, target_ent) {
+                super::common::send_to_online_player(registry, target_ent, &msg);
+            }
         }
     }
     let _ = world.insert(entity, (core::Dirty,));
@@ -1977,6 +1981,9 @@ pub fn cmd_loot(
             inv.0.extend(items);
             conn.send_line(&format!("You loot {count} item(s) from the corpse."));
         }
+    }
+    if let Some(templates) = oxide_server::get_templates() {
+        super::common::reconcile_quests_and_award_xp(world, conn, entity, &templates);
     }
     let _ = world.insert(entity, (core::Dirty,));
 }

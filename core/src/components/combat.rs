@@ -57,11 +57,14 @@ impl Health {
     pub const BASE_REGEN: i32 = 1;
 
     pub fn regen_amount(&self, constitution: u8, rest_mult: f32, tick_duration: Duration) -> i32 {
+        if rest_mult <= 0.0 || tick_duration.is_zero() {
+            return 0;
+        }
         let con_bonus = (constitution as i32 - 10) / 2;
         let base_per_6s = Self::BASE_REGEN + con_bonus.max(0);
         let ticks = tick_duration.as_secs_f32() / 6.0;
         let amount = (base_per_6s as f32 * rest_mult * ticks).round() as i32;
-        (self.max - self.current).min(amount.max(1))
+        (self.max - self.current).max(0).min(amount.max(1))
     }
 }
 

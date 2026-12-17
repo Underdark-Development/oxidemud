@@ -33,87 +33,33 @@ pub fn process_combat_pulse_results(
         } = &outcome.kind
         {
             if outcome.attacker_is_player {
+                // Determine all conscious, non-dead players in the room to credit kill hooks and XP
+                let players_to_award: Vec<Entity> =
+                    oxide_core::eligible_group_members_in_room(world, outcome.attacker)
+                        .into_iter()
+                        .filter(|&ent| {
+                            world
+                                .query_one::<&oxide_core::Player>(ent)
+                                .is_ok_and(|mut q| q.get().is_some())
+                        })
+                        .collect();
+
                 if let Some(templates) = crate::get_templates() {
                     if let Some(ref mob_id) = mob_template_id {
-                        let quest_msgs = oxide_core::handle_kill_event(
-                            world,
-                            outcome.attacker,
-                            mob_id,
-                            &templates,
-                        );
-                        for msg in &quest_msgs {
-                            if let Some(tx) = registry.sender(outcome.attacker) {
-                                let _ = tx.send(format!("{msg}\r\n").into_bytes());
+                        for &player in &players_to_award {
+                            let quest_msgs =
+                                oxide_core::handle_kill_event(world, player, mob_id, &templates);
+                            for msg in &quest_msgs {
+                                if let Some(tx) = registry.sender(player) {
+                                    let _ = tx.send(format!("{msg}\r\n").into_bytes());
+                                }
                             }
-                        }
 
-                        let faction_msgs = oxide_core::handle_faction_kill(
-                            world,
-                            outcome.attacker,
-                            mob_id,
-                            &templates,
-                        );
-                        for msg in &faction_msgs {
-                            if let Some(tx) = registry.sender(outcome.attacker) {
-                                let _ = tx.send(format!("{msg}\r\n").into_bytes());
-                            }
-                        }
-                    }
-                }
-
-                // Determine all players to award XP / level-up check
-                let mut players_to_award = vec![outcome.attacker];
-
-                if let Ok(mut q_gm) = world.query_one::<&oxide_core::GroupMember>(outcome.attacker)
-                {
-                    if let Some(gm) = q_gm.get() {
-                        let group_entity = gm.group_id;
-                        if let Ok(mut q_group) = world.query_one::<&oxide_core::Group>(group_entity)
-                        {
-                            if let Some(group) = q_group.get() {
-                                let attacker_room = world
-                                    .query_one::<&oxide_core::Position>(outcome.attacker)
-                                    .ok()
-                                    .and_then(|mut q| q.get().map(|p| p.room));
-                                if let Some(room) = attacker_room {
-                                    for m in &group.members {
-                                        if let Some(m_ent) = m.entity {
-                                            if m_ent != outcome.attacker {
-                                                let m_room = world
-                                                    .query_one::<&oxide_core::Position>(m_ent)
-                                                    .ok()
-                                                    .and_then(|mut q| q.get().map(|p| p.room));
-                                                let m_conscious = world
-                                                    .query_one::<&Health>(m_ent)
-                                                    .ok()
-                                                    .and_then(|mut q| {
-                                                        q.get().map(|h| h.is_conscious())
-                                                    })
-                                                    .unwrap_or(false);
-                                                let m_dead_state = world
-                                                    .query_one::<&oxide_core::PlayerState>(m_ent)
-                                                    .ok()
-                                                    .and_then(|mut q| {
-                                                        q.get().map(|ps| {
-                                                            matches!(
-                                                                ps,
-                                                                oxide_core::PlayerState::Dead
-                                                                    | oxide_core::PlayerState::Resting(
-                                                                        oxide_core::RestState::Dead
-                                                                    )
-                                                            )
-                                                        })
-                                                    })
-                                                    .unwrap_or(false);
-                                                if m_room == Some(room)
-                                                    && m_conscious
-                                                    && !m_dead_state
-                                                {
-                                                    players_to_award.push(m_ent);
-                                                }
-                                            }
-                                        }
-                                    }
+                            let faction_msgs =
+                                oxide_core::handle_faction_kill(world, player, mob_id, &templates);
+                            for msg in &faction_msgs {
+                                if let Some(tx) = registry.sender(player) {
+                                    let _ = tx.send(format!("{msg}\r\n").into_bytes());
                                 }
                             }
                         }
@@ -385,5 +331,174 @@ pub fn dispatch_combat_outcomes(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oxide_core::templates::{
+        FactionDef, MobTemplate, QuestDef, QuestObjective, QuestRewards, TemplateRegistry,
+    };
+    use oxide_core::{
+        accept_quest, handle_group_accept, handle_group_invite, DamageType, DbId, Experience,
+        FactionStanding, Health, Level, Name, Player, PlayerState, QuestLog,
+    };
+    use std::collections::HashMap;
+
+    #[test]
+    fn test_combat_kill_shares_quest_faction_and_xp_with_group() {
+        let _lock = crate::server::TEMPLATE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::config::init(std::path::Path::new(""));
+
+        let mut reg = TemplateRegistry::new();
+        reg.factions.insert(
+            "bandits".to_string(),
+            FactionDef {
+                id: "bandits".to_string(),
+                name: "Bandits".to_string(),
+                description: "Bandits".to_string(),
+                starting_standing: 0,
+                min_standing: -1000,
+                max_standing: 1000,
+                ranks: vec![],
+                relationships: HashMap::new(),
+                aggro_below: -500,
+            },
+        );
+        let mut mob: MobTemplate = toml::from_str(
+            r#"
+id = "bandit"
+name = "Bandit"
+description = "A bandit."
+short_desc = "a bandit"
+level = 1
+health = { current = 10, max = 10 }
+faction = "bandits"
+"#,
+        )
+        .unwrap();
+        mob.faction = Some("bandits".to_string());
+        reg.mobs.insert("bandit".to_string(), mob);
+        reg.quests.insert(
+            "bandit_hunt".to_string(),
+            QuestDef {
+                id: "bandit_hunt".to_string(),
+                name: "Bandit Hunt".to_string(),
+                description: "Hunt bandits.".to_string(),
+                level_requirement: 1,
+                repeatable: false,
+                auto_complete: false,
+                giver_npc: None,
+                turn_in_npc: None,
+                prerequisites: vec![],
+                objectives: vec![QuestObjective::Kill {
+                    mob: "bandit".to_string(),
+                    count: 1,
+                }],
+                rewards: QuestRewards {
+                    xp: 10,
+                    gold: 0,
+                    items: vec![],
+                    faction: vec![],
+                },
+                scripts: None,
+                params: HashMap::new(),
+            },
+        );
+
+        let arc_reg = Arc::new(reg.clone());
+        if let Some(lock) = crate::server::TEMPLATES.get() {
+            let mut g = lock.write().unwrap_or_else(|e| e.into_inner());
+            *g = arc_reg.clone();
+        } else {
+            let _ = crate::server::TEMPLATES.set(std::sync::RwLock::new(arc_reg.clone()));
+        }
+
+        let mut world = World::new();
+        let _gm = oxide_core::systems::group::get_or_create_group_manager(&mut world);
+        let room = world.spawn(());
+        let killer = world.spawn((
+            Position::new(room),
+            Name::new("Killer"),
+            Player::new(1),
+            DbId(1),
+            Level(1),
+            Experience(0),
+            Health::new(100),
+            PlayerState::default(),
+            QuestLog::new(),
+            FactionStanding::new(),
+        ));
+        let mate = world.spawn((
+            Position::new(room),
+            Name::new("Mate"),
+            Player::new(2),
+            DbId(2),
+            Level(1),
+            Experience(1000),
+            Health::new(100),
+            PlayerState::default(),
+            QuestLog::new(),
+            FactionStanding::new(),
+        ));
+
+        accept_quest(&mut world, killer, "bandit_hunt", &reg).unwrap();
+        accept_quest(&mut world, mate, "bandit_hunt", &reg).unwrap();
+        handle_group_invite(&mut world, killer, "Mate").unwrap();
+        handle_group_accept(&mut world, mate).unwrap();
+
+        let mut registry = ConnectionRegistry::new();
+        let (tx_k, _rx_k) = tokio::sync::mpsc::unbounded_channel();
+        let (tx_m, mut rx_m) = tokio::sync::mpsc::unbounded_channel();
+        registry.register(killer, tx_k);
+        registry.register(mate, tx_m);
+
+        let dummy_target = world.spawn(());
+        let outcomes = vec![CombatOutcome {
+            attacker: killer,
+            target: dummy_target,
+            room,
+            attacker_name: "Killer".to_string(),
+            target_name: "Bandit".to_string(),
+            attacker_is_player: true,
+            target_is_player: false,
+            kind: CombatOutcomeKind::Killed {
+                damage: 20,
+                damage_type: DamageType::Slash,
+                xp_gained: 50,
+                corpse: None,
+                mob_template_id: Some("bandit".to_string()),
+                mob_level: 1,
+                is_crit: false,
+            },
+        }];
+
+        process_combat_pulse_results(&mut world, &registry, &None, outcomes);
+
+        // Both killer and group mate progressed kill quest, lost bandits faction standing, and mate leveled up
+        assert!(
+            world
+                .query_one::<&QuestLog>(mate)
+                .unwrap()
+                .get()
+                .unwrap()
+                .active["bandit_hunt"]
+                .objectives[0]
+                .completed
+        );
+        assert_eq!(
+            world
+                .query_one::<&FactionStanding>(mate)
+                .unwrap()
+                .get()
+                .unwrap()
+                .standing("bandits"),
+            -10
+        );
+        assert_eq!(world.query_one::<&Level>(mate).unwrap().get().unwrap().0, 2);
+        assert!(rx_m.try_recv().is_ok());
     }
 }

@@ -180,6 +180,7 @@ fn complete_purchase(
         "You buy {item_name} for {}.",
         format_copper(price)
     ));
+    super::common::reconcile_quests_and_award_xp(world, conn, entity, templates);
     true
 }
 
@@ -615,6 +616,7 @@ fn cmd_sell(
         "You sell {item_name} for {}.",
         format_copper(price)
     ));
+    super::common::reconcile_quests_and_award_xp(world, conn, entity, &templates);
 }
 
 fn cmd_value(

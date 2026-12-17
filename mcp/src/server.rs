@@ -1,9 +1,6 @@
 use std::path::PathBuf;
 
 use crate::params::*;
-use crate::simulator::{
-    SimulateCharacterCreationParams, SimulateCombatParams, SimulateSkillUseParams,
-};
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{
@@ -1299,11 +1296,12 @@ impl OxideMcpServer {
             open_world_hint = false
         )
     )]
-    fn simulate_group_formation(&self, params: Parameters<SimulateGroupParams>) -> CallToolResult {
+    async fn simulate_group_formation(
+        &self,
+        params: Parameters<SimulateGroupParams>,
+    ) -> CallToolResult {
         let ctx = self.handler_context();
-        to_tool_result(crate::handlers::simulation::simulate_group_formation(
-            &ctx, params,
-        ))
+        to_tool_result(crate::handlers::simulation::simulate_group_formation(&ctx, params).await)
     }
     #[tool(
         description = "Calculate XP loss penalties, corpse decay, and ghost parameters when a player dies",
@@ -1584,7 +1582,7 @@ impl ServerHandler for OxideMcpServer {
                 "OxideMUD MCP Server: inspect, create, validate, and simulate OxideMUD game content.\n\
                  - Modes: Offline edits local content/ TOML files (restart server to pick up local edits). Online connects over /ws/rpc (`content.snapshot` + `revision` caching), stages all content edits in `.staging/` without affecting live players, and lets builders explore uncommitted edits in-game via `@preview enter|reload|exit`.\n\
                  - Publishing (Online): Call `content_status` to inspect staged changes, `validate` + `validate_content_dag` to verify integrity, then `content_commit` with `confirm: true` (`HotSafe` changes apply live; `RestartRequired` structural/delete changes require Admin, promote to disk, and mark `pending_restart`). Use `content_discard` (`confirm: true`) to revert staged changes.\n\
-                 - Safety: `create_*` refuses to overwrite existing IDs; destructive ops (`delete_*`, `content_commit`, `content_discard`, `imm_force_command`, `imm_kick`, `imm_kill`, `imm_purge_room`, `imm_shutdown`) require explicit confirmation. Simulators run real `oxide-core` systems directly.",
+                 - Safety: `create_*` refuses to overwrite existing IDs; destructive ops (`delete_*`, `content_commit`, `content_discard`, `imm_force_command`, `imm_kick`, `imm_kill`, `imm_purge_room`, `imm_shutdown`) require explicit confirmation. In Online Mode, simulations run server-side over `/ws/rpc` (`simulate.*`) against merged `committed + .staging/` content; in Offline Mode they run locally.",
             )
     }
 

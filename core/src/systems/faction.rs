@@ -95,30 +95,12 @@ pub fn handle_faction_kill(
         None => return Vec::new(),
     };
 
-    let faction_def = match templates.factions.get(faction_id) {
-        Some(f) => f,
-        None => return Vec::new(),
-    };
+    if !templates.factions.contains_key(faction_id) {
+        return Vec::new();
+    }
 
-    let fs_comp = world
-        .query_one::<&FactionStanding>(player)
-        .ok()
-        .and_then(|mut q| q.get().cloned())
-        .unwrap_or_default();
-
-    let current_standing = if let Some(&val) = fs_comp.standings.get(faction_id) {
-        val
-    } else {
-        faction_def.starting_standing
-    };
-
-    let delta = if current_standing < faction_def.aggro_below {
-        5
-    } else {
-        -10
-    };
-
-    adjust_faction_standing(world, player, faction_id, delta, templates)
+    let _ = player;
+    adjust_faction_standing(world, player, faction_id, -10, templates)
 }
 
 #[cfg(test)]
@@ -294,7 +276,7 @@ mod tests {
             .unwrap();
         assert_eq!(fs.standing("town_guard"), -10);
 
-        // 2. Set player standing to -600 (hostile, standing < aggro_below). Kill should increase standing (+5)
+        // 2. Hostile standing (< aggro_below) still decreases by -10 on kill (no free reputation farming)
         let mut fs_comp = FactionStanding::new();
         fs_comp.set_standing("town_guard", -600);
         let _ = world.insert(player, (fs_comp,));
@@ -306,6 +288,6 @@ mod tests {
             .get()
             .cloned()
             .unwrap();
-        assert_eq!(fs2.standing("town_guard"), -595);
+        assert_eq!(fs2.standing("town_guard"), -610);
     }
 }

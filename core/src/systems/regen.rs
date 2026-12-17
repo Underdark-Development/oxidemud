@@ -5,6 +5,46 @@ use crate::{
     Attributes, Energy, Health, Mana, PlayerState, Position, Psi, Stamina, World,
 };
 
+fn effective_rest_mult(world: &World, entity: crate::Entity, skip_unconscious: bool) -> f32 {
+    if skip_unconscious
+        && world
+            .query_one::<&Health>(entity)
+            .ok()
+            .and_then(|mut q| q.get().map(|h| h.is_unconscious()))
+            .unwrap_or(false)
+    {
+        return 0.0;
+    }
+
+    let in_combat = world
+        .query_one::<&crate::CombatState>(entity)
+        .ok()
+        .and_then(|mut q| q.get().map(|cs| cs.is_in_combat()))
+        .unwrap_or(false);
+
+    if let Ok(mut q) = world.query_one::<&PlayerState>(entity) {
+        if let Some(ps) = q.get() {
+            let rest = ps.rest();
+            if matches!(rest, crate::RestState::Dead) {
+                return 0.0;
+            }
+            if skip_unconscious && matches!(rest, crate::RestState::Unconscious) {
+                return 0.0;
+            }
+            if in_combat {
+                return 0.25;
+            }
+            return rest_multiplier(&rest);
+        }
+    }
+
+    if in_combat {
+        0.25
+    } else {
+        1.0
+    }
+}
+
 /// Run one regen pulse for all entities with Health and/or resource pools.
 /// Regen rate is modified by the entity's rest state and tick duration.
 pub fn run_regen_pulse(
@@ -17,15 +57,18 @@ pub fn run_regen_pulse(
         q.iter()
             .map(|(raw, (hp, attr))| {
                 let entity = raw;
-                if hp.is_unconscious() {
+                let is_dead = world
+                    .query_one::<&PlayerState>(entity)
+                    .ok()
+                    .and_then(|mut q| q.get().map(|ps| matches!(ps, PlayerState::Dead)))
+                    .unwrap_or(false);
+                if is_dead {
+                    (entity, 0, false)
+                } else if hp.is_unconscious() {
                     // Bleeding out: lose 1 HP
                     (entity, -1, true)
                 } else {
-                    let rest_mult = world
-                        .query_one::<&PlayerState>(entity)
-                        .ok()
-                        .and_then(|mut q| q.get().map(|ps| rest_multiplier(&ps.rest())))
-                        .unwrap_or(1.0);
+                    let rest_mult = effective_rest_mult(world, entity, false);
                     let amount = hp.regen_amount(attr.constitution, rest_mult, tick_duration);
                     (entity, amount, false)
                 }
@@ -105,11 +148,7 @@ fn regen_pool<T: PoolRegen + Send + Sync + 'static>(world: &mut World, tick_dura
         q.iter()
             .map(|(raw, pool)| {
                 let entity = raw;
-                let rest_mult = world
-                    .query_one::<&PlayerState>(entity)
-                    .ok()
-                    .and_then(|mut q| q.get().map(|ps| rest_multiplier(&ps.rest())))
-                    .unwrap_or(1.0);
+                let rest_mult = effective_rest_mult(world, entity, true);
                 let amount = pool.regen_amount(rest_mult, tick_duration);
                 (entity, amount)
             })
@@ -308,5 +347,173 @@ mod tests {
             .unwrap()
             .clone();
         assert!(matches!(state, PlayerState::Dead));
+    }
+
+    #[test]
+    fn test_regen_skips_dead_unconscious_pools_and_scales_combat() {
+        let mut world = World::new();
+        let room = world.spawn(());
+
+        // Dead entity: rest_mult == 0.0 must not heal HP or Mana/Stamina
+        let dead = world.spawn((
+            Position::new(room),
+            Health {
+                current: 1,
+                max: 100,
+            },
+            Attributes::default(),
+            PlayerState::Dead,
+            Mana {
+                current: 10,
+                max: 100,
+            },
+            Stamina {
+                current: 10,
+                max: 100,
+            },
+        ));
+
+        // Unconscious player: bleeds -1 HP and does not regen pools
+        let unconc = world.spawn((
+            Position::new(room),
+            Health {
+                current: -2,
+                max: 100,
+            },
+            Attributes::default(),
+            PlayerState::Resting(RestState::Unconscious),
+            crate::Player::new(2),
+            Mana {
+                current: 10,
+                max: 100,
+            },
+            Stamina {
+                current: 10,
+                max: 100,
+            },
+        ));
+
+        // Standing entity vs in-combat entity (0.25x DIKU combat rate)
+        let idle = world.spawn((
+            Position::new(room),
+            Health {
+                current: 10,
+                max: 200,
+            },
+            Attributes {
+                constitution: 18,
+                ..Attributes::default()
+            },
+            PlayerState::default(),
+            Mana {
+                current: 10,
+                max: 200,
+            },
+        ));
+        let target = world.spawn((Position::new(room),));
+        let fighting = world.spawn((
+            Position::new(room),
+            Health {
+                current: 10,
+                max: 200,
+            },
+            Attributes {
+                constitution: 18,
+                ..Attributes::default()
+            },
+            PlayerState::default(),
+            crate::CombatState::Engaged {
+                target,
+                round_started: std::time::Instant::now(),
+                stance: None,
+            },
+            Mana {
+                current: 10,
+                max: 200,
+            },
+        ));
+
+        run_regen_pulse(&mut world, Duration::from_secs(6));
+
+        assert_eq!(
+            world
+                .query_one::<&Health>(dead)
+                .unwrap()
+                .get()
+                .unwrap()
+                .current,
+            1
+        );
+        assert_eq!(
+            world
+                .query_one::<&Mana>(dead)
+                .unwrap()
+                .get()
+                .unwrap()
+                .current,
+            10
+        );
+        assert_eq!(
+            world
+                .query_one::<&Stamina>(dead)
+                .unwrap()
+                .get()
+                .unwrap()
+                .current,
+            10
+        );
+
+        assert_eq!(
+            world
+                .query_one::<&Health>(unconc)
+                .unwrap()
+                .get()
+                .unwrap()
+                .current,
+            -3
+        );
+        assert_eq!(
+            world
+                .query_one::<&Mana>(unconc)
+                .unwrap()
+                .get()
+                .unwrap()
+                .current,
+            10
+        );
+
+        let idle_hp = world
+            .query_one::<&Health>(idle)
+            .unwrap()
+            .get()
+            .unwrap()
+            .current;
+        let fight_hp = world
+            .query_one::<&Health>(fighting)
+            .unwrap()
+            .get()
+            .unwrap()
+            .current;
+        assert!(
+            fight_hp > 10 && fight_hp < idle_hp,
+            "fight={fight_hp}, idle={idle_hp}"
+        );
+
+        let idle_mana = world
+            .query_one::<&Mana>(idle)
+            .unwrap()
+            .get()
+            .unwrap()
+            .current;
+        let fight_mana = world
+            .query_one::<&Mana>(fighting)
+            .unwrap()
+            .get()
+            .unwrap()
+            .current;
+        assert!(
+            fight_mana > 10 && fight_mana < idle_mana,
+            "fight={fight_mana}, idle={idle_mana}"
+        );
     }
 }

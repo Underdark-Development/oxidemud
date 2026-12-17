@@ -21,6 +21,13 @@ pub fn register_award_xp_callback(
     let _ = AWARD_XP_CALLBACK.set(Box::new(cb));
 }
 
+pub(crate) fn trigger_award_xp(world: &mut World, entity: Entity) -> Vec<String> {
+    AWARD_XP_CALLBACK
+        .get()
+        .map(|cb| cb(world, entity))
+        .unwrap_or_default()
+}
+
 #[derive(Debug, Clone)]
 pub struct TestResult {
     pub name: String,

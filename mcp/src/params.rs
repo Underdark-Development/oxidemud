@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use schemars::JsonSchema;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub(crate) struct IdParam {
@@ -127,7 +127,7 @@ pub(crate) struct SearchParams {
     pub(crate) query: String,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub(crate) struct SimulateLootParams {
     #[schemars(description = "ID of the mob template to simulate drops from")]
     pub(crate) mob_id: String,
@@ -139,7 +139,79 @@ pub(crate) struct SimulateLootParams {
     pub(crate) detailed: Option<bool>,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub(crate) struct SimulateCombatParams {
+    #[schemars(description = "Optional ID of the attacker mob template")]
+    pub(crate) attacker_template: Option<String>,
+    #[schemars(description = "Optional ID of the weapon template equipped by the attacker")]
+    pub(crate) attacker_weapon: Option<String>,
+    #[schemars(
+        description = "Optional level override for the attacker (defaults to template level or 1)"
+    )]
+    pub(crate) attacker_level: Option<u8>,
+    #[schemars(description = "Optional ID of the defender mob template")]
+    pub(crate) defender_template: Option<String>,
+    #[schemars(
+        description = "Optional level override for the defender (defaults to template level or 1)"
+    )]
+    pub(crate) defender_level: Option<u8>,
+    #[schemars(description = "Optional armor class (AC) override for the defender")]
+    pub(crate) defender_ac_override: Option<i32>,
+    #[schemars(description = "Number of rounds to simulate")]
+    pub(crate) rounds: u32,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub(crate) struct SimulateCharacterCreationParams {
+    pub(crate) race_id: String,
+    pub(crate) class_id: String,
+    #[schemars(description = "Base strength value (8 to 18)")]
+    pub(crate) strength: u8,
+    #[schemars(description = "Base dexterity value (8 to 18)")]
+    pub(crate) dexterity: u8,
+    #[schemars(description = "Base intelligence value (8 to 18)")]
+    pub(crate) intelligence: u8,
+    #[schemars(description = "Base wisdom value (8 to 18)")]
+    pub(crate) wisdom: u8,
+    #[schemars(description = "Base constitution value (8 to 18)")]
+    pub(crate) constitution: u8,
+    #[schemars(description = "Base charisma value (8 to 18)")]
+    pub(crate) charisma: u8,
+    #[schemars(description = "Optional list of additional selected skill IDs to include")]
+    pub(crate) selected_skills: Option<Vec<String>>,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub(crate) struct SimulateSkillUseParams {
+    #[schemars(description = "ID of the skill template to use")]
+    pub(crate) skill_id: String,
+    #[schemars(description = "Optional real actor name from database to load stats from")]
+    pub(crate) actor_name: Option<String>,
+    #[schemars(description = "Actor level (1 to 100, default: 1)")]
+    pub(crate) actor_level: Option<u8>,
+    #[schemars(description = "Actor class ID (optional)")]
+    pub(crate) actor_class: Option<String>,
+    #[schemars(description = "Actor race ID (optional)")]
+    pub(crate) actor_race: Option<String>,
+    #[schemars(description = "Actor base strength (optional, default: 10)")]
+    pub(crate) strength: Option<u8>,
+    #[schemars(description = "Actor base dexterity (optional, default: 10)")]
+    pub(crate) dexterity: Option<u8>,
+    #[schemars(description = "Actor base intelligence (optional, default: 10)")]
+    pub(crate) intelligence: Option<u8>,
+    #[schemars(description = "Actor base wisdom (optional, default: 10)")]
+    pub(crate) wisdom: Option<u8>,
+    #[schemars(description = "Actor base constitution (optional, default: 10)")]
+    pub(crate) constitution: Option<u8>,
+    #[schemars(description = "Actor base charisma (optional, default: 10)")]
+    pub(crate) charisma: Option<u8>,
+    #[schemars(description = "Mock skill rank for this skill (optional, default: 1)")]
+    pub(crate) skill_rank: Option<u16>,
+    #[schemars(description = "Target level (optional, default: 1)")]
+    pub(crate) target_level: Option<u8>,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub(crate) struct SimulateProgressionParams {
     #[schemars(description = "ID of the race template")]
     pub(crate) race_id: String,
@@ -151,7 +223,7 @@ pub(crate) struct SimulateProgressionParams {
     pub(crate) end_level: u8,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub(crate) struct SimulateGearLoadoutParams {
     #[schemars(description = "ID of the race template")]
     pub(crate) race_id: String,
@@ -163,7 +235,7 @@ pub(crate) struct SimulateGearLoadoutParams {
     pub(crate) equipped_items: Vec<String>,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub(crate) struct SimulateAiWanderParams {
     #[schemars(description = "ID of the mob template")]
     pub(crate) mob_id: String,
@@ -173,7 +245,7 @@ pub(crate) struct SimulateAiWanderParams {
     pub(crate) ticks: u32,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub(crate) struct SimulateShopTransactionParams {
     #[schemars(description = "ID of the shop template")]
     pub(crate) shop_id: String,
@@ -300,7 +372,7 @@ pub(crate) struct ShutdownParams {
     pub(crate) delay_mins: Option<u32>,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub(crate) struct SimulateCraftingParams {
     #[schemars(description = "ID of the recipe template")]
     pub(crate) recipe_id: String,
@@ -318,7 +390,7 @@ pub(crate) struct SimulateCraftingParams {
     pub(crate) has_station: Option<bool>,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub(crate) struct SimulatePrayerParams {
     #[schemars(description = "ID of the deity template")]
     pub(crate) deity_id: String,
@@ -336,7 +408,7 @@ pub(crate) struct SimulatePrayerParams {
     pub(crate) wisdom: Option<u8>,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub(crate) struct SimulatePrestigeParams {
     #[schemars(description = "ID of the prestige class template")]
     pub(crate) prestige_class_id: String,
@@ -368,7 +440,7 @@ pub(crate) struct SimulatePrestigeParams {
     pub(crate) player_alignment: Option<String>,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub(crate) struct MockMemberParam {
     #[schemars(description = "Class template ID")]
     pub(crate) class_id: String,
@@ -378,7 +450,7 @@ pub(crate) struct MockMemberParam {
     pub(crate) is_front_row: bool,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub(crate) struct SimulateGroupParams {
     #[schemars(description = "Formation name (Line, Scattered, Column, Wedge, Shield Wall)")]
     pub(crate) formation: String,
@@ -386,7 +458,7 @@ pub(crate) struct SimulateGroupParams {
     pub(crate) members: Vec<MockMemberParam>,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub(crate) struct SimulateDeathParams {
     #[schemars(description = "Optional real player name from database to load stats from")]
     pub(crate) player_name: Option<String>,

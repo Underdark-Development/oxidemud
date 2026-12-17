@@ -1,8 +1,11 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use crate::templates::{AreaTemplate, RoomTemplate, TemplateRegistry};
-use crate::{Entity, FloorItems, Item, Npc, PatrolRoute, Position, RoomKey, WanderBounds, World};
+use crate::templates::{AreaTemplate, ExitTemplate, RoomTemplate, TemplateRegistry};
+use crate::{
+    Direction, Entity, FloorItems, Item, Npc, PatrolRoute, Position, RoomExits, RoomKey,
+    WanderBounds, World,
+};
 
 /// Default area reset interval (15 minutes) when `[reset_interval]` is omitted.
 pub const DEFAULT_RESET_INTERVAL_SECS: u64 = 900;
@@ -122,11 +125,29 @@ fn respawn_room_deficit(
             continue;
         };
 
-        let is_mobile = mob_tpl.wander_area
+        let is_unbounded_wanderer =
+            mob_tpl.ai_mode == "wander" && !mob_tpl.wander_area && mob_tpl.wander_rooms.is_empty();
+        let is_area_mobile = mob_tpl.wander_area
             || !mob_tpl.wander_rooms.is_empty()
-            || !mob_tpl.patrol_route.is_empty();
+            || !mob_tpl.patrol_route.is_empty()
+            || mob_tpl.ai_mode != "idle";
 
-        let (expected_total, current_count) = if is_mobile {
+        let (expected_total, current_count) = if is_unbounded_wanderer {
+            let expected: usize = registry
+                .areas
+                .values()
+                .flat_map(|a| a.rooms.values())
+                .flat_map(|r| r.content.mobs.iter())
+                .filter(|m| m.template_id == spawn.template_id)
+                .map(|m| m.count as usize)
+                .sum();
+            let alive = world
+                .query::<&Npc>()
+                .iter()
+                .filter(|(_, npc)| npc.template_id == spawn.template_id)
+                .count();
+            (expected, alive)
+        } else if is_area_mobile {
             let expected: usize = area
                 .rooms
                 .values()
@@ -203,6 +224,28 @@ fn respawn_room_deficit(
                 }
             }
             let _ = world.insert(room_entity, (FloorItems(new_items),));
+        }
+    }
+
+    // Reset door closed/locked states back to their room template defaults
+    for (dir_str, exit_tpl) in &room_tpl.exits {
+        if let ExitTemplate::Detailed {
+            door: true,
+            closed,
+            locked,
+            ..
+        } = exit_tpl
+        {
+            if let Some(dir) = Direction::try_from(dir_str) {
+                if let Ok(mut q) = world.query_one::<&mut RoomExits>(room_entity) {
+                    if let Some(exits) = q.get() {
+                        if let Some(exit) = exits.0.iter_mut().find(|e| e.direction == dir) {
+                            exit.set_closed(*closed || *locked);
+                            exit.set_locked(*locked);
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -436,6 +479,83 @@ health = { current = 20, max = 20 }
                 boot + Duration::from_secs(190)
             ),
             1
+        );
+    }
+
+    #[test]
+    fn test_area_reset_tracks_unbounded_wanderers_and_resets_doors() {
+        let mut reg = make_test_registry(Some(ResetInterval { secs: 60 }));
+        reg.mobs.get_mut("goblin").unwrap().ai_mode = "wander".to_string();
+        if let Some(area) = reg.areas.get_mut("vale") {
+            if let Some(cave) = area.rooms.get_mut("cave") {
+                cave.exits.insert(
+                    "north".to_string(),
+                    ExitTemplate::Detailed {
+                        dest: "other:hall".to_string(),
+                        door: true,
+                        closed: true,
+                        locked: true,
+                        key_id: Some("k".to_string()),
+                        distance: None,
+                        hidden: false,
+                    },
+                );
+            }
+        }
+
+        let mut world = World::new();
+        let other_room = world.spawn((
+            Room::new("Hall", "Adjacent room outside vale"),
+            RoomKey("other:hall".to_string()),
+            FloorItems::default(),
+        ));
+        let mut door_exit = crate::Exit::new(Direction::North, other_room);
+        door_exit.flags |= crate::EXIT_IS_DOOR; // currently open and unlocked
+        let cave = world.spawn((
+            Room::new("Cave", "A damp cave."),
+            RoomKey("vale:cave".to_string()),
+            FloorItems::default(),
+            RoomExits(vec![door_exit]),
+        ));
+
+        let boot = Instant::now();
+        let mut tracker = AreaResetTracker {
+            last_reset: HashMap::new(),
+            boot_time: boot,
+        };
+
+        // Initial reset spawns 2 goblins + 1 rock = 3, and closes/locks door
+        assert_eq!(
+            run_area_reset_pulse(
+                &mut world,
+                &reg,
+                &mut tracker,
+                boot + Duration::from_secs(61)
+            ),
+            3
+        );
+        let reset_exit = world
+            .query_one::<&RoomExits>(cave)
+            .unwrap()
+            .get()
+            .unwrap()
+            .0[0]
+            .clone();
+        assert!(reset_exit.is_closed() && reset_exit.is_locked());
+
+        // Move both unbounded wandering goblins outside `vale` -> next reset spawns 0 extra mobs
+        let goblins: Vec<Entity> = world.query::<&Npc>().iter().map(|(e, _)| e).collect();
+        for g in goblins {
+            let _ = world.insert(g, (Position::new(other_room),));
+        }
+        assert_eq!(
+            run_area_reset_pulse(
+                &mut world,
+                &reg,
+                &mut tracker,
+                boot + Duration::from_secs(125)
+            ),
+            0
         );
     }
 }

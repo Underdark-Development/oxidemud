@@ -106,7 +106,7 @@ All `create_*`, `update_*`, and `delete_*` edits in Online Mode write/tombstone 
 
 ### Simulation Tools
 
-All simulation tools execute real `oxide-core` game systems directly against the active content registry (local `content/` files offline, or the merged `committed + .staging/` `content.snapshot` online). The OxideMUD WebSocket bridge is used only for content/player state retrieval — simulation loops run locally inside `oxide-mcp`.
+All simulation tools execute real `oxide-core` game systems against the active content registry. In **Online Mode**, simulations run **server-side** on the OxideMUD server via `/ws/rpc` (`simulate.*`) against the merged `committed + .staging/` content and server database (requires `Builder+` access; never falls back to local simulation). In **Offline Mode**, simulations run locally inside `oxide-mcp` against local `content/` files.
 
 - `simulate_combat` — Simulates `N` combat rounds between two mob templates (or a mob and a player-level character). Returns round-by-round hit/miss/damage results and aggregate stats.
 - `simulate_loot <mob_id> <iterations>` — Rolls loot drops from a mob template across multiple iterations and returns drop rate percentages.

@@ -266,6 +266,7 @@ impl MapViewScreen {
                     locked: false,
                     key_id: None,
                     distance: Some(dist),
+                    hidden: false,
                 }
             } else {
                 ExitTemplate::Simple(dest)
@@ -523,6 +524,7 @@ impl MapViewScreen {
                     locked,
                     key_id: None,
                     distance: (dist > 1).then_some(dist),
+                    hidden: false,
                 }
             } else {
                 ExitTemplate::Simple(dest)
@@ -1207,6 +1209,7 @@ fn apply_exit_distance(exit_tpl: &ExitTemplate, next_dist: u8) -> ExitTemplate {
                     locked: false,
                     key_id: None,
                     distance: Some(next_dist),
+                    hidden: false,
                 }
             } else {
                 ExitTemplate::Simple(dest)
@@ -1218,9 +1221,10 @@ fn apply_exit_distance(exit_tpl: &ExitTemplate, next_dist: u8) -> ExitTemplate {
             closed,
             locked,
             key_id,
+            hidden,
             ..
         } => {
-            if !door && !closed && !locked && key_id.is_none() && next_dist == 1 {
+            if !door && !closed && !locked && !hidden && key_id.is_none() && next_dist == 1 {
                 ExitTemplate::Simple(dest)
             } else {
                 ExitTemplate::Detailed {
@@ -1230,6 +1234,7 @@ fn apply_exit_distance(exit_tpl: &ExitTemplate, next_dist: u8) -> ExitTemplate {
                     locked,
                     key_id,
                     distance: (next_dist > 1).then_some(next_dist),
+                    hidden,
                 }
             }
         }

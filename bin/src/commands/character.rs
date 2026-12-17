@@ -716,17 +716,19 @@ pub fn cmd_train(
                     c.charisma,
                 ];
                 let max_val = mods.into_iter().max().unwrap_or(0);
-                let is_prime = match attr_name {
-                    "strength" => c.strength == max_val,
-                    "dexterity" => c.dexterity == max_val,
-                    "intelligence" => c.intelligence == max_val,
-                    "wisdom" => c.wisdom == max_val,
-                    "constitution" => c.constitution == max_val,
-                    "charisma" => c.charisma == max_val,
-                    _ => false,
-                };
-                if is_prime {
-                    return 3;
+                if max_val > 0 {
+                    let is_prime = match attr_name {
+                        "strength" => c.strength == max_val,
+                        "dexterity" => c.dexterity == max_val,
+                        "intelligence" => c.intelligence == max_val,
+                        "wisdom" => c.wisdom == max_val,
+                        "constitution" => c.constitution == max_val,
+                        "charisma" => c.charisma == max_val,
+                        _ => false,
+                    };
+                    if is_prime {
+                        return 3;
+                    }
                 }
             }
         }
@@ -858,6 +860,7 @@ pub fn cmd_train(
 
     practice_pts.0 -= cost;
     let new_val = current_val + 1;
+    let old_con_mod = (attrs.constitution as i32 - 10) / 2;
     match target_attr {
         "strength" => attrs.strength = new_val,
         "dexterity" => attrs.dexterity = new_val,
@@ -866,6 +869,49 @@ pub fn cmd_train(
         "constitution" => attrs.constitution = new_val,
         "charisma" => attrs.charisma = new_val,
         _ => unreachable!(),
+    }
+
+    let level = world
+        .query_one::<&core::Level>(entity)
+        .ok()
+        .and_then(|mut q| q.get().map(|l| l.0))
+        .unwrap_or(1);
+
+    if target_attr == "constitution" {
+        let new_con_mod = (attrs.constitution as i32 - 10) / 2;
+        let hp_delta = (new_con_mod - old_con_mod) * i32::from(level);
+        if hp_delta != 0 {
+            if let Ok(mut q) = world.query_one::<&mut core::Health>(entity) {
+                if let Some(hp) = q.get() {
+                    hp.max = (hp.max + hp_delta).max(1);
+                    hp.current = hp.current.min(hp.max);
+                }
+            }
+        }
+    } else if matches!(target_attr, "intelligence" | "wisdom") {
+        let formula_mana = core::Mana::from_formula(
+            u16::from(level),
+            u16::from(attrs.intelligence),
+            u16::from(attrs.wisdom),
+        );
+        if let Ok(mut q) = world.query_one::<&mut core::Mana>(entity) {
+            if let Some(mana) = q.get() {
+                mana.max = formula_mana.max;
+                mana.current = mana.current.min(mana.max);
+            }
+        }
+    } else if matches!(target_attr, "strength" | "dexterity") {
+        let formula_stam = core::Stamina::from_formula(
+            u16::from(level),
+            u16::from(attrs.strength),
+            u16::from(attrs.dexterity),
+        );
+        if let Ok(mut q) = world.query_one::<&mut core::Stamina>(entity) {
+            if let Some(stamina) = q.get() {
+                stamina.max = formula_stam.max;
+                stamina.current = stamina.current.min(stamina.max);
+            }
+        }
     }
 
     let _ = world.insert(entity, (attrs, practice_pts, core::Dirty));
@@ -920,6 +966,56 @@ pub fn cmd_pray(
             return;
         }
     };
+
+    if let Ok(mut q) = world.query_one::<&core::PlayerState>(entity) {
+        if let Some(ps) = q.get() {
+            match ps {
+                core::PlayerState::Resting(
+                    core::RestState::Standing | core::RestState::Sitting | core::RestState::Resting,
+                ) => {}
+                core::PlayerState::Dead | core::PlayerState::Resting(core::RestState::Dead) => {
+                    conn.send_line("You cannot pray while dead.");
+                    return;
+                }
+                core::PlayerState::Resting(core::RestState::Unconscious) => {
+                    conn.send_line("You are unconscious.");
+                    return;
+                }
+                core::PlayerState::Resting(core::RestState::Sleeping) => {
+                    conn.send_line("You cannot pray while asleep.");
+                    return;
+                }
+                core::PlayerState::Stunned { .. } => {
+                    conn.send_line("You are too stunned to focus on prayer.");
+                    return;
+                }
+                core::PlayerState::Casting { .. } => {
+                    conn.send_line("You are busy casting a spell.");
+                    return;
+                }
+            }
+        }
+    }
+
+    let in_combat = world
+        .query_one::<&core::CombatState>(entity)
+        .ok()
+        .and_then(|mut q| q.get().map(|cs| cs.is_in_combat()))
+        .unwrap_or(false);
+    if in_combat {
+        conn.send_line("You cannot pray in the middle of combat!");
+        return;
+    }
+
+    let is_unconscious = world
+        .query_one::<&core::Health>(entity)
+        .ok()
+        .and_then(|mut q| q.get().map(|h| h.is_unconscious()))
+        .unwrap_or(false);
+    if is_unconscious {
+        conn.send_line("You are unconscious.");
+        return;
+    }
 
     let target = args.trim();
     let player_deity = world
@@ -981,6 +1077,58 @@ pub fn cmd_pray(
             return;
         }
     };
+
+    let player_class = world
+        .query_one::<&core::Class>(entity)
+        .ok()
+        .and_then(|mut q| q.get().map(|c| c.0.clone()));
+    let player_race = world
+        .query_one::<&core::Race>(entity)
+        .ok()
+        .and_then(|mut q| q.get().map(|r| r.0.clone()));
+    let player_align = world
+        .query_one::<&core::Alignment>(entity)
+        .ok()
+        .and_then(|mut q| q.get().map(|a| a.0.clone()));
+
+    if let Some(ref c_id) = player_class {
+        if let Some(class_tmpl) = templates.get_class(c_id) {
+            let race = player_race.as_deref().unwrap_or("");
+            let align = player_align.as_deref().unwrap_or("true_neutral");
+            let elig =
+                core::check_deity_eligibility(&deity_id, deity_tmpl, class_tmpl, race, c_id, align);
+            if !elig.is_eligible() {
+                conn.send_line(&format!(
+                    "You are not eligible to pray to {}.",
+                    deity_tmpl.name
+                ));
+                return;
+            }
+        }
+    } else {
+        let race_ok = deity_tmpl.allowed_races.is_empty()
+            || player_race.as_deref().is_some_and(|r| {
+                deity_tmpl
+                    .allowed_races
+                    .iter()
+                    .any(|ar| ar.eq_ignore_ascii_case(r))
+            });
+        let class_ok = deity_tmpl.allowed_classes.is_empty();
+        let align_ok = deity_tmpl.allowed_alignments.is_empty()
+            || player_align.as_deref().is_some_and(|a| {
+                deity_tmpl
+                    .allowed_alignments
+                    .iter()
+                    .any(|aa| aa.eq_ignore_ascii_case(a))
+            });
+        if !(race_ok && class_ok && align_ok) {
+            conn.send_line(&format!(
+                "You are not eligible to pray to {}.",
+                deity_tmpl.name
+            ));
+            return;
+        }
+    }
 
     let effect = match &deity_tmpl.prayer_effect {
         Some(e) => e,
@@ -1383,10 +1531,29 @@ pub fn cmd_reclaim(
         .and_then(|mut q| q.get().map(|eq| eq.slots.clone()))
         .unwrap_or_default();
 
+    let mut spilled_items = Vec::new();
+    let mut insert_new_eq = None;
     if let Ok(mut q) = world.query_one::<&mut core::Equipment>(entity) {
         if let Some(player_eq) = q.get() {
-            player_eq.slots = corpse_eq;
+            for (slot, item) in corpse_eq {
+                if player_eq.equipped(&slot).is_some() {
+                    spilled_items.push(item);
+                } else {
+                    player_eq.equip(slot, item);
+                }
+            }
+        } else if !corpse_eq.is_empty() {
+            let mut eq = core::Equipment::new();
+            eq.slots = corpse_eq;
+            insert_new_eq = Some(eq);
         }
+    } else if !corpse_eq.is_empty() {
+        let mut eq = core::Equipment::new();
+        eq.slots = corpse_eq;
+        insert_new_eq = Some(eq);
+    }
+    if let Some(eq) = insert_new_eq {
+        let _ = world.insert(entity, (eq,));
     }
 
     let corpse_inv = world
@@ -1395,10 +1562,23 @@ pub fn cmd_reclaim(
         .and_then(|mut q| q.get().map(|inv| inv.0.clone()))
         .unwrap_or_default();
 
+    let mut insert_new_inv = None;
     if let Ok(mut q) = world.query_one::<&mut core::Inventory>(entity) {
         if let Some(player_inv) = q.get() {
-            player_inv.0 = corpse_inv;
+            player_inv.0.extend(corpse_inv);
+            player_inv.0.extend(spilled_items);
+        } else if !corpse_inv.is_empty() || !spilled_items.is_empty() {
+            let mut combined = corpse_inv;
+            combined.extend(spilled_items);
+            insert_new_inv = Some(combined);
         }
+    } else if !corpse_inv.is_empty() || !spilled_items.is_empty() {
+        let mut combined = corpse_inv;
+        combined.extend(spilled_items);
+        insert_new_inv = Some(combined);
+    }
+    if let Some(combined) = insert_new_inv {
+        let _ = world.insert(entity, (core::Inventory(combined),));
     }
 
     if let Ok(mut q) = world.query_one::<&mut core::Health>(entity) {
@@ -2186,9 +2366,9 @@ pub fn cmd_multi_class(
         return;
     }
 
-    let mut mc_info = match world.query_one::<&mut core::MultiClassInfo>(player) {
-        Ok(mut q) => q.get().cloned().unwrap_or_default(),
-        Err(_) => {
+    let mut mc_info = match oxide_server::resolve_or_seed_multiclass(world, player) {
+        Some(mc) => mc,
+        None => {
             conn.send_line("Error: You do not have class information.");
             return;
         }
@@ -2240,111 +2420,32 @@ pub fn cmd_multi_class(
         }
     }
 
-    let current_level = mc_info.total_level();
-    if current_level == u8::MAX {
-        conn.send_line("Error: You have already reached the maximum level.");
-        return;
-    }
-    let next_level = current_level + 1;
-    let xp = world
-        .query_one::<&core::Experience>(player)
-        .ok()
-        .and_then(|mut q| q.get().map(|x| x.0))
-        .unwrap_or(0);
-    let threshold = core::Experience::for_next_level(current_level);
-
-    if xp < threshold {
-        conn.send_line(&format!(
-            "Error: You need {} XP to level up/multi-class, but you only have {}.",
-            threshold, xp
-        ));
-        return;
-    }
-
-    mc_info.add_class(class_id.to_string(), 1, false);
-
-    let attrs = world
-        .query_one::<&core::Attributes>(player)
-        .ok()
-        .and_then(|mut q| q.get().cloned())
-        .unwrap_or_default();
-    let con_mod = (attrs.constitution as i32 - 10) / 2;
-    let hp_gain = (class_template.hit_die as i32 + con_mod).max(1);
-
-    if let Ok(mut q) = world.query_one::<&mut core::Health>(player) {
-        if let Some(health) = q.get() {
-            health.max += hp_gain;
-            health.current = health.max;
+    match oxide_server::apply_class_progression(
+        world,
+        player,
+        &mut mc_info,
+        class_id,
+        true,
+        &templates,
+    ) {
+        Ok((next_level, hp_gain, practice_gain, class_name)) => {
+            conn.send_line(&format!(
+                "You successfully multi-classed into {}!",
+                class_name
+            ));
+            conn.send_line(&format!(
+                "You are now level {} ({} level 1).",
+                next_level, class_name
+            ));
+            conn.send_line(&format!(
+                "You gained {} max HP and {} practice point(s).",
+                hp_gain, practice_gain
+            ));
+        }
+        Err(msg) => {
+            conn.send_line(&format!("Error: {msg}"));
         }
     }
-
-    if let Ok(mut q) = world.query_one::<&mut core::Level>(player) {
-        if let Some(level) = q.get() {
-            level.0 = next_level;
-        }
-    }
-
-    if let Ok(mut q) = world.query_one::<&mut core::Experience>(player) {
-        if let Some(xp_comp) = q.get() {
-            xp_comp.0 = xp.saturating_sub(threshold);
-            let db_arc = oxide_server::get_db();
-            let db = db_arc.as_ref().and_then(|d| d.try_lock().ok());
-            let conn_db = db.as_ref().map(|g| g.conn());
-            if let Some(conn_db) = conn_db {
-                if let Ok(mut q_db) = world.query_one::<&core::DbId>(player) {
-                    if let Some(db_id) = q_db.get() {
-                        let _ =
-                            oxide_data::save_level_component(conn_db, db_id.0, next_level as i64);
-                        let _ = oxide_data::save_experience_component(
-                            conn_db,
-                            db_id.0,
-                            xp_comp.0 as i64,
-                        );
-                    }
-                }
-            }
-        }
-    }
-
-    if let Ok(mut q) = world.query_one::<&mut core::Mana>(player) {
-        if let Some(mana) = q.get() {
-            let formula_mana = core::Mana::from_formula(
-                next_level as u16,
-                attrs.intelligence as u16,
-                attrs.wisdom as u16,
-            );
-            mana.max = formula_mana.max;
-            mana.current = mana.max;
-        }
-    }
-
-    if let Ok(mut q) = world.query_one::<&mut core::Stamina>(player) {
-        if let Some(stamina) = q.get() {
-            let formula_stamina = core::Stamina::from_formula(
-                next_level as u16,
-                attrs.strength as u16,
-                attrs.dexterity as u16,
-            );
-            stamina.max = formula_stamina.max;
-            stamina.current = stamina.max;
-        }
-    }
-
-    let new_combat_stats = core::calculate_multiclass_combat_stats(&mc_info, &templates);
-    let _ = world.insert(player, (new_combat_stats,));
-
-    let _ = world.insert(player, (mc_info,));
-    let _ = world.insert(player, (core::Dirty,));
-
-    conn.send_line(&format!(
-        "You successfully multi-classed into {}!",
-        class_template.name
-    ));
-    conn.send_line(&format!(
-        "You are now level {} ({} level 1).",
-        next_level, class_template.name
-    ));
-    conn.send_line(&format!("You gained {} max HP.", hp_gain));
 }
 
 pub fn cmd_prestige(
@@ -2395,9 +2496,9 @@ pub fn cmd_prestige(
         }
     }
 
-    let mut mc_info = match world.query_one::<&mut core::MultiClassInfo>(player) {
-        Ok(mut q) => q.get().cloned().unwrap_or_default(),
-        Err(_) => {
+    let mut mc_info = match oxide_server::resolve_or_seed_multiclass(world, player) {
+        Some(mc) => mc,
+        None => {
             conn.send_line("Error: You do not have class information.");
             return;
         }
@@ -2411,111 +2512,32 @@ pub fn cmd_prestige(
         return;
     }
 
-    let current_level = mc_info.total_level();
-    if current_level == u8::MAX {
-        conn.send_line("Error: You have already reached the maximum level.");
-        return;
-    }
-    let next_level = current_level + 1;
-    let xp = world
-        .query_one::<&core::Experience>(player)
-        .ok()
-        .and_then(|mut q| q.get().map(|x| x.0))
-        .unwrap_or(0);
-    let threshold = core::Experience::for_next_level(current_level);
-
-    if xp < threshold {
-        conn.send_line(&format!(
-            "Error: You need {} XP to level up/adopt prestige class, but you only have {}.",
-            threshold, xp
-        ));
-        return;
-    }
-
-    mc_info.add_class(class_id.to_string(), 1, false);
-
-    let attrs = world
-        .query_one::<&core::Attributes>(player)
-        .ok()
-        .and_then(|mut q| q.get().cloned())
-        .unwrap_or_default();
-    let con_mod = (attrs.constitution as i32 - 10) / 2;
-    let hp_gain = (class_template.hit_die as i32 + con_mod).max(1);
-
-    if let Ok(mut q) = world.query_one::<&mut core::Health>(player) {
-        if let Some(health) = q.get() {
-            health.max += hp_gain;
-            health.current = health.max;
+    match oxide_server::apply_class_progression(
+        world,
+        player,
+        &mut mc_info,
+        class_id,
+        true,
+        &templates,
+    ) {
+        Ok((next_level, hp_gain, practice_gain, class_name)) => {
+            conn.send_line(&format!(
+                "You successfully unlocked prestige class {}!",
+                class_name
+            ));
+            conn.send_line(&format!(
+                "You are now level {} ({} level 1).",
+                next_level, class_name
+            ));
+            conn.send_line(&format!(
+                "You gained {} max HP and {} practice point(s).",
+                hp_gain, practice_gain
+            ));
+        }
+        Err(msg) => {
+            conn.send_line(&format!("Error: {msg}"));
         }
     }
-
-    if let Ok(mut q) = world.query_one::<&mut core::Level>(player) {
-        if let Some(level) = q.get() {
-            level.0 = next_level;
-        }
-    }
-
-    if let Ok(mut q) = world.query_one::<&mut core::Experience>(player) {
-        if let Some(xp_comp) = q.get() {
-            xp_comp.0 = xp.saturating_sub(threshold);
-            let db_arc = oxide_server::get_db();
-            let db = db_arc.as_ref().and_then(|d| d.try_lock().ok());
-            let conn_db = db.as_ref().map(|g| g.conn());
-            if let Some(conn_db) = conn_db {
-                if let Ok(mut q_db) = world.query_one::<&core::DbId>(player) {
-                    if let Some(db_id) = q_db.get() {
-                        let _ =
-                            oxide_data::save_level_component(conn_db, db_id.0, next_level as i64);
-                        let _ = oxide_data::save_experience_component(
-                            conn_db,
-                            db_id.0,
-                            xp_comp.0 as i64,
-                        );
-                    }
-                }
-            }
-        }
-    }
-
-    if let Ok(mut q) = world.query_one::<&mut core::Mana>(player) {
-        if let Some(mana) = q.get() {
-            let formula_mana = core::Mana::from_formula(
-                next_level as u16,
-                attrs.intelligence as u16,
-                attrs.wisdom as u16,
-            );
-            mana.max = formula_mana.max;
-            mana.current = mana.max;
-        }
-    }
-
-    if let Ok(mut q) = world.query_one::<&mut core::Stamina>(player) {
-        if let Some(stamina) = q.get() {
-            let formula_stamina = core::Stamina::from_formula(
-                next_level as u16,
-                attrs.strength as u16,
-                attrs.dexterity as u16,
-            );
-            stamina.max = formula_stamina.max;
-            stamina.current = stamina.max;
-        }
-    }
-
-    let new_combat_stats = core::calculate_multiclass_combat_stats(&mc_info, &templates);
-    let _ = world.insert(player, (new_combat_stats,));
-
-    let _ = world.insert(player, (mc_info,));
-    let _ = world.insert(player, (core::Dirty,));
-
-    conn.send_line(&format!(
-        "You successfully unlocked prestige class {}!",
-        class_template.name
-    ));
-    conn.send_line(&format!(
-        "You are now level {} ({} level 1).",
-        next_level, class_template.name
-    ));
-    conn.send_line(&format!("You gained {} max HP.", hp_gain));
 }
 
 pub fn cmd_affects(
@@ -3109,5 +3131,234 @@ mod tests {
         assert!(lines
             .iter()
             .any(|l| l.contains("You are a ghost! Ghosts do not sleep.")));
+    }
+
+    #[test]
+    fn test_phase5_train_pray_reclaim_and_multiclass_fixes() {
+        let _guard = init_test_templates();
+        oxide_server::update_templates(|reg| {
+            reg.classes.insert(
+                "phase5_commoner".to_string(),
+                core::templates::ClassTemplate {
+                    id: "phase5_commoner".to_string(),
+                    name: "Commoner".to_string(),
+                    description: "Zero mods".to_string(),
+                    prestige: false,
+                    prestige_gate: None,
+                    hit_die: 6,
+                    attribute_mods: core::templates::ClassAttributeMods::default(),
+                    bab: "half".to_string(),
+                    fort_save: "poor".to_string(),
+                    ref_save: "poor".to_string(),
+                    will_save: "poor".to_string(),
+                    allowed_races: vec![],
+                    allowed_alignments: vec![],
+                    auto_skills: vec![],
+                    params: std::collections::HashMap::new(),
+                    skill_pool: vec![],
+                    starting_skill_slots: 2,
+                    starting_items: vec![],
+                    starting_gold: core::templates::WalletAmount::default(),
+                    deity_policy: core::templates::DeityPolicy::None,
+                },
+            );
+            reg.classes.insert(
+                "phase5_mage".to_string(),
+                core::templates::ClassTemplate {
+                    id: "phase5_mage".to_string(),
+                    name: "Archmage".to_string(),
+                    description: "Caster".to_string(),
+                    prestige: false,
+                    prestige_gate: None,
+                    hit_die: 8,
+                    attribute_mods: core::templates::ClassAttributeMods::default(),
+                    bab: "half".to_string(),
+                    fort_save: "poor".to_string(),
+                    ref_save: "poor".to_string(),
+                    will_save: "good".to_string(),
+                    allowed_races: vec![],
+                    allowed_alignments: vec![],
+                    auto_skills: vec!["spell_fireball".to_string()],
+                    params: std::collections::HashMap::new(),
+                    skill_pool: vec![],
+                    starting_skill_slots: 2,
+                    starting_items: vec![],
+                    starting_gold: core::templates::WalletAmount::default(),
+                    deity_policy: core::templates::DeityPolicy::Any,
+                },
+            );
+        })
+        .unwrap();
+
+        let (mut world, _void, room_a, _room_b) = test_world();
+        let (player, mut conn, conn_reg) = test_player(&mut world, room_a);
+        let trainer = world.spawn((
+            core::Position::new(room_a),
+            core::Name::new("Master Trainer"),
+            core::Trainer::new(vec!["attributes".to_string()]),
+        ));
+        let _ = trainer;
+
+        // 1. Train with all-zero class mods costs 5 (not 3), and CON recalc increases max HP
+        world
+            .insert(
+                player,
+                (
+                    core::Class("phase5_commoner".to_string()),
+                    core::Level(4),
+                    core::Attributes {
+                        constitution: 11,
+                        ..core::Attributes::default()
+                    },
+                    core::Health::new(40),
+                    core::Mana::new(20),
+                    core::Stamina::new(20),
+                    core::PracticePoints(10),
+                ),
+            )
+            .unwrap();
+        cmd_train(&mut world, &mut conn, "train", "con", &conn_reg);
+        let _ = conn.take_lines();
+        assert_eq!(
+            world
+                .query_one::<&core::PracticePoints>(player)
+                .unwrap()
+                .get()
+                .unwrap()
+                .0,
+            5 // 10 - 5 (not 3!)
+        );
+        assert_eq!(
+            world
+                .query_one::<&core::Health>(player)
+                .unwrap()
+                .get()
+                .unwrap()
+                .max,
+            44 // +1 CON mod * level 4 = +4 max HP
+        );
+
+        // 2. cmd_pray rejects ineligible DeityPolicy::None and Sleeping state
+        world
+            .insert(player, (core::Deity(Some("solaris".to_string())),))
+            .unwrap();
+        cmd_pray(&mut world, &mut conn, "pray", "", &conn_reg);
+        let lines = conn.take_lines();
+        assert!(lines.iter().any(|l| l.contains("not eligible")));
+
+        world
+            .insert(
+                player,
+                (core::PlayerState::Resting(core::RestState::Sleeping),),
+            )
+            .unwrap();
+        cmd_pray(&mut world, &mut conn, "pray", "", &conn_reg);
+        let lines = conn.take_lines();
+        assert!(lines.iter().any(|l| l.contains("asleep")));
+
+        // 3. cmd_multi_class without MultiClassInfo seeds level 4 -> advances to level 5 (not 1),
+        // grants PracticePoints, auto_skills, and missing pools
+        let _ = world.remove_one::<core::Mana>(player);
+        world
+            .insert(
+                player,
+                (core::PlayerState::default(), core::Experience(1_000_000)),
+            )
+            .unwrap();
+        cmd_multi_class(
+            &mut world,
+            &mut conn,
+            "multi_class",
+            "phase5_mage",
+            &conn_reg,
+        );
+        let _ = conn.take_lines();
+        assert_eq!(
+            world
+                .query_one::<&core::Level>(player)
+                .unwrap()
+                .get()
+                .unwrap()
+                .0,
+            5
+        );
+        assert!(
+            world
+                .query_one::<&core::PracticePoints>(player)
+                .unwrap()
+                .get()
+                .unwrap()
+                .0
+                > 5
+        );
+        assert!(
+            world
+                .query_one::<&core::LearnedSkills>(player)
+                .unwrap()
+                .get()
+                .unwrap()
+                .rank("spell_fireball")
+                >= 1
+        );
+        assert!(world
+            .query_one::<&core::Mana>(player)
+            .is_ok_and(|mut q| q.get().is_some()));
+
+        // 4. cmd_reclaim merges inventory and spills conflicting eq slots to inventory
+        let kept_inv = world.spawn((core::Item::new("kept"),));
+        let corpse_inv_item = world.spawn((core::Item::new("corpse_item"),));
+        let new_helm = world.spawn((core::Item::new("new_helm"),));
+        let old_helm = world.spawn((core::Item::new("old_helm"),));
+        let mut live_eq = core::Equipment::new();
+        live_eq.equip(core::EquipmentSlot::Head, new_helm);
+        let mut corpse_eq = core::Equipment::new();
+        corpse_eq.equip(core::EquipmentSlot::Head, old_helm);
+
+        world
+            .insert(
+                player,
+                (
+                    core::PlayerState::Dead,
+                    core::DbId(77),
+                    core::Inventory(vec![kept_inv]),
+                    live_eq,
+                ),
+            )
+            .unwrap();
+        let _corpse = world.spawn((
+            core::Corpse {
+                owner: None,
+                owner_db_id: Some(77),
+                created_at: std::time::Instant::now(),
+                decay_secs: 1800,
+                lootable_by: core::LootRule::OwnerOnly,
+                faction_id: None,
+            },
+            Position::new(room_a),
+            core::Name::new("corpse"),
+            core::Inventory(vec![corpse_inv_item]),
+            corpse_eq,
+        ));
+        cmd_reclaim(&mut world, &mut conn, "reclaim", "", &conn_reg);
+        let _ = conn.take_lines();
+        let inv_items = world
+            .query_one::<&core::Inventory>(player)
+            .unwrap()
+            .get()
+            .unwrap()
+            .0
+            .clone();
+        assert!(inv_items.contains(&kept_inv));
+        assert!(inv_items.contains(&corpse_inv_item));
+        assert!(inv_items.contains(&old_helm));
+        assert_eq!(
+            world
+                .query_one::<&core::Equipment>(player)
+                .unwrap()
+                .get()
+                .unwrap()
+                .equipped(&core::EquipmentSlot::Head),
+            Some(&new_helm)
+        );
     }
 }

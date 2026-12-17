@@ -55,6 +55,7 @@ impl RpcClient {
                 .headers_mut()
                 .insert(http::header::AUTHORIZATION, value);
         }
+        let _ = rustls::crypto::ring::default_provider().install_default();
         let (ws_stream, _response) = tokio_tungstenite::connect_async(request)
             .await
             .map_err(RpcError::Transport)?;

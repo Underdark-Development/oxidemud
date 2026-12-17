@@ -1679,6 +1679,7 @@ fn room_flag_bits(flags: &[String]) -> oxide_core::RoomFlagBits {
             "no_teleport_out" => f_bits |= oxide_core::ROOM_NO_TELEPORT_OUT,
             "safe" => f_bits |= oxide_core::ROOM_SAFE,
             "no_recall" => f_bits |= oxide_core::ROOM_NO_RECALL,
+            "silent" => f_bits |= oxide_core::ROOM_SILENT,
             _ => {}
         }
     }
@@ -1781,6 +1782,7 @@ pub fn reconcile_hot_safe_world(world: &mut World, new_reg: &TemplateRegistry) -
                         closed,
                         locked,
                         key_id,
+                        hidden,
                         ..
                     } = exit_tpl
                     {
@@ -1792,6 +1794,9 @@ pub fn reconcile_hot_safe_world(world: &mut World, new_reg: &TemplateRegistry) -
                         }
                         if *locked {
                             exit.flags |= oxide_core::EXIT_IS_LOCKED;
+                        }
+                        if *hidden {
+                            exit.flags |= oxide_core::EXIT_HIDDEN;
                         }
                         exit.key_id = key_id.clone();
                     }
@@ -1865,26 +1870,46 @@ pub async fn console_broadcast(message: &str) -> usize {
     sent
 }
 
-pub fn advance_player_class(
-    world: &mut World,
+/// Resolve existing `MultiClassInfo` or seed it from the character's primary
+/// `Class` and `Level` components so single-class legacy entities are never
+/// demoted to level 1.
+pub fn resolve_or_seed_multiclass(
+    world: &World,
     player: Entity,
-    class_id: &str,
-) -> Result<Vec<String>, String> {
-    let mut mc_info = world
-        .query_one::<&mut oxide_core::MultiClassInfo>(player)
-        .map_err(|_| "You do not have class information.")?
-        .get()
-        .cloned()
-        .ok_or("Failed to load class information.")?;
-
-    if !mc_info.has_class(class_id) {
-        return Err(format!(
-            "You do not have the class '{}'. Use '@multi_class' to adopt a new class.",
-            class_id
-        ));
+) -> Option<oxide_core::MultiClassInfo> {
+    if let Ok(mut q) = world.query_one::<&oxide_core::MultiClassInfo>(player) {
+        if let Some(mc) = q.get() {
+            if !mc.classes.is_empty() {
+                return Some(mc.clone());
+            }
+        }
     }
 
-    let current_level = get_level(world, player);
+    let class_id = world
+        .query_one::<&oxide_core::Class>(player)
+        .ok()
+        .and_then(|mut q| q.get().map(|c| c.0.clone()))?;
+    let level = get_level(world, player).max(1);
+    let mut info = oxide_core::MultiClassInfo::new();
+    info.add_class(class_id, level, true);
+    Some(info)
+}
+
+/// Apply one level-up/class adoption step across HP, Level, Experience, pools,
+/// `PracticePoints`, `auto_skills`, `CombatStats`, `MultiClassInfo`, and passives.
+pub fn apply_class_progression(
+    world: &mut World,
+    player: Entity,
+    mc_info: &mut oxide_core::MultiClassInfo,
+    class_id: &str,
+    is_new_class: bool,
+    templates: &TemplateRegistry,
+) -> Result<(u8, i32, u32, String), String> {
+    let class_template = templates
+        .get_class(class_id)
+        .ok_or_else(|| format!("Class template for '{}' not found.", class_id))?;
+
+    let current_level = mc_info.total_level().max(get_level(world, player));
     if current_level == u8::MAX {
         return Err("You have reached the maximum level.".to_string());
     }
@@ -1899,17 +1924,15 @@ pub fn advance_player_class(
         ));
     }
 
-    let templates = crate::get_templates().ok_or("Template registry not found.")?;
-    let class_template = templates
-        .get_class(class_id)
-        .ok_or(format!("Class template for '{}' not found.", class_id))?;
-
-    mc_info.advance_class(class_id);
+    if is_new_class {
+        mc_info.add_class(class_id.to_string(), 1, false);
+    } else {
+        mc_info.advance_class(class_id);
+    }
 
     let attrs = get_attributes(world, player);
     let con_mod = (attrs.constitution as i32 - 10) / 2;
-    let hit_die = class_template.hit_die;
-    let hp_gain = (hit_die as i32 + con_mod).max(1);
+    let hp_gain = (class_template.hit_die as i32 + con_mod).max(1);
 
     if let Ok(mut q) = world.query_one::<&mut oxide_core::Health>(player) {
         if let Some(health) = q.get() {
@@ -1924,34 +1947,73 @@ pub fn advance_player_class(
         }
     }
 
+    let formula_mana = oxide_core::Mana::from_formula(
+        next_level as u16,
+        attrs.intelligence as u16,
+        attrs.wisdom as u16,
+    );
+    let mut updated_mana = false;
     if let Ok(mut q) = world.query_one::<&mut oxide_core::Mana>(player) {
         if let Some(mana) = q.get() {
-            let formula_mana = oxide_core::Mana::from_formula(
-                next_level as u16,
-                attrs.intelligence as u16,
-                attrs.wisdom as u16,
-            );
             mana.max = formula_mana.max;
             mana.current = mana.max;
+            updated_mana = true;
         }
     }
+    if !updated_mana {
+        let _ = world.insert(player, (formula_mana,));
+    }
 
+    let formula_stamina = oxide_core::Stamina::from_formula(
+        next_level as u16,
+        attrs.strength as u16,
+        attrs.dexterity as u16,
+    );
+    let mut updated_stamina = false;
     if let Ok(mut q) = world.query_one::<&mut oxide_core::Stamina>(player) {
         if let Some(stamina) = q.get() {
-            let formula_stamina = oxide_core::Stamina::from_formula(
-                next_level as u16,
-                attrs.strength as u16,
-                attrs.dexterity as u16,
-            );
             stamina.max = formula_stamina.max;
             stamina.current = stamina.max;
+            updated_stamina = true;
         }
     }
+    if !updated_stamina {
+        let _ = world.insert(player, (formula_stamina,));
+    }
 
-    let new_combat_stats = oxide_core::calculate_multiclass_combat_stats(&mc_info, &templates);
-    let _ = world.insert(player, (new_combat_stats,));
+    let wis_mod = (attrs.wisdom as i32 - 10) / 2;
+    let int_mod = (attrs.intelligence as i32 - 10) / 2;
+    let practice_gain = (2 + wis_mod + int_mod).max(1) as u32;
+    let mut updated_pp = false;
+    if let Ok(mut q) = world.query_one::<&mut oxide_core::PracticePoints>(player) {
+        if let Some(pp) = q.get() {
+            pp.0 = pp.0.saturating_add(practice_gain);
+            updated_pp = true;
+        }
+    }
+    if !updated_pp {
+        let _ = world.insert(player, (oxide_core::PracticePoints(practice_gain),));
+    }
 
-    let _ = world.insert(player, (mc_info,));
+    if !class_template.auto_skills.is_empty() {
+        let mut learned = world
+            .query_one::<&oxide_core::LearnedSkills>(player)
+            .ok()
+            .and_then(|mut q| q.get().cloned())
+            .unwrap_or_default();
+        for skill_id in &class_template.auto_skills {
+            if learned.rank(skill_id) == 0 {
+                learned.set_rank(skill_id, 1);
+            }
+        }
+        let _ = world.insert(player, (learned,));
+    }
+
+    let new_combat_stats = oxide_core::calculate_multiclass_combat_stats(mc_info, templates);
+    let _ = world.insert(
+        player,
+        (new_combat_stats, mc_info.clone(), oxide_core::Dirty),
+    );
 
     let db = DB.get().and_then(|d| d.try_lock().ok());
     let conn_db = db.as_ref().map(|g| g.conn());
@@ -1980,15 +2042,42 @@ pub fn advance_player_class(
         }
     }
 
-    let _ = world.insert(player, (oxide_core::Dirty,));
+    oxide_core::systems::passive::apply_all_passives(world, player, templates);
+
+    Ok((
+        next_level,
+        hp_gain,
+        practice_gain,
+        class_template.name.clone(),
+    ))
+}
+
+pub fn advance_player_class(
+    world: &mut World,
+    player: Entity,
+    class_id: &str,
+) -> Result<Vec<String>, String> {
+    let mut mc_info = resolve_or_seed_multiclass(world, player)
+        .ok_or_else(|| "You do not have class information.".to_string())?;
+
+    if !mc_info.has_class(class_id) {
+        return Err(format!(
+            "You do not have the class '{}'. Use '@multi_class' to adopt a new class.",
+            class_id
+        ));
+    }
+
+    let templates = crate::get_templates().ok_or("Template registry not found.")?;
+    let (next_level, hp_gain, practice_gain, class_name) =
+        apply_class_progression(world, player, &mut mc_info, class_id, false, &templates)?;
 
     let msgs = vec![
-        format!(
-            "You successfully advance your class: {}!",
-            class_template.name
-        ),
+        format!("You successfully advance your class: {}!", class_name),
         format!("You are now level {}.", next_level),
-        format!("You gained {} max HP.", hp_gain),
+        format!(
+            "You gained {} max HP and {} practice point(s).",
+            hp_gain, practice_gain
+        ),
     ];
     Ok(msgs)
 }

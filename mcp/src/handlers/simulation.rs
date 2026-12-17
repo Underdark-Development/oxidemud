@@ -5,14 +5,14 @@ use rmcp::handler::server::wrapper::Parameters;
 use crate::context::HandlerContext;
 use crate::params::*;
 use crate::simulator;
-use crate::simulator::{
-    SimulateCharacterCreationParams, SimulateCombatParams, SimulateSkillUseParams,
-};
 
 pub async fn simulate_loot(
     ctx: &HandlerContext<'_>,
     params: Parameters<SimulateLootParams>,
 ) -> String {
+    if ctx.has_creds() {
+        return ctx.call_simulate("loot", &params.0).await;
+    }
     let p = params.0;
     let (registry, _) = match ctx.load().await {
         Ok(v) => v,
@@ -33,12 +33,24 @@ pub async fn simulate_combat(
     ctx: &HandlerContext<'_>,
     params: Parameters<SimulateCombatParams>,
 ) -> String {
+    if ctx.has_creds() {
+        return ctx.call_simulate("combat", &params.0).await;
+    }
     let p = params.0;
     let (registry, _) = match ctx.load().await {
         Ok(v) => v,
         Err(e) => return format!("Error: {e}"),
     };
-    match simulator::simulate_combat(&registry, &p) {
+    let core_params = simulator::SimulateCombatParams {
+        attacker_template: p.attacker_template,
+        attacker_weapon: p.attacker_weapon,
+        attacker_level: p.attacker_level,
+        defender_template: p.defender_template,
+        defender_level: p.defender_level,
+        defender_ac_override: p.defender_ac_override,
+        rounds: p.rounds,
+    };
+    match simulator::simulate_combat(&registry, &core_params) {
         Ok(result) => result,
         Err(e) => format!("Error simulating combat: {e}"),
     }
@@ -48,6 +60,9 @@ pub async fn simulate_progression(
     ctx: &HandlerContext<'_>,
     params: Parameters<SimulateProgressionParams>,
 ) -> String {
+    if ctx.has_creds() {
+        return ctx.call_simulate("progression", &params.0).await;
+    }
     let p = params.0;
     let (registry, _) = match ctx.load().await {
         Ok(v) => v,
@@ -69,6 +84,9 @@ pub async fn simulate_gear_loadout(
     ctx: &HandlerContext<'_>,
     params: Parameters<SimulateGearLoadoutParams>,
 ) -> String {
+    if ctx.has_creds() {
+        return ctx.call_simulate("gear_loadout", &params.0).await;
+    }
     let p = params.0;
     let (registry, _) = match ctx.load().await {
         Ok(v) => v,
@@ -90,6 +108,9 @@ pub async fn simulate_ai_wander(
     ctx: &HandlerContext<'_>,
     params: Parameters<SimulateAiWanderParams>,
 ) -> String {
+    if ctx.has_creds() {
+        return ctx.call_simulate("ai_wander", &params.0).await;
+    }
     let p = params.0;
     let (registry, _) = match ctx.load().await {
         Ok(v) => v,
@@ -105,6 +126,9 @@ pub async fn simulate_shop_transaction(
     ctx: &HandlerContext<'_>,
     params: Parameters<SimulateShopTransactionParams>,
 ) -> String {
+    if ctx.has_creds() {
+        return ctx.call_simulate("shop_transaction", &params.0).await;
+    }
     let p = params.0;
     let (registry, _) = match ctx.load().await {
         Ok(v) => v,
@@ -131,6 +155,9 @@ pub async fn simulate_crafting(
     ctx: &HandlerContext<'_>,
     params: Parameters<SimulateCraftingParams>,
 ) -> String {
+    if ctx.has_creds() {
+        return ctx.call_simulate("crafting", &params.0).await;
+    }
     let p = params.0;
     let (registry, _) = match ctx.load().await {
         Ok(v) => v,
@@ -187,6 +214,9 @@ pub async fn simulate_skill_use(
     ctx: &HandlerContext<'_>,
     params: Parameters<SimulateSkillUseParams>,
 ) -> String {
+    if ctx.has_creds() {
+        return ctx.call_simulate("skill_use", &params.0).await;
+    }
     let p = params.0;
     let (registry, _) = match ctx.load().await {
         Ok(v) => v,
@@ -229,7 +259,7 @@ pub async fn simulate_skill_use(
 
     match simulator::simulate_skill_use(
         &registry,
-        &crate::simulator::SimulateSkillUseParams {
+        &simulator::SimulateSkillUseParams {
             skill_id: p.skill_id,
             actor_name: None,
             actor_level: Some(actor_level),
@@ -260,6 +290,9 @@ pub async fn simulate_prayer(
     ctx: &HandlerContext<'_>,
     params: Parameters<SimulatePrayerParams>,
 ) -> String {
+    if ctx.has_creds() {
+        return ctx.call_simulate("prayer", &params.0).await;
+    }
     let p = params.0;
     let (registry, _) = match ctx.load().await {
         Ok(v) => v,
@@ -279,8 +312,8 @@ pub async fn simulate_prayer(
                 player_race = player.race_id;
                 player_class = player.class_id.clone();
                 player_alignment = player.alignment;
-                if player_class.to_lowercase() == "cleric"
-                    || player_class.to_lowercase() == "paladin"
+                if player_class.eq_ignore_ascii_case("cleric")
+                    || player_class.eq_ignore_ascii_case("paladin")
                 {
                     cleric_level = Some(player.level);
                 }
@@ -318,6 +351,9 @@ pub async fn simulate_prestige_eligibility(
     ctx: &HandlerContext<'_>,
     params: Parameters<SimulatePrestigeParams>,
 ) -> String {
+    if ctx.has_creds() {
+        return ctx.call_simulate("prestige_eligibility", &params.0).await;
+    }
     let p = params.0;
     let (registry, _) = match ctx.load().await {
         Ok(v) => v,
@@ -372,10 +408,13 @@ pub async fn simulate_prestige_eligibility(
     }
 }
 
-pub fn simulate_group_formation(
-    _s: &HandlerContext<'_>,
+pub async fn simulate_group_formation(
+    ctx: &HandlerContext<'_>,
     params: Parameters<SimulateGroupParams>,
 ) -> String {
+    if ctx.has_creds() {
+        return ctx.call_simulate("group_formation", &params.0).await;
+    }
     let p = params.0;
 
     let members: Vec<simulator::MockMember> = p
@@ -398,6 +437,9 @@ pub async fn simulate_death_penalty(
     ctx: &HandlerContext<'_>,
     params: Parameters<SimulateDeathParams>,
 ) -> String {
+    if ctx.has_creds() {
+        return ctx.call_simulate("death_penalty", &params.0).await;
+    }
     let p = params.0;
     let mut current_level = p.current_level.unwrap_or(1);
     let mut current_xp = p.current_xp.unwrap_or(0);
@@ -433,17 +475,18 @@ pub async fn simulate_character_creation(
     ctx: &HandlerContext<'_>,
     params: Parameters<SimulateCharacterCreationParams>,
 ) -> String {
+    if ctx.has_creds() {
+        return ctx.call_simulate("character_creation", &params.0).await;
+    }
     let p = params.0;
 
-    // Simulation runs entirely in the MCP against the active content registry
-    // (local disk offline, or server snapshot online).
     let (registry, _) = match ctx.load().await {
         Ok(v) => v,
         Err(e) => return format!("Error: {e}"),
     };
     match simulator::simulate_character_creation(
         &registry,
-        &crate::simulator::SimulateCharacterCreationParams {
+        &simulator::SimulateCharacterCreationParams {
             race_id: p.race_id,
             class_id: p.class_id,
             strength: p.strength,
@@ -457,5 +500,60 @@ pub async fn simulate_character_creation(
     ) {
         Ok(result) => result,
         Err(e) => format!("Error simulating character creation: {e}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+    use std::sync::Arc;
+
+    #[tokio::test]
+    async fn online_mode_does_not_fall_back_to_local_simulation() {
+        let pool: crate::context::RpcPool = Arc::new(tokio::sync::Mutex::new(None));
+        let url = Some("ws://127.0.0.1:1/ws/rpc".to_string());
+        let key = Some("valid-key-123".to_string());
+        let ctx = HandlerContext::new(Path::new("content"), &url, &key, &pool);
+
+        let res = simulate_group_formation(
+            &ctx,
+            Parameters(SimulateGroupParams {
+                formation: "Line".to_string(),
+                members: vec![MockMemberParam {
+                    class_id: "warrior".to_string(),
+                    has_shield: false,
+                    is_front_row: true,
+                }],
+            }),
+        )
+        .await;
+        assert!(
+            res.starts_with("Error simulating group_formation:"),
+            "expected RPC failure without local fallback, got: {res}"
+        );
+    }
+
+    #[tokio::test]
+    async fn offline_mode_runs_group_formation_locally() {
+        let pool: crate::context::RpcPool = Arc::new(tokio::sync::Mutex::new(None));
+        let url = None;
+        let key = None;
+        let ctx = HandlerContext::new(Path::new("content"), &url, &key, &pool);
+
+        let res = simulate_group_formation(
+            &ctx,
+            Parameters(SimulateGroupParams {
+                formation: "Line".to_string(),
+                members: vec![MockMemberParam {
+                    class_id: "warrior".to_string(),
+                    has_shield: false,
+                    is_front_row: true,
+                }],
+            }),
+        )
+        .await;
+        assert!(!res.starts_with("Error"), "unexpected error: {res}");
+        assert!(res.contains("Line"));
     }
 }

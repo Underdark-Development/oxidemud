@@ -46,6 +46,28 @@ mcp content_path="content":
     cargo build -p oxide-mcp -q
     ./target/debug/oxide-mcp "{{ content_path }}"
 
+# Build and install oxide-mcp to ~/.cargo/bin/oxide-mcp (optional git tag/ref, e.g. `just install-mcp 0.16.1`)
+install-mcp version="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [ -z "{{ version }}" ]; then
+        cargo install --path mcp --locked --force
+    else
+        ref="{{ version }}"
+        if ! git rev-parse --verify "${ref}^{commit}" >/dev/null 2>&1; then
+            stripped="${ref#v}"
+            if git rev-parse --verify "${stripped}^{commit}" >/dev/null 2>&1; then
+                ref="$stripped"
+            else
+                echo "Error: git ref '{{ version }}' not found (recent tags: $(git tag --sort=-v:refname | head -n 5 | tr '\n' ' '))" >&2
+                exit 1
+            fi
+        fi
+        sha=$(git rev-parse "${ref}^{commit}")
+        echo "Installing oxide-mcp from git ref '${ref}' (${sha:0:7})..."
+        cargo install --git "file://$(pwd)" --rev "$sha" --locked --force oxide-mcp
+    fi
+
 # Migrate content/*.toml (and optional --config server.toml) to current format_version
 migrate-content *args="content":
     cargo run -p oxide-mcp -- migrate-content {{ args }}

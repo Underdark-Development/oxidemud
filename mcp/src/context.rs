@@ -269,21 +269,49 @@ impl<'a> HandlerContext<'a> {
         }
         res
     }
+
+    /// Execute a `simulate.<op>` RPC call on the connected server without falling
+    /// back to local execution.
+    pub(crate) async fn call_simulate<T: serde::Serialize>(&self, op: &str, params: &T) -> String {
+        let value = match serde_json::to_value(params) {
+            Ok(v) => v,
+            Err(e) => return format!("Error: failed to serialize simulation params: {e}"),
+        };
+        let method = format!("simulate.{op}");
+        match self.call_rpc_raw(&method, value).await {
+            Ok(val) => val
+                .get("output")
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("Error: malformed {method} response from server")),
+            Err(err) => format_simulate_rpc_error(op, err),
+        }
+    }
+}
+
+pub(crate) fn format_simulate_rpc_error(op: &str, err: RpcCallError) -> String {
+    match err {
+        RpcCallError::Rpc(e) if matches!(*e, RpcError::MethodNotFound(_)) => format!(
+            "Error: remote server does not support server-side simulation (simulate.{op} not found). Upgrade the server to run simulations in online mode."
+        ),
+        other => format!("Error simulating {op}: {}", rpc_call_error_string(other)),
+    }
 }
 
 pub(crate) fn is_idempotent_rpc(method: &str) -> bool {
-    matches!(
-        method,
-        "ping"
-            | "players.list"
-            | "player.state"
-            | "imm.stat"
-            | "content.list"
-            | "content.read"
-            | "content.snapshot"
-            | "content.status"
-            | "content.diff"
-    )
+    method.starts_with("simulate.")
+        || matches!(
+            method,
+            "ping"
+                | "players.list"
+                | "player.state"
+                | "imm.stat"
+                | "content.list"
+                | "content.read"
+                | "content.snapshot"
+                | "content.status"
+                | "content.diff"
+        )
 }
 
 pub(crate) fn rpc_call_error_string(err: RpcCallError) -> String {
@@ -424,10 +452,34 @@ mod tests {
         assert!(is_idempotent_rpc("content.list"));
         assert!(is_idempotent_rpc("content.read"));
         assert!(is_idempotent_rpc("content.snapshot"));
+        assert!(is_idempotent_rpc("simulate.combat"));
+        assert!(is_idempotent_rpc("simulate.loot"));
         assert!(!is_idempotent_rpc("content.write"));
         assert!(!is_idempotent_rpc("content.delete"));
         assert!(!is_idempotent_rpc("imm.damage"));
         assert!(!is_idempotent_rpc("imm.put_item"));
         assert!(!is_idempotent_rpc("imm.shutdown"));
+    }
+
+    #[test]
+    fn format_simulate_rpc_error_reports_upgrade_on_method_not_found() {
+        let msg = format_simulate_rpc_error(
+            "combat",
+            RpcCallError::Rpc(Box::new(RpcError::MethodNotFound("simulate.combat".into()))),
+        );
+        assert!(msg.starts_with("Error:"));
+        assert!(msg.contains("simulate.combat"));
+        assert!(msg.contains("Upgrade the server"));
+
+        let other = format_simulate_rpc_error(
+            "loot",
+            RpcCallError::Rpc(Box::new(RpcError::Server(
+                "forbidden: requires builder access".into(),
+            ))),
+        );
+        assert_eq!(
+            other,
+            "Error simulating loot: forbidden: requires builder access"
+        );
     }
 }

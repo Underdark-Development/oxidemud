@@ -605,4 +605,44 @@ fn test_fail() {
             .unwrap();
         assert_eq!(rank, 0);
     }
+
+    #[test]
+    fn test_script_damage_kill_triggers_award_xp_callback() {
+        use oxide_core::{Health, Name, Npc, Player, Position, World};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        static HITS: AtomicUsize = AtomicUsize::new(0);
+        crate::register_award_xp_callback(|_w, _ent| {
+            HITS.fetch_add(1, Ordering::SeqCst);
+            vec!["You gain a level!".to_string()]
+        });
+
+        let mut world = World::new();
+        let room = world.spawn(());
+        let caster = world.spawn((
+            Position::new(room),
+            Name::new("Caster"),
+            Player::new(1),
+            oxide_core::Experience(0),
+            oxide_core::Level(1),
+        ));
+        let victim = world.spawn((
+            Position::new(room),
+            Name::new("Goblin"),
+            Npc::new("goblin"),
+            Health { current: 5, max: 5 },
+            oxide_core::Level(1),
+        ));
+
+        let engine = ScriptEngine::new("../content/scripts");
+        let _guard = push_script_context(caster, Some(caster), Some(victim), &mut world);
+        let mut scope = rhai::Scope::new();
+        scope.push("target", victim);
+        let dmg = engine
+            .engine()
+            .eval_with_scope::<i64>(&mut scope, r#"damage(target, 20, "magic")"#)
+            .unwrap();
+        assert!(dmg >= 5);
+        assert!(HITS.load(Ordering::SeqCst) >= 1);
+    }
 }

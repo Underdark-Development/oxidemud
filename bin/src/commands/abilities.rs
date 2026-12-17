@@ -168,7 +168,10 @@ pub fn cmd_craft(
 
     let (recipe_id, _) = &candidates[0];
     match core::craft_recipe(world, entity, recipe_id, &templates) {
-        Ok(msg) => conn.send_line(&msg),
+        Ok(msg) => {
+            conn.send_line(&msg);
+            super::common::reconcile_quests_and_award_xp(world, conn, entity, &templates);
+        }
         Err(err) => conn.send_line(&format!("Error: {}", err)),
     }
 }

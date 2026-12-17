@@ -476,3 +476,181 @@ async fn test_content_read_and_list_methods() {
 
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[tokio::test]
+async fn ws_rpc_simulate_rbac_dispatch_and_concurrency_guard() {
+    let builder = AuthedUser {
+        username: "bob_builder".into(),
+        access_level: "builder".into(),
+    };
+    let player = AuthedUser {
+        username: "lurker".into(),
+        access_level: "player".into(),
+    };
+
+    // 1. RBAC: regular player is rejected; builder is allowed.
+    let resp = handle_request(
+        &test_req(
+            "simulate.group_formation",
+            serde_json::json!({
+                "formation": "Line",
+                "members": [{ "class_id": "warrior", "has_shield": false, "is_front_row": true }]
+            }),
+        ),
+        &player,
+    )
+    .await;
+    assert_eq!(
+        resp.error.expect("player must be forbidden").code,
+        ERR_FORBIDDEN
+    );
+
+    let resp = handle_request(
+        &test_req(
+            "simulate.group_formation",
+            serde_json::json!({
+                "formation": "Line",
+                "members": [{ "class_id": "warrior", "has_shield": false, "is_front_row": true }]
+            }),
+        ),
+        &builder,
+    )
+    .await;
+    assert!(
+        resp.error.is_none(),
+        "builder should be allowed: {:?}",
+        resp.error
+    );
+    let output = resp
+        .result
+        .as_ref()
+        .and_then(|v| v.get("output"))
+        .and_then(|v| v.as_str())
+        .expect("simulate.group_formation must return { output }");
+    assert!(output.contains("Line"));
+
+    let resp = handle_request(
+        &test_req(
+            "simulate.death_penalty",
+            serde_json::json!({
+                "current_level": 5,
+                "current_xp": 1500,
+                "allow_revive_room": false
+            }),
+        ),
+        &builder,
+    )
+    .await;
+    assert!(
+        resp.error.is_none(),
+        "death_penalty failed: {:?}",
+        resp.error
+    );
+    assert!(resp
+        .result
+        .as_ref()
+        .and_then(|v| v.get("output"))
+        .and_then(|v| v.as_str())
+        .is_some());
+
+    // 2. Unknown simulate.<op> returns ERR_METHOD_NOT_FOUND.
+    let resp = handle_request(
+        &test_req("simulate.unknown_op", serde_json::json!({})),
+        &builder,
+    )
+    .await;
+    assert_eq!(
+        resp.error.expect("unknown simulate op must fail").code,
+        ERR_METHOD_NOT_FOUND
+    );
+
+    // 3. Invalid params return ERR_INVALID_PARAMS.
+    let resp = handle_request(
+        &test_req(
+            "simulate.loot",
+            serde_json::json!({ "mob_id": "goblin", "iterations": "not_a_number" }),
+        ),
+        &builder,
+    )
+    .await;
+    assert_eq!(
+        resp.error.expect("bad json types must fail").code,
+        ERR_INVALID_PARAMS
+    );
+
+    let resp = handle_request(
+        &test_req(
+            "simulate.group_formation",
+            serde_json::json!({ "formation": "Line", "members": [] }),
+        ),
+        &builder,
+    )
+    .await;
+    assert_eq!(
+        resp.error.expect("empty members must fail").code,
+        ERR_INVALID_PARAMS
+    );
+
+    // 4. Concurrency guard: holding all permits rejects new simulations with ERR_SIM_BUSY.
+    let mut permits = Vec::new();
+    for _ in 0..MAX_CONCURRENT_SIMS {
+        permits.push(SIM_SEMAPHORE.try_acquire().expect("permit available"));
+    }
+    let busy_resp = handle_request(
+        &test_req(
+            "simulate.group_formation",
+            serde_json::json!({
+                "formation": "Line",
+                "members": [{ "class_id": "warrior", "has_shield": false, "is_front_row": true }]
+            }),
+        ),
+        &builder,
+    )
+    .await;
+    assert_eq!(
+        busy_resp.error.expect("busy server must reject").code,
+        ERR_SIM_BUSY
+    );
+    drop(permits);
+
+    let recovered = handle_request(
+        &test_req(
+            "simulate.group_formation",
+            serde_json::json!({
+                "formation": "Line",
+                "members": [{ "class_id": "warrior", "has_shield": false, "is_front_row": true }]
+            }),
+        ),
+        &builder,
+    )
+    .await;
+    assert!(recovered.error.is_none());
+}
+
+#[test]
+fn sim_rpc_loads_staged_content_into_cached_registry() {
+    let content_dir = test_content_dir("sim_staged_cache");
+    fs::create_dir_all(content_dir.join("mobs")).unwrap();
+    fs::write(
+        content_dir.join("mobs/rat.toml"),
+        "id = \"rat\"\nname = \"Giant Rat\"\ndescription = \"A rat\"\nshort_desc = \"a giant rat\"\nlevel = 1\nsize = \"small\"\n[health]\ncurrent = 10\nmax = 10\n",
+    )
+    .unwrap();
+
+    let reg1 = sim_rpc::load_cached_merged_registry(&content_dir).expect("load base");
+    assert!(reg1.mobs.contains_key("rat"));
+
+    // Stage a new mob in .staging/ and verify the revision-keyed cache refreshes.
+    staging::stage_write_public(
+        &content_dir,
+        "mobs/slime.toml",
+        "id = \"slime\"\nname = \"Green Slime\"\ndescription = \"A slime\"\nshort_desc = \"a green slime\"\nlevel = 2\nsize = \"small\"\n[health]\ncurrent = 15\nmax = 15\n",
+    )
+    .expect("stage slime");
+
+    let reg2 = sim_rpc::load_cached_merged_registry(&content_dir).expect("load staged");
+    assert!(reg2.mobs.contains_key("rat"));
+    assert!(reg2.mobs.contains_key("slime"));
+
+    let _ = fs::remove_dir_all(&content_dir);
+}

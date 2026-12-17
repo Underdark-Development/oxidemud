@@ -229,8 +229,10 @@ pub fn cmd_group(
                 Ok((group_entity, kicked_entity, msg)) => {
                     conn.send_line(&msg);
 
-                    if let Some(tx) = registry.sender(kicked_entity) {
-                        let _ = tx.send(b"You have been kicked from the group.\r\n".to_vec());
+                    if let Some(kicked) = kicked_entity {
+                        if let Some(tx) = registry.sender(kicked) {
+                            let _ = tx.send(b"You have been kicked from the group.\r\n".to_vec());
+                        }
                     }
 
                     if let Ok(mut q_group) = world.query_one::<&core::Group>(group_entity) {

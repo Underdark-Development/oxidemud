@@ -259,6 +259,7 @@ fn layout_explicit_room_z_and_exit_distance() {
             locked: false,
             key_id: None,
             distance: Some(3),
+            hidden: false,
         },
     );
     hub.exits
@@ -274,6 +275,7 @@ fn layout_explicit_room_z_and_exit_distance() {
             locked: false,
             key_id: None,
             distance: Some(3),
+            hidden: false,
         },
     );
 
@@ -857,6 +859,7 @@ fn exit_distance_adjustment_syncs_connecting_return_exit() {
                 locked: true,
                 key_id: Some("gate_key".into()),
                 distance: None,
+                hidden: false,
             },
         );
         let mut cliff = make_room("starting_vale", "cliff", "Cliff");
@@ -1002,6 +1005,7 @@ fn vertical_exit_distance_controls_z_layout_and_navigation() {
             locked: false,
             key_id: None,
             distance: Some(2),
+            hidden: false,
         },
     );
     let mut bottom = make_room("shaft", "bottom", "Shaft Bottom");
@@ -1014,6 +1018,7 @@ fn vertical_exit_distance_controls_z_layout_and_navigation() {
             locked: false,
             key_id: None,
             distance: Some(2),
+            hidden: false,
         },
     );
     rooms.insert("top".into(), top);
@@ -1220,6 +1225,7 @@ fn inspector_shows_diff_for_unsaved_room_edits() {
             locked: false,
             key_id: None,
             distance: Some(3),
+            hidden: false,
         },
     );
     let edited_toml = super::serialize_room_canonical_toml(&edited);

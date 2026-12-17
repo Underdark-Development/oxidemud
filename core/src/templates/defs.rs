@@ -1100,6 +1100,8 @@ pub enum ExitTemplate {
         key_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         distance: Option<u8>,
+        #[serde(default)]
+        hidden: bool,
     },
 }
 

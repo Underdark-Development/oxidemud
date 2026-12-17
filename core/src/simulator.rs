@@ -1,14 +1,14 @@
-use oxide_core::systems::ai::run_ai_pulse;
-use oxide_core::systems::combat::{calculate_ac, calculate_damage, calculate_hit, handle_death};
-use oxide_core::systems::crafting::{can_craft_recipe, craft_recipe};
-use oxide_core::systems::group::run_formation_effects;
-use oxide_core::systems::loot::roll_loot;
-use oxide_core::systems::multi_class::satisfies_prestige_gate;
-use oxide_core::systems::passive::apply_all_passives;
-use oxide_core::systems::prayer::{apply_prayer_effect, check_deity_eligibility};
-use oxide_core::systems::set_bonus::evaluate_set_bonuses;
-use oxide_core::templates::TemplateRegistry;
-use oxide_core::{
+use crate::systems::ai::run_ai_pulse;
+use crate::systems::combat::{calculate_ac, calculate_damage, calculate_hit, handle_death};
+use crate::systems::crafting::{can_craft_recipe, craft_recipe};
+use crate::systems::group::run_formation_effects;
+use crate::systems::loot::roll_loot;
+use crate::systems::multi_class::satisfies_prestige_gate;
+use crate::systems::passive::apply_all_passives;
+use crate::systems::prayer::{apply_prayer_effect, check_deity_eligibility};
+use crate::systems::set_bonus::evaluate_set_bonuses;
+use crate::templates::TemplateRegistry;
+use crate::{
     apply_skill_effect, can_use_skill, deduct_resource_cost, spawn_room_mob, ActiveEffect, AiState,
     Alignment, Armor, Attributes, Class, Corpse, Direction, Energy, Equipment, EquipmentSlot, Exit,
     FactionStanding, Formation, Group, GroupMemberInfo, Health, Inventory, Item, LearnedRecipes,
@@ -21,79 +21,47 @@ const MAX_SIM_ITERATIONS: u32 = 10_000;
 const MAX_DETAILED_LOOT_ITERATIONS: u32 = 200;
 const MAX_SIM_ROUNDS: u32 = 10_000;
 const MAX_SIM_TICKS: u32 = 10_000;
+pub const MAX_SIM_EQUIPPED_ITEMS: usize = 64;
+pub const MAX_SIM_GROUP_MEMBERS: usize = 64;
 
-use schemars::JsonSchema;
-use serde::Deserialize;
-
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct SimulateCombatParams {
-    #[schemars(description = "Optional ID of the attacker mob template")]
     pub attacker_template: Option<String>,
-    #[schemars(description = "Optional ID of the weapon template equipped by the attacker")]
     pub attacker_weapon: Option<String>,
-    #[schemars(
-        description = "Optional level override for the attacker (defaults to template level or 1)"
-    )]
     pub attacker_level: Option<u8>,
-    #[schemars(description = "Optional ID of the defender mob template")]
     pub defender_template: Option<String>,
-    #[schemars(
-        description = "Optional level override for the defender (defaults to template level or 1)"
-    )]
     pub defender_level: Option<u8>,
-    #[schemars(description = "Optional armor class (AC) override for the defender")]
     pub defender_ac_override: Option<i32>,
-    #[schemars(description = "Number of rounds to simulate")]
     pub rounds: u32,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct SimulateCharacterCreationParams {
     pub race_id: String,
     pub class_id: String,
-    #[schemars(description = "Base strength value (8 to 18)")]
     pub strength: u8,
-    #[schemars(description = "Base dexterity value (8 to 18)")]
     pub dexterity: u8,
-    #[schemars(description = "Base intelligence value (8 to 18)")]
     pub intelligence: u8,
-    #[schemars(description = "Base wisdom value (8 to 18)")]
     pub wisdom: u8,
-    #[schemars(description = "Base constitution value (8 to 18)")]
     pub constitution: u8,
-    #[schemars(description = "Base charisma value (8 to 18)")]
     pub charisma: u8,
-    #[schemars(description = "Optional list of additional selected skill IDs to include")]
     pub selected_skills: Option<Vec<String>>,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct SimulateSkillUseParams {
-    #[schemars(description = "ID of the skill template to use")]
     pub skill_id: String,
-    #[schemars(description = "Optional real actor name from database to load stats from")]
     pub actor_name: Option<String>,
-    #[schemars(description = "Actor level (1 to 100, default: 1)")]
     pub actor_level: Option<u8>,
-    #[schemars(description = "Actor class ID (optional)")]
     pub actor_class: Option<String>,
-    #[schemars(description = "Actor race ID (optional)")]
     pub actor_race: Option<String>,
-    #[schemars(description = "Actor base strength (optional, default: 10)")]
     pub strength: Option<u8>,
-    #[schemars(description = "Actor base dexterity (optional, default: 10)")]
     pub dexterity: Option<u8>,
-    #[schemars(description = "Actor base intelligence (optional, default: 10)")]
     pub intelligence: Option<u8>,
-    #[schemars(description = "Actor base wisdom (optional, default: 10)")]
     pub wisdom: Option<u8>,
-    #[schemars(description = "Actor base constitution (optional, default: 10)")]
     pub constitution: Option<u8>,
-    #[schemars(description = "Actor base charisma (optional, default: 10)")]
     pub charisma: Option<u8>,
-    #[schemars(description = "Mock skill rank for this skill (optional, default: 1)")]
     pub skill_rank: Option<u16>,
-    #[schemars(description = "Target level (optional, default: 1)")]
     pub target_level: Option<u8>,
 }
 use std::collections::{HashMap, HashSet};
@@ -262,9 +230,7 @@ pub fn simulate_combat(
                 .map_err(|_| format!("Invalid damage type '{}'", wpn_def.damage_type))?;
 
             let hands = match wpn_def.hands.to_lowercase().as_str() {
-                "twohand" | "twohanded" | "two_hand" | "two_handed" => {
-                    oxide_core::WeaponHands::TwoHand
-                }
+                "twohand" | "twohanded" | "two_hand" | "two_handed" => crate::WeaponHands::TwoHand,
                 _ => {
                     if wep_tmpl
                         .requires_skill
@@ -272,9 +238,9 @@ pub fn simulate_combat(
                         .map(|s| s.id == "two_handed")
                         .unwrap_or(false)
                     {
-                        oxide_core::WeaponHands::TwoHand
+                        crate::WeaponHands::TwoHand
                     } else {
-                        oxide_core::WeaponHands::OneHand
+                        crate::WeaponHands::OneHand
                     }
                 }
             };
@@ -283,7 +249,7 @@ pub fn simulate_combat(
                 damage_dice: dice,
                 damage_type,
                 speed: wpn_def.speed,
-                range: oxide_core::WeaponRange::Melee,
+                range: crate::WeaponRange::Melee,
                 hands,
             },));
             attacker_eq.equip(EquipmentSlot::Weapon, wep_entity);
@@ -348,13 +314,10 @@ pub fn simulate_combat(
 
     for r in 1..=params.rounds {
         let hit_result = calculate_hit(&mut world, attacker, defender, false);
-        if matches!(
-            hit_result,
-            oxide_core::HitResult::Hit | oxide_core::HitResult::Crit
-        ) {
+        if matches!(hit_result, crate::HitResult::Hit | crate::HitResult::Crit) {
             let (mut damage, damage_type) = calculate_damage(&mut world, attacker, defender, false);
 
-            let is_crit = hit_result == oxide_core::HitResult::Crit;
+            let is_crit = hit_result == crate::HitResult::Crit;
             if is_crit {
                 damage *= 2;
                 crits += 1;
@@ -496,6 +459,11 @@ pub fn simulate_gear_loadout(
     level: u8,
     equipped_items: &[String],
 ) -> Result<String, String> {
+    if equipped_items.len() > MAX_SIM_EQUIPPED_ITEMS {
+        return Err(format!(
+            "equipped_items cannot exceed {MAX_SIM_EQUIPPED_ITEMS} items"
+        ));
+    }
     let mut world = World::new();
     let room = world.spawn(());
 
@@ -532,8 +500,8 @@ pub fn simulate_gear_loadout(
         hp_val += (class.hit_die as i32 + con_mod).max(1);
     }
     let hp = Health::new(hp_val.max(1));
-    let mana = oxide_core::Mana::from_formula(level as u16, base_int as u16, base_wis as u16);
-    let stamina = oxide_core::Stamina::from_formula(level as u16, base_str as u16, base_dex as u16);
+    let mana = crate::Mana::from_formula(level as u16, base_int as u16, base_wis as u16);
+    let stamina = crate::Stamina::from_formula(level as u16, base_str as u16, base_dex as u16);
 
     let mut equipment = Equipment::new();
 
@@ -558,8 +526,8 @@ pub fn simulate_gear_loadout(
     }
 
     let char_entity = world.spawn((
-        oxide_core::Race(race_id.to_string()),
-        oxide_core::Class(class_id.to_string()),
+        crate::Race(race_id.to_string()),
+        crate::Class(class_id.to_string()),
         Level(level),
         hp,
         mana,
@@ -676,12 +644,12 @@ pub fn simulate_gear_loadout(
     if let Ok(mut eq) = world.query_one::<&Equipment>(char_entity) {
         if let Some(eq_val) = eq.get() {
             for (_slot, item_entity) in &eq_val.slots {
-                if let Ok(mut t_q) = world.query_one::<&oxide_core::ItemTriggers>(*item_entity) {
+                if let Ok(mut t_q) = world.query_one::<&crate::ItemTriggers>(*item_entity) {
                     if let Some(triggers) = t_q.get() {
                         for trig in &triggers.0 {
                             has_triggers = true;
                             let item_name = world
-                                .query_one::<&oxide_core::Name>(*item_entity)
+                                .query_one::<&crate::Name>(*item_entity)
                                 .ok()
                                 .and_then(|mut q| q.get().map(|n| n.to_string()))
                                 .unwrap_or_else(|| "Item".to_string());
@@ -741,8 +709,8 @@ pub fn simulate_ai_wander(
     // Spawn all rooms from the registry into a throwaway World and wire exits so
     // `run_ai_pulse` executes genuine ECS AI state transitions and `WanderBounds`.
     let mut world = World::new();
-    let mut room_map: HashMap<String, oxide_core::Entity> = HashMap::new();
-    let mut entity_to_key: HashMap<oxide_core::Entity, String> = HashMap::new();
+    let mut room_map: HashMap<String, crate::Entity> = HashMap::new();
+    let mut entity_to_key: HashMap<crate::Entity, String> = HashMap::new();
 
     for area in registry.areas.values() {
         for (room_id, room_tpl) in &area.rooms {
@@ -788,7 +756,7 @@ pub fn simulate_ai_wander(
         .get(&start_key)
         .ok_or_else(|| format!("Start room '{start_key}' not found in world"))?;
 
-    let area_room_map: HashMap<&str, oxide_core::Entity> = area_tmpl
+    let area_room_map: HashMap<&str, crate::Entity> = area_tmpl
         .rooms
         .keys()
         .filter_map(|rid| {
@@ -880,10 +848,10 @@ pub fn simulate_shop_transaction(
         .inventory
         .iter()
         .find(|e| e.item == item_id)
-        .map(|e| oxide_core::base_price(e, item))
+        .map(|e| crate::base_price(e, item))
         .unwrap_or(item.value);
 
-    let buys = oxide_core::shop_buys_item(shop, item);
+    let buys = crate::shop_buys_item(shop, item);
 
     fn fmt_coins(copper: u64) -> String {
         let total_cp = copper;
@@ -947,8 +915,8 @@ pub fn simulate_shop_transaction(
     out.push_str("|---|---|---|\n");
 
     for (name, mult) in &mods {
-        let player_buy = oxide_core::asking_price(shop, base, *mult);
-        let player_sell = oxide_core::sell_price(shop, base, *mult);
+        let player_buy = crate::asking_price(shop, base, *mult);
+        let player_sell = crate::sell_price(shop, base, *mult);
 
         out.push_str(&format!(
             "| **{}** | {} ({:.0} cp) | {} |\n",
@@ -1142,8 +1110,8 @@ pub fn simulate_character_creation(
     let hp = class.hit_die as i32 + (final_con as i32 - 10) / 2;
     let hp = hp.max(1);
 
-    let mana = oxide_core::Mana::from_formula(1, final_int as u16, final_wis as u16);
-    let stamina = oxide_core::Stamina::from_formula(1, final_str as u16, final_dex as u16);
+    let mana = crate::Mana::from_formula(1, final_int as u16, final_wis as u16);
+    let stamina = crate::Stamina::from_formula(1, final_str as u16, final_dex as u16);
 
     let mut auto_skills = HashSet::new();
     for ability in &race.racial_abilities {
@@ -1349,32 +1317,32 @@ pub fn simulate_skill_use(
     actor_skills.skills.insert(params.skill_id.clone(), rank);
 
     let actor = world.spawn((
-        oxide_core::Name("Actor".to_string()),
+        crate::Name("Actor".to_string()),
         Level(params.actor_level.unwrap_or(1)),
         Health::new(100),
         Mana::new(100),
         Stamina::new(100),
         Energy::new(100),
         Psi::new(100),
-        oxide_core::Wallet::new(0, 0, 10, 0),
-        oxide_core::Experience(1000),
+        crate::Wallet::new(0, 0, 10, 0),
+        crate::Experience(1000),
         actor_skills,
         PlayerState::Resting(RestState::Standing),
         Position::new(room),
         SkillCooldowns::default(),
-        oxide_core::CombatState::NotInCombat,
+        crate::CombatState::NotInCombat,
         actor_attrs,
     ));
 
     if let Some(ref c) = params.actor_class {
-        let _ = world.insert(actor, (oxide_core::Class(c.clone()),));
+        let _ = world.insert(actor, (crate::Class(c.clone()),));
     }
     if let Some(ref r) = params.actor_race {
-        let _ = world.insert(actor, (oxide_core::Race(r.clone()),));
+        let _ = world.insert(actor, (crate::Race(r.clone()),));
     }
 
     let target = world.spawn((
-        oxide_core::Name("Target".to_string()),
+        crate::Name("Target".to_string()),
         Level(params.target_level.unwrap_or(1)),
         Health::new(100),
         Position::new(room),
@@ -1525,7 +1493,7 @@ pub fn simulate_prayer(
                     current: 50,
                     max: 100,
                 },
-                Vec::<ActiveEffect>::new(),
+                crate::ActiveScriptEffects::default(),
             ));
 
             let messages = apply_prayer_effect(&mut world, player, deity_id, effect);
@@ -1546,9 +1514,9 @@ pub fn simulate_prayer(
                 .and_then(|mut q| q.get().map(|s| s.current))
                 .unwrap_or(50);
             let active_effects = world
-                .query_one::<&Vec<ActiveEffect>>(player)
+                .query_one::<&crate::ActiveScriptEffects>(player)
                 .ok()
-                .and_then(|mut q| q.get().cloned())
+                .and_then(|mut q| q.get().map(|s| s.effects.clone()))
                 .unwrap_or_default();
 
             out.push_str("#### Prayer Simulation (Core Execution):\n");
@@ -1569,9 +1537,8 @@ pub fn simulate_prayer(
             ));
             if let Some(eff) = active_effects.first() {
                 out.push_str(&format!(
-                    "*   **Applied ActiveEffect**: `source={}`, `stat={}`\n",
-                    eff.source,
-                    eff.stat.as_deref().unwrap_or("none")
+                    "*   **Applied ActiveEffect**: `source={}`, `stat={}` ({}s)\n",
+                    eff.source, eff.display_name, eff.remaining_secs
                 ));
             }
             for m in messages {
@@ -1622,13 +1589,11 @@ pub fn simulate_prestige_eligibility(
     let mc_info = MultiClassInfo {
         classes: base_classes
             .iter()
-            .map(
-                |(id, &level)| oxide_core::components::character::ClassEntry {
-                    id: id.clone(),
-                    level,
-                    is_favored: false,
-                },
-            )
+            .map(|(id, &level)| crate::components::character::ClassEntry {
+                id: id.clone(),
+                level,
+                is_favored: false,
+            })
             .collect(),
     };
     let mut learned_skills = LearnedSkills::new();
@@ -1756,6 +1721,7 @@ pub fn simulate_prestige_eligibility(
     Ok(out)
 }
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct MockMember {
     pub class_id: String,
     pub has_shield: bool,
@@ -1765,6 +1731,11 @@ pub struct MockMember {
 pub fn simulate_group_formation(formation: &str, members: &[MockMember]) -> Result<String, String> {
     if members.is_empty() {
         return Err("Group must have at least 1 member".to_string());
+    }
+    if members.len() > MAX_SIM_GROUP_MEMBERS {
+        return Err(format!(
+            "Group cannot exceed {MAX_SIM_GROUP_MEMBERS} members"
+        ));
     }
 
     let fmt = match formation.trim().to_lowercase().as_str() {
@@ -1901,7 +1872,7 @@ pub fn simulate_death_penalty(
             no_resurrect: false,
         },
         Level(current_level),
-        oxide_core::Experience(current_xp),
+        crate::Experience(current_xp),
         Health::new(100),
         Position::new(room),
         PlayerState::Resting(RestState::Standing),
@@ -1912,7 +1883,7 @@ pub fn simulate_death_penalty(
     let corpse_ent = handle_death(&mut world, victim);
 
     let actual_xp = world
-        .query_one::<&oxide_core::Experience>(victim)
+        .query_one::<&crate::Experience>(victim)
         .ok()
         .and_then(|mut q| q.get().map(|x| x.0))
         .unwrap_or(current_xp);
@@ -1985,8 +1956,8 @@ pub fn simulate_death_penalty(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oxide_core::templates::{DeityTemplate, PrayerEffect, *};
-    use oxide_core::{EffectTemplate, ResourceCost, SkillDef, SkillType, Targeting};
+    use crate::templates::{DeityTemplate, PrayerEffect, *};
+    use crate::{EffectTemplate, ResourceCost, SkillDef, SkillType, Targeting};
 
     #[test]
     fn test_simulate_loot() {
@@ -2694,7 +2665,7 @@ mod tests {
             starting_gold: WalletAmount::default(),
             deity_policy: DeityPolicy::Any,
             prestige: true,
-            prestige_gate: Some(oxide_core::templates::PrestigeGate {
+            prestige_gate: Some(crate::templates::PrestigeGate {
                 requires_class: std::collections::HashMap::from([("warrior".to_string(), 5)]),
                 requires_skills: std::collections::HashMap::from([("swordplay".to_string(), 5)]),
                 ..Default::default()
@@ -2839,5 +2810,15 @@ mod tests {
         )
         .is_err());
         assert!(simulate_ai_wander(&registry, "goblin", "a:b", MAX_SIM_TICKS + 1).is_err());
+        let too_many_items = vec!["sword".to_string(); MAX_SIM_EQUIPPED_ITEMS + 1];
+        assert!(simulate_gear_loadout(&registry, "human", "warrior", 1, &too_many_items).is_err());
+        let too_many_members: Vec<MockMember> = (0..=MAX_SIM_GROUP_MEMBERS)
+            .map(|_| MockMember {
+                class_id: "warrior".to_string(),
+                has_shield: false,
+                is_front_row: true,
+            })
+            .collect();
+        assert!(simulate_group_formation("Line", &too_many_members).is_err());
     }
 }

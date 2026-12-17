@@ -14,6 +14,7 @@ use crate::config::ApiConfig;
 
 mod content_rpc;
 mod rest;
+mod sim_rpc;
 pub mod staging;
 mod ws_rpc;
 mod ws_spade;
@@ -41,8 +42,11 @@ use rest::{
     load_player_data_from_db,
 };
 #[cfg(test)]
+use sim_rpc::{MAX_CONCURRENT_SIMS, SIM_SEMAPHORE};
+#[cfg(test)]
 use ws_rpc::{
-    build_parse_error_response, handle_request, ERR_CONFIRM_REQUIRED, ERR_FORBIDDEN, ERR_PARSE,
+    build_parse_error_response, handle_request, ERR_CONFIRM_REQUIRED, ERR_FORBIDDEN,
+    ERR_METHOD_NOT_FOUND, ERR_PARSE, ERR_SIM_BUSY,
 };
 use ws_rpc::{
     require_admin, rpc_error, ws_rpc_handler, ERR_CONTENT_NOT_CONFIGURED, ERR_CONTENT_VALIDATION,
