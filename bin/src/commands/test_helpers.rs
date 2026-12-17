@@ -334,6 +334,7 @@ pub fn init_test_templates() -> std::sync::MutexGuard<'static, ()> {
         max_rank: 1,
         level_requirement: 1,
         cooldown_secs: 0,
+        cast_time_ms: 0,
         targeting: core::Targeting::SelfTarget,
         cost: core::ResourceCost::None,
         effect: Some(core::EffectTemplate::Heal { dice: "2d6".into() }),
@@ -359,6 +360,7 @@ pub fn init_test_templates() -> std::sync::MutexGuard<'static, ()> {
         max_rank: 1,
         level_requirement: 1,
         cooldown_secs: 0,
+        cast_time_ms: 0,
         targeting: core::Targeting::Single { range: 1 },
         cost: core::ResourceCost::None,
         effect: Some(core::EffectTemplate::Damage { dice: "3d6".into() }),
@@ -384,6 +386,7 @@ pub fn init_test_templates() -> std::sync::MutexGuard<'static, ()> {
         max_rank: 1,
         level_requirement: 1,
         cooldown_secs: 0,
+        cast_time_ms: 0,
         targeting: core::Targeting::Single { range: 1 },
         cost: core::ResourceCost::None,
         effect: Some(core::EffectTemplate::Damage { dice: "3d6".into() }),
@@ -400,6 +403,16 @@ pub fn init_test_templates() -> std::sync::MutexGuard<'static, ()> {
     registry
         .skills
         .insert("spell_fireball".into(), spell_fireball);
+
+    let mut slow_heal = core::SkillDef::new(
+        "slow_heal",
+        "Slow Heal",
+        "Delayed heal.",
+        core::SkillType::Magic,
+    );
+    slow_heal.cast_time_ms = 2000;
+    slow_heal.effect = Some(core::EffectTemplate::Heal { dice: "2d6".into() });
+    registry.skills.insert("slow_heal".into(), slow_heal);
 
     let world = World::new();
     let mut server = oxide_server::Server::new("127.0.0.1:0", world).with_templates(registry);

@@ -10,8 +10,64 @@ use crate::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HitResult {
     Hit,
+    Crit,
     Miss,
     Aborted,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SaveType {
+    Fortitude,
+    Reflex,
+    Will,
+}
+
+impl SaveType {
+    pub fn from_str_lossy(s: &str) -> Option<Self> {
+        match s.trim().to_lowercase().as_str() {
+            "fort" | "fortitude" => Some(SaveType::Fortitude),
+            "ref" | "reflex" => Some(SaveType::Reflex),
+            "will" => Some(SaveType::Will),
+            _ => None,
+        }
+    }
+}
+
+/// Roll a d20 saving throw (`1d20 + base_save + ability_mod >= dc`).
+pub fn roll_saving_throw(world: &World, target: Entity, save_type: SaveType, dc: i32) -> bool {
+    let level = world
+        .query_one::<&Level>(target)
+        .ok()
+        .and_then(|mut q| q.get().map(|l| l.0))
+        .unwrap_or(1);
+    let combat_stats = world
+        .query_one::<&crate::CombatStats>(target)
+        .ok()
+        .and_then(|mut q| q.get().cloned());
+    let attrs = crate::get_modified_attributes(world, target);
+
+    let (base_save, stat) = match save_type {
+        SaveType::Fortitude => (
+            combat_stats
+                .map(|cs| cs.fort_save)
+                .unwrap_or((level / 3) as i32),
+            attrs.constitution,
+        ),
+        SaveType::Reflex => (
+            combat_stats
+                .map(|cs| cs.ref_save)
+                .unwrap_or((level / 3) as i32),
+            attrs.dexterity,
+        ),
+        SaveType::Will => (
+            combat_stats
+                .map(|cs| cs.will_save)
+                .unwrap_or((level / 3) as i32),
+            attrs.wisdom,
+        ),
+    };
+
+    fastrand::i32(1..=20) + base_save + ability_mod(stat) >= dc
 }
 
 #[derive(Debug, Clone)]
@@ -33,6 +89,7 @@ pub enum CombatOutcomeKind {
         damage: i32,
         damage_type: DamageType,
         unconscious: bool,
+        is_crit: bool,
     },
     Miss,
     Killed {
@@ -42,6 +99,7 @@ pub enum CombatOutcomeKind {
         corpse: Option<Entity>,
         mob_template_id: Option<String>,
         mob_level: u8,
+        is_crit: bool,
     },
     FleeSuccess {
         dest: Entity,
@@ -232,6 +290,7 @@ pub fn calculate_ac(world: &World, entity: Entity) -> i32 {
 
     let ac_modifier =
         crate::systems::skill_use::get_stat_bonus(world, entity, &["ac", "armor_class"]);
+    let stance_ac = crate::systems::stance::get_stance_modifiers(world, entity).ac_delta;
 
     10 + level.0 as i32
         + ability_mod(dex)
@@ -239,6 +298,7 @@ pub fn calculate_ac(world: &World, entity: Entity) -> i32 {
         + equipped_armor
         + shield_bonus
         + ac_modifier
+        + stance_ac
 }
 
 /// Calculate to-hit penalty for dual-wielding.
@@ -308,7 +368,8 @@ pub fn calculate_damage(
         }
     }
 
-    let mut dmg_modifier = crate::systems::skill_use::get_stat_bonus(world, attacker, &["damage"]);
+    let mut dmg_modifier = crate::systems::skill_use::get_stat_bonus(world, attacker, &["damage"])
+        + crate::systems::stance::get_stance_modifiers(world, attacker).damage_delta;
 
     // Weather damage modifiers (damage_fire, damage_lightning, ranged_attack)
     let room_opt = world
@@ -391,6 +452,11 @@ pub fn calculate_hit(
         .and_then(|mut q| q.get().copied())
         .unwrap_or(Level(1))
         .0 as i32;
+    let atk_bab = world
+        .query_one::<&crate::CombatStats>(attacker)
+        .ok()
+        .and_then(|mut q| q.get().map(|cs| cs.base_attack_bonus))
+        .unwrap_or(atk_level);
 
     let str = crate::get_modified_attributes(world, attacker).strength;
 
@@ -418,11 +484,12 @@ pub fn calculate_hit(
         return HitResult::Miss; // auto-miss
     }
     if roll == 20 {
-        return HitResult::Hit; // auto-crit
+        return HitResult::Crit; // auto-crit
     }
 
     let mut atk_modifier =
-        crate::systems::skill_use::get_stat_bonus(world, attacker, &["attack", "hit", "to_hit"]);
+        crate::systems::skill_use::get_stat_bonus(world, attacker, &["attack", "hit", "to_hit"])
+            + crate::systems::stance::get_stance_modifiers(world, attacker).attack_delta;
 
     // Weather ranged accuracy modifiers
     let room_opt = world
@@ -456,7 +523,7 @@ pub fn calculate_hit(
 
     let dodge_modifier = crate::systems::skill_use::get_stat_bonus(world, target, &["dodge"]);
 
-    if roll + atk_level + ability_mod(str) + dw_penalty + hit_ctx.hit_modifier + atk_modifier
+    if roll + atk_bab + ability_mod(str) + dw_penalty + hit_ctx.hit_modifier + atk_modifier
         >= ac + dodge_modifier
     {
         HitResult::Hit
@@ -506,6 +573,7 @@ pub fn transition_combat_state(world: &mut World, entity: Entity, new_state: Com
         let _ = world.insert(entity, (new_state.clone(),));
 
         if new_state == CombatState::NotInCombat {
+            let _ = world.remove_one::<crate::AttackTimer>(entity);
             // Automatically expire any active script effects configured to expire on ExitCombat
             expire_effects_by_condition(world, entity, crate::EffectExpireCondition::ExitCombat);
             // Restart idle tracking from the moment combat ended for entities that track activity
@@ -567,6 +635,119 @@ fn apply_weapon_elemental_affix_damage(
     }
 
     (total_dmg, killed, unconscious, xp_gained, corpse)
+}
+
+struct SwingContext {
+    attacker: Entity,
+    target: Entity,
+    room: Entity,
+    attacker_name: String,
+    target_name: String,
+    attacker_is_player: bool,
+    target_is_player: bool,
+}
+
+/// Execute a single mainhand or offhand swing; returns `true` if the target is now down/dead.
+fn execute_hand_swing(
+    world: &mut World,
+    ctx: &SwingContext,
+    is_offhand: bool,
+    outcomes: &mut Vec<CombatOutcome>,
+) -> bool {
+    let slot = if is_offhand {
+        EquipmentSlot::Shield
+    } else {
+        EquipmentSlot::Weapon
+    };
+    let hit_result = calculate_hit(world, ctx.attacker, ctx.target, is_offhand);
+    match hit_result {
+        HitResult::Hit | HitResult::Crit => {
+            let is_crit = matches!(hit_result, HitResult::Crit);
+            let (mut damage, damage_type) =
+                calculate_damage(world, ctx.attacker, ctx.target, is_offhand);
+            if is_crit {
+                damage = damage.saturating_mul(2);
+            }
+            let mob_template_id = world
+                .query_one::<&crate::Npc>(ctx.target)
+                .ok()
+                .and_then(|mut q| q.get().map(|n| n.template_id.clone()));
+            let mob_level = world
+                .query_one::<&crate::Level>(ctx.target)
+                .ok()
+                .and_then(|mut q| q.get().copied())
+                .unwrap_or(crate::Level(1))
+                .0;
+
+            let (mut final_damage, mut killed, mut unconscious, mut xp_gained, mut corpse) =
+                apply_damage(world, ctx.attacker, ctx.target, damage, damage_type);
+            if final_damage > 0 {
+                degrade_combat_durability(world, ctx.attacker, ctx.target, slot);
+                if !killed {
+                    let (el_dmg, el_killed, el_unconscious, el_xp, el_corpse) =
+                        apply_weapon_elemental_affix_damage(world, ctx.attacker, ctx.target, slot);
+                    final_damage += el_dmg;
+                    if el_unconscious {
+                        unconscious = true;
+                    }
+                    if el_killed {
+                        killed = true;
+                        xp_gained = xp_gained.saturating_add(el_xp);
+                        if corpse.is_none() {
+                            corpse = el_corpse;
+                        }
+                    }
+                }
+                let kind = if killed {
+                    CombatOutcomeKind::Killed {
+                        damage: final_damage,
+                        damage_type,
+                        xp_gained,
+                        corpse,
+                        mob_template_id,
+                        mob_level,
+                        is_crit,
+                    }
+                } else {
+                    CombatOutcomeKind::Hit {
+                        damage: final_damage,
+                        damage_type,
+                        unconscious,
+                        is_crit,
+                    }
+                };
+                outcomes.push(CombatOutcome {
+                    attacker: ctx.attacker,
+                    target: ctx.target,
+                    room: ctx.room,
+                    attacker_name: ctx.attacker_name.clone(),
+                    target_name: ctx.target_name.clone(),
+                    attacker_is_player: ctx.attacker_is_player,
+                    target_is_player: ctx.target_is_player,
+                    kind,
+                });
+            }
+            killed || unconscious
+        }
+        HitResult::Miss => {
+            outcomes.push(CombatOutcome {
+                attacker: ctx.attacker,
+                target: ctx.target,
+                room: ctx.room,
+                attacker_name: ctx.attacker_name.clone(),
+                target_name: ctx.target_name.clone(),
+                attacker_is_player: ctx.attacker_is_player,
+                target_is_player: ctx.target_is_player,
+                kind: CombatOutcomeKind::Miss,
+            });
+            false
+        }
+        HitResult::Aborted => !world
+            .query_one::<&Health>(ctx.target)
+            .ok()
+            .and_then(|mut q| q.get().map(|h| h.is_conscious()))
+            .unwrap_or(false),
+    }
 }
 
 /// Run one combat pulse for all entities with CombatState.
@@ -725,6 +906,24 @@ pub fn run_combat_pulse(world: &mut World) -> Vec<CombatOutcome> {
                     .query_one::<&Player>(target)
                     .is_ok_and(|mut q| q.get().is_some());
 
+                // Interrupt active spellcasting on taking damage
+                let was_casting = world
+                    .query_one::<&PlayerState>(target)
+                    .is_ok_and(|mut q| matches!(q.get(), Some(PlayerState::Casting { .. })));
+                if was_casting {
+                    let _ = world.insert(
+                        target,
+                        (
+                            PlayerState::Resting(crate::RestState::Standing),
+                            crate::Dirty,
+                        ),
+                    );
+                    let _ = world.remove_one::<crate::PendingCast>(target);
+                    if let Some(bridge) = crate::scripting::get_message_bridge() {
+                        bridge.send_to_entity(target, "Your spellcasting is interrupted!");
+                    }
+                }
+
                 // Auto-engage non-friendly NPCs that aren't already in combat
                 let is_npc = world
                     .query_one::<&Npc>(target)
@@ -752,215 +951,71 @@ pub fn run_combat_pulse(world: &mut World) -> Vec<CombatOutcome> {
                     }
                 }
 
-                // Main hand attack
-                let hit_result = calculate_hit(world, attacker, target, false);
-                match hit_result {
-                    HitResult::Hit => {
-                        let (damage, damage_type) =
-                            calculate_damage(world, attacker, target, false);
+                // Weapon::speed attack cadence (2.0s base combat pulse)
+                const COMBAT_PULSE_SECS: f32 = 2.0;
+                let swing_interval = get_weapon_data(world, attacker, EquipmentSlot::Weapon)
+                    .map(|(_, w)| w.effective_speed().max(0.5))
+                    .unwrap_or(COMBAT_PULSE_SECS);
+                let mut timer = world
+                    .query_one::<&crate::AttackTimer>(attacker)
+                    .ok()
+                    .and_then(|mut q| q.get().map(|t| t.0))
+                    .unwrap_or(swing_interval);
+                if timer < swing_interval {
+                    let _ =
+                        world.insert(attacker, (crate::AttackTimer(timer + COMBAT_PULSE_SECS),));
+                    continue;
+                }
 
-                        // Read mob info before apply_damage (which despawns the target)
-                        let mob_template_id = world
-                            .query_one::<&crate::Npc>(target)
-                            .ok()
-                            .and_then(|mut q| q.get().map(|n| n.template_id.clone()));
-                        let mob_level = world
-                            .query_one::<&crate::Level>(target)
-                            .ok()
-                            .and_then(|mut q| q.get().copied())
-                            .unwrap_or(crate::Level(1))
-                            .0;
+                let swing_ctx = SwingContext {
+                    attacker,
+                    target,
+                    room,
+                    attacker_name,
+                    target_name,
+                    attacker_is_player,
+                    target_is_player,
+                };
+                let mut swings = 0u8;
+                while timer >= swing_interval && swings < 2 {
+                    timer -= swing_interval;
+                    swings += 1;
 
-                        let (
-                            mut final_damage,
-                            mut killed,
-                            mut unconscious,
-                            mut xp_gained,
-                            mut corpse,
-                        ) = apply_damage(world, attacker, target, damage, damage_type);
-                        if final_damage > 0 {
-                            degrade_combat_durability(
-                                world,
-                                attacker,
-                                target,
-                                EquipmentSlot::Weapon,
-                            );
-                            if !killed {
-                                let (el_dmg, el_killed, el_unconscious, el_xp, el_corpse) =
-                                    apply_weapon_elemental_affix_damage(
-                                        world,
-                                        attacker,
-                                        target,
-                                        EquipmentSlot::Weapon,
-                                    );
-                                final_damage += el_dmg;
-                                if el_unconscious {
-                                    unconscious = true;
-                                }
-                                if el_killed {
-                                    killed = true;
-                                    xp_gained = xp_gained.saturating_add(el_xp);
-                                    if corpse.is_none() {
-                                        corpse = el_corpse;
-                                    }
-                                }
-                            }
-                            let kind = if killed {
-                                CombatOutcomeKind::Killed {
-                                    damage: final_damage,
-                                    damage_type,
-                                    xp_gained,
-                                    corpse,
-                                    mob_template_id,
-                                    mob_level,
-                                }
-                            } else {
-                                CombatOutcomeKind::Hit {
-                                    damage: final_damage,
-                                    damage_type,
-                                    unconscious,
-                                }
-                            };
-                            outcomes.push(CombatOutcome {
-                                attacker,
-                                target,
-                                room,
-                                attacker_name: attacker_name.clone(),
-                                target_name: target_name.clone(),
-                                attacker_is_player,
-                                target_is_player,
-                                kind,
-                            });
-                        }
-                        if killed || unconscious {
-                            continue;
-                        }
-                    }
-                    HitResult::Miss => {
-                        outcomes.push(CombatOutcome {
-                            attacker,
-                            target,
-                            room,
-                            attacker_name: attacker_name.clone(),
-                            target_name: target_name.clone(),
-                            attacker_is_player,
-                            target_is_player,
-                            kind: CombatOutcomeKind::Miss,
-                        });
-                    }
-                    HitResult::Aborted => {
-                        let target_conscious = world
+                    if swings > 1 {
+                        let still_ready = world
                             .query_one::<&Health>(target)
                             .ok()
                             .and_then(|mut q| q.get().map(|h| h.is_conscious()))
-                            .unwrap_or(false);
-                        if !target_conscious {
-                            continue;
+                            .unwrap_or(false)
+                            && world
+                                .query_one::<&Position>(target)
+                                .ok()
+                                .and_then(|mut q| q.get().map(|p| p.room == room))
+                                .unwrap_or(false);
+                        if !still_ready {
+                            break;
                         }
                     }
-                }
 
-                // Offhand attack if dual-wielding and target is still conscious
-                let target_still_conscious = world
-                    .query_one::<&Health>(target)
-                    .ok()
-                    .and_then(|mut q| q.get().map(|h| h.is_conscious()))
-                    .unwrap_or(false);
-                if target_still_conscious && is_dual_wielding(world, attacker) {
-                    let oh_hit = calculate_hit(world, attacker, target, true);
-                    match oh_hit {
-                        HitResult::Hit => {
-                            let (oh_dmg, oh_type) = calculate_damage(world, attacker, target, true);
+                    let downed = execute_hand_swing(world, &swing_ctx, false, &mut outcomes);
+                    if downed {
+                        break;
+                    }
 
-                            // Read mob info before apply_damage (which despawns the target)
-                            let mob_template_id = world
-                                .query_one::<&crate::Npc>(target)
-                                .ok()
-                                .and_then(|mut q| q.get().map(|n| n.template_id.clone()));
-                            let mob_level = world
-                                .query_one::<&crate::Level>(target)
-                                .ok()
-                                .and_then(|mut q| q.get().copied())
-                                .unwrap_or(crate::Level(1))
-                                .0;
-
-                            let (
-                                mut final_damage,
-                                mut killed,
-                                mut unconscious,
-                                mut xp_gained,
-                                mut corpse,
-                            ) = apply_damage(world, attacker, target, oh_dmg, oh_type);
-                            if final_damage > 0 {
-                                degrade_combat_durability(
-                                    world,
-                                    attacker,
-                                    target,
-                                    EquipmentSlot::Shield,
-                                );
-                                if !killed {
-                                    let (el_dmg, el_killed, el_unconscious, el_xp, el_corpse) =
-                                        apply_weapon_elemental_affix_damage(
-                                            world,
-                                            attacker,
-                                            target,
-                                            EquipmentSlot::Shield,
-                                        );
-                                    final_damage += el_dmg;
-                                    if el_unconscious {
-                                        unconscious = true;
-                                    }
-                                    if el_killed {
-                                        killed = true;
-                                        xp_gained = xp_gained.saturating_add(el_xp);
-                                        if corpse.is_none() {
-                                            corpse = el_corpse;
-                                        }
-                                    }
-                                }
-                                let kind = if killed {
-                                    CombatOutcomeKind::Killed {
-                                        damage: final_damage,
-                                        damage_type: oh_type,
-                                        xp_gained,
-                                        corpse,
-                                        mob_template_id,
-                                        mob_level,
-                                    }
-                                } else {
-                                    CombatOutcomeKind::Hit {
-                                        damage: final_damage,
-                                        damage_type: oh_type,
-                                        unconscious,
-                                    }
-                                };
-                                outcomes.push(CombatOutcome {
-                                    attacker,
-                                    target,
-                                    room,
-                                    attacker_name,
-                                    target_name,
-                                    attacker_is_player,
-                                    target_is_player,
-                                    kind,
-                                });
-                            }
-                        }
-                        HitResult::Miss => {
-                            outcomes.push(CombatOutcome {
-                                attacker,
-                                target,
-                                room,
-                                attacker_name: attacker_name.clone(),
-                                target_name: target_name.clone(),
-                                attacker_is_player,
-                                target_is_player,
-                                kind: CombatOutcomeKind::Miss,
-                            });
-                        }
-                        HitResult::Aborted => {}
+                    // Offhand attack if dual-wielding and target is still conscious
+                    let target_still_conscious = world
+                        .query_one::<&Health>(target)
+                        .ok()
+                        .and_then(|mut q| q.get().map(|h| h.is_conscious()))
+                        .unwrap_or(false);
+                    if target_still_conscious
+                        && is_dual_wielding(world, attacker)
+                        && execute_hand_swing(world, &swing_ctx, true, &mut outcomes)
+                    {
+                        break;
                     }
                 }
+                let _ = world.insert(attacker, (crate::AttackTimer(timer + COMBAT_PULSE_SECS),));
             }
             CombatState::Fleeing { target, attempts } => {
                 // Verify target still exists and is in the same room
@@ -1321,6 +1376,24 @@ pub(crate) fn apply_damage_with_triggers(
         }
         (final_damage, false, true, 0, None)
     } else {
+        // Interrupt active spellcasting on taking damage
+        let was_casting = world
+            .query_one::<&PlayerState>(target)
+            .is_ok_and(|mut q| matches!(q.get(), Some(PlayerState::Casting { .. })));
+        if was_casting {
+            let _ = world.insert(
+                target,
+                (
+                    PlayerState::Resting(crate::RestState::Standing),
+                    crate::Dirty,
+                ),
+            );
+            let _ = world.remove_one::<crate::PendingCast>(target);
+            if let Some(bridge) = crate::scripting::get_message_bridge() {
+                bridge.send_to_entity(target, "Your spellcasting is interrupted!");
+            }
+        }
+
         // Auto-engage non-friendly NPCs that aren't already in combat
         let is_npc = world
             .query_one::<&Npc>(target)
@@ -2442,5 +2515,118 @@ mod tests {
                 .unwrap(),
             CombatState::Engaged { .. }
         ));
+    }
+
+    #[test]
+    fn test_stance_modifiers_bab_and_saving_throw() {
+        let (mut world, attacker, target) = setup_world();
+        let base_ac = calculate_ac(&world, target);
+        world
+            .insert(target, (crate::ActiveStance(Some("defensive".into())),))
+            .unwrap();
+        assert_eq!(calculate_ac(&world, target), base_ac + 2);
+
+        world
+            .insert(target, (crate::ActiveStance(Some("berserk".into())),))
+            .unwrap();
+        assert_eq!(calculate_ac(&world, target), base_ac - 4);
+
+        // Extremely high Fort save guarantees SaveType::Fortitude succeeds even on roll=1
+        world
+            .insert(
+                target,
+                (crate::CombatStats {
+                    base_attack_bonus: 5,
+                    fort_save: 30,
+                    ref_save: 0,
+                    will_save: 0,
+                },),
+            )
+            .unwrap();
+        assert!(roll_saving_throw(&world, target, SaveType::Fortitude, 15));
+        assert!(!roll_saving_throw(&world, target, SaveType::Reflex, 30));
+
+        // Attacker CombatStats BAB doesn't panic and flows into calculate_hit
+        world
+            .insert(
+                attacker,
+                (crate::CombatStats {
+                    base_attack_bonus: 25,
+                    fort_save: 5,
+                    ref_save: 5,
+                    will_save: 5,
+                },),
+            )
+            .unwrap();
+        let _ = calculate_hit(&mut world, attacker, target, false);
+    }
+
+    #[test]
+    fn test_weapon_speed_cadence_and_cast_interruption() {
+        let mut world = World::new();
+        let room = world.spawn(());
+        let slow_wep = world.spawn((Weapon {
+            damage_dice: "1d6".parse().unwrap(),
+            damage_type: DamageType::Slash,
+            speed: 2.5,
+            range: crate::WeaponRange::Melee,
+            hands: WeaponHands::TwoHand, // effective_speed = 3.0s
+        },));
+        let mut eq = Equipment::new();
+        eq.equip(EquipmentSlot::Weapon, slow_wep);
+
+        let target = world.spawn((
+            Position::new(room),
+            Health::new(500),
+            Attributes::default(),
+            Level(1),
+            Name::new("Dummy"),
+            PlayerState::Casting { remaining_ms: 2000 },
+            crate::PendingCast {
+                skill_id: "fireball".into(),
+                target: None,
+                args: String::new(),
+                is_dynamic_spell: false,
+            },
+        ));
+        let attacker = world.spawn((
+            Position::new(room),
+            Health::new(100),
+            Attributes::default(),
+            Level(5),
+            Name::new("Warrior"),
+            eq,
+            CombatState::Engaged {
+                target,
+                round_started: std::time::Instant::now(),
+                stance: None,
+            },
+        ));
+
+        // Pulse 1 (t=0): swings 1 time (remaining timer stored as 0.0 + 2.0 = 2.0 < 3.0)
+        let o1 = run_combat_pulse(&mut world);
+        assert_eq!(o1.iter().filter(|o| o.attacker == attacker).count(), 1);
+        // Pulse 2 (t=2s): timer=2.0 < 3.0 -> skips swing!
+        let o2 = run_combat_pulse(&mut world);
+        assert_eq!(o2.iter().filter(|o| o.attacker == attacker).count(), 0);
+        // Pulse 3 (t=4s): timer=4.0 >= 3.0 -> swings 1 time!
+        let o3 = run_combat_pulse(&mut world);
+        assert_eq!(o3.iter().filter(|o| o.attacker == attacker).count(), 1);
+
+        // Taking damage interrupts Casting and clears PendingCast
+        apply_damage(&mut world, attacker, target, 10, DamageType::Slash);
+        assert_eq!(
+            *world
+                .query_one::<&PlayerState>(target)
+                .unwrap()
+                .get()
+                .unwrap(),
+            PlayerState::Resting(crate::RestState::Standing)
+        );
+        assert!(world
+            .query_one::<&crate::PendingCast>(target)
+            .unwrap()
+            .get()
+            .is_none());
     }
 }

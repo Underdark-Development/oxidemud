@@ -799,9 +799,9 @@ pub async fn get_skill(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) ->
     };
     match registry.skills.get(&p.id) {
             Some(s) => format!(
-                "id: {}\nname: {}\ndescription: {}\nskill_type: {:?}\nmax_rank: {}\nlevel_requirement: {}\ncooldown_secs: {}\ntargeting: {:?}\ncost: {:?}\nallowed_classes: {:?}\nallowed_races: {:?}\nrequires_skill: {}\nmust_train: {}",
+                "id: {}\nname: {}\ndescription: {}\nskill_type: {:?}\nmax_rank: {}\nlevel_requirement: {}\ncooldown_secs: {}\ncast_time_ms: {}\ntargeting: {:?}\ncost: {:?}\nallowed_classes: {:?}\nallowed_races: {:?}\nrequires_skill: {}\nmust_train: {}",
                 p.id, s.name, s.description, s.skill_type, s.max_rank,
-                s.level_requirement, s.cooldown_secs, s.targeting, s.cost,
+                s.level_requirement, s.cooldown_secs, s.cast_time_ms, s.targeting, s.cost,
                 s.allowed_classes, s.allowed_races,
                 s.requires_skill.as_deref().unwrap_or("none"), s.must_train,
             ),

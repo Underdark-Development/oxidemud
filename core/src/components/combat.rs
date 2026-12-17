@@ -203,6 +203,10 @@ pub struct CombatStats {
 #[derive(Debug, Clone)]
 pub struct ActiveStance(pub Option<String>);
 
+/// Accumulated seconds toward next combat swing (governed by `Weapon::effective_speed`).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct AttackTimer(pub f32);
+
 /// Damage type → multiplier. 1.0 = normal, 2.0 = vulnerable,
 /// 0.5 = resistant, 0.0 = immune, -1.0 = absorbed (healed; `apply` returns negative).
 #[derive(Debug, Clone)]

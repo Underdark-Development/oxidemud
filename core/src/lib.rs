@@ -17,23 +17,24 @@ pub use _hecs::Entity;
 
 pub use components::{
     AccessLevel, ActiveEffect, ActiveScriptEffect, ActiveScriptEffects, ActiveStance, AffixMod,
-    AffixModifiers, AffixNames, Age, Aliases, Alignment, Appearance, Armor, Attributes,
-    BankAccount, Banker, ChannelPrefs, Class, CombatState, CombatStats, CommandRestrictions,
-    Consumable, ConsumableKind, Corpse, DamageType, DbId, Deity, Description, Direction, Dirty,
-    DrinkContainer, Durability, EffectExpireCondition, EffectTemplate, EntityCommandDef,
-    EntityCommands, Equipment, EquipmentSlot, Exit, ExitFlags, Experience, FactionMember,
-    FactionStanding, FloorItems, Following, Formation, Friendly, Gender, Group, GroupInvite,
-    GroupManager, GroupMember, GroupMemberInfo, GroupRole, Health, HolyLight, Immortal, Inventory,
-    Item, ItemContainer, ItemFlags, ItemSkillRequirement, LastActivity, LastMessenger,
-    LearnedRecipes, LearnedSkills, Level, LootMode, LootRule, MultiClassInfo, Name, Npc,
-    ObjectiveProgress, PatrolRoute, PermanentItemAffects, Player, PlayerState, PortalExit,
-    Position, PracticePoints, PrayerCooldown, QuestLog, QuestProgress, Race, RecallRoom,
-    Resistance, ResourceCost, RestState, Room, RoomAllowRevive, RoomExits, RoomFlagBits, RoomFlags,
-    RoomKey, RoomPortals, RoomTags, ScriptParams, SetMembership, SetTracker, ShortDesc,
-    SkillCooldowns, SkillDef, SkillType, Switched, Targeting, TemporaryEffect, Trainer, VoidRoom,
-    Wallet, WanderBounds, Weapon, WeaponHands, WeaponRange, Wizin, EXIT_IS_CLOSED, EXIT_IS_DOOR,
-    EXIT_IS_LOCKED, PORTAL_HIDDEN, ROOM_NO_RECALL, ROOM_NO_TELEPORT_IN, ROOM_NO_TELEPORT_OUT,
-    ROOM_PORTAL_IN, ROOM_PORTAL_OUT, ROOM_SAFE, ROOM_SILENT,
+    AffixModifiers, AffixNames, Age, Aliases, Alignment, Appearance, Armor, AttackTimer,
+    Attributes, BankAccount, Banker, ChannelPrefs, Class, CombatState, CombatStats,
+    CommandRestrictions, Consumable, ConsumableKind, Corpse, DamageType, DbId, Deity, Description,
+    Direction, Dirty, DrinkContainer, Durability, EffectExpireCondition, EffectTemplate,
+    EntityCommandDef, EntityCommands, Equipment, EquipmentSlot, Exit, ExitFlags, Experience,
+    FactionMember, FactionStanding, FloorItems, Following, Formation, Friendly, Gender, Group,
+    GroupInvite, GroupManager, GroupMember, GroupMemberInfo, GroupRole, Health, HolyLight,
+    Immortal, Inventory, Item, ItemContainer, ItemFlags, ItemSkillRequirement, LastActivity,
+    LastMessenger, LearnedRecipes, LearnedSkills, Level, LootMode, LootRule, MultiClassInfo, Name,
+    Npc, ObjectiveProgress, PatrolRoute, PendingCast, PermanentItemAffects, Player, PlayerState,
+    PortalExit, Position, PracticePoints, PrayerCooldown, QuestLog, QuestProgress, Race,
+    RecallRoom, Resistance, ResourceCost, RestState, Room, RoomAllowRevive, RoomExits,
+    RoomFlagBits, RoomFlags, RoomKey, RoomPortals, RoomTags, ScriptParams, SetMembership,
+    SetTracker, ShortDesc, SkillCooldowns, SkillDef, SkillType, Switched, Targeting,
+    TemporaryEffect, Trainer, VoidRoom, Wallet, WanderBounds, Weapon, WeaponHands, WeaponRange,
+    Wizin, EXIT_IS_CLOSED, EXIT_IS_DOOR, EXIT_IS_LOCKED, PORTAL_HIDDEN, ROOM_NO_RECALL,
+    ROOM_NO_TELEPORT_IN, ROOM_NO_TELEPORT_OUT, ROOM_PORTAL_IN, ROOM_PORTAL_OUT, ROOM_SAFE,
+    ROOM_SILENT,
 };
 pub use components::{HaggleCooldown, LastRestock, PendingHaggle, ShopStock, Shopkeeper};
 pub use prompt::PromptVars;
@@ -48,7 +49,7 @@ pub use systems::area_reset::{
     effective_reset_interval, run_area_reset_pulse, spawn_room_mob, AreaResetTracker,
     DEFAULT_RESET_INTERVAL_SECS,
 };
-pub use systems::combat::{transition_combat_state, HitResult};
+pub use systems::combat::{roll_saving_throw, transition_combat_state, HitResult, SaveType};
 pub use systems::crafting::{can_craft_recipe, craft_recipe};
 pub use systems::faction::{adjust_faction_standing, handle_faction_kill};
 pub use systems::group::{
@@ -76,9 +77,11 @@ pub use systems::shop::{
 };
 pub use systems::skill_gate::run_skill_gate_pulse;
 pub use systems::skill_use::{
-    apply_skill_effect, can_use_skill, deduct_resource_cost, get_modified_attributes,
-    get_stat_bonus, resolve_skill_targets, run_cooldown_decay, run_temporary_effect_decay,
+    apply_skill_def_effect, apply_skill_effect, can_use_skill, deduct_resource_cost,
+    get_modified_attributes, get_stat_bonus, resolve_skill_targets, run_cooldown_decay,
+    run_temporary_effect_decay,
 };
+pub use systems::stance::{get_active_stance, get_stance_modifiers, StanceModifiers};
 pub use systems::time::{advance_time, GameTime, Season, TimeConfig, TimeEvent};
 pub use systems::trigger::{execute_triggered_effects, ItemTriggers, TriggeredEffect};
 pub use systems::weather::{

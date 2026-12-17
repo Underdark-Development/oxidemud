@@ -299,25 +299,95 @@ pub fn spawn_game_loop(
                             .ok()
                             .and_then(|mut q| q.get().map(|p| p.room));
 
-                        if let Some(tx) = reg.sender(entity) {
-                            match (old_state, new_state) {
-                                (oxide_core::PlayerState::Stunned { .. }, oxide_core::PlayerState::Resting(oxide_core::RestState::Standing)) => {
+                        match (old_state, new_state) {
+                            (oxide_core::PlayerState::Stunned { .. }, oxide_core::PlayerState::Resting(oxide_core::RestState::Standing)) => {
+                                if let Some(tx) = reg.sender(entity) {
                                     let _ = tx.send(b"You recover from your stun and stand up.\r\n".to_vec());
                                     if let (Some(name), Some(room)) = (&name, room) {
                                         let msg = format!("{} recovers from their stun and stands up.\r\n", name);
                                         reg.broadcast_to_room(&w, room, &msg, Some(entity));
                                     }
+                                    crate::prompt::send_player_prompt(&w, entity, &reg);
                                 }
-                                (oxide_core::PlayerState::Casting { .. }, oxide_core::PlayerState::Resting(oxide_core::RestState::Standing)) => {
-                                    let _ = tx.send(b"You finish casting your spell.\r\n".to_vec());
+                            }
+                            (oxide_core::PlayerState::Casting { .. }, oxide_core::PlayerState::Resting(oxide_core::RestState::Standing)) => {
+                                let pending = w.remove_one::<oxide_core::PendingCast>(entity).ok();
+                                let mut cast_output = Vec::new();
+                                if let Some(pending) = pending {
+                                    if pending.is_dynamic_spell {
+                                        if let Some(bridge) = oxide_core::get_scripting_bridge() {
+                                            let _ = bridge.execute_script_skill(
+                                                &pending.skill_id,
+                                                entity,
+                                                &pending.args,
+                                                &mut w,
+                                            );
+                                        }
+                                    } else if let Some(templates) = crate::get_templates() {
+                                        if let Some(skill_def) = templates.skills.get(&pending.skill_id) {
+                                            match oxide_core::can_use_skill(&w, entity, skill_def, pending.target) {
+                                                Ok(()) => {
+                                                    let _ = oxide_core::deduct_resource_cost(&mut w, entity, &skill_def.cost);
+                                                    if skill_def.cooldown_secs > 0 {
+                                                        let mut cd_comp = w
+                                                            .query_one::<&oxide_core::SkillCooldowns>(entity)
+                                                            .ok()
+                                                            .and_then(|mut q| q.get().cloned())
+                                                            .unwrap_or_default();
+                                                        cd_comp.cooldowns.insert(skill_def.id.clone(), skill_def.cooldown_secs);
+                                                        let _ = w.insert(entity, (cd_comp, oxide_core::Dirty));
+                                                    }
+                                                    cast_output.push(format!("You cast {}!", skill_def.name));
+                                                    if let (Some(name), Some(room)) = (&name, room) {
+                                                        let msg = format!("{} casts {}!\r\n", name, skill_def.name);
+                                                        reg.broadcast_to_room(&w, room, &msg, Some(entity));
+                                                    }
+                                                    let resolved = oxide_core::resolve_skill_targets(&w, entity, skill_def, pending.target);
+                                                    for target_ent in resolved {
+                                                        let eff_target = if matches!(skill_def.targeting, oxide_core::Targeting::SelfTarget) {
+                                                            pending.target
+                                                        } else {
+                                                            Some(target_ent)
+                                                        };
+                                                        if skill_def.effect.is_some() {
+                                                            cast_output.extend(oxide_core::apply_skill_def_effect(
+                                                                &mut w,
+                                                                entity,
+                                                                eff_target,
+                                                                skill_def,
+                                                                &templates,
+                                                            ));
+                                                        }
+                                                        if let Some(ref script) = skill_def.script {
+                                                            if !script.is_empty() {
+                                                                if let Some(bridge) = oxide_core::get_scripting_bridge() {
+                                                                    let _ = bridge.execute_use_skill(script, entity, eff_target, &mut w);
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                Err(err) => {
+                                                    cast_output.push(err);
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    cast_output.push("You finish casting your spell.".to_string());
                                     if let (Some(name), Some(room)) = (&name, room) {
                                         let msg = format!("{} finishes casting their spell.\r\n", name);
                                         reg.broadcast_to_room(&w, room, &msg, Some(entity));
                                     }
                                 }
-                                _ => {}
+                                if let Some(tx) = reg.sender(entity) {
+                                    for line in cast_output {
+                                        let _ = tx.send(format!("{line}\r\n").into_bytes());
+                                    }
+                                    crate::prompt::send_player_prompt(&w, entity, &reg);
+                                }
                             }
-                            crate::prompt::send_player_prompt(&w, entity, &reg);
+                            _ => {}
                         }
                     }
                     crate::flush_pending_messages(&w, &reg);

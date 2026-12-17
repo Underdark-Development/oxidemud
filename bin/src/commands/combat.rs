@@ -281,10 +281,34 @@ pub fn cmd_stance(
         return;
     }
 
-    let valid = ["normal", "defensive", "aggressive", "berserk"];
-    if !valid.contains(&stance_name.as_str()) {
+    let valid_builtins = ["normal", "defensive", "offensive", "aggressive", "berserk"];
+    let template_stance = oxide_server::get_templates().and_then(|t| {
+        t.stances.get(&stance_name).cloned().or_else(|| {
+            t.stances
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case(&stance_name))
+                .map(|(_, v)| v.clone())
+        })
+    });
+
+    if !valid_builtins.contains(&stance_name.as_str()) && template_stance.is_none() {
         conn.send_line("Unknown stance. Available: normal, defensive, aggressive, berserk");
         return;
+    }
+
+    if let Some(ref stance_def) = template_stance {
+        let level = world
+            .query_one::<&core::Level>(entity)
+            .ok()
+            .and_then(|mut q| q.get().map(|l| l.0))
+            .unwrap_or(1);
+        if level < stance_def.min_level {
+            conn.send_line(&format!(
+                "You must be at least level {} to use that stance.",
+                stance_def.min_level
+            ));
+            return;
+        }
     }
 
     let new_stance = if stance_name == "normal" {

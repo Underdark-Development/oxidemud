@@ -286,6 +286,7 @@ pub fn humanize_field_label(field_path: &str, section_id: &str) -> String {
         "short_desc" => "Short Desc".to_string(),
         "reset_interval.secs" => "Reset Interval (s)".to_string(),
         "cooldown_secs" => "Cooldown (s)".to_string(),
+        "cast_time_ms" => "Cast Time (ms)".to_string(),
         "respawn_secs" => "Respawn (s)".to_string(),
         "restock_secs" => "Restock (s)".to_string(),
         "bab" => "Base Attack Bonus".to_string(),
@@ -1147,6 +1148,7 @@ fn inject_missing_fields(rows: &mut Vec<FlattenedRow>, category: &str) {
         "skills" => &[
             "level_requirement",
             "cooldown_secs",
+            "cast_time_ms",
             "targeting.type",
             "cost.type",
             "cost.value",
@@ -1852,6 +1854,7 @@ fn coerce_value_by_existing_or_name(
         || leaf == "level_requirement"
         || leaf == "max_rank"
         || leaf == "cooldown_secs"
+        || leaf == "cast_time_ms"
         || leaf == "hit_die"
         || leaf == "armor"
         || leaf == "xp_value"

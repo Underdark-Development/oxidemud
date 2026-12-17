@@ -348,11 +348,13 @@ pub fn simulate_combat(
 
     for r in 1..=params.rounds {
         let hit_result = calculate_hit(&mut world, attacker, defender, false);
-        if hit_result == oxide_core::HitResult::Hit {
+        if matches!(
+            hit_result,
+            oxide_core::HitResult::Hit | oxide_core::HitResult::Crit
+        ) {
             let (mut damage, damage_type) = calculate_damage(&mut world, attacker, defender, false);
 
-            // Auto-crit check (1 in 20 chance to simulate Natural 20 roll, or if calculating hit rolled 20)
-            let is_crit = fastrand::u8(1..=20) == 20;
+            let is_crit = hit_result == oxide_core::HitResult::Crit;
             if is_crit {
                 damage *= 2;
                 crits += 1;

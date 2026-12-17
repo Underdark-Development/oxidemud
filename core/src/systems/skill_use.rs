@@ -477,7 +477,56 @@ pub fn apply_skill_effect(
     source_name: &str,
     templates: &crate::templates::TemplateRegistry,
 ) -> Vec<String> {
-    apply_skill_effect_inner(world, actor, target, effect, source_name, templates, true)
+    apply_skill_effect_inner(
+        world,
+        actor,
+        target,
+        effect,
+        source_name,
+        None,
+        templates,
+        true,
+    )
+}
+
+/// Apply a `SkillDef`'s effect, honoring `params["save_type"]` and `params["save_dc"]`.
+pub fn apply_skill_def_effect(
+    world: &mut World,
+    actor: Entity,
+    target: Option<Entity>,
+    skill: &SkillDef,
+    templates: &crate::templates::TemplateRegistry,
+) -> Vec<String> {
+    let Some(ref effect) = skill.effect else {
+        return Vec::new();
+    };
+    let save_spec = skill
+        .params
+        .get("save_type")
+        .and_then(|s| crate::systems::combat::SaveType::from_str_lossy(s))
+        .map(|st| {
+            let actor_level = world
+                .query_one::<&crate::components::Level>(actor)
+                .ok()
+                .and_then(|mut q| q.get().map(|l| l.0))
+                .unwrap_or(1);
+            let dc = skill
+                .params
+                .get("save_dc")
+                .and_then(|s| s.parse::<i32>().ok())
+                .unwrap_or(10 + (actor_level / 2) as i32);
+            (st, dc)
+        });
+    apply_skill_effect_inner(
+        world,
+        actor,
+        target,
+        effect,
+        &skill.name,
+        save_spec,
+        templates,
+        true,
+    )
 }
 
 /// Apply skill effects without re-firing `on_hit` item triggers (used by item trigger procs).
@@ -489,15 +538,26 @@ pub(crate) fn apply_skill_effect_no_triggers(
     source_name: &str,
     templates: &crate::templates::TemplateRegistry,
 ) -> Vec<String> {
-    apply_skill_effect_inner(world, actor, target, effect, source_name, templates, false)
+    apply_skill_effect_inner(
+        world,
+        actor,
+        target,
+        effect,
+        source_name,
+        None,
+        templates,
+        false,
+    )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn apply_skill_effect_inner(
     world: &mut World,
     actor: Entity,
     target: Option<Entity>,
     effect: &EffectTemplate,
     source_name: &str,
+    save_spec: Option<(crate::systems::combat::SaveType, i32)>,
     templates: &crate::templates::TemplateRegistry,
     fire_triggers: bool,
 ) -> Vec<String> {
@@ -507,12 +567,27 @@ fn apply_skill_effect_inner(
     match effect {
         EffectTemplate::Damage { dice } => {
             if let Ok(roll) = dice.parse::<crate::dice::DiceRoll>() {
-                let damage = roll.roll();
+                let mut damage = roll.roll();
                 let target_name = world
                     .query_one::<&crate::components::Name>(resolved_target)
                     .ok()
                     .and_then(|mut q| q.get().map(|n| n.0.clone()))
                     .unwrap_or_else(|| "target".to_string());
+
+                if let Some((save_type, dc)) = save_spec {
+                    if crate::systems::combat::roll_saving_throw(
+                        world,
+                        resolved_target,
+                        save_type,
+                        dc,
+                    ) {
+                        damage = (damage / 2).max(1);
+                        msgs.push(format!(
+                            "{} partially resists {}!",
+                            target_name, source_name
+                        ));
+                    }
+                }
 
                 let (final_damage, killed, unconscious, xp_gained, _corpse) =
                     crate::systems::combat::apply_damage_with_triggers(
@@ -599,6 +674,18 @@ fn apply_skill_effect_inner(
             amount: _,
             duration,
         } => {
+            if let Some((save_type, dc)) = save_spec {
+                if crate::systems::combat::roll_saving_throw(world, resolved_target, save_type, dc)
+                {
+                    let target_name = world
+                        .query_one::<&crate::components::Name>(resolved_target)
+                        .ok()
+                        .and_then(|mut q| q.get().map(|n| n.0.clone()))
+                        .unwrap_or_else(|| "target".to_string());
+                    msgs.push(format!("{} resists {}!", target_name, source_name));
+                    return msgs;
+                }
+            }
             let temp_effect = TemporaryEffect {
                 effect: effect.clone(),
                 remaining_secs: *duration,
@@ -1354,5 +1441,37 @@ mod tests {
             .unwrap()
             .get()
             .is_some());
+    }
+
+    #[test]
+    fn test_skill_saving_throw_resists_debuff() {
+        let (mut world, actor, templates) = setup_test_world();
+        let target = world.spawn((
+            Name("IronWill".into()),
+            Health::new(100),
+            Level(10),
+            crate::CombatStats {
+                base_attack_bonus: 5,
+                fort_save: 0,
+                ref_save: 0,
+                will_save: 30,
+            },
+        ));
+        let mut curse = SkillDef::new("curse", "Curse", "Debuff", SkillType::Magic);
+        curse.effect = Some(EffectTemplate::Debuff {
+            stat: "strength".into(),
+            amount: 4,
+            duration: 10,
+        });
+        curse.params.insert("save_type".into(), "will".into());
+        curse.params.insert("save_dc".into(), "15".into());
+
+        let msgs = apply_skill_def_effect(&mut world, actor, Some(target), &curse, &templates);
+        assert!(msgs.iter().any(|m| m.contains("resists")));
+        assert!(world
+            .query_one::<&Vec<TemporaryEffect>>(target)
+            .unwrap()
+            .get()
+            .is_none());
     }
 }

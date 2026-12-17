@@ -154,6 +154,11 @@ pub fn try_transition_player_state(
     let new_state = transition_player_state(&current_state, trigger)?;
 
     if new_state != current_state {
+        if matches!(current_state, PlayerState::Casting { .. })
+            && !matches!(trigger, PlayerStateTrigger::TickDecay { .. })
+        {
+            let _ = world.remove_one::<crate::PendingCast>(entity);
+        }
         let _ = world.insert(entity, (new_state.clone(), crate::Dirty));
     }
 

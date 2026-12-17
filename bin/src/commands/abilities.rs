@@ -313,6 +313,48 @@ pub fn cmd_use(
         }
     }
 
+    let cast_ms = if skill_def.cast_time_ms > 0 {
+        skill_def.cast_time_ms
+    } else {
+        skill_def
+            .params
+            .get("cast_time_ms")
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(0)
+    };
+
+    if cast_ms > 0 {
+        if let Err(err) = core::try_transition_player_state(
+            world,
+            entity,
+            core::PlayerStateTrigger::Cast {
+                duration_ms: cast_ms,
+            },
+        ) {
+            conn.send_line(err);
+            return;
+        }
+        let _ = world.insert(
+            entity,
+            (core::PendingCast {
+                skill_id: skill_def.id.clone(),
+                target: target_entity,
+                args: args.to_string(),
+                is_dynamic_spell: false,
+            },),
+        );
+        conn.send_line(&format!("You begin casting {}...", skill_def.name));
+        if let Ok(mut q_name) = world.query_one::<&core::Name>(entity) {
+            if let Some(name) = q_name.get() {
+                if let Some(room) = get_pos_room(world, entity) {
+                    let msg = format!("{} begins casting {}...", name.0, skill_def.name);
+                    broadcast_to_room_except(world, registry, room, entity, &msg);
+                }
+            }
+        }
+        return;
+    }
+
     let resolved_targets = match skill_def.targeting {
         core::Targeting::Room | core::Targeting::Area { .. } => {
             let list = core::resolve_skill_targets(world, entity, skill_def, target_entity);
@@ -356,15 +398,9 @@ pub fn cmd_use(
         } else {
             Some(target_ent)
         };
-        if let Some(ref effect) = skill_def.effect {
-            let msgs = core::apply_skill_effect(
-                world,
-                entity,
-                eff_target,
-                effect,
-                &skill_def.name,
-                &templates,
-            );
+        if skill_def.effect.is_some() {
+            let msgs =
+                core::apply_skill_def_effect(world, entity, eff_target, skill_def, &templates);
             for msg in msgs {
                 conn.send_line(&msg);
             }
@@ -1399,5 +1435,37 @@ mod tests {
         assert!(lines
             .iter()
             .any(|l| l.contains("Violence is not permitted")));
+    }
+
+    #[test]
+    fn test_cmd_use_cast_time_enters_casting_and_sets_pending_cast() {
+        let _guard = init_test_templates();
+        let (mut world, _void, room_a, _room_b) = test_world();
+        let (player, mut conn, conn_reg) = test_player(&mut world, room_a);
+        world
+            .insert(
+                player,
+                (core::LearnedSkills {
+                    skills: [("slow_heal".to_string(), 1)].into_iter().collect(),
+                },),
+            )
+            .unwrap();
+
+        cmd_use(&mut world, &mut conn, "use", "slow_heal", &conn_reg);
+        let lines = conn.take_lines();
+        assert!(lines.iter().any(|l| l.contains("You begin casting")));
+
+        let ps = world
+            .query_one::<&core::PlayerState>(player)
+            .unwrap()
+            .get()
+            .unwrap()
+            .clone();
+        assert_eq!(ps, core::PlayerState::Casting { remaining_ms: 2000 });
+        assert!(world
+            .query_one::<&core::PendingCast>(player)
+            .unwrap()
+            .get()
+            .is_some());
     }
 }

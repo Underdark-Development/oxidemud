@@ -14,12 +14,13 @@ pub mod skills;
 pub use character::{
     AccessLevel, Age, Aliases, Alignment, Appearance, Attributes, BankAccount, ChannelPrefs, Class,
     Deity, Description, Experience, Following, Friendly, Gender, HolyLight, Immortal, LastActivity,
-    LastMessenger, Level, MultiClassInfo, Name, Npc, PatrolRoute, Player, PlayerState,
+    LastMessenger, Level, MultiClassInfo, Name, Npc, PatrolRoute, PendingCast, Player, PlayerState,
     PracticePoints, PrayerCooldown, Race, RecallRoom, RestState, ShortDesc, Switched, Wallet,
     WanderBounds, Wizin,
 };
 pub use combat::{
-    ActiveStance, Armor, CombatState, CombatStats, Corpse, DamageType, Health, LootRule, Resistance,
+    ActiveStance, Armor, AttackTimer, CombatState, CombatStats, Corpse, DamageType, Health,
+    LootRule, Resistance,
 };
 pub use crafting::{LearnedRecipes, RoomTags};
 pub use faction::{FactionMember, FactionStanding};

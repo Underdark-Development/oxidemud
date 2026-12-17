@@ -155,6 +155,8 @@ pub struct SkillDef {
     #[serde(default)]
     pub cooldown_secs: u32,
     #[serde(default)]
+    pub cast_time_ms: u64,
+    #[serde(default)]
     pub targeting: Targeting,
     #[serde(default)]
     pub cost: ResourceCost,
@@ -196,6 +198,7 @@ impl SkillDef {
             max_rank: 100,
             level_requirement: 1,
             cooldown_secs: 0,
+            cast_time_ms: 0,
             targeting: Targeting::SelfTarget,
             cost: ResourceCost::None,
             effect: None,

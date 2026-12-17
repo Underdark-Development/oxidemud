@@ -167,24 +167,35 @@ pub fn dispatch_combat_outcomes(
             CombatOutcomeKind::Hit {
                 damage,
                 unconscious,
+                is_crit,
                 ..
             } => {
                 if outcome.attacker_is_player {
                     if let Some(tx) = registry.sender(outcome.attacker) {
-                        let _ = tx.send(
+                        let line = if is_crit {
+                            format!(
+                                "CRITICAL HIT! You hit {} for {} damage!\r\n",
+                                outcome.target_name, damage
+                            )
+                        } else {
                             format!("You hit {} for {} damage.\r\n", outcome.target_name, damage)
-                                .into_bytes(),
-                        );
+                        };
+                        let _ = tx.send(line.into_bytes());
                     }
                 } else if outcome.target_is_player {
                     if let Some(tx) = registry.sender(outcome.target) {
-                        let _ = tx.send(
+                        let line = if is_crit {
+                            format!(
+                                "{} critically hits you for {} damage!\r\n",
+                                outcome.attacker_name, damage
+                            )
+                        } else {
                             format!(
                                 "{} hits you for {} damage.\r\n",
                                 outcome.attacker_name, damage
                             )
-                            .into_bytes(),
-                        );
+                        };
+                        let _ = tx.send(line.into_bytes());
                         if unconscious {
                             let mut msg = "You fall unconscious!\r\n".to_string();
                             let mut room_msg =
@@ -238,14 +249,20 @@ pub fn dispatch_combat_outcomes(
                 corpse,
                 mob_template_id,
                 mob_level,
+                is_crit,
                 ..
             } => {
                 if outcome.attacker_is_player {
                     if let Some(tx) = registry.sender(outcome.attacker) {
-                        let _ = tx.send(
+                        let line = if is_crit {
+                            format!(
+                                "CRITICAL HIT! You hit {} for {} damage!\r\n",
+                                outcome.target_name, damage
+                            )
+                        } else {
                             format!("You hit {} for {} damage.\r\n", outcome.target_name, damage)
-                                .into_bytes(),
-                        );
+                        };
+                        let _ = tx.send(line.into_bytes());
                         let _ = tx.send(
                             format!(
                                 "You kill {}! You gain {} experience.\r\n",
@@ -257,13 +274,18 @@ pub fn dispatch_combat_outcomes(
                 }
                 if outcome.target_is_player {
                     if let Some(tx) = registry.sender(outcome.target) {
-                        let _ = tx.send(
+                        let line = if is_crit {
+                            format!(
+                                "{} critically hits you for {} damage!\r\n",
+                                outcome.attacker_name, damage
+                            )
+                        } else {
                             format!(
                                 "{} hits you for {} damage.\r\n",
                                 outcome.attacker_name, damage
                             )
-                            .into_bytes(),
-                        );
+                        };
+                        let _ = tx.send(line.into_bytes());
                         let _ = tx.send(
                             format!("You have been slain by {}!\r\n", outcome.attacker_name)
                                 .into_bytes(),

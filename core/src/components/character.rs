@@ -48,6 +48,15 @@ impl Default for PlayerState {
     }
 }
 
+/// Active spell/ability cast awaiting `PlayerState::Casting` completion.
+#[derive(Debug, Clone)]
+pub struct PendingCast {
+    pub skill_id: String,
+    pub target: Option<Entity>,
+    pub args: String,
+    pub is_dynamic_spell: bool,
+}
+
 /// Component representing an entity following another entity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Following {
