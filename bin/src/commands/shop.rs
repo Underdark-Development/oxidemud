@@ -120,24 +120,32 @@ fn complete_purchase(
     item_id: &str,
     price: u64,
     templates: &TemplateRegistry,
-) {
+) -> bool {
     let item_tmpl = match templates.items.get(item_id) {
         Some(t) => t,
-        None => return,
+        None => return false,
     };
     let item_name = item_tmpl.name.clone();
+
+    let has_inventory = world
+        .query_one::<&core::Inventory>(entity)
+        .is_ok_and(|mut q| q.get().is_some());
+    if !has_inventory {
+        conn.send_line("You have nowhere to carry that.");
+        return false;
+    }
 
     let mut wallet = match world.query_one::<&mut core::Wallet>(entity) {
         Ok(mut q) => match q.get() {
             Some(w) => w.clone(),
             None => {
                 conn.send_line("You have no money.");
-                return;
+                return false;
             }
         },
         Err(_) => {
             conn.send_line("You have no money.");
-            return;
+            return false;
         }
     };
 
@@ -148,7 +156,7 @@ fn complete_purchase(
             format_copper(price),
             format_copper(total)
         ));
-        return;
+        return false;
     }
 
     if let Ok(mut q) = world.query_one::<&mut core::ShopStock>(keeper) {
@@ -172,19 +180,23 @@ fn complete_purchase(
         "You buy {item_name} for {}.",
         format_copper(price)
     ));
+    true
 }
 
 /// End a haggle session: clear the pending negotiation and start the
-/// session-only cooldown for this shop.
+/// session-only per-shop cooldown.
 fn end_negotiation(world: &mut World, entity: core::Entity, shop_id: &str, cooldown_secs: u64) {
     let _ = world.remove_one::<core::PendingHaggle>(entity);
-    let _ = world.insert(
-        entity,
-        (core::HaggleCooldown {
-            shop_id: shop_id.to_string(),
-            ready_at: Instant::now() + std::time::Duration::from_secs(cooldown_secs),
-        },),
+    let mut cd = world
+        .query_one::<&core::HaggleCooldown>(entity)
+        .ok()
+        .and_then(|mut q| q.get().cloned())
+        .unwrap_or_default();
+    cd.set(
+        shop_id.to_string(),
+        Instant::now() + std::time::Duration::from_secs(cooldown_secs),
     );
+    let _ = world.insert(entity, (cd,));
 }
 
 pub fn register(server: &mut Server) {
@@ -409,7 +421,7 @@ fn cmd_buy(
                 .query_one::<&core::HaggleCooldown>(entity)
                 .ok()
                 .and_then(|mut q| q.get().cloned())
-                .map(|c| c.remaining_secs(Instant::now()))
+                .map(|c| c.remaining_secs(&shop_id, Instant::now()))
                 .unwrap_or(0);
             conn.send_line(&format!(
                 "{keeper_display} won't negotiate again for another {remaining} seconds."
@@ -426,9 +438,10 @@ fn cmd_buy(
             None
         };
 
-        let (floor, rounds_used) = match &pending {
-            Some(p) => (p.floor, p.rounds_used),
+        let (current_asking, floor, rounds_used) = match &pending {
+            Some(p) => (p.current_asking, p.floor, p.rounds_used),
             None => (
+                asking,
                 core::haggle_floor(asking, &params, core::charisma_of(world, entity), rep_mult),
                 0,
             ),
@@ -437,16 +450,19 @@ fn cmd_buy(
 
         match core::evaluate_counter(
             offer,
-            asking,
+            current_asking,
             floor,
             insult,
             rounds_used,
             params.haggle_rounds,
         ) {
             core::CounterOutcome::Accept => {
-                let price = offer.min(asking);
-                complete_purchase(world, conn, entity, keeper, &entry.item, price, &templates);
-                end_negotiation(world, entity, &shop_id, params.haggle_cooldown_secs);
+                let price = offer.min(current_asking);
+                if complete_purchase(world, conn, entity, keeper, &entry.item, price, &templates) {
+                    end_negotiation(world, entity, &shop_id, params.haggle_cooldown_secs);
+                } else {
+                    let _ = world.remove_one::<core::PendingHaggle>(entity);
+                }
             }
             core::CounterOutcome::Counter(counter) => {
                 let _ = world.insert(
@@ -456,6 +472,7 @@ fn cmd_buy(
                         item_id: entry.item.clone(),
                         keeper,
                         asking,
+                        current_asking: counter,
                         floor,
                         rounds_used: rounds_used + 1,
                     },),
@@ -476,8 +493,9 @@ fn cmd_buy(
         return;
     }
 
-    complete_purchase(world, conn, entity, keeper, &entry.item, asking, &templates);
-    let _ = world.remove_one::<core::PendingHaggle>(entity);
+    if complete_purchase(world, conn, entity, keeper, &entry.item, asking, &templates) {
+        let _ = world.remove_one::<core::PendingHaggle>(entity);
+    }
 }
 
 fn cmd_sell(
@@ -556,15 +574,15 @@ fn cmd_sell(
         return;
     }
 
-    let rep_mult = core::reputation_multiplier(world, entity, keeper, shop, &templates);
-    let price = core::sell_price(shop, item_tmpl.value, rep_mult);
-
-    if let Ok(mut q) = world.query_one::<&mut core::Inventory>(entity) {
-        if let Some(inv) = q.get() {
-            inv.0.retain(|e| *e != item_ent);
-        }
+    let is_non_empty_container = world
+        .query_one::<&core::ItemContainer>(item_ent)
+        .ok()
+        .and_then(|mut q| q.get().map(|c| !c.contents.is_empty()))
+        .unwrap_or(false);
+    if is_non_empty_container {
+        conn.send_line("Empty the container before selling it.");
+        return;
     }
-    let _ = world.despawn(item_ent);
 
     let mut wallet = match world.query_one::<&mut core::Wallet>(entity) {
         Ok(mut q) => match q.get() {
@@ -579,6 +597,17 @@ fn cmd_sell(
             return;
         }
     };
+
+    let rep_mult = core::reputation_multiplier(world, entity, keeper, shop, &templates);
+    let price = core::sell_price(shop, item_tmpl.value, rep_mult);
+
+    if let Ok(mut q) = world.query_one::<&mut core::Inventory>(entity) {
+        if let Some(inv) = q.get() {
+            inv.0.retain(|e| *e != item_ent);
+        }
+    }
+    let _ = world.despawn(item_ent);
+
     wallet.add(&core::Wallet::new(price, 0, 0, 0));
     let _ = world.insert(entity, (wallet, core::Dirty));
 
@@ -1003,15 +1032,24 @@ mod tests {
             (core::Wallet::new(0, 0, 5, 0), core::Inventory::new()),
         );
 
-        // offer 30 is between insult (27) and floor (34) -> counter 37
+        // offer 30 is between insult (27) and floor (34) -> counter steps down from 45 toward 34
+        // gap = 11, remaining = 4 -> step = 2 -> 43cp
         cmd_buy(&mut world, &mut conn, "buy", "salve 30", &registry);
         let lines = conn.take_lines();
         assert!(
-            lines.iter().any(|l| l.contains("counters with 37cp")),
+            lines.iter().any(|l| l.contains("counters with 43cp")),
             "lines: {lines:?}"
         );
         assert!(has_pending_haggle(&world, player));
         assert_eq!(wallet_total(&world, player), 50000);
+
+        // second counter offer 32 must step DOWN further (gap = 9, remaining = 3 -> step = 3 -> 40cp)
+        cmd_buy(&mut world, &mut conn, "buy", "salve 32", &registry);
+        let lines = conn.take_lines();
+        assert!(
+            lines.iter().any(|l| l.contains("counters with 40cp")),
+            "lines: {lines:?}"
+        );
 
         // offer 40 clears the floor -> accept at 40
         cmd_buy(&mut world, &mut conn, "buy", "salve 40", &registry);
@@ -1080,5 +1118,97 @@ mod tests {
         assert_eq!(format_copper(15_000), "1gp 50sp");
         assert_eq!(format_copper(1), "1cp");
         assert_eq!(format_copper(0), "0cp");
+    }
+
+    #[test]
+    fn failed_haggle_purchase_does_not_set_cooldown_or_deplete_stock() {
+        let _guard = init_test_templates();
+        let (mut world, _void, room_a, _room_b) = test_world();
+        let keeper = spawn_keeper(&mut world, room_a);
+        let (player, mut conn, registry) = test_player(&mut world, room_a);
+        // Only 10cp — cannot afford offer of 40cp
+        let _ = world.insert(
+            player,
+            (core::Wallet::new(10, 0, 0, 0), core::Inventory::new()),
+        );
+
+        cmd_buy(&mut world, &mut conn, "buy", "salve 40", &registry);
+        let lines = conn.take_lines();
+        assert!(lines.iter().any(|l| l.contains("can't afford")));
+        assert_eq!(stock_of(&world, keeper, "healing_salve"), 3);
+        assert_eq!(inventory_len(&world, player), 0);
+        assert!(!has_haggle_cooldown(&world, player));
+    }
+
+    #[test]
+    fn sell_non_empty_container_rejected_without_despawn() {
+        let _guard = init_test_templates();
+        let (mut world, _void, room_a, _room_b) = test_world();
+        let keeper = spawn_keeper(&mut world, room_a);
+        let _ = world.insert(keeper, (core::Npc::new("blacksmith_bob"),));
+        let (player, mut conn, registry) = test_player(&mut world, room_a);
+
+        let inner = world.spawn((core::Name::new("Coin"), core::Item::new("torch")));
+        let bag = world.spawn((
+            core::Name::new("Leather Satchel"),
+            core::Item::new("healing_salve"),
+            core::components::ItemContainer {
+                contents: vec![inner],
+                capacity_weight: 20.0,
+                max_items: 10,
+                weight_reduction_pct: 0,
+                is_closed: false,
+                is_locked: false,
+                key_template_id: None,
+            },
+        ));
+        let _ = world.insert(
+            player,
+            (core::Wallet::new(0, 0, 0, 0), core::Inventory(vec![bag])),
+        );
+
+        cmd_sell(&mut world, &mut conn, "sell", "satchel", &registry);
+        let lines = conn.take_lines();
+        assert!(lines.iter().any(|l| l.contains("Empty the")));
+        assert_eq!(inventory_len(&world, player), 1);
+        assert!(world.contains(bag));
+    }
+
+    #[test]
+    fn haggle_cooldown_is_per_shop() {
+        let _guard = init_test_templates();
+        let (mut world, _void, room_a, _room_b) = test_world();
+        let _keeper_a = spawn_keeper(&mut world, room_a);
+        let _keeper_b = world.spawn((
+            core::Position::new(room_a),
+            core::Name::new("Wandering Merchant"),
+            core::Shopkeeper {
+                shop_id: "alchemist_shop".to_string(),
+            },
+            core::ShopStock(std::collections::HashMap::from([(
+                "healing_salve".to_string(),
+                3,
+            )])),
+            core::LastRestock(std::time::Instant::now()),
+        ));
+        let (player, mut conn, registry) = test_player(&mut world, room_a);
+        let _ = world.insert(
+            player,
+            (core::Wallet::new(0, 0, 5, 0), core::Inventory::new()),
+        );
+
+        // Insult test_shop keeper -> cooldown set only on test_shop
+        cmd_buy(&mut world, &mut conn, "buy", "salve 20", &registry);
+        let _ = conn.take_lines();
+
+        let cd = world
+            .query_one::<&core::HaggleCooldown>(player)
+            .unwrap()
+            .get()
+            .unwrap()
+            .clone();
+        let now = std::time::Instant::now();
+        assert!(cd.is_active("test_shop", now));
+        assert!(!cd.is_active("alchemist_shop", now));
     }
 }

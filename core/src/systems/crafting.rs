@@ -16,6 +16,13 @@ pub fn can_craft_recipe(
         .get(recipe_id)
         .ok_or_else(|| format!("Recipe '{}' not found.", recipe_id))?;
 
+    if !templates.items.contains_key(&recipe.result.template_id) {
+        return Err(format!(
+            "Recipe '{}' result item '{}' does not exist.",
+            recipe.name, recipe.result.template_id
+        ));
+    }
+
     let knows = world
         .query_one::<&crate::components::LearnedRecipes>(player)
         .ok()
@@ -66,17 +73,25 @@ pub fn can_craft_recipe(
         .and_then(|mut q| q.get().cloned())
         .unwrap_or_default();
 
+    let mut required_totals: std::collections::HashMap<&str, usize> =
+        std::collections::HashMap::new();
     for material in &recipe.materials {
-        let count = count_material(world, &inventory, &material.template_id);
-        if count < material.quantity as usize {
+        *required_totals
+            .entry(material.template_id.as_str())
+            .or_insert(0) += material.quantity as usize;
+    }
+
+    for (template_id, needed) in required_totals {
+        let count = count_material(world, &inventory, template_id);
+        if count < needed {
             let item_name = templates
                 .items
-                .get(&material.template_id)
+                .get(template_id)
                 .map(|i| i.name.as_str())
-                .unwrap_or(&material.template_id);
+                .unwrap_or(template_id);
             return Err(format!(
                 "You do not have enough materials. Need {} x {}, but you have {}.",
-                material.quantity, item_name, count
+                needed, item_name, count
             ));
         }
     }
@@ -119,25 +134,46 @@ pub fn craft_recipe(
         .unwrap_or_default();
 
     let roll = fastrand::u8(1..=100);
-    let critical_failure = roll <= 5;
+    let critical_failure = recipe.success_chance < 100 && roll <= 5;
     let success = !critical_failure && roll <= recipe.success_chance;
 
     if !success {
-        let consume_ratio = if critical_failure { 1.0 } else { 0.5 };
+        let mut consumed_any = false;
+        let mut salvaged_any = false;
         for material in &recipe.materials {
-            let to_consume = ((material.quantity as f32) * consume_ratio).ceil() as usize;
-            consume_material(world, &mut inventory, &material.template_id, to_consume);
+            let qty = material.quantity as usize;
+            let to_consume = if critical_failure {
+                qty
+            } else if qty == 1 {
+                usize::from(fastrand::bool())
+            } else {
+                qty / 2
+            };
+            if to_consume > 0 {
+                consumed_any = true;
+                consume_material(world, &mut inventory, &material.template_id, to_consume);
+            }
+            if to_consume < qty {
+                salvaged_any = true;
+            }
         }
-        let _ = world.insert(player, (inventory, crate::Dirty));
+        if consumed_any {
+            let _ = world.insert(player, (inventory, crate::Dirty));
+        }
 
         if critical_failure {
             return Err(format!(
                 "Critical Failure! You failed to craft {} and lost all materials.",
                 recipe.name
             ));
-        } else {
+        } else if salvaged_any {
             return Err(format!(
                 "You failed to craft {} but managed to salvage half of the materials.",
+                recipe.name
+            ));
+        } else {
+            return Err(format!(
+                "You failed to craft {} and lost the materials.",
                 recipe.name
             ));
         }
@@ -527,6 +563,136 @@ mod tests {
             assert_eq!(inv_after.0.len(), 0);
         } else {
             assert_eq!(inv_after.0.len(), 1);
+        }
+    }
+
+    #[test]
+    fn test_can_craft_rejects_missing_result_template() {
+        let mut world = World::new();
+        let mut registry = make_test_registry();
+        registry
+            .recipes
+            .get_mut("smelt_iron")
+            .unwrap()
+            .result
+            .template_id = "nonexistent_item".to_string();
+
+        let room = world.spawn((RoomTags::new(vec!["station:forge".to_string()]),));
+        let mut lr = LearnedRecipes::new();
+        lr.learn("smelt_iron");
+        let mut skills = LearnedSkills::new();
+        skills.set_rank("smelting", 1);
+        let m1 = world.spawn((Item::new("iron_ore"), Name::new("Iron Ore")));
+        let m2 = world.spawn((Item::new("iron_ore"), Name::new("Iron Ore")));
+        let mut inv = Inventory::new();
+        inv.0.push(m1);
+        inv.0.push(m2);
+        let player = world.spawn((Position::new(room), inv, lr, skills));
+
+        let res = can_craft_recipe(&world, player, "smelt_iron", &registry);
+        assert!(res.is_err());
+    }
+
+    #[test]
+    fn test_can_craft_aggregates_duplicate_material_entries() {
+        let mut world = World::new();
+        let mut registry = make_test_registry();
+        registry.recipes.get_mut("smelt_iron").unwrap().materials = vec![
+            RecipeMaterial {
+                template_id: "iron_ore".to_string(),
+                quantity: 2,
+            },
+            RecipeMaterial {
+                template_id: "iron_ore".to_string(),
+                quantity: 2,
+            },
+        ];
+
+        let room = world.spawn((RoomTags::new(vec!["station:forge".to_string()]),));
+        let mut lr = LearnedRecipes::new();
+        lr.learn("smelt_iron");
+        let mut skills = LearnedSkills::new();
+        skills.set_rank("smelting", 1);
+        let mut inv = Inventory::new();
+        for _ in 0..3 {
+            inv.0
+                .push(world.spawn((Item::new("iron_ore"), Name::new("Iron Ore"))));
+        }
+        let player = world.spawn((Position::new(room), inv, lr, skills));
+
+        // 3 ores is not enough when duplicate entries total 4
+        assert!(can_craft_recipe(&world, player, "smelt_iron", &registry).is_err());
+
+        let extra = world.spawn((Item::new("iron_ore"), Name::new("Iron Ore")));
+        world
+            .query_one::<&mut Inventory>(player)
+            .unwrap()
+            .get()
+            .unwrap()
+            .0
+            .push(extra);
+        assert!(can_craft_recipe(&world, player, "smelt_iron", &registry).is_ok());
+    }
+
+    #[test]
+    fn test_craft_recipe_100_percent_never_crit_fails() {
+        let mut world = World::new();
+        let registry = make_test_registry();
+        let room = world.spawn((RoomTags::new(vec!["station:forge".to_string()]),));
+
+        for seed in 0..30u64 {
+            fastrand::seed(seed);
+            let m1 = world.spawn((Item::new("iron_ore"), Name::new("Iron Ore")));
+            let m2 = world.spawn((Item::new("iron_ore"), Name::new("Iron Ore")));
+            let mut lr = LearnedRecipes::new();
+            lr.learn("smelt_iron");
+            let mut skills = LearnedSkills::new();
+            skills.set_rank("smelting", 1);
+            let mut inv = Inventory::new();
+            inv.0.push(m1);
+            inv.0.push(m2);
+            let player = world.spawn((Position::new(room), inv, lr, skills));
+            let res = craft_recipe(&mut world, player, "smelt_iron", &registry);
+            assert!(res.is_ok(), "seed {seed} unexpectedly failed: {res:?}");
+        }
+    }
+
+    #[test]
+    fn test_craft_recipe_single_material_failure_is_consistent() {
+        let mut world = World::new();
+        let mut registry = make_test_registry();
+        let recipe = registry.recipes.get_mut("smelt_iron").unwrap();
+        recipe.success_chance = 0;
+        recipe.materials = vec![RecipeMaterial {
+            template_id: "iron_ore".to_string(),
+            quantity: 1,
+        }];
+        let room = world.spawn((RoomTags::new(vec!["station:forge".to_string()]),));
+
+        for seed in 0..10u64 {
+            fastrand::seed(seed);
+            let m1 = world.spawn((Item::new("iron_ore"), Name::new("Iron Ore")));
+            let mut lr = LearnedRecipes::new();
+            lr.learn("smelt_iron");
+            let mut skills = LearnedSkills::new();
+            skills.set_rank("smelting", 1);
+            let mut inv = Inventory::new();
+            inv.0.push(m1);
+            let player = world.spawn((Position::new(room), inv, lr, skills));
+
+            let err = craft_recipe(&mut world, player, "smelt_iron", &registry).unwrap_err();
+            let remaining = world
+                .query_one::<&Inventory>(player)
+                .unwrap()
+                .get()
+                .unwrap()
+                .0
+                .len();
+            if err.contains("salvage") {
+                assert_eq!(remaining, 1);
+            } else {
+                assert_eq!(remaining, 0);
+            }
         }
     }
 }

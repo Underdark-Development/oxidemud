@@ -3009,6 +3009,7 @@ mod tests {
                 created_at: std::time::Instant::now(),
                 decay_secs: 1800,
                 lootable_by: core::LootRule::OwnerOnly,
+                faction_id: None,
             },
             Position::new(room_a),
             core::Name::new("corpse"),

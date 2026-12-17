@@ -531,65 +531,53 @@ pub fn cmd_cast(
     cmd_use(world, conn, name, args, registry);
 }
 
-pub fn cmd_quaff(
+struct ConsumeRequest {
+    item: core::Entity,
+    consumable: core::components::Consumable,
+    room: Option<core::Entity>,
+    target_entity: Option<core::Entity>,
+    action_line: String,
+}
+
+fn consume_item_effects(
     world: &mut World,
     conn: &mut dyn Connection,
-    _name: &str,
-    args: &str,
-    _registry: &ConnectionRegistry,
+    entity: core::Entity,
+    req: ConsumeRequest,
 ) {
-    let entity = match conn.entity() {
-        Some(e) => e,
-        None => {
-            conn.send_line("You have no form.");
-            return;
-        }
-    };
-
-    let item_name = args.trim();
-    if item_name.is_empty() {
-        conn.send_line("Quaff what potion?");
+    let ConsumeRequest {
+        item,
+        mut consumable,
+        room,
+        target_entity,
+        action_line,
+    } = req;
+    if let Err(msg) = super::items::check_item_restrictions_for_item(world, entity, item) {
+        conn.send_line(&msg);
         return;
     }
 
-    let item = match super::common::find_item_in_inventory(world, entity, item_name) {
-        Some(i) => i,
-        None => {
-            conn.send_line("You don't have that potion.");
-            return;
-        }
-    };
+    let has_script = consumable
+        .effect_script
+        .as_deref()
+        .is_some_and(|s| !s.is_empty());
 
-    let item_display_name =
-        core::get_entity_name(world, item).unwrap_or_else(|| "potion".to_string());
-
-    let mut consumable = match world.query_one::<&mut core::components::Consumable>(item) {
-        Ok(mut q) => match q.get() {
-            Some(c) => c.clone(),
-            None => {
-                conn.send_line(&format!("You cannot quaff the {item_display_name}."));
-                return;
-            }
-        },
-        Err(_) => {
-            conn.send_line(&format!("You cannot quaff the {item_display_name}."));
-            return;
-        }
-    };
-
-    if consumable.kind != core::components::ConsumableKind::Potion
-        && !matches!(consumable.kind, core::components::ConsumableKind::Other(_))
+    if (has_script
+        || matches!(
+            consumable.kind,
+            core::components::ConsumableKind::Scroll | core::components::ConsumableKind::Wand
+        ))
+        && core::is_void_isolated(world, entity)
     {
-        conn.send_line(&format!("The {item_display_name} is not a potion."));
+        conn.send_line("You cannot do that right now");
         return;
     }
 
-    if consumable.is_empty() {
-        conn.send_line(&format!("The {item_display_name} is empty."));
-        return;
+    if !consumable.replenishable {
+        consumable.charges = consumable.charges.saturating_sub(1);
     }
 
-    consumable.charges = consumable.charges.saturating_sub(1);
+    conn.send_line(&action_line);
 
     if consumable.restore_health > 0 {
         if let Ok(mut q) = world.query_one::<&mut core::Health>(entity) {
@@ -625,25 +613,68 @@ pub fn cmd_quaff(
                 ));
             }
         }
+    } else if consumable.kind == core::components::ConsumableKind::Food
+        && consumable.restore_health <= 0
+        && consumable.restore_mana <= 0
+        && !has_script
+    {
+        if let Ok(mut q) = world.query_one::<&mut core::Stamina>(entity) {
+            if let Some(st) = q.get() {
+                st.current = st.current.saturating_add(15).min(st.max);
+                conn.send_line("You feel nourished (+15 Stamina).");
+            }
+        }
     }
 
-    conn.send_line(&format!("You quaff the {item_display_name}."));
+    if let Some(ref script) = consumable.effect_script {
+        if !script.is_empty() {
+            if let Some(bridge) = core::get_scripting_bridge() {
+                if let Err(e) = bridge.execute_use_skill(script, entity, target_entity, world) {
+                    tracing::warn!(script = %script, error = %e, "Consumable script execution failed");
+                }
+            }
+        }
+    }
 
-    if consumable.is_empty() {
+    if !consumable.replenishable && consumable.is_empty() {
+        let mut removed_from_inv = false;
         if let Ok(mut q) = world.query_one::<&mut core::Inventory>(entity) {
             if let Some(inv) = q.get() {
+                let before = inv.0.len();
                 inv.0.retain(|&e| e != item);
+                removed_from_inv = inv.0.len() < before;
+            }
+        }
+        let mut removed_from_room = false;
+        if !removed_from_inv {
+            if let Some(room_ent) = room {
+                if let Ok(mut q) = world.query_one::<&mut core::FloorItems>(room_ent) {
+                    if let Some(floor) = q.get() {
+                        let before = floor.0.len();
+                        floor.0.retain(|&e| e != item);
+                        removed_from_room = floor.0.len() < before;
+                    }
+                }
             }
         }
         let _ = world.despawn(item);
-        if let Some(dep_tmpl_id) = &consumable.depleted_template {
+        if let Some(ref dep_tmpl_id) = consumable.depleted_template {
             if let Some(templates) = oxide_server::get_templates() {
                 if let Some(tmpl) = templates.items.get(dep_tmpl_id) {
-                    let vial = tmpl.spawn(world);
-                    if let Ok(mut q) = world.query_one::<&mut core::Inventory>(entity) {
+                    let depleted = tmpl.spawn(world);
+                    if removed_from_room {
+                        if let Some(room_ent) = room {
+                            if let Ok(mut q) = world.query_one::<&mut core::FloorItems>(room_ent) {
+                                if let Some(floor) = q.get() {
+                                    floor.0.push(depleted);
+                                    conn.send_line(&format!("{} is left behind.", tmpl.name));
+                                }
+                            }
+                        }
+                    } else if let Ok(mut q) = world.query_one::<&mut core::Inventory>(entity) {
                         if let Some(inv) = q.get() {
-                            inv.0.push(vial);
-                            conn.send_line("You are left holding an empty vial.");
+                            inv.0.push(depleted);
+                            conn.send_line(&format!("You are left holding {}.", tmpl.name));
                         }
                     }
                 }
@@ -653,6 +684,78 @@ pub fn cmd_quaff(
         let _ = world.insert(item, (consumable,));
     }
     let _ = world.insert(entity, (core::Dirty,));
+}
+
+pub fn cmd_quaff(
+    world: &mut World,
+    conn: &mut dyn Connection,
+    _name: &str,
+    args: &str,
+    _registry: &ConnectionRegistry,
+) {
+    let entity = match conn.entity() {
+        Some(e) => e,
+        None => {
+            conn.send_line("You have no form.");
+            return;
+        }
+    };
+
+    let item_name = args.trim();
+    if item_name.is_empty() {
+        conn.send_line("Quaff what potion?");
+        return;
+    }
+
+    let item = match super::common::find_item_in_inventory(world, entity, item_name) {
+        Some(i) => i,
+        None => {
+            conn.send_line("You don't have that potion.");
+            return;
+        }
+    };
+
+    let item_display_name =
+        core::get_entity_name(world, item).unwrap_or_else(|| "potion".to_string());
+
+    let consumable = match world.query_one::<&core::components::Consumable>(item) {
+        Ok(mut q) => match q.get() {
+            Some(c) => c.clone(),
+            None => {
+                conn.send_line(&format!("You cannot quaff the {item_display_name}."));
+                return;
+            }
+        },
+        Err(_) => {
+            conn.send_line(&format!("You cannot quaff the {item_display_name}."));
+            return;
+        }
+    };
+
+    if consumable.kind != core::components::ConsumableKind::Potion
+        && !matches!(consumable.kind, core::components::ConsumableKind::Other(_))
+    {
+        conn.send_line(&format!("The {item_display_name} is not a potion."));
+        return;
+    }
+
+    if !consumable.replenishable && consumable.is_empty() {
+        conn.send_line(&format!("The {item_display_name} is empty."));
+        return;
+    }
+
+    consume_item_effects(
+        world,
+        conn,
+        entity,
+        ConsumeRequest {
+            item,
+            consumable,
+            room: None,
+            target_entity: None,
+            action_line: format!("You quaff the {item_display_name}."),
+        },
+    );
 }
 
 pub fn cmd_recite(
@@ -687,7 +790,7 @@ pub fn cmd_recite(
     let item_display_name =
         core::get_entity_name(world, item).unwrap_or_else(|| "scroll".to_string());
 
-    let mut consumable = match world.query_one::<&mut core::components::Consumable>(item) {
+    let consumable = match world.query_one::<&core::components::Consumable>(item) {
         Ok(mut q) => match q.get() {
             Some(c) => c.clone(),
             None => {
@@ -706,40 +809,25 @@ pub fn cmd_recite(
         return;
     }
 
-    if core::is_void_isolated(world, entity) {
-        conn.send_line("You cannot do that right now");
-        return;
-    }
-
-    if consumable.is_empty() {
+    if !consumable.replenishable && consumable.is_empty() {
         conn.send_line(&format!("The {item_display_name} has no magic left."));
         return;
     }
 
-    consumable.charges = consumable.charges.saturating_sub(1);
-    conn.send_line(&format!("You recite the mystic words upon the {item_display_name}. As you finish, the parchment bursts into glowing ash!"));
-
-    if let Some(ref script) = consumable.effect_script {
-        if !script.is_empty() {
-            if let Some(bridge) = core::get_scripting_bridge() {
-                if let Err(e) = bridge.execute_use_skill(script, entity, None, world) {
-                    tracing::warn!(script = %script, error = %e, "Scroll script execution failed");
-                }
-            }
-        }
-    }
-
-    if consumable.is_empty() {
-        if let Ok(mut q) = world.query_one::<&mut core::Inventory>(entity) {
-            if let Some(inv) = q.get() {
-                inv.0.retain(|&e| e != item);
-            }
-        }
-        let _ = world.despawn(item);
-    } else {
-        let _ = world.insert(item, (consumable,));
-    }
-    let _ = world.insert(entity, (core::Dirty,));
+    consume_item_effects(
+        world,
+        conn,
+        entity,
+        ConsumeRequest {
+            item,
+            consumable,
+            room: None,
+            target_entity: None,
+            action_line: format!(
+                "You recite the mystic words upon the {item_display_name}. As you finish, the parchment bursts into glowing ash!"
+            ),
+        },
+    );
 }
 
 pub fn cmd_zap(
@@ -784,7 +872,7 @@ pub fn cmd_zap(
     let item_display_name =
         core::get_entity_name(world, item).unwrap_or_else(|| "wand".to_string());
 
-    let mut consumable = match world.query_one::<&mut core::components::Consumable>(item) {
+    let consumable = match world.query_one::<&core::components::Consumable>(item) {
         Ok(mut q) => match q.get() {
             Some(c) => c.clone(),
             None => {
@@ -803,12 +891,7 @@ pub fn cmd_zap(
         return;
     }
 
-    if core::is_void_isolated(world, entity) {
-        conn.send_line("You cannot do that right now");
-        return;
-    }
-
-    if consumable.is_empty() {
+    if !consumable.replenishable && consumable.is_empty() {
         conn.send_line("The wand sputters with a faint whisper of smoke and does nothing.");
         return;
     }
@@ -847,30 +930,27 @@ pub fn cmd_zap(
             })
     };
 
-    consumable.charges = consumable.charges.saturating_sub(1);
-    conn.send_line(&format!("You point the {item_display_name} and zap it! A streak of arcane energy shoots forth! ({}/{} charges remaining)", consumable.charges, consumable.max_charges));
-
-    if let Some(ref script) = consumable.effect_script {
-        if !script.is_empty() {
-            if let Some(bridge) = core::get_scripting_bridge() {
-                if let Err(e) = bridge.execute_use_skill(script, entity, target_entity, world) {
-                    tracing::warn!(script = %script, error = %e, "Wand script execution failed");
-                }
-            }
-        }
-    }
-
-    if consumable.is_empty() {
-        if let Ok(mut q) = world.query_one::<&mut core::Inventory>(entity) {
-            if let Some(inv) = q.get() {
-                inv.0.retain(|&e| e != item);
-            }
-        }
-        let _ = world.despawn(item);
+    let remaining = if consumable.replenishable {
+        consumable.charges
     } else {
-        let _ = world.insert(item, (consumable,));
-    }
-    let _ = world.insert(entity, (core::Dirty,));
+        consumable.charges.saturating_sub(1)
+    };
+    let max_charges = consumable.max_charges;
+
+    consume_item_effects(
+        world,
+        conn,
+        entity,
+        ConsumeRequest {
+            item,
+            consumable,
+            room: None,
+            target_entity,
+            action_line: format!(
+                "You point the {item_display_name} and zap it! A streak of arcane energy shoots forth! ({remaining}/{max_charges} charges remaining)"
+            ),
+        },
+    );
 }
 
 pub fn cmd_eat(
@@ -905,7 +985,7 @@ pub fn cmd_eat(
     let item_display_name =
         core::get_entity_name(world, item).unwrap_or_else(|| "food".to_string());
 
-    let mut consumable = match world.query_one::<&mut core::components::Consumable>(item) {
+    let consumable = match world.query_one::<&core::components::Consumable>(item) {
         Ok(mut q) => match q.get() {
             Some(c) => c.clone(),
             None => {
@@ -924,41 +1004,23 @@ pub fn cmd_eat(
         return;
     }
 
-    if consumable.is_empty() {
+    if !consumable.replenishable && consumable.is_empty() {
         conn.send_line(&format!("The {item_display_name} is completely consumed."));
         return;
     }
 
-    consumable.charges = consumable.charges.saturating_sub(1);
-
-    if let Ok(mut q) = world.query_one::<&mut core::Stamina>(entity) {
-        if let Some(st) = q.get() {
-            let gain = if consumable.restore_stamina > 0 {
-                u16::try_from(consumable.restore_stamina).unwrap_or(u16::MAX)
-            } else {
-                15u16
-            };
-            st.current = st.current.saturating_add(gain).min(st.max);
-            conn.send_line(&format!(
-                "You eat the {item_display_name} and feel nourished (+{} Stamina).",
-                gain
-            ));
-        }
-    } else {
-        conn.send_line(&format!("You eat the {item_display_name}."));
-    }
-
-    if consumable.is_empty() {
-        if let Ok(mut q) = world.query_one::<&mut core::Inventory>(entity) {
-            if let Some(inv) = q.get() {
-                inv.0.retain(|&e| e != item);
-            }
-        }
-        let _ = world.despawn(item);
-    } else {
-        let _ = world.insert(item, (consumable,));
-    }
-    let _ = world.insert(entity, (core::Dirty,));
+    consume_item_effects(
+        world,
+        conn,
+        entity,
+        ConsumeRequest {
+            item,
+            consumable,
+            room: None,
+            target_entity: None,
+            action_line: format!("You eat the {item_display_name}."),
+        },
+    );
 }
 
 pub fn cmd_drink(
@@ -1002,55 +1064,63 @@ pub fn cmd_drink(
 
     let item_name = core::get_entity_name(world, item).unwrap_or_else(|| "source".to_string());
 
-    let drank_dc = if let Ok(mut q) = world.query_one::<&mut core::components::DrinkContainer>(item)
+    if world
+        .query_one::<&core::components::DrinkContainer>(item)
+        .is_ok_and(|mut q| q.get().is_some())
     {
-        if let Some(dc) = q.get() {
-            if dc.charges == 0 {
-                conn.send_line(&format!("The {item_name} is empty."));
-                return;
-            }
-            dc.charges = dc.charges.saturating_sub(1);
-            let liquid = dc.liquid_type.clone();
-            conn.send_line(&format!("You drink a refreshing draught of {liquid} from the {item_name}. ({}/{} charges remaining)", dc.charges, dc.max_charges));
-            true
-        } else {
-            false
+        if let Err(msg) = super::items::check_item_restrictions_for_item(world, entity, item) {
+            conn.send_line(&msg);
+            return;
         }
-    } else {
-        false
-    };
-    if drank_dc {
+        if let Ok(mut q) = world.query_one::<&mut core::components::DrinkContainer>(item) {
+            if let Some(dc) = q.get() {
+                if !dc.replenishable && dc.charges == 0 {
+                    conn.send_line(&format!("The {item_name} is empty."));
+                    return;
+                }
+                let liquid = dc.liquid_type.clone();
+                if dc.replenishable {
+                    conn.send_line(&format!(
+                        "You drink a refreshing draught of {liquid} from the {item_name}."
+                    ));
+                } else {
+                    dc.charges = dc.charges.saturating_sub(1);
+                    conn.send_line(&format!(
+                        "You drink a refreshing draught of {liquid} from the {item_name}. ({}/{} charges remaining)",
+                        dc.charges, dc.max_charges
+                    ));
+                }
+            }
+        }
         let _ = world.insert(entity, (core::Dirty,));
         return;
     }
 
-    let mut drank_consumable = false;
-    let mut consumable_empty = false;
-    if let Ok(mut q) = world.query_one::<&mut core::components::Consumable>(item) {
-        if let Some(c) = q.get() {
-            if c.kind == core::components::ConsumableKind::Drink {
-                if c.is_empty() {
-                    conn.send_line(&format!("The {item_name} is empty."));
-                    return;
-                }
-                c.charges = c.charges.saturating_sub(1);
-                let liquid = c.liquid_type.as_deref().unwrap_or("beverage");
-                conn.send_line(&format!("You drink the {liquid} from the {item_name}."));
-                drank_consumable = true;
-                consumable_empty = c.is_empty();
+    let consumable = world
+        .query_one::<&core::components::Consumable>(item)
+        .ok()
+        .and_then(|mut q| q.get().cloned());
+    if let Some(c) = consumable {
+        if c.kind == core::components::ConsumableKind::Drink {
+            if !c.replenishable && c.is_empty() {
+                conn.send_line(&format!("The {item_name} is empty."));
+                return;
             }
+            let liquid = c.liquid_type.as_deref().unwrap_or("beverage").to_string();
+            consume_item_effects(
+                world,
+                conn,
+                entity,
+                ConsumeRequest {
+                    item,
+                    consumable: c,
+                    room: Some(room),
+                    target_entity: None,
+                    action_line: format!("You drink the {liquid} from the {item_name}."),
+                },
+            );
+            return;
         }
-    }
-    if drank_consumable {
-        if consumable_empty {
-            if let Ok(mut inv_q) = world.query_one::<&mut core::Inventory>(entity) {
-                if let Some(inv) = inv_q.get() {
-                    inv.0.retain(|&e| e != item);
-                }
-            }
-        }
-        let _ = world.insert(entity, (core::Dirty,));
-        return;
     }
 
     conn.send_line(&format!("You cannot drink from the {item_name}."));
@@ -1121,32 +1191,116 @@ pub fn cmd_fill(
         }
     };
 
-    let source_name =
-        core::get_entity_name(world, source_item).unwrap_or_else(|| "fluid source".to_string());
-
-    let filled = if let Ok(mut q) =
-        world.query_one::<&mut core::components::DrinkContainer>(container_item)
-    {
-        if let Some(dc) = q.get() {
-            if dc.charges >= dc.max_charges {
-                conn.send_line(&format!("The {container_name} is already completely full."));
-                return;
-            }
-            dc.charges = dc.max_charges;
-            conn.send_line(&format!("You submerge the {container_name} into the {source_name} and fill it to the brim with clear water!"));
-            true
-        } else {
-            false
-        }
-    } else {
-        false
-    };
-    if filled {
-        let _ = world.insert(entity, (core::Dirty,));
+    if source_item == container_item {
+        conn.send_line("You cannot fill a container from itself.");
         return;
     }
 
-    conn.send_line(&format!("The {container_name} cannot be refilled."));
+    let source_name =
+        core::get_entity_name(world, source_item).unwrap_or_else(|| "fluid source".to_string());
+
+    let source_info = if let Some(dc) = world
+        .query_one::<&core::components::DrinkContainer>(source_item)
+        .ok()
+        .and_then(|mut q| q.get().cloned())
+    {
+        if !dc.replenishable && dc.charges == 0 {
+            conn.send_line(&format!("The {source_name} is empty."));
+            return;
+        }
+        (dc.liquid_type, dc.charges, dc.replenishable, true)
+    } else if let Some(c) = world
+        .query_one::<&core::components::Consumable>(source_item)
+        .ok()
+        .and_then(|mut q| q.get().cloned())
+    {
+        if c.kind != core::components::ConsumableKind::Drink {
+            conn.send_line(&format!("You cannot fill anything from the {source_name}."));
+            return;
+        }
+        if !c.replenishable && c.is_empty() {
+            conn.send_line(&format!("The {source_name} is empty."));
+            return;
+        }
+        (
+            c.liquid_type.unwrap_or_else(|| "water".to_string()),
+            c.charges,
+            c.replenishable,
+            false,
+        )
+    } else {
+        conn.send_line(&format!("You cannot fill anything from the {source_name}."));
+        return;
+    };
+
+    let (source_liquid, source_charges, source_replenishable, source_is_dc) = source_info;
+
+    let transfer = match world.query_one::<&mut core::components::DrinkContainer>(container_item) {
+        Ok(mut q) => match q.get() {
+            Some(dc) => {
+                if dc.charges >= dc.max_charges {
+                    conn.send_line(&format!("The {container_name} is already completely full."));
+                    return;
+                }
+                if dc.charges > 0 && !dc.liquid_type.eq_ignore_ascii_case(&source_liquid) {
+                    conn.send_line(&format!(
+                        "You cannot mix {source_liquid} with the {} in the {container_name}.",
+                        dc.liquid_type
+                    ));
+                    return;
+                }
+                let needed = dc.max_charges.saturating_sub(dc.charges);
+                let amount = if source_replenishable {
+                    needed
+                } else {
+                    needed.min(source_charges)
+                };
+                dc.charges = dc.charges.saturating_add(amount);
+                dc.liquid_type = source_liquid.clone();
+                amount
+            }
+            None => {
+                conn.send_line(&format!("The {container_name} cannot be refilled."));
+                return;
+            }
+        },
+        Err(_) => {
+            conn.send_line(&format!("The {container_name} cannot be refilled."));
+            return;
+        }
+    };
+
+    if !source_replenishable && transfer > 0 {
+        if source_is_dc {
+            if let Ok(mut q) = world.query_one::<&mut core::components::DrinkContainer>(source_item)
+            {
+                if let Some(src_dc) = q.get() {
+                    src_dc.charges = src_dc.charges.saturating_sub(transfer);
+                }
+            }
+        } else {
+            let mut empty_after = false;
+            if let Ok(mut q) = world.query_one::<&mut core::components::Consumable>(source_item) {
+                if let Some(src_c) = q.get() {
+                    src_c.charges = src_c.charges.saturating_sub(transfer);
+                    empty_after = src_c.is_empty();
+                }
+            }
+            if empty_after {
+                if let Ok(mut q) = world.query_one::<&mut core::FloorItems>(room) {
+                    if let Some(floor) = q.get() {
+                        floor.0.retain(|&e| e != source_item);
+                    }
+                }
+                let _ = world.despawn(source_item);
+            }
+        }
+    }
+
+    conn.send_line(&format!(
+        "You fill the {container_name} with {source_liquid} from the {source_name}."
+    ));
+    let _ = world.insert(entity, (core::Dirty,));
 }
 
 #[cfg(test)]
@@ -1467,5 +1621,298 @@ mod tests {
             .unwrap()
             .get()
             .is_some());
+    }
+
+    #[test]
+    fn test_consumables_restrictions_food_restore_drink_replenishable_and_fill() {
+        let _guard = init_test_templates();
+        oxide_server::update_templates(|reg| {
+            reg.items.insert(
+                "phase4_lvl5_potion".to_string(),
+                core::templates::ItemTemplate {
+                    id: "phase4_lvl5_potion".to_string(),
+                    name: "High Elixir".to_string(),
+                    item_type: "potion".to_string(),
+                    level_requirement: 5,
+                    ..Default::default()
+                },
+            );
+            reg.items.insert(
+                "phase4_empty_cup".to_string(),
+                core::templates::ItemTemplate {
+                    id: "phase4_empty_cup".to_string(),
+                    name: "Empty Cup".to_string(),
+                    item_type: "misc".to_string(),
+                    ..Default::default()
+                },
+            );
+        })
+        .unwrap();
+
+        let (mut world, _void, room_a, _room_b) = test_world();
+        let (player, mut conn, conn_reg) = test_player(&mut world, room_a);
+        world
+            .insert(
+                player,
+                (
+                    core::Level(1),
+                    core::Health {
+                        current: 50,
+                        max: 100,
+                    },
+                    core::Mana {
+                        current: 20,
+                        max: 100,
+                    },
+                    core::Stamina {
+                        current: 30,
+                        max: 100,
+                    },
+                    core::Inventory::new(),
+                ),
+            )
+            .unwrap();
+        world
+            .insert(room_a, (core::FloorItems::default(),))
+            .unwrap();
+
+        // 1. Restricted potion fails for level 1 player
+        let high_pot = world.spawn((
+            core::Name::new("High Elixir"),
+            core::Item::new("phase4_lvl5_potion"),
+            core::components::Consumable {
+                kind: core::components::ConsumableKind::Potion,
+                charges: 1,
+                max_charges: 1,
+                effect_script: None,
+                restore_health: 25,
+                restore_mana: 0,
+                restore_stamina: 0,
+                depleted_template: None,
+                replenishable: false,
+                liquid_type: None,
+            },
+        ));
+        world
+            .query_one::<&mut core::Inventory>(player)
+            .unwrap()
+            .get()
+            .unwrap()
+            .0
+            .push(high_pot);
+
+        cmd_quaff(&mut world, &mut conn, "quaff", "elixir", &conn_reg);
+        let lines = conn.take_lines();
+        assert!(lines.iter().any(|l| l.contains("at least level 5")));
+        assert_eq!(
+            world
+                .query_one::<&core::components::Consumable>(high_pot)
+                .unwrap()
+                .get()
+                .unwrap()
+                .charges,
+            1
+        );
+
+        // 2. Eat with HP+MP restores both; plain food restores +15 stamina fallback
+        let feast = world.spawn((
+            core::Name::new("Magic Pie"),
+            core::components::Consumable {
+                kind: core::components::ConsumableKind::Food,
+                charges: 1,
+                max_charges: 1,
+                effect_script: None,
+                restore_health: 15,
+                restore_mana: 10,
+                restore_stamina: 0,
+                depleted_template: Some("phase4_empty_cup".to_string()),
+                replenishable: false,
+                liquid_type: None,
+            },
+        ));
+        let bread = world.spawn((
+            core::Name::new("Hard Bread"),
+            core::components::Consumable {
+                kind: core::components::ConsumableKind::Food,
+                charges: 1,
+                max_charges: 1,
+                effect_script: None,
+                restore_health: 0,
+                restore_mana: 0,
+                restore_stamina: 0,
+                depleted_template: None,
+                replenishable: false,
+                liquid_type: None,
+            },
+        ));
+        {
+            let mut inv_q = world.query_one::<&mut core::Inventory>(player).unwrap();
+            let inv = inv_q.get().unwrap();
+            inv.0.push(feast);
+            inv.0.push(bread);
+        }
+
+        cmd_eat(&mut world, &mut conn, "eat", "pie", &conn_reg);
+        let _ = conn.take_lines();
+        assert_eq!(
+            world
+                .query_one::<&core::Health>(player)
+                .unwrap()
+                .get()
+                .unwrap()
+                .current,
+            65
+        );
+        assert_eq!(
+            world
+                .query_one::<&core::Mana>(player)
+                .unwrap()
+                .get()
+                .unwrap()
+                .current,
+            30
+        );
+        assert!(world
+            .query_one::<&core::Inventory>(player)
+            .unwrap()
+            .get()
+            .unwrap()
+            .0
+            .iter()
+            .any(|&e| core::get_entity_name(&world, e).as_deref() == Some("empty cup")));
+
+        cmd_eat(&mut world, &mut conn, "eat", "bread", &conn_reg);
+        let _ = conn.take_lines();
+        assert_eq!(
+            world
+                .query_one::<&core::Stamina>(player)
+                .unwrap()
+                .get()
+                .unwrap()
+                .current,
+            45
+        );
+
+        // 3. Replenishable DrinkContainer does not decrement charges
+        let fountain = world.spawn((
+            core::Name::new("Marble Fountain"),
+            core::components::DrinkContainer {
+                liquid_type: "spring water".to_string(),
+                charges: 1,
+                max_charges: 1,
+                replenishable: true,
+            },
+        ));
+        // 4. Non-liquid floor item cannot be filled from
+        let floor_sword = world.spawn((core::Name::new("Rusty Sword"),));
+        // 5. Finite floor ale keg + floor ConsumableKind::Drink bottle
+        let keg = world.spawn((
+            core::Name::new("Ale Keg"),
+            core::components::DrinkContainer {
+                liquid_type: "ale".to_string(),
+                charges: 3,
+                max_charges: 10,
+                replenishable: false,
+            },
+        ));
+        let floor_brew = world.spawn((
+            core::Name::new("Cider Flask"),
+            core::components::Consumable {
+                kind: core::components::ConsumableKind::Drink,
+                charges: 1,
+                max_charges: 1,
+                effect_script: None,
+                restore_health: 5,
+                restore_mana: 0,
+                restore_stamina: 0,
+                depleted_template: None,
+                replenishable: false,
+                liquid_type: Some("apple cider".to_string()),
+            },
+        ));
+        let skin = world.spawn((
+            core::Name::new("Waterskin"),
+            core::components::DrinkContainer {
+                liquid_type: "water".to_string(),
+                charges: 0,
+                max_charges: 5,
+                replenishable: false,
+            },
+        ));
+        world
+            .query_one::<&mut core::Inventory>(player)
+            .unwrap()
+            .get()
+            .unwrap()
+            .0
+            .push(skin);
+        world
+            .query_one::<&mut core::FloorItems>(room_a)
+            .unwrap()
+            .get()
+            .unwrap()
+            .0
+            .extend([fountain, floor_sword, keg, floor_brew]);
+
+        cmd_drink(&mut world, &mut conn, "drink", "fountain", &conn_reg);
+        let _ = conn.take_lines();
+        assert_eq!(
+            world
+                .query_one::<&core::components::DrinkContainer>(fountain)
+                .unwrap()
+                .get()
+                .unwrap()
+                .charges,
+            1
+        );
+
+        cmd_drink(&mut world, &mut conn, "drink", "cider", &conn_reg);
+        let _ = conn.take_lines();
+        assert_eq!(
+            world
+                .query_one::<&core::Health>(player)
+                .unwrap()
+                .get()
+                .unwrap()
+                .current,
+            70
+        );
+        assert!(!world.contains(floor_brew));
+
+        cmd_fill(
+            &mut world,
+            &mut conn,
+            "fill",
+            "waterskin from sword",
+            &conn_reg,
+        );
+        let lines = conn.take_lines();
+        assert!(lines.iter().any(|l| l.contains("cannot fill anything")));
+
+        cmd_fill(
+            &mut world,
+            &mut conn,
+            "fill",
+            "waterskin from keg",
+            &conn_reg,
+        );
+        let _ = conn.take_lines();
+        let skin_dc = world
+            .query_one::<&core::components::DrinkContainer>(skin)
+            .unwrap()
+            .get()
+            .unwrap()
+            .clone();
+        assert_eq!(skin_dc.charges, 3);
+        assert_eq!(skin_dc.liquid_type, "ale");
+        assert_eq!(
+            world
+                .query_one::<&core::components::DrinkContainer>(keg)
+                .unwrap()
+                .get()
+                .unwrap()
+                .charges,
+            0
+        );
     }
 }

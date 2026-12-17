@@ -97,19 +97,35 @@ fn cmd_balance(
         .map(|b| b.0)
         .unwrap_or(0);
 
-    let on_hand = world
+    let copper_per_gold = core::Wallet::COPPER_PER_SILVER * core::Wallet::SILVER_PER_GOLD;
+    let on_hand_wallet = world
         .query_one::<&core::Wallet>(entity)
         .ok()
         .and_then(|mut q| q.get().cloned())
-        .map(|w| w.gold)
-        .unwrap_or(0);
+        .unwrap_or_default();
+    let total_cp = on_hand_wallet.total_copper();
+    let on_hand_gold = total_cp / copper_per_gold;
 
     conn.send_line("--- Bank of Oxide ---");
     conn.send_line(&format!(
         "{{yellow}}Bank balance: {} gold{{/}}",
         bank_balance
     ));
-    conn.send_line(&format!("{{yellow}}On hand:      {} gold{{/}}", on_hand));
+    if on_hand_wallet.platinum == 0 && on_hand_wallet.silver == 0 && on_hand_wallet.copper == 0 {
+        conn.send_line(&format!(
+            "{{yellow}}On hand:      {} gold{{/}}",
+            on_hand_gold
+        ));
+    } else {
+        conn.send_line(&format!(
+            "{{yellow}}On hand:      {} gold ({}p {}g {}s {}c){{/}}",
+            on_hand_gold,
+            on_hand_wallet.platinum,
+            on_hand_wallet.gold,
+            on_hand_wallet.silver,
+            on_hand_wallet.copper
+        ));
+    }
 }
 
 fn cmd_deposit(
@@ -154,8 +170,11 @@ fn cmd_deposit(
         }
     };
 
+    let copper_per_gold = core::Wallet::COPPER_PER_SILVER * core::Wallet::SILVER_PER_GOLD;
+    let available_gold = wallet.total_copper() / copper_per_gold;
+
     let deposit = match amount {
-        Amount::All => wallet.gold,
+        Amount::All => available_gold,
         Amount::Some(n) => n,
     };
 
@@ -163,12 +182,20 @@ fn cmd_deposit(
         conn.send_line("You have no gold to deposit.");
         return;
     }
-    if wallet.gold < deposit {
-        conn.send_line(&format!("You only have {} gold to deposit.", wallet.gold));
+    let deposit_copper = match deposit.checked_mul(copper_per_gold) {
+        Some(cp) => cp,
+        None => {
+            conn.send_line("That amount is too large to deposit.");
+            return;
+        }
+    };
+    if !wallet.deduct_copper(deposit_copper) {
+        conn.send_line(&format!(
+            "You only have {} gold to deposit.",
+            available_gold
+        ));
         return;
     }
-
-    wallet.gold -= deposit;
 
     let mut bank = world
         .query_one::<&mut core::BankAccount>(entity)
@@ -233,8 +260,6 @@ fn cmd_withdraw(
         return;
     }
 
-    bank.0 -= withdrawal;
-
     let mut wallet = match world.query_one::<&mut core::Wallet>(entity) {
         Ok(mut q) => match q.get() {
             Some(w) => w.clone(),
@@ -248,7 +273,9 @@ fn cmd_withdraw(
             return;
         }
     };
-    wallet.gold = wallet.gold.saturating_add(withdrawal);
+
+    bank.0 -= withdrawal;
+    wallet.add(&core::Wallet::new(0, 0, withdrawal, 0));
 
     let _ = world.insert(entity, (wallet, bank, core::Dirty));
 
@@ -443,5 +470,46 @@ mod tests {
         let joined = lines.join("\n");
         assert!(joined.contains("75 gold"), "output: {joined}");
         assert!(joined.contains("25 gold"), "output: {joined}");
+    }
+
+    #[test]
+    fn balance_and_deposit_convert_mixed_denominations() {
+        let (mut world, _void, room_a, _room_b) = test_world();
+        spawn_banker(&mut world, room_a);
+        let (player, mut conn, registry) = test_player(&mut world, room_a);
+        // 1 plat (100g) + 2 gold + 50 silver (0.5g) = 1_025_000cp = 102g + 50sp
+        let _ = world.insert(
+            player,
+            (core::Wallet::new(0, 50, 2, 1), core::BankAccount::new(0)),
+        );
+
+        cmd_balance(&mut world, &mut conn, "TestPlayer", "", &registry);
+        let bal_out = conn.take_lines().join("\n");
+        assert!(bal_out.contains("102 gold"), "output: {bal_out}");
+        assert!(bal_out.contains("1p 2g 50s 0c"), "output: {bal_out}");
+
+        cmd_deposit(&mut world, &mut conn, "TestPlayer", "102", &registry);
+        let _ = conn.take_lines();
+        assert_eq!(bank_gold(&world, player), 102);
+        let remaining_cp = world
+            .query_one::<&core::Wallet>(player)
+            .unwrap()
+            .get()
+            .unwrap()
+            .total_copper();
+        assert_eq!(remaining_cp, 5_000);
+    }
+
+    #[test]
+    fn withdraw_without_wallet_preserves_bank_balance() {
+        let (mut world, _void, room_a, _room_b) = test_world();
+        spawn_banker(&mut world, room_a);
+        let (player, mut conn, registry) = test_player(&mut world, room_a);
+        let _ = world.insert(player, (core::BankAccount::new(100),));
+
+        cmd_withdraw(&mut world, &mut conn, "TestPlayer", "50", &registry);
+        let lines = conn.take_lines();
+        assert!(lines.iter().any(|l| l.contains("You have no money.")));
+        assert_eq!(bank_gold(&world, player), 100);
     }
 }

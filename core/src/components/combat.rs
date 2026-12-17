@@ -239,6 +239,7 @@ pub struct Corpse {
     pub created_at: std::time::Instant,
     pub decay_secs: u64,
     pub lootable_by: LootRule,
+    pub faction_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

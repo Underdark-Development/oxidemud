@@ -1620,6 +1620,11 @@ pub fn spawn_corpse(world: &mut World, victim: Entity, _killer: Option<Entity>) 
         (None, None, 300, LootRule::Public)
     };
 
+    let faction_id = world
+        .query_one::<&crate::components::FactionMember>(victim)
+        .ok()
+        .and_then(|mut q| q.get().map(|f| f.faction_id.clone()));
+
     Some(world.spawn((
         Corpse {
             owner,
@@ -1627,6 +1632,7 @@ pub fn spawn_corpse(world: &mut World, victim: Entity, _killer: Option<Entity>) 
             created_at: std::time::Instant::now(),
             decay_secs,
             lootable_by,
+            faction_id,
         },
         corpse_name,
         inv,

@@ -937,6 +937,7 @@ pub fn move_player(
     }
 
     let _ = world.insert(entity, (Position::new(dest), core::Dirty));
+    let _ = world.remove_one::<core::PendingHaggle>(entity);
 
     if let Some(room_key) = world
         .query_one::<&core::RoomKey>(dest)
@@ -1025,6 +1026,7 @@ pub fn cmd_enter(
     }
 
     let _ = world.insert(entity, (Position::new(dest), core::Dirty));
+    let _ = world.remove_one::<core::PendingHaggle>(entity);
 
     if let Some(room_key) = world
         .query_one::<&core::RoomKey>(dest)
@@ -1089,6 +1091,7 @@ fn trigger_follow(
             continue;
         }
         let _ = world.insert(follower, (Position::new(dest), core::Dirty));
+        let _ = world.remove_one::<core::PendingHaggle>(follower);
         send_leave_broadcast(world, registry, follower, room, dir_long);
         send_enter_broadcast(world, registry, follower, dest, opp_long);
 
@@ -2014,6 +2017,7 @@ pub fn cmd_recall(
     );
 
     let _ = world.insert(entity, (Position::new(recall_dest), core::Dirty));
+    let _ = world.remove_one::<core::PendingHaggle>(entity);
 
     conn.send_line("You pray for recall and disappear!");
 
@@ -2813,5 +2817,62 @@ mod tests {
             .iter()
             .any(|l| l.contains("You pray for recall and disappear!")));
         assert_eq!(get_pos_room(&world, player), Some(room_a));
+    }
+
+    #[test]
+    fn test_room_transition_clears_pending_haggle() {
+        let (mut world, _void_room, room_a, room_b) = test_world();
+        let (player, mut conn, registry) = test_player(&mut world, room_a);
+        let keeper = world.spawn((core::Position::new(room_a),));
+        world
+            .insert(
+                player,
+                (
+                    core::Stamina::new(100),
+                    core::PendingHaggle {
+                        shop_id: "general_store".to_string(),
+                        item_id: "healing_salve".to_string(),
+                        keeper,
+                        asking: 45,
+                        current_asking: 42,
+                        floor: 34,
+                        rounds_used: 1,
+                    },
+                ),
+            )
+            .unwrap();
+
+        cmd_move(&mut world, &mut conn, "east", "", &registry);
+        assert_eq!(get_pos_room(&world, player), Some(room_b));
+        assert!(world
+            .query_one::<&core::PendingHaggle>(player)
+            .ok()
+            .and_then(|mut q| q.get().cloned())
+            .is_none());
+
+        world
+            .insert(
+                player,
+                (
+                    core::RecallRoom(room_a),
+                    core::PendingHaggle {
+                        shop_id: "general_store".to_string(),
+                        item_id: "healing_salve".to_string(),
+                        keeper,
+                        asking: 45,
+                        current_asking: 42,
+                        floor: 34,
+                        rounds_used: 1,
+                    },
+                ),
+            )
+            .unwrap();
+        cmd_recall(&mut world, &mut conn, "recall", "", &registry);
+        assert_eq!(get_pos_room(&world, player), Some(room_a));
+        assert!(world
+            .query_one::<&core::PendingHaggle>(player)
+            .ok()
+            .and_then(|mut q| q.get().cloned())
+            .is_none());
     }
 }

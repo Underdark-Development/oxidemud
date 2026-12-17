@@ -37,21 +37,32 @@ pub struct PendingHaggle {
     pub item_id: String,
     pub keeper: crate::Entity,
     pub asking: u64,
+    pub current_asking: u64,
     pub floor: u64,
     pub rounds_used: u32,
 }
 
-/// Session-only lockout after a negotiation ends (accept, refusal, or
+/// Session-only per-shop lockout after a negotiation ends (accept, refusal, or
 /// exhausted rounds). Does not block plain purchases at asking price.
-#[derive(Debug, Clone)]
-pub struct HaggleCooldown {
-    pub shop_id: String,
-    pub ready_at: Instant,
-}
+#[derive(Debug, Clone, Default)]
+pub struct HaggleCooldown(pub HashMap<String, Instant>);
 
 impl HaggleCooldown {
-    /// Seconds remaining until the player may haggle again.
-    pub fn remaining_secs(&self, now: Instant) -> u64 {
-        self.ready_at.saturating_duration_since(now).as_secs()
+    /// Record or update a cooldown expiration for `shop_id`.
+    pub fn set(&mut self, shop_id: impl Into<String>, ready_at: Instant) {
+        self.0.insert(shop_id.into(), ready_at);
+    }
+
+    /// Seconds remaining until the player may haggle again at `shop_id`.
+    pub fn remaining_secs(&self, shop_id: &str, now: Instant) -> u64 {
+        self.0
+            .get(shop_id)
+            .map(|ready_at| ready_at.saturating_duration_since(now).as_secs())
+            .unwrap_or(0)
+    }
+
+    /// Whether `shop_id` is currently on haggle cooldown at `now`.
+    pub fn is_active(&self, shop_id: &str, now: Instant) -> bool {
+        self.0.get(shop_id).is_some_and(|&ready_at| ready_at > now)
     }
 }

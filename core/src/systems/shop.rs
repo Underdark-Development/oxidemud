@@ -115,8 +115,11 @@ pub fn asking_price(shop: &ShopTemplate, base_cp: u64, rep_mult: f64) -> u64 {
 }
 
 /// Player proceeds when selling an item worth `value_cp` to this shop.
+/// Dividing by `rep_mult` means favored customers (`rep_mult < 1.0`) receive higher
+/// buyback prices and hostile customers (`rep_mult > 1.0`) receive lower prices.
 pub fn sell_price(shop: &ShopTemplate, value_cp: u64, rep_mult: f64) -> u64 {
-    let mult = shop.buy_rate.max(0.0) * rep_mult.max(0.0);
+    let safe_rep = if rep_mult > 0.0 { rep_mult } else { 1.0 };
+    let mult = shop.buy_rate.max(0.0) / safe_rep;
     ((value_cp as f64) * mult).round().max(1.0) as u64
 }
 
@@ -226,9 +229,12 @@ pub fn evaluate_counter(
     if rounds_used >= max_rounds {
         return CounterOutcome::Refuse;
     }
-    let counter = offer + asking.saturating_sub(offer) / 2;
+    let remaining = max_rounds.saturating_sub(rounds_used).max(1) as u64;
+    let gap = asking.saturating_sub(floor);
+    let step = (gap / remaining).max(1);
+    let counter = asking.saturating_sub(step).max(floor);
     if counter <= offer {
-        CounterOutcome::Refuse
+        CounterOutcome::Accept
     } else {
         CounterOutcome::Counter(counter)
     }
@@ -240,7 +246,7 @@ pub fn haggle_on_cooldown(world: &World, player: Entity, shop_id: &str, now: Ins
         .query_one::<&HaggleCooldown>(player)
         .ok()
         .and_then(|mut q| q.get().cloned())
-        .is_some_and(|c| c.shop_id == shop_id && c.ready_at > now)
+        .is_some_and(|c| c.is_active(shop_id, now))
 }
 
 /// Whether an existing negotiation is still valid for the current shopkeeper.
@@ -584,5 +590,41 @@ mod tests {
             .and_then(|mut q| q.get().copied())
             .unwrap();
         assert!(now.duration_since(updated.0).as_secs() <= 1);
+    }
+
+    #[test]
+    fn sell_price_applies_rep_multiplier_directionally() {
+        let s = shop();
+        assert_eq!(sell_price(&s, 100, 1.0), 50);
+        // Friendly rep (0.8 < 1.0) increases payout: 50 / 0.8 = 62.5 -> 63
+        assert!(sell_price(&s, 100, 0.8) > 50);
+        // Hostile rep (1.5 > 1.0) decreases payout: 50 / 1.5 = 33.3 -> 33
+        assert!(sell_price(&s, 100, 1.5) < 50);
+    }
+
+    #[test]
+    fn evaluate_counter_steps_downward_across_rounds() {
+        let first = evaluate_counter(50, 100, 60, 40, 0, 4);
+        let c1 = match first {
+            CounterOutcome::Counter(p) => p,
+            other => panic!("expected Counter, got {other:?}"),
+        };
+        assert!((60..100).contains(&c1), "c1 = {c1}");
+
+        let second = evaluate_counter(55, c1, 60, 40, 1, 4);
+        let c2 = match second {
+            CounterOutcome::Counter(p) => p,
+            other => panic!("expected Counter, got {other:?}"),
+        };
+        assert!((60..c1).contains(&c2), "c2 = {c2}, c1 = {c1}");
+    }
+
+    #[test]
+    fn haggle_cooldown_is_scoped_per_shop() {
+        let now = Instant::now();
+        let mut cd = HaggleCooldown::default();
+        cd.set("shop_a", now + std::time::Duration::from_secs(60));
+        assert!(cd.is_active("shop_a", now));
+        assert!(!cd.is_active("shop_b", now));
     }
 }
