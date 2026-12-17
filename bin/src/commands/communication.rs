@@ -431,9 +431,12 @@ pub fn cmd_shout(
     }
 
     let area_id = match world.query_one::<&core::RoomKey>(room) {
-        Ok(mut q) => q
-            .get()
-            .map(|sk| sk.0.split_once(':').unwrap().0.to_string()),
+        Ok(mut q) => q.get().map(|sk| {
+            sk.0.split_once(':')
+                .map(|(area, _)| area)
+                .unwrap_or(&sk.0)
+                .to_string()
+        }),
         Err(_) => None,
     };
 
@@ -1576,5 +1579,20 @@ mod tests {
         dispatch.execute(&mut world, &mut conn, ":waves happily", &registry);
         let lines = conn.take_lines();
         assert!(lines.iter().any(|l| l.contains("You waves happily")));
+    }
+
+    #[test]
+    fn test_cmd_shout_without_colon_in_room_key_does_not_panic() {
+        let mut world = World::new();
+        let room = world.spawn((
+            core::Room::new("Limbo", "No colon room key"),
+            core::RoomKey("limbo_plain".to_string()),
+        ));
+        let (player, mut conn, conn_reg) = test_player(&mut world, room);
+        let _ = player;
+
+        cmd_shout(&mut world, &mut conn, "shout", "Hello!", &conn_reg);
+        let lines = conn.take_lines();
+        assert!(lines.iter().any(|l| l.contains("You shout")));
     }
 }

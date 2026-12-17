@@ -1,4 +1,4 @@
-use crate::context::{with_current_world, CURRENT_SCRIPT_CONTEXT};
+use crate::context::{current_script_context, get_test_var, with_current_world};
 use oxide_core::{DamageType, Entity};
 use rhai::Engine;
 use std::str::FromStr;
@@ -55,19 +55,17 @@ pub fn register(engine: &mut Engine) {
         "get_skill_rank",
         |entity: Entity, skill_id: String| -> i64 {
             with_current_world(|w| {
-                if let Ok(mut q) =
-                    w.query_one::<(&oxide_core::LearnedSkills, Option<&oxide_core::Name>)>(entity)
-                {
-                    if let Some((skills, name)) = q.get() {
+                if let Ok(mut q) = w.query_one::<&oxide_core::LearnedSkills>(entity) {
+                    if let Some(skills) = q.get() {
                         if let Some(&rank) = skills.skills.get(&skill_id) {
                             return rank as i64;
                         }
-                        if let Some(n) = name {
-                            if n.0 == "Tester" {
-                                return 100;
-                            }
-                        }
-                        return 0;
+                    }
+                }
+                // Only active inside the isolated script test runner (`run_tests_on_engine`).
+                if let Some(default_rank) = get_test_var("__test_default_skill_rank") {
+                    if let Some(rank) = default_rank.try_cast::<i64>() {
+                        return rank;
                     }
                 }
                 0
@@ -201,7 +199,7 @@ pub fn register(engine: &mut Engine) {
     engine.register_fn("set_script_param", |key: String, val: String| {
         crate::context::set_test_var(key.clone(), rhai::Dynamic::from(val.clone()));
         with_current_world(|w| {
-            let ent = CURRENT_SCRIPT_CONTEXT.with(|c| c.borrow().map(|ctx| ctx.entity));
+            let ent = current_script_context().map(|ctx| ctx.entity);
             if let Some(e) = ent {
                 if let Ok(mut q) = w.query_one::<&mut oxide_core::ScriptParams>(e) {
                     if let Some(p) = q.get() {
@@ -231,40 +229,13 @@ pub fn register(engine: &mut Engine) {
             });
         },
     );
-    engine.register_fn("spawn_test_room", |name: String| -> Entity {
-        with_current_world(|w| {
-            w.spawn((
-                oxide_core::Room::new(name.clone(), format!("A test room named {}", name)),
-                oxide_core::RoomKey(format!("test:{}", name.to_lowercase().replace(' ', "_"))),
-                oxide_core::RoomExits(Vec::new()),
-            ))
-        })
-        .unwrap_or(Entity::DANGLING)
-    });
-    engine.register_fn(
-        "add_test_exit",
-        |room: Entity, dir_str: String, dest: Entity, closed: bool, locked: bool| {
-            with_current_world(|w| {
-                if let Some(dir) = oxide_core::Direction::from_short(&dir_str)
-                    .or_else(|| oxide_core::Direction::from_long(&dir_str))
-                {
-                    let mut exit = oxide_core::Exit::new(dir, dest);
-                    exit.set_closed(closed);
-                    exit.set_locked(locked);
-                    if let Ok(mut q) = w.query_one::<&mut oxide_core::RoomExits>(room) {
-                        if let Some(exits) = q.get() {
-                            exits.0.retain(|e| e.direction != dir);
-                            exits.0.push(exit);
-                            return;
-                        }
-                    }
-                    let _ = w.insert(room, (oxide_core::RoomExits(vec![exit]),));
-                }
-            });
-        },
-    );
     engine.register_fn("rand", |low: i64, high: i64| -> i64 {
-        fastrand::i64(low..=high)
+        let (lo, hi) = if low <= high {
+            (low, high)
+        } else {
+            (high, low)
+        };
+        fastrand::i64(lo..=hi)
     });
     engine.register_fn("get_name", |entity: Entity| -> String {
         with_current_world(|w| {
@@ -464,20 +435,16 @@ pub fn register(engine: &mut Engine) {
 
     // Entities in room
     engine.register_fn("entities_in_room", || -> rhai::Array {
-        CURRENT_SCRIPT_CONTEXT.with(|c| {
-            if let Some(ctx) = *c.borrow() {
-                if let Some(room) = ctx.room {
-                    return with_current_world(|w| {
-                        oxide_core::util::entities_in_room(w, room)
-                            .into_iter()
-                            .map(rhai::Dynamic::from)
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                }
-            }
-            Vec::new()
-        })
+        if let Some(room) = current_script_context().and_then(|ctx| ctx.room) {
+            return with_current_world(|w| {
+                oxide_core::util::entities_in_room(w, room)
+                    .into_iter()
+                    .map(rhai::Dynamic::from)
+                    .collect()
+            })
+            .unwrap_or_default();
+        }
+        Vec::new()
     });
 
     engine.register_fn("entities_in_room", |room: Entity| -> rhai::Array {
@@ -505,8 +472,8 @@ pub fn register(engine: &mut Engine) {
         "damage",
         |target: Entity, amount: i64, damage_type_str: String| -> i64 {
             let dtype = DamageType::from_str(&damage_type_str).unwrap_or(DamageType::Magic);
-            let attacker = CURRENT_SCRIPT_CONTEXT
-                .with(|c| c.borrow().and_then(|ctx| ctx.actor.or(Some(ctx.entity))))
+            let attacker = current_script_context()
+                .and_then(|ctx| ctx.actor.or(Some(ctx.entity)))
                 .unwrap_or(target);
 
             with_current_world(|w| {
@@ -525,8 +492,8 @@ pub fn register(engine: &mut Engine) {
     );
 
     engine.register_fn("damage", |target: Entity, amount: i64| -> i64 {
-        let attacker = CURRENT_SCRIPT_CONTEXT
-            .with(|c| c.borrow().and_then(|ctx| ctx.actor.or(Some(ctx.entity))))
+        let attacker = current_script_context()
+            .and_then(|ctx| ctx.actor.or(Some(ctx.entity)))
             .unwrap_or(target);
 
         with_current_world(|w| {
@@ -542,4 +509,39 @@ pub fn register(engine: &mut Engine) {
         })
         .unwrap_or(0)
     });
+}
+
+pub fn register_test_helpers(engine: &mut Engine) {
+    engine.register_fn("spawn_test_room", |name: String| -> Entity {
+        with_current_world(|w| {
+            w.spawn((
+                oxide_core::Room::new(name.clone(), format!("A test room named {}", name)),
+                oxide_core::RoomKey(format!("test:{}", name.to_lowercase().replace(' ', "_"))),
+                oxide_core::RoomExits(Vec::new()),
+            ))
+        })
+        .unwrap_or(Entity::DANGLING)
+    });
+    engine.register_fn(
+        "add_test_exit",
+        |room: Entity, dir_str: String, dest: Entity, closed: bool, locked: bool| {
+            with_current_world(|w| {
+                if let Some(dir) = oxide_core::Direction::from_short(&dir_str)
+                    .or_else(|| oxide_core::Direction::from_long(&dir_str))
+                {
+                    let mut exit = oxide_core::Exit::new(dir, dest);
+                    exit.set_closed(closed);
+                    exit.set_locked(locked);
+                    if let Ok(mut q) = w.query_one::<&mut oxide_core::RoomExits>(room) {
+                        if let Some(exits) = q.get() {
+                            exits.0.retain(|e| e.direction != dir);
+                            exits.0.push(exit);
+                            return;
+                        }
+                    }
+                    let _ = w.insert(room, (oxide_core::RoomExits(vec![exit]),));
+                }
+            });
+        },
+    );
 }

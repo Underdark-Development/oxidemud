@@ -193,11 +193,13 @@ impl LoginFlow {
                 CharacterSelectSubstate::CharacterDeleteConfirm { character_id, name } => {
                     let cid = *character_id;
                     let cname = name.clone();
-                    handlers::handle_character_delete_confirm_state(self, input, cid, cname, db)
-                        .await
+                    handlers::handle_character_delete_confirm_state(
+                        self, input, cid, cname, db, world,
+                    )
+                    .await
                 }
                 CharacterSelectSubstate::AccountDeleteConfirm => {
-                    handlers::handle_account_delete_confirm_state(self, input, db).await
+                    handlers::handle_account_delete_confirm_state(self, input, db, world).await
                 }
                 CharacterSelectSubstate::CharacterCreate(cc_sub) => match cc_sub {
                     CharacterCreateSubstate::Name => {

@@ -1,4 +1,7 @@
-use crate::context::{get_test_var, set_test_var, CURRENT_SCRIPT_CONTEXT, CURRENT_TEST_VARS};
+use crate::context::{
+    current_script_context, get_test_var, set_test_var, update_current_script_context,
+    CURRENT_TEST_VARS,
+};
 use oxide_core::{Entity, HitContext};
 use rhai::{Engine, NativeCallContext};
 
@@ -10,14 +13,12 @@ fn get_entity_var(name: &str) -> Option<Entity> {
                 .and_then(|d| d.clone().try_cast::<Entity>())
         })
         .or_else(|| {
-            CURRENT_SCRIPT_CONTEXT.with(|c| {
-                c.borrow().and_then(|ctx| match name {
-                    "actor" => ctx.actor.or(Some(ctx.entity)),
-                    "target" => ctx.target,
-                    "self" => Some(ctx.entity),
-                    "room" => ctx.room,
-                    _ => None,
-                })
+            current_script_context().and_then(|ctx| match name {
+                "actor" => ctx.actor.or(Some(ctx.entity)),
+                "target" => ctx.target,
+                "self" => Some(ctx.entity),
+                "room" => ctx.room,
+                _ => None,
             })
         })
 }
@@ -27,11 +28,9 @@ fn get_hit_ctx_var() -> Option<HitContext> {
 }
 
 fn set_context_actor_target(actor: Entity, target: Option<Entity>) {
-    CURRENT_SCRIPT_CONTEXT.with(|c| {
-        if let Some(ref mut exec) = *c.borrow_mut() {
-            exec.actor = Some(actor);
-            exec.target = target;
-        }
+    update_current_script_context(|exec| {
+        exec.actor = Some(actor);
+        exec.target = target;
     });
 }
 
@@ -162,8 +161,8 @@ pub fn register(engine: &mut Engine) {
     engine.register_fn("simulate_say", |ctx: NativeCallContext, message: String| {
         set_test_var("message", rhai::Dynamic::from(message));
         let room = get_entity_var("room").unwrap_or_else(|| {
-            CURRENT_SCRIPT_CONTEXT
-                .with(|c| c.borrow().and_then(|ctx| ctx.room))
+            current_script_context()
+                .and_then(|ctx| ctx.room)
                 .unwrap_or(Entity::DANGLING)
         });
         set_test_var("self", rhai::Dynamic::from(room));
@@ -177,8 +176,8 @@ pub fn register(engine: &mut Engine) {
             set_test_var("actor", rhai::Dynamic::from(speaker));
             set_test_var("message", rhai::Dynamic::from(message));
             let room = get_entity_var("room").unwrap_or_else(|| {
-                CURRENT_SCRIPT_CONTEXT
-                    .with(|c| c.borrow().and_then(|ctx| ctx.room))
+                current_script_context()
+                    .and_then(|ctx| ctx.room)
                     .unwrap_or(Entity::DANGLING)
             });
             set_test_var("self", rhai::Dynamic::from(room));
@@ -252,10 +251,8 @@ pub fn register(engine: &mut Engine) {
         "simulate_ai_pulse",
         |ctx: NativeCallContext, mob: Entity| -> rhai::Dynamic {
             set_test_var("self", rhai::Dynamic::from(mob));
-            CURRENT_SCRIPT_CONTEXT.with(|c| {
-                if let Some(ref mut exec) = *c.borrow_mut() {
-                    exec.entity = mob;
-                }
+            update_current_script_context(|exec| {
+                exec.entity = mob;
             });
             ctx.call_fn::<rhai::Dynamic>("on_ai_pulse", ())
                 .unwrap_or(rhai::Dynamic::UNIT)

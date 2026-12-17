@@ -549,4 +549,60 @@ fn test_fail() {
             }
         }
     }
+
+    #[test]
+    fn test_nested_script_context_preserves_outer_frame() {
+        use crate::context::{current_script_context, with_current_world};
+
+        let mut world = World::new();
+        let outer_ent = world.spawn((oxide_core::Name::new("Outer"),));
+        let inner_ent = world.spawn((oxide_core::Name::new("Inner"),));
+
+        let _outer_guard = push_script_context(outer_ent, Some(outer_ent), None, &mut world);
+        assert_eq!(current_script_context().map(|c| c.entity), Some(outer_ent));
+
+        with_current_world(|w| {
+            let _inner_guard = push_script_context(inner_ent, Some(inner_ent), None, w);
+            assert_eq!(current_script_context().map(|c| c.entity), Some(inner_ent));
+            let inner_name = with_current_world(|iw| oxide_core::get_name(iw, inner_ent));
+            assert_eq!(inner_name.flatten().map(|n| n.0), Some("Inner".to_string()));
+        });
+
+        assert_eq!(current_script_context().map(|c| c.entity), Some(outer_ent));
+        let outer_name = with_current_world(|w| oxide_core::get_name(w, outer_ent));
+        assert_eq!(outer_name.flatten().map(|n| n.0), Some("Outer".to_string()));
+    }
+
+    #[test]
+    fn test_runtime_engine_security_and_no_tester_backdoor() {
+        use oxide_core::{LearnedSkills, Name};
+
+        let engine = ScriptEngine::new("../content/scripts");
+
+        // Path traversal rejected
+        assert!(engine.get_ast("../Cargo.toml").is_err());
+        assert!(engine.get_ast("/etc/passwd").is_err());
+
+        // Test helpers are not exposed in production ScriptEngine::new
+        assert!(engine.eval("spawn_test_room(\"hack\");").is_err());
+        assert!(engine.eval("set_self(1);").is_err());
+        assert!(engine.eval("simulate_skill_use();").is_err());
+
+        // Inverted rand bounds do not panic
+        let mut world = World::new();
+        let tester = world.spawn((Name::new("Tester"), LearnedSkills::new()));
+        let _guard = push_script_context(tester, Some(tester), None, &mut world);
+        let r = engine
+            .engine()
+            .eval::<i64>("rand(10, 5)")
+            .expect("inverted rand bounds should not panic");
+        assert!((5..=10).contains(&r));
+
+        // Character named "Tester" does NOT get rank 100 in runtime engine
+        let rank = engine
+            .engine()
+            .eval::<i64>(r#"get_skill_rank(actor, "tactics")"#)
+            .unwrap();
+        assert_eq!(rank, 0);
+    }
 }

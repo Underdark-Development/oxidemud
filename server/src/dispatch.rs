@@ -251,24 +251,29 @@ pub fn dispatch_combat_outcomes(
                 }
 
                 // Loot spawning for NPC kills
-                if let Some(ref mob_tmpl_id) = mob_template_id {
-                    if let Some(templates) = crate::get_templates() {
-                        if let Some(mob_tmpl) = templates.get_mob(mob_tmpl_id) {
-                            if !mob_tmpl.loot.entries.is_empty() {
-                                let spawns = oxide_core::systems::loot::roll_loot(
-                                    &mob_tmpl.loot,
-                                    mob_level,
-                                    &templates,
-                                );
-                                for spawn in spawns {
-                                    if let Some(item) = oxide_core::systems::loot::spawn_loot_item(
-                                        world, &spawn, &templates,
-                                    ) {
-                                        // Add item to corpse's inventory
-                                        if let Ok(mut q) = world.query_one::<&mut Inventory>(corpse)
+                if let Some(corpse_ent) = corpse {
+                    if let Some(ref mob_tmpl_id) = mob_template_id {
+                        if let Some(templates) = crate::get_templates() {
+                            if let Some(mob_tmpl) = templates.get_mob(mob_tmpl_id) {
+                                if !mob_tmpl.loot.entries.is_empty() {
+                                    let spawns = oxide_core::systems::loot::roll_loot(
+                                        &mob_tmpl.loot,
+                                        mob_level,
+                                        &templates,
+                                    );
+                                    for spawn in spawns {
+                                        if let Some(item) =
+                                            oxide_core::systems::loot::spawn_loot_item(
+                                                world, &spawn, &templates,
+                                            )
                                         {
-                                            if let Some(inv) = q.get() {
-                                                inv.0.push(item);
+                                            // Add item to corpse's inventory
+                                            if let Ok(mut q) =
+                                                world.query_one::<&mut Inventory>(corpse_ent)
+                                            {
+                                                if let Some(inv) = q.get() {
+                                                    inv.0.push(item);
+                                                }
                                             }
                                         }
                                     }

@@ -165,6 +165,7 @@ pub fn spawn_game_loop(
                     systems::ai::run_ai_pulse(&mut w);
                     systems::stance::run_stance_pulse(&mut w);
                     oxide_core::run_formation_effects(&mut w);
+                    crate::flush_pending_messages(&w, &reg);
                     drop(reg);
                     drop(w);
                 }
@@ -319,6 +320,7 @@ pub fn spawn_game_loop(
                             crate::prompt::send_player_prompt(&w, entity, &reg);
                         }
                     }
+                    crate::flush_pending_messages(&w, &reg);
                 }
                 _ = skill_decay_tick.tick() => {
                     let mut w = world.lock().await;
@@ -333,6 +335,7 @@ pub fn spawn_game_loop(
                         }
                         crate::prompt::send_player_prompt(&w, entity, &reg);
                     }
+                    crate::flush_pending_messages(&w, &reg);
                 }
 
             }

@@ -263,22 +263,17 @@ impl ScriptingBridge for ScriptEngine {
         scope.push("actor", actor);
         scope.push("args", args.to_string());
 
-        if self
-            .engine
-            .call_fn::<()>(&mut scope, &ast, "on_use", ())
-            .is_err()
-            && self
-                .engine
-                .call_fn::<()>(&mut scope, &ast, "on_cast", ())
-                .is_err()
-            && self
-                .engine
-                .call_fn::<()>(&mut scope, &ast, "main", ())
-                .is_err()
-        {
-            let _ = self.engine.run_ast_with_scope(&mut scope, &ast);
+        for fn_name in ["on_use", "on_cast", "main"] {
+            match self.engine.call_fn::<()>(&mut scope, &ast, fn_name, ()) {
+                Ok(()) => return Ok(()),
+                Err(e) if matches!(*e, rhai::EvalAltResult::ErrorFunctionNotFound(..)) => continue,
+                Err(e) => return Err(format!("Script error in {script} ({fn_name}): {e}")),
+            }
         }
-        Ok(())
+
+        self.engine
+            .run_ast_with_scope(&mut scope, &ast)
+            .map_err(|e| format!("Script error in {script}: {e}"))
     }
 
     fn execute_entity_command(
@@ -296,18 +291,17 @@ impl ScriptingBridge for ScriptEngine {
         scope.push("actor", actor);
         scope.push("args", args.to_string());
 
-        if self
-            .engine
-            .call_fn::<()>(&mut scope, &ast, "on_command", ())
-            .is_err()
-            && self
-                .engine
-                .call_fn::<()>(&mut scope, &ast, "main", ())
-                .is_err()
-        {
-            let _ = self.engine.run_ast_with_scope(&mut scope, &ast);
+        for fn_name in ["on_command", "main"] {
+            match self.engine.call_fn::<()>(&mut scope, &ast, fn_name, ()) {
+                Ok(()) => return Ok(()),
+                Err(e) if matches!(*e, rhai::EvalAltResult::ErrorFunctionNotFound(..)) => continue,
+                Err(e) => return Err(format!("Script error in {script} ({fn_name}): {e}")),
+            }
         }
-        Ok(())
+
+        self.engine
+            .run_ast_with_scope(&mut scope, &ast)
+            .map_err(|e| format!("Script error in {script}: {e}"))
     }
 
     fn evaluate_script_predicate(
@@ -339,7 +333,7 @@ impl ScriptingBridge for ScriptEngine {
     }
 
     fn reload_script(&self, rel_path: &str) -> Result<(), String> {
-        let full_path = self.script_dir.join(rel_path);
+        let full_path = self.resolve_script_path(rel_path)?;
         if !full_path.exists() {
             let mut cache = self.ast_cache.write().unwrap_or_else(|e| e.into_inner());
             cache.remove(rel_path);

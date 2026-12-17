@@ -258,6 +258,7 @@ pub fn handle_account_create_password_state(flow: &mut LoginFlow, input: &str) -
     let mut lines = Vec::new();
     let password = input.trim();
     if password.len() < 8 {
+        flow.echo_on = true;
         lines.push(String::new());
         lines.push("Password must be at least 8 characters.".to_string());
         return lines;
@@ -301,6 +302,7 @@ pub async fn handle_account_create_confirm_password_state(
     };
 
     if confirm != &*stored_pw {
+        flow.echo_on = true;
         lines.push(String::new());
         lines.push("Passwords do not match. Try again.".to_string());
         flow.state = LoginState::Login(LoginSubstate::AccountCreatePassword);
@@ -511,6 +513,8 @@ mod tests {
             name: Arc::from("DelCharName"),
         });
 
+        let world = tokio::sync::Mutex::new(oxide_core::World::new());
+
         // 1. Cancel deletion
         let lines = handle_character_delete_confirm_state(
             &mut flow,
@@ -518,6 +522,7 @@ mod tests {
             char_id,
             Arc::from("DelCharName"),
             Some(&db),
+            &world,
         )
         .await;
         assert!(lines.iter().any(|l| l.contains("cancelled")));
@@ -544,6 +549,7 @@ mod tests {
             char_id,
             Arc::from("DelCharName"),
             Some(&db),
+            &world,
         )
         .await;
         assert!(lines.iter().any(|l| l.contains("permanently deleted")));
@@ -777,6 +783,7 @@ pub async fn handle_character_delete_confirm_state(
     character_id: i64,
     name: Arc<str>,
     db: Option<&Mutex<oxide_data::Database>>,
+    world: &Mutex<oxide_core::World>,
 ) -> Vec<String> {
     let mut lines = Vec::new();
     let confirmation = input.trim().to_lowercase();
@@ -790,7 +797,31 @@ pub async fn handle_character_delete_confirm_state(
             }
         };
 
+        let w = world.lock().await;
         let db_guard = db.lock().await;
+        let account_id = flow.account_id;
+        let char_entity_id = account_id.and_then(|aid| {
+            oxide_data::get_characters_by_account(db_guard.conn(), aid)
+                .ok()
+                .and_then(|chars| {
+                    chars
+                        .into_iter()
+                        .find(|c| c.id == character_id)
+                        .map(|c| c.entity_id)
+                })
+        });
+        if let Some(eid) = char_entity_id {
+            let is_online = w
+                .query::<(&oxide_core::Player, &oxide_core::DbId)>()
+                .iter()
+                .any(|(_, (_, db_id))| db_id.0 == eid);
+            if is_online {
+                lines.push("Cannot delete a character while they are logged in.".to_string());
+                flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::List);
+                return lines;
+            }
+        }
+
         match oxide_data::delete_character(db_guard.conn(), character_id) {
             Ok(_) => {
                 lines.push(format!(
@@ -814,6 +845,7 @@ pub async fn handle_account_delete_confirm_state(
     flow: &mut LoginFlow,
     input: &str,
     db: Option<&Mutex<oxide_data::Database>>,
+    world: &Mutex<oxide_core::World>,
 ) -> Vec<String> {
     let mut lines = Vec::new();
     let db = match db {
@@ -857,7 +889,23 @@ pub async fn handle_account_delete_confirm_state(
     .unwrap_or(false);
 
     if valid {
+        let w = world.lock().await;
         let db_guard = db.lock().await;
+        let has_online_char = oxide_data::get_characters_by_account(db_guard.conn(), account_id)
+            .ok()
+            .is_some_and(|chars| {
+                chars.iter().any(|c| {
+                    w.query::<(&oxide_core::Player, &oxide_core::DbId)>()
+                        .iter()
+                        .any(|(_, (_, db_id))| db_id.0 == c.entity_id)
+                })
+            });
+        if has_online_char {
+            flow.echo_on = false;
+            lines.push("Cannot delete account while a character is logged in.".to_string());
+            flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::List);
+            return lines;
+        }
         match oxide_data::delete_account(db_guard.conn(), account_id) {
             Ok(_) => {
                 flow.echo_on = false;

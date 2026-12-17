@@ -1,13 +1,23 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, Notify};
 
-use oxide_core::{Entity, World};
+use oxide_core::{DbId, Entity, World};
+
+/// Metadata for an active authenticated account session.
+#[derive(Clone)]
+pub struct ActiveAccountSession {
+    pub conn_id: String,
+    pub tx: mpsc::UnboundedSender<Vec<u8>>,
+    pub cleanup_done: Arc<Notify>,
+}
 
 /// Maps player entities to their output channel senders for room broadcasts.
 pub struct ConnectionRegistry {
     map: HashMap<Entity, mpsc::UnboundedSender<Vec<u8>>>,
     protocols: HashMap<Entity, &'static str>,
+    active_accounts: HashMap<i64, ActiveAccountSession>,
 }
 
 impl ConnectionRegistry {
@@ -15,7 +25,37 @@ impl ConnectionRegistry {
         ConnectionRegistry {
             map: HashMap::new(),
             protocols: HashMap::new(),
+            active_accounts: HashMap::new(),
         }
+    }
+
+    /// Register or replace the active session for `account_id`, returning any previous session.
+    pub fn replace_account_session(
+        &mut self,
+        account_id: i64,
+        session: ActiveAccountSession,
+    ) -> Option<ActiveAccountSession> {
+        self.active_accounts.insert(account_id, session)
+    }
+
+    /// Remove the active account session only if it still belongs to `conn_id`.
+    pub fn remove_account_session(&mut self, account_id: i64, conn_id: &str) {
+        if let Some(existing) = self.active_accounts.get(&account_id) {
+            if existing.conn_id == conn_id {
+                self.active_accounts.remove(&account_id);
+            }
+        }
+    }
+
+    pub fn is_account_online(&self, account_id: i64) -> bool {
+        self.active_accounts.contains_key(&account_id)
+    }
+
+    pub fn is_character_online(&self, world: &World, entity_db_id: i64) -> bool {
+        world
+            .query::<(&oxide_core::Player, &DbId)>()
+            .iter()
+            .any(|(_, (_, db_id))| db_id.0 == entity_db_id)
     }
 
     pub fn register(&mut self, entity: Entity, tx: mpsc::UnboundedSender<Vec<u8>>) {
@@ -209,5 +249,42 @@ mod tests {
         registry.broadcast_to_room(&world, room_a, "hello", Some(sender));
 
         assert!(rx_s.try_recv().is_err());
+    }
+
+    #[test]
+    fn test_account_session_replace_and_remove_by_conn_id() {
+        let mut registry = ConnectionRegistry::new();
+        let (tx1, _rx1) = mpsc::unbounded_channel();
+        let (tx2, _rx2) = mpsc::unbounded_channel();
+        let n1 = Arc::new(Notify::new());
+        let n2 = Arc::new(Notify::new());
+
+        let old = registry.replace_account_session(
+            42,
+            ActiveAccountSession {
+                conn_id: "c1".to_string(),
+                tx: tx1,
+                cleanup_done: n1,
+            },
+        );
+        assert!(old.is_none());
+        assert!(registry.is_account_online(42));
+
+        let prev = registry.replace_account_session(
+            42,
+            ActiveAccountSession {
+                conn_id: "c2".to_string(),
+                tx: tx2,
+                cleanup_done: n2,
+            },
+        );
+        assert_eq!(prev.map(|s| s.conn_id), Some("c1".to_string()));
+
+        // Stale conn_id must not remove the new session
+        registry.remove_account_session(42, "c1");
+        assert!(registry.is_account_online(42));
+
+        registry.remove_account_session(42, "c2");
+        assert!(!registry.is_account_online(42));
     }
 }

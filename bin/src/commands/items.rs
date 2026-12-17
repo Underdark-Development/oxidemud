@@ -1158,8 +1158,7 @@ pub fn cmd_put(
         return;
     }
 
-    {
-        let mut inv_q = world.query_one::<&mut core::Inventory>(entity).unwrap();
+    if let Ok(mut inv_q) = world.query_one::<&mut core::Inventory>(entity) {
         if let Some(inv) = inv_q.get() {
             for item_ent in items_to_put {
                 if item_container.max_items > 0
@@ -1195,7 +1194,11 @@ pub fn cmd_give(
     };
 
     let input = args.trim();
-    let pos = match input.to_lowercase().find(" to ") {
+    let pos = input
+        .as_bytes()
+        .windows(4)
+        .position(|w| w.eq_ignore_ascii_case(b" to "));
+    let pos = match pos {
         Some(p) => p,
         None => {
             conn.send_line("Give what to whom? (Syntax: give <item> to <player>)");
@@ -1211,7 +1214,10 @@ pub fn cmd_give(
         return;
     }
 
-    let target_ent = match super::common::find_online_player(world, registry, target_query) {
+    let giver_room = get_pos_room(world, entity);
+    let target_ent = match super::common::find_online_player(world, registry, target_query)
+        .filter(|&p| giver_room.is_some() && get_pos_room(world, p) == giver_room)
+    {
         Some(p) => p,
         None => {
             // Check NPCs in the current room for quest Deliver hand-in
@@ -1574,11 +1580,29 @@ pub fn cmd_loot(
         }
     }
 
-    let items = world
-        .query_one::<&core::Inventory>(corpse)
+    let has_inventory = world
+        .query_one::<&core::Inventory>(entity)
+        .is_ok_and(|mut q| q.get().is_some());
+    if !has_inventory {
+        conn.send_line("You cannot carry anything.");
+        return;
+    }
+
+    let mut items = world
+        .query_one::<&mut core::Inventory>(corpse)
         .ok()
-        .and_then(|mut q| q.get().map(|inv| inv.0.clone()))
+        .and_then(|mut q| q.get().map(|inv| std::mem::take(&mut inv.0)))
         .unwrap_or_default();
+
+    if let Ok(mut q) = world.query_one::<&mut core::Equipment>(corpse) {
+        if let Some(eq) = q.get() {
+            items.extend(
+                std::mem::take(&mut eq.slots)
+                    .into_iter()
+                    .map(|(_, item)| item),
+            );
+        }
+    }
 
     if items.is_empty() {
         conn.send_line("The corpse has nothing.");
@@ -1592,6 +1616,7 @@ pub fn cmd_loot(
             conn.send_line(&format!("You loot {count} item(s) from the corpse."));
         }
     }
+    let _ = world.insert(entity, (core::Dirty,));
 }
 
 #[cfg(test)]
@@ -1745,5 +1770,110 @@ mod tests {
             })
             .flatten();
         assert_eq!(has_weapon, Some(weapon_entity));
+    }
+
+    #[test]
+    fn test_cmd_loot_drains_corpse_no_duplication() {
+        let (mut world, _void, room_a, _room_b) = test_world();
+        let (player, mut conn, conn_reg) = test_player(&mut world, room_a);
+        world.insert(player, (core::Inventory::new(),)).unwrap();
+
+        let loot_item = world.spawn((core::Name::new("Gold Ring"), core::Item::new("ring")));
+        let _corpse = world.spawn((
+            core::Position::new(room_a),
+            core::Name::new("Corpse of Goblin"),
+            core::Corpse {
+                owner: None,
+                owner_db_id: None,
+                created_at: std::time::Instant::now(),
+                decay_secs: 300,
+                lootable_by: core::LootRule::Public,
+            },
+            core::Inventory(vec![loot_item]),
+        ));
+
+        cmd_loot(&mut world, &mut conn, "loot", "corpse", &conn_reg);
+        let lines = conn.take_lines();
+        assert!(lines.iter().any(|l| l.contains("You loot 1 item(s)")));
+
+        let inv_len = world
+            .query_one::<&core::Inventory>(player)
+            .unwrap()
+            .get()
+            .unwrap()
+            .0
+            .len();
+        assert_eq!(inv_len, 1);
+
+        // Second loot must report empty and not duplicate
+        cmd_loot(&mut world, &mut conn, "loot", "corpse", &conn_reg);
+        let lines = conn.take_lines();
+        assert!(lines.iter().any(|l| l.contains("The corpse has nothing.")));
+        let inv_len_after = world
+            .query_one::<&core::Inventory>(player)
+            .unwrap()
+            .get()
+            .unwrap()
+            .0
+            .len();
+        assert_eq!(inv_len_after, 1);
+    }
+
+    #[test]
+    fn test_cmd_give_rejects_cross_room_player() {
+        let (mut world, _void, room_a, room_b) = test_world();
+        let (giver, mut conn, mut conn_reg) = test_player(&mut world, room_a);
+        world.insert(giver, (core::Inventory::new(),)).unwrap();
+
+        let item = world.spawn((core::Name::new("Ruby"), core::Item::new("ruby")));
+        world
+            .query_one::<&mut core::Inventory>(giver)
+            .unwrap()
+            .get()
+            .unwrap()
+            .0
+            .push(item);
+
+        let target = world.spawn((
+            core::Position::new(room_b),
+            core::Name::new("FarPlayer"),
+            core::Player::new(2),
+            core::Inventory::default(),
+        ));
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        conn_reg.register(target, tx);
+
+        cmd_give(
+            &mut world,
+            &mut conn,
+            "give",
+            "ruby to FarPlayer",
+            &conn_reg,
+        );
+        let lines = conn.take_lines();
+        assert!(lines
+            .iter()
+            .any(|l| l.contains("You don't see that person here.")));
+
+        assert_eq!(
+            world
+                .query_one::<&core::Inventory>(giver)
+                .unwrap()
+                .get()
+                .unwrap()
+                .0
+                .len(),
+            1
+        );
+        assert_eq!(
+            world
+                .query_one::<&core::Inventory>(target)
+                .unwrap()
+                .get()
+                .unwrap()
+                .0
+                .len(),
+            0
+        );
     }
 }

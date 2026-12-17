@@ -1,6 +1,6 @@
 use crate::context::{
-    clear_captured_messages, get_captured_messages, get_last_captured_message,
-    record_captured_message, CURRENT_SCRIPT_CONTEXT,
+    clear_captured_messages, current_script_context, get_captured_messages,
+    get_last_captured_message, record_captured_message,
 };
 use oxide_core::Entity;
 use rhai::Engine;
@@ -20,8 +20,7 @@ pub fn register(engine: &mut Engine) {
         }
     });
     engine.register_fn("send", |msg: String| {
-        let target_ent = CURRENT_SCRIPT_CONTEXT
-            .with(|c| c.borrow().and_then(|ctx| ctx.actor.or(Some(ctx.entity))));
+        let target_ent = current_script_context().and_then(|ctx| ctx.actor.or(Some(ctx.entity)));
         record_captured_message(target_ent, &msg);
         if let Some(ent) = target_ent {
             if let Some(bridge) = oxide_core::scripting::get_message_bridge() {
@@ -33,7 +32,7 @@ pub fn register(engine: &mut Engine) {
     // Scoped current room messaging (0 arguments needed)
     engine.register_fn("echo", |msg: String| {
         record_captured_message(None, &msg);
-        if let Some(room) = CURRENT_SCRIPT_CONTEXT.with(|c| c.borrow().and_then(|ctx| ctx.room)) {
+        if let Some(room) = current_script_context().and_then(|ctx| ctx.room) {
             if let Some(bridge) = oxide_core::scripting::get_message_bridge() {
                 bridge.echo_to_room(room, &msg);
             }
@@ -41,7 +40,7 @@ pub fn register(engine: &mut Engine) {
     });
     engine.register_fn("echo_except", |msg: String, exclude: rhai::Array| {
         record_captured_message(None, &msg);
-        if let Some(room) = CURRENT_SCRIPT_CONTEXT.with(|c| c.borrow().and_then(|ctx| ctx.room)) {
+        if let Some(room) = current_script_context().and_then(|ctx| ctx.room) {
             if let Some(bridge) = oxide_core::scripting::get_message_bridge() {
                 let excluded_entities: Vec<Entity> = exclude
                     .into_iter()
@@ -93,7 +92,9 @@ pub fn register(engine: &mut Engine) {
             }
         },
     );
+}
 
+pub fn register_test_helpers(engine: &mut Engine) {
     // Message inspection and assertion helpers for tests
     engine.register_fn("get_last_message", || -> String {
         get_last_captured_message(None).unwrap_or_default()

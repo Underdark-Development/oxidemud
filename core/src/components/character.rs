@@ -422,13 +422,20 @@ impl Wallet {
 
     /// Total value expressed in copper pieces.
     pub fn total_copper(&self) -> u64 {
+        let silver_cp = self.silver.saturating_mul(Self::COPPER_PER_SILVER);
+        let gold_cp = self
+            .gold
+            .saturating_mul(Self::COPPER_PER_SILVER)
+            .saturating_mul(Self::SILVER_PER_GOLD);
+        let plat_cp = self
+            .platinum
+            .saturating_mul(Self::COPPER_PER_SILVER)
+            .saturating_mul(Self::SILVER_PER_GOLD)
+            .saturating_mul(Self::GOLD_PER_PLATINUM);
         self.copper
-            + self.silver * Self::COPPER_PER_SILVER
-            + self.gold * Self::COPPER_PER_SILVER * Self::SILVER_PER_GOLD
-            + self.platinum
-                * Self::COPPER_PER_SILVER
-                * Self::SILVER_PER_GOLD
-                * Self::GOLD_PER_PLATINUM
+            .saturating_add(silver_cp)
+            .saturating_add(gold_cp)
+            .saturating_add(plat_cp)
     }
 
     /// Add another wallet's contents into this one.
@@ -551,11 +558,18 @@ impl From<&str> for Name {
 
 impl Experience {
     pub fn for_level(level: u8) -> u64 {
-        (level as u64).saturating_pow(3) * 100
+        (level as u64).saturating_pow(3).saturating_mul(100)
+    }
+
+    pub fn for_next_level(level: u8) -> u64 {
+        (level as u64 + 1).saturating_pow(3).saturating_mul(100)
     }
 
     pub fn to_next_level(&self, level: u8) -> u64 {
-        Self::for_level(level + 1).saturating_sub(self.0)
+        if level == u8::MAX {
+            return 0;
+        }
+        Self::for_next_level(level).saturating_sub(self.0)
     }
 }
 
@@ -604,7 +618,9 @@ impl MultiClassInfo {
     }
 
     pub fn total_level(&self) -> u8 {
-        self.classes.iter().map(|c| c.level).sum()
+        self.classes
+            .iter()
+            .fold(0u8, |acc, c| acc.saturating_add(c.level))
     }
 
     pub fn has_class(&self, class_id: &str) -> bool {
@@ -631,7 +647,7 @@ impl MultiClassInfo {
 
     pub fn advance_class(&mut self, class_id: &str) {
         if let Some(entry) = self.classes.iter_mut().find(|c| c.id == class_id) {
-            entry.level += 1;
+            entry.level = entry.level.saturating_add(1);
         }
     }
 
@@ -872,5 +888,24 @@ mod tests {
     fn test_description_default() {
         let d = Description::default();
         assert_eq!(d.0, "");
+    }
+
+    #[test]
+    fn test_overflow_safe_level_and_wallet() {
+        let xp = Experience(0);
+        assert_eq!(xp.to_next_level(u8::MAX), 0);
+        assert!(Experience::for_next_level(u8::MAX) > 0);
+
+        let mut mc = MultiClassInfo::new();
+        mc.add_class("warrior".to_string(), 200, true);
+        mc.add_class("mage".to_string(), 100, false);
+        assert_eq!(mc.total_level(), u8::MAX);
+        let mut max_mc = MultiClassInfo::new();
+        max_mc.add_class("warrior".to_string(), u8::MAX, true);
+        max_mc.advance_class("warrior");
+        assert_eq!(max_mc.class_level("warrior"), u8::MAX);
+
+        let w = Wallet::new(u64::MAX, u64::MAX, u64::MAX, u64::MAX);
+        assert_eq!(w.total_copper(), u64::MAX);
     }
 }

@@ -360,7 +360,7 @@ struct TracingWriter {
 
 impl std::io::Write for TracingWriter {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        let mut guard = self.writer.lock().unwrap();
+        let mut guard = self.writer.lock().unwrap_or_else(|e| e.into_inner());
         guard.write_log(buf)?;
         Ok(buf.len())
     }

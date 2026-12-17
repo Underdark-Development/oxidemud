@@ -263,7 +263,7 @@ impl Connection for TelnetConnection {
     }
 
     fn protocol_name(&self) -> &'static str {
-        "WebSocket"
+        "Telnet"
     }
 
     fn output_sender(&self) -> Option<mpsc::UnboundedSender<Vec<u8>>> {
@@ -413,7 +413,7 @@ impl Connection for WsConnection {
     }
 
     fn protocol_name(&self) -> &'static str {
-        "WebSocket"
+        "Telnet"
     }
 
     fn output_sender(&self) -> Option<mpsc::UnboundedSender<Vec<u8>>> {

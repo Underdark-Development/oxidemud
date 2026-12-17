@@ -264,8 +264,10 @@ pub fn handle_age_state(
 // Skill Selection
 // ---------------------------------------------------------------------------
 
+const MAX_DESC_LINES: usize = 20;
+
 pub fn handle_description_state(flow: &mut LoginFlow, input: &str) -> Vec<String> {
-    let lines = Vec::new();
+    let mut lines = Vec::new();
 
     let state_lines = match &flow.state {
         LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
@@ -289,6 +291,13 @@ pub fn handle_description_state(flow: &mut LoginFlow, input: &str) -> Vec<String
         flow.create_buffer.description = Some(desc);
         flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
             CharacterCreateSubstate::Spawn,
+        ));
+        return lines;
+    }
+
+    if state_lines.len() >= MAX_DESC_LINES {
+        lines.push(format!(
+            "Description cannot exceed {MAX_DESC_LINES} lines. Enter '.' on a blank line to finish."
         ));
         return lines;
     }

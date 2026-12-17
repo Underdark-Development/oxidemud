@@ -352,7 +352,7 @@ pub fn cmd_score(
     conn.send_line(&format!(
         "  Experience:      {} / {} ({} to next level)",
         xp.0,
-        core::Experience::for_level(level.0 + 1),
+        core::Experience::for_next_level(level.0),
         xp_to_next
     ));
     conn.send_line(&format!("  Practice Points: {}", practice_pts.0));
@@ -2239,13 +2239,17 @@ pub fn cmd_multi_class(
     }
 
     let current_level = mc_info.total_level();
+    if current_level == u8::MAX {
+        conn.send_line("Error: You have already reached the maximum level.");
+        return;
+    }
     let next_level = current_level + 1;
     let xp = world
         .query_one::<&core::Experience>(player)
         .ok()
         .and_then(|mut q| q.get().map(|x| x.0))
         .unwrap_or(0);
-    let threshold = core::Experience::for_level(next_level);
+    let threshold = core::Experience::for_next_level(current_level);
 
     if xp < threshold {
         conn.send_line(&format!(
@@ -2406,13 +2410,17 @@ pub fn cmd_prestige(
     }
 
     let current_level = mc_info.total_level();
+    if current_level == u8::MAX {
+        conn.send_line("Error: You have already reached the maximum level.");
+        return;
+    }
     let next_level = current_level + 1;
     let xp = world
         .query_one::<&core::Experience>(player)
         .ok()
         .and_then(|mut q| q.get().map(|x| x.0))
         .unwrap_or(0);
-    let threshold = core::Experience::for_level(next_level);
+    let threshold = core::Experience::for_next_level(current_level);
 
     if xp < threshold {
         conn.send_line(&format!(

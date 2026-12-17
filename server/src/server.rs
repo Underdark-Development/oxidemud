@@ -50,6 +50,8 @@ static CONTENT_PATH: OnceLock<std::path::PathBuf> = OnceLock::new();
 pub type EntitySpawnedCb =
     dyn Fn(&mut World, &mut dyn Connection, &ConnectionRegistry) + Send + Sync;
 
+const MAX_PLAYING_LINE_LENGTH: usize = 4096;
+
 enum BoundedRead {
     Eof,
     Ok,
@@ -393,8 +395,9 @@ impl Server {
             }
         });
 
-        let mut ip_counts: std::collections::HashMap<std::net::IpAddr, u8> =
-            std::collections::HashMap::new();
+        let ip_counts: Arc<
+            std::sync::Mutex<std::collections::HashMap<std::net::IpAddr, (u32, u8)>>,
+        > = Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
 
         loop {
             tokio::select! {
@@ -409,9 +412,14 @@ impl Server {
                 accept = listener.accept() => {
                     let (stream, addr) = accept?;
                     let ip = addr.ip();
-                    let count_ref = ip_counts.entry(ip).or_insert(0);
-                    let index = *count_ref;
-                    *count_ref = count_ref.wrapping_add(1);
+                    let index = {
+                        let mut counts = ip_counts.lock().unwrap_or_else(|e| e.into_inner());
+                        let entry = counts.entry(ip).or_insert((0, 0));
+                        entry.0 = entry.0.saturating_add(1);
+                        let idx = entry.1;
+                        entry.1 = entry.1.wrapping_add(1);
+                        idx
+                    };
 
                     let conn_id = encode_connection_id(ip, index);
                     tracing::info!("New connection ({conn_id}) from {addr}");
@@ -423,7 +431,27 @@ impl Server {
 
                     let templates = templates.clone();
                     let on_entity_spawned = self.on_entity_spawned.clone();
+                    let ip_counts_task = Arc::clone(&ip_counts);
                     tokio::spawn(async move {
+                        struct IpCountGuard {
+                            ip: std::net::IpAddr,
+                            counts: Arc<std::sync::Mutex<std::collections::HashMap<std::net::IpAddr, (u32, u8)>>>,
+                        }
+                        impl Drop for IpCountGuard {
+                            fn drop(&mut self) {
+                                let mut counts = self.counts.lock().unwrap_or_else(|e| e.into_inner());
+                                if let Some(entry) = counts.get_mut(&self.ip) {
+                                    entry.0 = entry.0.saturating_sub(1);
+                                    if entry.0 == 0 {
+                                        counts.remove(&self.ip);
+                                    }
+                                }
+                            }
+                        }
+                        let _ip_guard = IpCountGuard {
+                            ip,
+                            counts: ip_counts_task,
+                        };
                         handle_connection(
                             conn_id,
                             stream,
@@ -445,8 +473,8 @@ impl Server {
         tracing::info!("All connections closed");
 
         if let Some(ref db) = db {
-            let db_guard = db.lock().await;
             let mut w = world.lock().await;
+            let db_guard = db.lock().await;
             crate::persistence::save_online_players(&mut w, &db_guard, true);
             crate::persistence::save_world_time(&w, &db_guard);
             crate::persistence::save_weather_states(&w, &db_guard);
@@ -508,10 +536,22 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
     let (reader_half, mut writer_half) = stream.into_split();
 
     let (tx, mut output_rx) = tokio::sync::mpsc::unbounded_channel();
+    let output_tx = tx.clone();
     let mut conn = TelnetConnection::new_with_tx(conn_id.clone(), tx);
     let mut login_flow = LoginFlow::new();
     let kick_notify = std::sync::Arc::new(tokio::sync::Notify::new());
     let kick_notify_writer = kick_notify.clone();
+    let close_notify = std::sync::Arc::new(tokio::sync::Notify::new());
+    let close_notify_writer = close_notify.clone();
+    let cleanup_done = std::sync::Arc::new(tokio::sync::Notify::new());
+    struct CleanupDoneGuard(std::sync::Arc<tokio::sync::Notify>);
+    impl Drop for CleanupDoneGuard {
+        fn drop(&mut self) {
+            self.0.notify_waiters();
+        }
+    }
+    let _cleanup_guard = CleanupDoneGuard(cleanup_done.clone());
+    let mut authenticated_account_id: Option<i64> = None;
 
     let conn_id_clone = conn_id.clone();
     let output_handle = tokio::spawn(async move {
@@ -529,7 +569,7 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
                         break;
                     }
                 }
-                let prompt = bytes.split_off(8);
+                let prompt = bytes.split_off(9);
                 if let Err(e) = writer_half.write_all(&prompt).await {
                     tracing::debug!("Connection ({conn_id}) write error: {e}");
                     break;
@@ -556,6 +596,17 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
                 let _ = writer_half.shutdown().await;
                 kick_notify_writer.notify_one();
                 break;
+            } else if let Some(msg) = bytes.strip_prefix(b"\x00\xFFCLOSE:") {
+                if !msg.is_empty() {
+                    let _ = writer_half.write_all(b"\r\n").await;
+                    let _ = writer_half.write_all(msg).await;
+                    let _ = writer_half.write_all(b"\r\n").await;
+                    let _ =
+                        tokio::time::timeout(Duration::from_millis(50), writer_half.flush()).await;
+                }
+                let _ = writer_half.shutdown().await;
+                close_notify_writer.notify_one();
+                break;
             } else {
                 if last_was_prompt {
                     if let Err(e) = writer_half.write_all(b"\r\n").await {
@@ -574,8 +625,8 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
 
     // Show server banner + MOTD + stats, then prompt for login — all before read loop
     {
-        let reg = registry.lock().await;
         let w = world.lock().await;
+        let reg = registry.lock().await;
         send_server_greeting(&mut conn, &reg, &w);
     }
     let prompt_msgs = login_flow
@@ -600,6 +651,11 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
             biased;
             _ = kick_notify.notified() => {
                 tracing::info!("Connection ({conn_id}) kicked by administrator");
+                conn.disconnect();
+                break;
+            }
+            _ = close_notify.notified() => {
+                tracing::info!("Connection ({conn_id}) closed internally (session replaced)");
                 conn.disconnect();
                 break;
             }
@@ -637,7 +693,22 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
                         Err(e) => Err(e),
                     }
                 } else {
-                    buf_reader.read_line(&mut line).await
+                    match read_line_bounded(
+                        &mut buf_reader,
+                        &mut raw_line,
+                        &mut line,
+                        MAX_PLAYING_LINE_LENGTH + 2,
+                    )
+                    .await
+                    {
+                        Ok(BoundedRead::Eof) => Ok(0),
+                        Ok(BoundedRead::Ok) => Ok(line.len()),
+                        Ok(BoundedRead::TooLong { saw_newline }) => {
+                            line_too_long = Some(saw_newline);
+                            Ok(MAX_PLAYING_LINE_LENGTH + 1)
+                        }
+                        Err(e) => Err(e),
+                    }
                 }
             } => res,
         };
@@ -699,6 +770,22 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
                     continue;
                 }
 
+                if !is_login_state
+                    && (line_too_long.is_some() || trimmed.len() > MAX_PLAYING_LINE_LENGTH)
+                {
+                    let saw_newline = line_too_long.unwrap_or(true);
+                    if !saw_newline {
+                        conn.send_line("\r\nInput too long. Disconnecting.");
+                        tracing::info!(
+                            "Connection ({conn_id}) dropped: unbounded playing line exceeded {MAX_PLAYING_LINE_LENGTH} bytes"
+                        );
+                        conn.disconnect();
+                        break;
+                    }
+                    conn.send_line("\r\nInput too long.");
+                    continue;
+                }
+
                 if login_flow.state().is_playing() {
                     if let Some(tx) = conn.output_sender() {
                         let _ = tx.send(b"\x00\xFFRESET\x00".to_vec());
@@ -720,6 +807,7 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
                         let mut world_lock = world.lock().await;
                         let reg = registry.lock().await;
                         commands.execute(&mut world_lock, &mut conn, &rewritten, &reg);
+                        crate::flush_pending_messages(&world_lock, &reg);
                         drop(reg);
                         if conn.is_disconnected() {
                             tracing::info!(
@@ -774,6 +862,7 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
                                     Ok(msg) => {
                                         conn.send_line(&msg);
                                         commands.execute(&mut world_lock, &mut conn, "look", &reg);
+                                        crate::flush_pending_messages(&world_lock, &reg);
                                     }
                                     Err(e) => conn.send_line(&format!("Error: {e}")),
                                 }
@@ -918,6 +1007,40 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
                         );
                         conn.disconnect();
                         break;
+                    }
+
+                    // Enforce single active session per account (new login closes old session).
+                    if authenticated_account_id != login_flow.account_id {
+                        if let Some(old_aid) = authenticated_account_id.take() {
+                            let mut reg = registry.lock().await;
+                            reg.remove_account_session(old_aid, &conn_id);
+                        }
+                        if let Some(new_aid) = login_flow.account_id {
+                            let replaced = {
+                                let mut reg = registry.lock().await;
+                                reg.replace_account_session(
+                                    new_aid,
+                                    crate::registry::ActiveAccountSession {
+                                        conn_id: conn_id.clone(),
+                                        tx: output_tx.clone(),
+                                        cleanup_done: cleanup_done.clone(),
+                                    },
+                                )
+                            };
+                            authenticated_account_id = Some(new_aid);
+                            if let Some(old) = replaced {
+                                let _ = old.tx.send(
+                                    b"\x00\xFFCLOSE:Your account has been logged in from another location."
+                                        .to_vec(),
+                                );
+                                let _ = tokio::time::timeout(
+                                    Duration::from_secs(3),
+                                    old.cleanup_done.notified(),
+                                )
+                                .await;
+                                conn.send_line("Your previous session was disconnected.");
+                            }
+                        }
                     }
 
                     let prompt_msgs = login_flow
@@ -1368,6 +1491,14 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
         }
     }
 
+    if let Some(aid) = authenticated_account_id {
+        let mut reg = registry.lock().await;
+        reg.remove_account_session(aid, &conn_id);
+    }
+
+    conn.disconnect();
+    drop(conn);
+    drop(output_tx);
     let _ = output_handle.await;
     tracing::info!("Connection ({conn_id}) closed");
 }
@@ -1499,9 +1630,12 @@ fn send_server_greeting(conn: &mut dyn Connection, registry: &ConnectionRegistry
 /// Returns level-up messages to be sent to the player.
 pub fn award_xp(world: &mut World, entity: Entity) -> Vec<String> {
     let level = get_level(world, entity);
+    if level == u8::MAX {
+        return Vec::new();
+    }
     let xp = get_experience(world, entity);
 
-    let threshold = oxide_core::Experience::for_level(level + 1);
+    let threshold = oxide_core::Experience::for_next_level(level);
     if xp < threshold {
         return Vec::new();
     }
@@ -1523,8 +1657,11 @@ pub fn award_xp(world: &mut World, entity: Entity) -> Vec<String> {
 
     loop {
         let current_level = get_level(world, entity);
+        if current_level == u8::MAX {
+            break;
+        }
         let current_xp = get_experience(world, entity);
-        let next_threshold = oxide_core::Experience::for_level(current_level + 1);
+        let next_threshold = oxide_core::Experience::for_next_level(current_level);
         if current_xp < next_threshold {
             break;
         }
@@ -2053,9 +2190,12 @@ pub fn advance_player_class(
     }
 
     let current_level = get_level(world, player);
+    if current_level == u8::MAX {
+        return Err("You have reached the maximum level.".to_string());
+    }
     let next_level = current_level + 1;
     let xp = get_experience(world, player);
-    let threshold = oxide_core::Experience::for_level(next_level);
+    let threshold = oxide_core::Experience::for_next_level(current_level);
 
     if xp < threshold {
         return Err(format!(

@@ -39,7 +39,7 @@ pub enum CombatOutcomeKind {
         damage: i32,
         damage_type: DamageType,
         xp_gained: u64,
-        corpse: Entity,
+        corpse: Option<Entity>,
         mob_template_id: Option<String>,
         mob_level: u8,
     },
@@ -772,7 +772,7 @@ pub fn run_combat_pulse(world: &mut World) -> Vec<CombatOutcome> {
                                     damage: final_damage,
                                     damage_type,
                                     xp_gained,
-                                    corpse: corpse.unwrap(),
+                                    corpse,
                                     mob_template_id,
                                     mob_level,
                                 }
@@ -857,7 +857,7 @@ pub fn run_combat_pulse(world: &mut World) -> Vec<CombatOutcome> {
                                         damage: final_damage,
                                         damage_type: oh_type,
                                         xp_gained,
-                                        corpse: corpse.unwrap(),
+                                        corpse,
                                         mob_template_id,
                                         mob_level,
                                     }
@@ -1178,7 +1178,7 @@ pub fn apply_damage(
 
         let corpse = handle_death(world, target);
 
-        (final_damage, true, false, xp_gained, Some(corpse))
+        (final_damage, true, false, xp_gained, corpse)
     } else if unconscious {
         handle_combatant_down(world, target);
         // Set player state to unconscious if they are a player
@@ -1282,7 +1282,7 @@ pub fn handle_combatant_down(world: &mut World, victim: Entity) {
     transition_combat_state(world, victim, CombatState::NotInCombat);
 }
 
-pub fn handle_death(world: &mut World, victim: Entity) -> Entity {
+pub fn handle_death(world: &mut World, victim: Entity) -> Option<Entity> {
     let corpse = spawn_corpse(world, victim, None);
 
     handle_combatant_down(world, victim);
@@ -1347,22 +1347,16 @@ pub fn handle_death(world: &mut World, victim: Entity) -> Entity {
         // Dying in the Void must never eject the player: the corpse recall to
         // their bound town would be an escape route. They stay in the Void and
         // revive in place instead.
-        let in_void = current_room.is_some_and(|r| crate::is_void_room(world, r));
-        let dest = if in_void {
-            current_room.unwrap()
+        let dest = if let Some(void_room) = current_room.filter(|&r| crate::is_void_room(world, r))
+        {
+            void_room
         } else {
             world
                 .query_one::<&RecallRoom>(victim)
                 .ok()
                 .and_then(|mut q| q.get().map(|r| r.0))
                 .or(current_room)
-                .unwrap_or_else(|| {
-                    world
-                        .query_one::<&Position>(victim)
-                        .ok()
-                        .and_then(|mut q| q.get().map(|p| p.room))
-                        .unwrap()
-                })
+                .unwrap_or_else(|| crate::util::ensure_void_room(world))
         };
 
         let _ = world.insert(victim, (Position::new(dest), crate::Dirty));
@@ -1382,7 +1376,7 @@ pub fn handle_death(world: &mut World, victim: Entity) -> Entity {
     corpse
 }
 
-pub fn spawn_corpse(world: &mut World, victim: Entity, _killer: Option<Entity>) -> Entity {
+pub fn spawn_corpse(world: &mut World, victim: Entity, _killer: Option<Entity>) -> Option<Entity> {
     let is_player = world
         .query_one::<&crate::Player>(victim)
         .is_ok_and(|mut q| q.get().is_some());
@@ -1403,14 +1397,10 @@ pub fn spawn_corpse(world: &mut World, victim: Entity, _killer: Option<Entity>) 
         Equipment::new()
     };
 
-    let pos = match world
+    let pos = world
         .query_one::<&Position>(victim)
         .ok()
-        .and_then(|mut q| q.get().map(|p| p.room))
-    {
-        Some(r) => r,
-        None => panic!("spawn_corpse called on victim with no Position"),
-    };
+        .and_then(|mut q| q.get().map(|p| p.room))?;
 
     let victim_name = world
         .query_one::<&Name>(victim)
@@ -1430,7 +1420,7 @@ pub fn spawn_corpse(world: &mut World, victim: Entity, _killer: Option<Entity>) 
         (None, None, 300, LootRule::Public)
     };
 
-    world.spawn((
+    Some(world.spawn((
         Corpse {
             owner,
             owner_db_id,
@@ -1442,7 +1432,7 @@ pub fn spawn_corpse(world: &mut World, victim: Entity, _killer: Option<Entity>) 
         inv,
         eq,
         Position::new(pos),
-    ))
+    )))
 }
 
 /// Grant XP to the attacker based on victim level.
@@ -1836,7 +1826,7 @@ mod tests {
         ));
 
         // Player dies
-        let corpse = handle_death(&mut world, player);
+        let corpse = handle_death(&mut world, player).expect("corpse should spawn");
 
         // Corpse checks
         let corpse_comp = world

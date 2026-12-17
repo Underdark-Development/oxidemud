@@ -11,7 +11,7 @@ pub trait PoolRegen {
         let base = Self::base_regen();
         let ticks = tick_duration.as_secs_f32() / 6.0;
         let amount = (base as f32 * rest_mult * ticks).round() as u16;
-        (self.max() - self.current()).min(amount.max(1))
+        self.max().saturating_sub(self.current()).min(amount.max(1))
     }
 
     fn apply_regen(&mut self, rest_mult: f32, tick_duration: Duration) {

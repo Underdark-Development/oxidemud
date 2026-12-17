@@ -476,10 +476,19 @@ pub async fn load_character(
 ) -> Vec<String> {
     let mut lines = Vec::new();
 
+    let entity_id = char_row.entity_id;
+    let already_in_world = world
+        .query::<(&oxide_core::Player, &DbId)>()
+        .iter()
+        .any(|(_, (_, db_id))| db_id.0 == entity_id);
+    if already_in_world {
+        lines.push("That character is already logged in. Please try again shortly.".to_string());
+        flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::List);
+        return lines;
+    }
+
     let db_guard = db.lock().await;
     let conn_db = db_guard.conn();
-
-    let entity_id = char_row.entity_id;
 
     let attrs = oxide_data::load_attributes_component(conn_db, entity_id)
         .ok()

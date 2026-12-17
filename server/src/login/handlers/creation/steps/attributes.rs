@@ -324,19 +324,6 @@ pub fn handle_roll_state(flow: &mut LoginFlow, input: &str) -> Vec<String> {
     let mut lines = Vec::new();
     let input = input.trim().to_lowercase();
 
-    if input == "reset" {
-        let rolls = roll_all_stats();
-        flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
-            CharacterCreateSubstate::AttributesRoll {
-                rolls,
-                assign_idx: 0,
-                attrs: [0u8; 6],
-                rerolls: MAX_REROLLS,
-            },
-        ));
-        return lines;
-    }
-
     let state = match &flow.state {
         LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
             CharacterCreateSubstate::AttributesRoll {
@@ -348,6 +335,18 @@ pub fn handle_roll_state(flow: &mut LoginFlow, input: &str) -> Vec<String> {
         )) => (*rolls, *assign_idx, *attrs, *rerolls),
         _ => return lines,
     };
+
+    if input == "reset" {
+        flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+            CharacterCreateSubstate::AttributesRoll {
+                rolls: state.0,
+                assign_idx: 0,
+                attrs: [0u8; 6],
+                rerolls: state.3,
+            },
+        ));
+        return lines;
+    }
 
     if state.3 > 0 && (input == "reroll" || input == "r") {
         let new_rolls = roll_all_stats();

@@ -493,7 +493,7 @@ fn check_aggro(world: &mut World, entity: Entity, npc: &Npc) -> bool {
                 .and_then(|mut q| q.get().copied())
                 .unwrap_or(Level(1));
 
-            if target_level.0 <= npc_level.0 + 3 {
+            if target_level.0 <= npc_level.0.saturating_add(3) {
                 let stance = crate::systems::stance::get_active_stance(world, entity);
                 crate::systems::combat::transition_combat_state(
                     world,

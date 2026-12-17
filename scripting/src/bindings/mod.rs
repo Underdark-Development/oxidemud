@@ -10,7 +10,8 @@ pub mod world;
 use oxide_core::{DamageType, Entity, HitContext};
 use rhai::Engine;
 
-pub fn register_all(engine: &mut Engine) {
+/// Register only production-safe runtime bindings.
+pub fn register_runtime(engine: &mut Engine) {
     // Security limits
     engine.set_max_operations(50_000);
     engine.set_max_call_levels(32);
@@ -37,7 +38,6 @@ pub fn register_all(engine: &mut Engine) {
     effects::register(engine);
     equipment::register(engine);
     entity_commands::register(engine);
-    simulation::register(engine);
 
     // Variable resolver for implicit script context variables
     #[allow(deprecated)]
@@ -46,20 +46,25 @@ pub fn register_all(engine: &mut Engine) {
         {
             return Ok(Some(val));
         }
-        crate::context::CURRENT_SCRIPT_CONTEXT.with(|c| {
-            if let Some(ctx) = *c.borrow() {
-                match name {
-                    "self" => Ok(Some(rhai::Dynamic::from(ctx.entity))),
-                    "actor" => Ok(Some(rhai::Dynamic::from(ctx.actor.unwrap_or(ctx.entity)))),
-                    "target" => Ok(ctx.target.map(rhai::Dynamic::from)),
-                    "room" => Ok(ctx.room.map(rhai::Dynamic::from)),
-                    _ => Ok(None),
-                }
-            } else {
-                Ok(None)
+        if let Some(ctx) = crate::context::current_script_context() {
+            match name {
+                "self" => Ok(Some(rhai::Dynamic::from(ctx.entity))),
+                "actor" => Ok(Some(rhai::Dynamic::from(ctx.actor.unwrap_or(ctx.entity)))),
+                "target" => Ok(ctx.target.map(rhai::Dynamic::from)),
+                "room" => Ok(ctx.room.map(rhai::Dynamic::from)),
+                _ => Ok(None),
             }
-        })
+        } else {
+            Ok(None)
+        }
     });
+}
+
+/// Register test/simulation-only bindings (never exposed on the live server engine).
+pub fn register_test_helpers(engine: &mut Engine) {
+    world::register_test_helpers(engine);
+    messaging::register_test_helpers(engine);
+    simulation::register(engine);
 
     // Context modifier helpers for unit tests
     engine.register_fn("set_self", |entity: rhai::Dynamic| {
@@ -77,4 +82,10 @@ pub fn register_all(engine: &mut Engine) {
     engine.register_fn("set_message", |msg: rhai::Dynamic| {
         crate::context::set_test_var("message", msg);
     });
+}
+
+/// Register both runtime and test/simulation bindings (for script test runners).
+pub fn register_all(engine: &mut Engine) {
+    register_runtime(engine);
+    register_test_helpers(engine);
 }

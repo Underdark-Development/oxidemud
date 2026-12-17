@@ -209,10 +209,10 @@ pub fn advance_time(time: &mut GameTime, minutes: u8, config: &TimeConfig) -> Ve
     let mut events = Vec::new();
     let old_period = time.period();
 
-    time.minute += minutes;
-    if time.minute >= 60 {
-        let hours_passed = time.minute / 60;
-        time.minute %= 60;
+    let total_minutes = u16::from(time.minute) + u16::from(minutes);
+    time.minute = (total_minutes % 60) as u8;
+    if total_minutes >= 60 {
+        let hours_passed = total_minutes / 60;
 
         for _ in 0..hours_passed {
             time.hour = (time.hour + 1) % 24;
@@ -349,5 +349,22 @@ mod tests {
         assert_eq!(gt.hour, 1);
         assert_eq!(gt.day, 2);
         assert_eq!(events.len(), 5); // 3 HourPassed, 1 DayPassed, 1 PeriodChanged
+    }
+
+    #[test]
+    fn test_advance_time_large_minutes_no_u8_overflow() {
+        let mut gt = GameTime::new(10, 1, Season::Spring, 1);
+        gt.minute = 50;
+        let config = TimeConfig::default();
+        let events = advance_time(&mut gt, 250, &config); // 50 + 250 = 300 mins = 5 hours
+        assert_eq!(gt.minute, 0);
+        assert_eq!(gt.hour, 15);
+        assert_eq!(
+            events
+                .iter()
+                .filter(|e| matches!(e, TimeEvent::HourPassed { .. }))
+                .count(),
+            5
+        );
     }
 }

@@ -1925,10 +1925,13 @@ pub fn simulate_death_penalty(
         .ok()
         .and_then(|mut q| q.get().cloned())
         .unwrap_or(PlayerState::Dead);
-    let decay_secs = world
-        .query_one::<&Corpse>(corpse_ent)
-        .ok()
-        .and_then(|mut q| q.get().map(|c| c.decay_secs))
+    let decay_secs = corpse_ent
+        .and_then(|c| {
+            world
+                .query_one::<&Corpse>(c)
+                .ok()
+                .and_then(|mut q| q.get().map(|c| c.decay_secs))
+        })
         .unwrap_or(1800);
 
     let min_level = if current_level > 5 {

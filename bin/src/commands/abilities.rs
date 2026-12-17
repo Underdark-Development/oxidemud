@@ -351,15 +351,15 @@ pub fn cmd_cast(
         }
     };
 
-    let mut parts = args.split_whitespace();
-    let skill_input = match parts.next() {
-        Some(s) => s,
+    let trimmed_args = args.trim_start();
+    let (skill_input, remaining_args) = match trimmed_args.split_once(char::is_whitespace) {
+        Some((skill, rest)) => (skill, rest.trim()),
+        None if !trimmed_args.is_empty() => (trimmed_args, ""),
         None => {
             conn.send_line("Cast what spell?");
             return;
         }
     };
-    let remaining_args = args[skill_input.len()..].trim();
 
     let dynamic_spell = core::with_dynamic_skills(|reg| reg.find_spell(skill_input).cloned());
     if let Some(spell) = dynamic_spell {
@@ -481,7 +481,8 @@ pub fn cmd_quaff(
     if consumable.restore_mana > 0 {
         if let Ok(mut q) = world.query_one::<&mut core::Mana>(entity) {
             if let Some(mp) = q.get() {
-                mp.current = (mp.current + consumable.restore_mana as u16).min(mp.max);
+                let restore = u16::try_from(consumable.restore_mana).unwrap_or(u16::MAX);
+                mp.current = mp.current.saturating_add(restore).min(mp.max);
                 conn.send_line(&format!(
                     "Your mind clears and mana restores (+{} MP).",
                     consumable.restore_mana
@@ -492,7 +493,8 @@ pub fn cmd_quaff(
     if consumable.restore_stamina > 0 {
         if let Ok(mut q) = world.query_one::<&mut core::Stamina>(entity) {
             if let Some(st) = q.get() {
-                st.current = (st.current + consumable.restore_stamina as u16).min(st.max);
+                let restore = u16::try_from(consumable.restore_stamina).unwrap_or(u16::MAX);
+                st.current = st.current.saturating_add(restore).min(st.max);
                 conn.send_line(&format!(
                     "Vigor returns to your limbs (+{} Stamina).",
                     consumable.restore_stamina
@@ -808,11 +810,11 @@ pub fn cmd_eat(
     if let Ok(mut q) = world.query_one::<&mut core::Stamina>(entity) {
         if let Some(st) = q.get() {
             let gain = if consumable.restore_stamina > 0 {
-                consumable.restore_stamina as u16
+                u16::try_from(consumable.restore_stamina).unwrap_or(u16::MAX)
             } else {
                 15u16
             };
-            st.current = (st.current + gain).min(st.max);
+            st.current = st.current.saturating_add(gain).min(st.max);
             conn.send_line(&format!(
                 "You eat the {item_display_name} and feel nourished (+{} Stamina).",
                 gain
@@ -943,7 +945,10 @@ pub fn cmd_fill(
         }
     };
 
-    let pos = input.to_lowercase().find(" from ");
+    let pos = input
+        .as_bytes()
+        .windows(6)
+        .position(|w| w.eq_ignore_ascii_case(b" from "));
     let (cont_query, source_query) = match pos {
         Some(p) => (input[..p].trim(), Some(input[p + 6..].trim())),
         None => (input, None),
@@ -1159,5 +1164,65 @@ mod tests {
         assert!(lines
             .iter()
             .any(|l| l.contains("Your target is already dead.")));
+    }
+
+    #[test]
+    fn test_cmd_cast_leading_whitespace_and_cmd_fill_unicode_safe() {
+        let _guard = init_test_templates();
+
+        let (mut world, _void, room_a, _room_b) = test_world();
+        let (player, mut conn, conn_reg) = test_player(&mut world, room_a);
+
+        world
+            .insert(
+                player,
+                (
+                    core::Mana::new(50),
+                    core::LearnedSkills {
+                        skills: [("spell_fireball".to_string(), 1)].into_iter().collect(),
+                    },
+                ),
+            )
+            .unwrap();
+
+        let mob = world.spawn((
+            core::Position::new(room_a),
+            core::Name::new("Orc"),
+            core::Health::new(100),
+            core::Npc::new("orc"),
+        ));
+
+        // Leading whitespace before skill name must not corrupt slice or panic
+        cmd_cast(
+            &mut world,
+            &mut conn,
+            "cast",
+            "   spell_fireball Orc",
+            &conn_reg,
+        );
+        let lines = conn.take_lines();
+        assert!(lines.iter().any(|l| l.contains("You use Fireball!")));
+        assert!(
+            world
+                .query_one::<&core::Health>(mob)
+                .unwrap()
+                .get()
+                .unwrap()
+                .current
+                < 100
+        );
+
+        // Multi-byte UTF-8 character (`İ`) before " from " must not panic
+        cmd_fill(
+            &mut world,
+            &mut conn,
+            "fill",
+            "İwaterskin from fountain",
+            &conn_reg,
+        );
+        let lines = conn.take_lines();
+        assert!(lines
+            .iter()
+            .any(|l| l.contains("You don't have that container")));
     }
 }

@@ -154,11 +154,34 @@ impl CommandDispatch {
             None => (input, ""),
         };
 
-        // Entity commands take precedence over player aliases so room/item
-        // script interactions cannot be shadowed.
+        let mut is_unconscious = false;
         if let Some(entity) = conn.entity() {
-            if check_entity_command(world, entity, name, args) {
-                return;
+            if let Ok(mut q) = world.query_one::<&oxide_core::Health>(entity) {
+                if let Some(hp) = q.get() {
+                    if hp.current <= 0 {
+                        is_unconscious = true;
+                    }
+                }
+            }
+            if !is_unconscious {
+                if let Ok(mut q) = world.query_one::<&oxide_core::PlayerState>(entity) {
+                    if let Some(oxide_core::PlayerState::Resting(
+                        oxide_core::RestState::Unconscious,
+                    )) = q.get()
+                    {
+                        is_unconscious = true;
+                    }
+                }
+            }
+        }
+
+        // Entity commands take precedence over player aliases so room/item
+        // script interactions cannot be shadowed (gated when unconscious).
+        if !is_unconscious {
+            if let Some(entity) = conn.entity() {
+                if check_entity_command(world, entity, name, args) {
+                    return;
+                }
             }
         }
 
@@ -183,27 +206,6 @@ impl CommandDispatch {
         } else {
             (name.to_string(), args.to_string())
         };
-
-        let mut is_unconscious = false;
-        if let Some(entity) = conn.entity() {
-            if let Ok(mut q) = world.query_one::<&oxide_core::Health>(entity) {
-                if let Some(hp) = q.get() {
-                    if hp.current <= 0 {
-                        is_unconscious = true;
-                    }
-                }
-            }
-            if !is_unconscious {
-                if let Ok(mut q) = world.query_one::<&oxide_core::PlayerState>(entity) {
-                    if let Some(oxide_core::PlayerState::Resting(
-                        oxide_core::RestState::Unconscious,
-                    )) = q.get()
-                    {
-                        is_unconscious = true;
-                    }
-                }
-            }
-        }
 
         if is_unconscious {
             let cmd_name = name.to_lowercase();
@@ -434,12 +436,23 @@ fn check_command_restrictions(
 
     if let Some(ref pred_script) = restr.script_predicate {
         if let Some(bridge) = oxide_core::get_scripting_bridge() {
-            let res = bridge.evaluate_script_predicate(pred_script, actor, target_entity, world);
-            if let Ok(false) = res {
-                return Err(restr
-                    .rejection_message
-                    .clone()
-                    .unwrap_or_else(|| "You cannot use that ability right now.".to_string()));
+            match bridge.evaluate_script_predicate(pred_script, actor, target_entity, world) {
+                Ok(true) => {}
+                Ok(false) => {
+                    return Err(restr
+                        .rejection_message
+                        .clone()
+                        .unwrap_or_else(|| "You cannot use that ability right now.".to_string()));
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        "Script predicate '{pred_script}' failed for command restriction: {e}"
+                    );
+                    return Err(restr
+                        .rejection_message
+                        .clone()
+                        .unwrap_or_else(|| "You cannot use that ability right now.".to_string()));
+                }
             }
         }
     }

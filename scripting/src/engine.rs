@@ -2,7 +2,7 @@ use crate::bindings;
 use crate::TestResult;
 use rhai::{Engine, AST};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 use std::sync::RwLock;
 
 pub struct ScriptEngine {
@@ -14,13 +14,43 @@ pub struct ScriptEngine {
 impl ScriptEngine {
     pub fn new(script_dir: impl Into<PathBuf>) -> Self {
         let mut engine = Engine::new();
-        bindings::register_all(&mut engine);
+        bindings::register_runtime(&mut engine);
 
         ScriptEngine {
             engine,
             script_dir: script_dir.into(),
             ast_cache: RwLock::new(HashMap::new()),
         }
+    }
+
+    /// Resolve a relative script path safely within `self.script_dir`, rejecting traversal.
+    pub(crate) fn resolve_script_path(&self, rel_path: &str) -> Result<PathBuf, String> {
+        let rel = Path::new(rel_path);
+        if rel_path.is_empty() || rel.is_absolute() {
+            return Err(format!("Invalid script path: {rel_path}"));
+        }
+        for comp in rel.components() {
+            if matches!(
+                comp,
+                Component::ParentDir | Component::RootDir | Component::Prefix(_)
+            ) {
+                return Err(format!(
+                    "Path traversal not allowed in script path: {rel_path}"
+                ));
+            }
+        }
+
+        let joined = self.script_dir.join(rel);
+        if joined.exists() && self.script_dir.exists() {
+            let canon_dir = std::fs::canonicalize(&self.script_dir)
+                .map_err(|e| format!("Failed to resolve script directory: {e}"))?;
+            let canon_target = std::fs::canonicalize(&joined)
+                .map_err(|e| format!("Failed to resolve script {rel_path}: {e}"))?;
+            if !canon_target.starts_with(&canon_dir) {
+                return Err(format!("Script path escapes script directory: {rel_path}"));
+            }
+        }
+        Ok(joined)
     }
 
     /// Retrieve or compile an AST for the given script path relative to the script directory.
@@ -32,7 +62,7 @@ impl ScriptEngine {
             }
         }
 
-        let full_path = self.script_dir.join(rel_path);
+        let full_path = self.resolve_script_path(rel_path)?;
         let content = std::fs::read_to_string(&full_path)
             .map_err(|e| format!("Failed to read script {}: {}", rel_path, e))?;
 
@@ -111,7 +141,9 @@ impl ScriptEngine {
     }
 
     pub fn run_tests(&self, script: &str) -> Vec<TestResult> {
-        Self::run_tests_on_engine(&self.engine, script)
+        let mut test_engine = Engine::new();
+        bindings::register_all(&mut test_engine);
+        Self::run_tests_on_engine(&test_engine, script)
     }
 
     fn run_tests_on_engine(engine: &Engine, script: &str) -> Vec<TestResult> {
@@ -209,6 +241,10 @@ impl ScriptEngine {
                                 override_hit: None,
                             };
 
+                            crate::context::set_test_var(
+                                "__test_default_skill_rank",
+                                rhai::Dynamic::from(100_i64),
+                            );
                             crate::context::set_test_var("self", rhai::Dynamic::from(actor));
                             crate::context::set_test_var("actor", rhai::Dynamic::from(actor));
                             crate::context::set_test_var("target", rhai::Dynamic::from(target));
