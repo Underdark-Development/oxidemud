@@ -161,6 +161,15 @@ impl WeaponRange {
         }
     }
 
+    pub fn from_str_lossy(s: &str) -> Self {
+        match s.to_lowercase().as_str() {
+            "ranged" => WeaponRange::Ranged,
+            "reach" => WeaponRange::Reach,
+            "thrown" => WeaponRange::Thrown,
+            _ => WeaponRange::Melee,
+        }
+    }
+
     pub fn all() -> &'static [WeaponRange] {
         &[
             WeaponRange::Melee,
@@ -294,7 +303,7 @@ pub struct ActiveEffect {
 }
 
 /// Affix names attached to a looted item (prefix/suffix).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct AffixNames(pub Vec<String>);
 
 /// Skill requirement for equipping this item (populated from template at spawn).
@@ -305,10 +314,10 @@ pub struct ItemSkillRequirement {
 }
 
 /// Resolved stat modifiers from affixes (parsed from AffixDef.amount).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct AffixModifiers(pub Vec<AffixMod>);
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct AffixMod {
     pub stat: String,
     pub amount: i32,

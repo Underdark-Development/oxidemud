@@ -149,107 +149,6 @@ async fn finalize_character(
     };
 
     let db_guard = db_con.lock().await;
-    let conn_db = db_guard.conn();
-
-    let entity_id = match oxide_data::insert_entity(conn_db, "player") {
-        Ok(id) => id,
-        Err(e) => {
-            lines.push(format!("Error creating character: {e}"));
-            return lines;
-        }
-    };
-
-    if let Err(e) = oxide_data::save_player_component(conn_db, entity_id, account_id, None, 80) {
-        lines.push(format!("Error saving character: {e}"));
-        return lines;
-    }
-
-    if let Err(e) = oxide_data::save_practice_points(conn_db, entity_id, 0) {
-        lines.push(format!("Error saving practice points: {e}"));
-        return lines;
-    }
-
-    if let Err(e) = oxide_data::save_attributes_component(
-        conn_db,
-        entity_id,
-        &oxide_data::AttributesRow {
-            strength: attrs.strength,
-            dexterity: attrs.dexterity,
-            intelligence: attrs.intelligence,
-            wisdom: attrs.wisdom,
-            constitution: attrs.constitution,
-            charisma: attrs.charisma,
-        },
-    ) {
-        lines.push(format!("Error saving attributes: {e}"));
-        return lines;
-    }
-
-    if let Err(e) = oxide_data::save_health_component(conn_db, entity_id, hp, hp) {
-        lines.push(format!("Error saving health: {e}"));
-        return lines;
-    }
-
-    if let Err(e) = oxide_data::save_mana_component(conn_db, entity_id, mana.current as i32) {
-        lines.push(format!("Error saving mana: {e}"));
-        return lines;
-    }
-
-    if let Err(e) = oxide_data::save_stamina_component(conn_db, entity_id, stamina.current as i32) {
-        lines.push(format!("Error saving stamina: {e}"));
-        return lines;
-    }
-
-    if let Err(e) = oxide_data::save_level_component(conn_db, entity_id, 1) {
-        lines.push(format!("Error saving level: {e}"));
-        return lines;
-    }
-
-    if let Err(e) = oxide_data::save_experience_component(conn_db, entity_id, 0) {
-        lines.push(format!("Error saving experience: {e}"));
-        return lines;
-    }
-
-    if let Err(e) = oxide_data::save_combat_stats_component(
-        conn_db,
-        entity_id,
-        combat_stats.base_attack_bonus,
-        combat_stats.fort_save,
-        combat_stats.ref_save,
-        combat_stats.will_save,
-    ) {
-        lines.push(format!("Error saving combat stats: {e}"));
-        return lines;
-    }
-
-    if let Err(e) = oxide_data::save_alignment_component(conn_db, entity_id, &alignment) {
-        lines.push(format!("Error saving alignment: {e}"));
-        return lines;
-    }
-
-    if !description.is_empty() {
-        if let Err(e) = oxide_data::save_description_component(conn_db, entity_id, &description) {
-            lines.push(format!("Error saving description: {e}"));
-            return lines;
-        }
-    }
-
-    if let Err(e) = oxide_data::save_golds_component(
-        conn_db,
-        entity_id,
-        starting_gold.copper as i64,
-        starting_gold.silver as i64,
-        starting_gold.gold as i64,
-        starting_gold.platinum as i64,
-    ) {
-        lines.push(format!("Error saving gold: {e}"));
-        return lines;
-    }
-
-    if let Err(e) = oxide_data::save_skills(conn_db, entity_id, &skills.skills) {
-        lines.push(format!("Error saving skills: {e}"));
-        return lines;
-    }
 
     let appearance = oxide_core::Appearance {
         height: flow.create_buffer.appearance_height.unwrap_or(66),
@@ -281,48 +180,7 @@ async fn finalize_character(
             .unwrap_or_else(|| "fair".into()),
     };
 
-    if let Err(e) = oxide_data::save_appearance_component(conn_db, entity_id, &appearance) {
-        lines.push(format!("Error saving appearance: {e}"));
-        return lines;
-    }
-
     let age = flow.create_buffer.age.unwrap_or(20) as i32;
-    if let Err(e) = oxide_data::save_age_component(conn_db, entity_id, age) {
-        lines.push(format!("Error saving age: {e}"));
-        return lines;
-    }
-
-    if let Some(ref deity_id) = flow.create_buffer.deity {
-        if let Err(e) = oxide_data::save_deity_component(conn_db, entity_id, deity_id) {
-            lines.push(format!("Error saving deity: {e}"));
-            return lines;
-        }
-    }
-
-    let char_id = match oxide_data::create_character(
-        conn_db,
-        &oxide_data::CreateCharacterParams {
-            account_id,
-            name: name.clone(),
-            race: race_id.clone(),
-            class: class_id.clone(),
-            entity_id,
-            spawn_key: Some(spawn_key.clone()),
-            current_room_key: None,
-        },
-    ) {
-        Ok(id) => id,
-        Err(e) => {
-            lines.push(format!("Error saving character: {e}"));
-            return lines;
-        }
-    };
-
-    if let Err(e) = oxide_data::update_character_recall_room_key(conn_db, entity_id, &spawn_key) {
-        lines.push(format!("Error saving recall room: {e}"));
-        return lines;
-    }
-
     let gender_id = flow
         .create_buffer
         .gender
@@ -344,18 +202,82 @@ async fn finalize_character(
         .clone()
         .unwrap_or_else(|| "their".into());
 
-    if let Err(e) = oxide_data::update_character_gender(
-        conn_db, char_id, &gender_id, &pronoun_s, &pronoun_o, &pronoun_p,
-    ) {
-        lines.push(format!("Error saving gender: {e}"));
-        return lines;
-    }
+    let tx_result = db_guard.with_transaction(|conn_db| {
+        let entity_id = oxide_data::insert_entity(conn_db, "player")?;
+        oxide_data::save_player_component(conn_db, entity_id, account_id, None, 80)?;
+        oxide_data::save_practice_points(conn_db, entity_id, 0)?;
+        oxide_data::save_attributes_component(
+            conn_db,
+            entity_id,
+            &oxide_data::AttributesRow {
+                strength: attrs.strength,
+                dexterity: attrs.dexterity,
+                intelligence: attrs.intelligence,
+                wisdom: attrs.wisdom,
+                constitution: attrs.constitution,
+                charisma: attrs.charisma,
+            },
+        )?;
+        oxide_data::save_health_component(conn_db, entity_id, hp, hp)?;
+        oxide_data::save_mana_component(conn_db, entity_id, mana.current as i32)?;
+        oxide_data::save_stamina_component(conn_db, entity_id, stamina.current as i32)?;
+        oxide_data::save_level_component(conn_db, entity_id, 1)?;
+        oxide_data::save_experience_component(conn_db, entity_id, 0)?;
+        oxide_data::save_combat_stats_component(
+            conn_db,
+            entity_id,
+            combat_stats.base_attack_bonus,
+            combat_stats.fort_save,
+            combat_stats.ref_save,
+            combat_stats.will_save,
+        )?;
+        oxide_data::save_alignment_component(conn_db, entity_id, &alignment)?;
+        if !description.is_empty() {
+            oxide_data::save_description_component(conn_db, entity_id, &description)?;
+        }
+        oxide_data::save_golds_component(
+            conn_db,
+            entity_id,
+            starting_gold.copper as i64,
+            starting_gold.silver as i64,
+            starting_gold.gold as i64,
+            starting_gold.platinum as i64,
+        )?;
+        oxide_data::save_skills(conn_db, entity_id, &skills.skills)?;
+        oxide_data::save_appearance_component(conn_db, entity_id, &appearance)?;
+        oxide_data::save_age_component(conn_db, entity_id, age)?;
+        if let Some(ref deity_id) = flow.create_buffer.deity {
+            oxide_data::save_deity_component(conn_db, entity_id, deity_id)?;
+        }
+        let char_id = oxide_data::create_character(
+            conn_db,
+            &oxide_data::CreateCharacterParams {
+                account_id,
+                name: name.clone(),
+                race: race_id.clone(),
+                class: class_id.clone(),
+                entity_id,
+                spawn_key: Some(spawn_key.clone()),
+                current_room_key: None,
+            },
+        )?;
+        oxide_data::update_character_recall_room_key(conn_db, entity_id, &spawn_key)?;
+        oxide_data::update_character_gender(
+            conn_db, char_id, &gender_id, &pronoun_s, &pronoun_o, &pronoun_p,
+        )?;
+        let access_level = oxide_data::get_account_by_id(conn_db, account_id)?
+            .map(|a| a.access_level)
+            .unwrap_or_else(|| "player".to_string());
+        Ok((entity_id, access_level))
+    });
 
-    let access_level = oxide_data::get_account_by_id(conn_db, account_id)
-        .ok()
-        .flatten()
-        .map(|a| a.access_level)
-        .unwrap_or_else(|| "player".to_string());
+    let (entity_id, access_level) = match tx_result {
+        Ok(res) => res,
+        Err(e) => {
+            lines.push(format!("Error creating character: {e}"));
+            return lines;
+        }
+    };
 
     let level_enum = match access_level.to_lowercase().as_str() {
         "builder" => oxide_core::AccessLevel::Builder,
@@ -407,11 +329,22 @@ async fn finalize_character(
             Alignment(alignment),
             Description(description),
             starting_gold,
+            oxide_core::BankAccount::default(),
             Inventory::new(),
             Equipment::new(),
+            oxide_core::PracticePoints(0),
+            combat_stats,
             appearance,
             age_comp,
             deity_comp,
+        ),
+    );
+    let _ = world.insert(
+        player,
+        (
+            oxide_core::QuestLog::default(),
+            oxide_core::FactionStanding::default(),
+            oxide_core::LearnedRecipes::default(),
             multiclass_info,
             LastActivity(std::time::Instant::now()),
         ),
@@ -682,7 +615,8 @@ pub async fn load_character(
         for (item_db_id, _) in inv_rows {
             if let Ok(Some(template_id)) = oxide_data::load_item_component(conn_db, item_db_id) {
                 if let Some(item_tmpl) = templates.get_item(&template_id) {
-                    let item_entity = spawn_loaded_item(world, &db_guard, item_db_id, item_tmpl);
+                    let item_entity =
+                        spawn_loaded_item(world, &db_guard, item_db_id, item_tmpl, templates, 0);
                     inventory.0.push(item_entity);
                 }
             }
@@ -697,8 +631,9 @@ pub async fn load_character(
                 if let Ok(Some(template_id)) = oxide_data::load_item_component(conn_db, item_db_id)
                 {
                     if let Some(item_tmpl) = templates.get_item(&template_id) {
-                        let item_entity =
-                            spawn_loaded_item(world, &db_guard, item_db_id, item_tmpl);
+                        let item_entity = spawn_loaded_item(
+                            world, &db_guard, item_db_id, item_tmpl, templates, 0,
+                        );
                         equipment.equip(slot, item_entity);
                     }
                 }
@@ -907,17 +842,23 @@ pub async fn load_character(
     lines
 }
 
-/// Spawn a persisted inventory/equipment item from its template and restore DB durability.
+const MAX_CONTAINER_LOAD_DEPTH: usize = 8;
+
+/// Spawn a persisted item from its template and restore DB instance state and nested containers.
 fn spawn_loaded_item(
     world: &mut World,
     db: &oxide_data::Database,
     item_db_id: i64,
     item_tmpl: &oxide_core::templates::ItemTemplate,
+    templates: &oxide_core::templates::TemplateRegistry,
+    depth: usize,
 ) -> oxide_core::Entity {
+    let conn = db.conn();
     let item_entity = item_tmpl.spawn(world);
     let _ = world.insert(item_entity, (oxide_core::DbId::new(item_db_id),));
+
     if let Ok(Some((current, max, decay_rate))) =
-        oxide_data::load_durability_component(db.conn(), item_db_id)
+        oxide_data::load_durability_component(conn, item_db_id)
     {
         let _ = world.insert(
             item_entity,
@@ -928,5 +869,106 @@ fn spawn_loaded_item(
             },),
         );
     }
+
+    if let Ok(Some((dice_str, dtype_str, speed, range_str))) =
+        oxide_data::load_weapon_component(conn, item_db_id)
+    {
+        if let (Ok(damage_dice), Ok(damage_type)) = (
+            dice_str.parse::<oxide_core::dice::DiceRoll>(),
+            dtype_str.parse::<oxide_core::DamageType>(),
+        ) {
+            let hands = world
+                .query_one::<&oxide_core::Weapon>(item_entity)
+                .ok()
+                .and_then(|mut q| q.get().map(|w| w.hands))
+                .unwrap_or(oxide_core::WeaponHands::OneHand);
+            let _ = world.insert(
+                item_entity,
+                (oxide_core::Weapon {
+                    damage_dice,
+                    damage_type,
+                    speed: speed as f32,
+                    range: oxide_core::WeaponRange::from_str_lossy(&range_str),
+                    hands,
+                },),
+            );
+        }
+    }
+
+    if let Ok(Some(inst)) = oxide_data::load_item_instance_component(conn, item_db_id) {
+        if let Some(custom_name) = inst.custom_name {
+            let _ = world.insert(item_entity, (oxide_core::Name::new(custom_name),));
+        }
+        if let Some(json) = inst.affix_names_json {
+            if let Ok(affix_names) = serde_json::from_str::<oxide_core::AffixNames>(&json) {
+                let _ = world.insert(item_entity, (affix_names,));
+            }
+        }
+        if let Some(json) = inst.affix_mods_json {
+            if let Ok(affix_mods) = serde_json::from_str::<oxide_core::AffixModifiers>(&json) {
+                let _ = world.insert(item_entity, (affix_mods,));
+            }
+        }
+        if let Some(charges) = inst.consumable_charges {
+            if let Ok(mut q) = world.query_one::<&mut oxide_core::Consumable>(item_entity) {
+                if let Some(c) = q.get() {
+                    c.charges = charges;
+                }
+            }
+        }
+        if inst.drink_charges.is_some() || inst.drink_liquid_type.is_some() {
+            if let Ok(mut q) = world.query_one::<&mut oxide_core::DrinkContainer>(item_entity) {
+                if let Some(dc) = q.get() {
+                    if let Some(charges) = inst.drink_charges {
+                        dc.charges = charges;
+                    }
+                    if let Some(liquid) = inst.drink_liquid_type {
+                        dc.liquid_type = liquid;
+                    }
+                }
+            }
+        }
+        if inst.container_is_closed.is_some() || inst.container_is_locked.is_some() {
+            if let Ok(mut q) = world.query_one::<&mut oxide_core::ItemContainer>(item_entity) {
+                if let Some(cont) = q.get() {
+                    if let Some(closed) = inst.container_is_closed {
+                        cont.is_closed = closed;
+                    }
+                    if let Some(locked) = inst.container_is_locked {
+                        cont.is_locked = locked;
+                    }
+                }
+            }
+        }
+    }
+
+    let has_container = world
+        .query_one::<&oxide_core::ItemContainer>(item_entity)
+        .is_ok_and(|mut q| q.get().is_some());
+    if has_container && depth < MAX_CONTAINER_LOAD_DEPTH {
+        if let Ok(children) = oxide_data::load_container_items(conn, item_db_id) {
+            let mut loaded_children = Vec::new();
+            for (child_db_id, _) in children {
+                if let Ok(Some(child_tpl_id)) = oxide_data::load_item_component(conn, child_db_id) {
+                    if let Some(child_tmpl) = templates.get_item(&child_tpl_id) {
+                        loaded_children.push(spawn_loaded_item(
+                            world,
+                            db,
+                            child_db_id,
+                            child_tmpl,
+                            templates,
+                            depth + 1,
+                        ));
+                    }
+                }
+            }
+            if let Ok(mut q) = world.query_one::<&mut oxide_core::ItemContainer>(item_entity) {
+                if let Some(cont) = q.get() {
+                    cont.contents = loaded_children;
+                }
+            }
+        }
+    }
+
     item_entity
 }

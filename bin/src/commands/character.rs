@@ -1408,6 +1408,7 @@ pub fn cmd_reclaim(
     }
 
     let _ = core::try_transition_player_state(world, entity, core::PlayerStateTrigger::Revive);
+    let _ = world.insert(entity, (core::Dirty,));
 
     let _ = world.despawn(corpse_entity);
 
@@ -1498,6 +1499,7 @@ pub fn cmd_revive(
     }
 
     let _ = core::try_transition_player_state(world, entity, core::PlayerStateTrigger::Revive);
+    let _ = world.insert(entity, (core::Dirty,));
 
     conn.send_line("You pray at the altar and are restored to life! (Your equipment remains with your corpse.)");
     if let Ok(mut name_q) = world.query_one::<&core::Name>(entity) {

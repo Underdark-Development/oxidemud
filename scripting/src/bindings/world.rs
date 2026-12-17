@@ -24,10 +24,15 @@ pub fn register(engine: &mut Engine) {
     });
     engine.register_fn("set_hp", |entity: Entity, hp: i64| {
         with_current_world(|w| {
+            let mut updated = false;
             if let Ok(mut q) = w.query_one::<&mut oxide_core::Health>(entity) {
                 if let Some(h) = q.get() {
                     h.current = hp as i32;
+                    updated = true;
                 }
+            }
+            if updated {
+                let _ = w.insert(entity, (oxide_core::Dirty,));
             }
         });
     });
@@ -77,15 +82,21 @@ pub fn register(engine: &mut Engine) {
         "set_skill_rank",
         |entity: Entity, skill_id: String, rank: i64| {
             with_current_world(|w| {
+                let new_rank = rank.max(0) as u16;
+                let mut updated = false;
                 if let Ok(mut q) = w.query_one::<&mut oxide_core::LearnedSkills>(entity) {
                     if let Some(skills) = q.get() {
-                        skills.set_rank(&skill_id, rank.max(0) as u16);
-                        return;
+                        skills.set_rank(&skill_id, new_rank);
+                        updated = true;
                     }
                 }
+                if updated {
+                    let _ = w.insert(entity, (oxide_core::Dirty,));
+                    return;
+                }
                 let mut skills = oxide_core::LearnedSkills::new();
-                skills.set_rank(&skill_id, rank.max(0) as u16);
-                let _ = w.insert(entity, (skills,));
+                skills.set_rank(&skill_id, new_rank);
+                let _ = w.insert(entity, (skills, oxide_core::Dirty));
             });
         },
     );
@@ -101,10 +112,15 @@ pub fn register(engine: &mut Engine) {
     });
     engine.register_fn("set_mana", |entity: Entity, mana: i64| {
         with_current_world(|w| {
+            let mut updated = false;
             if let Ok(mut q) = w.query_one::<&mut oxide_core::Mana>(entity) {
                 if let Some(m) = q.get() {
                     m.current = mana.max(0) as u16;
+                    updated = true;
                 }
+            }
+            if updated {
+                let _ = w.insert(entity, (oxide_core::Dirty,));
             }
         });
     });
@@ -130,10 +146,15 @@ pub fn register(engine: &mut Engine) {
     });
     engine.register_fn("set_stamina", |entity: Entity, stamina: i64| {
         with_current_world(|w| {
+            let mut updated = false;
             if let Ok(mut q) = w.query_one::<&mut oxide_core::Stamina>(entity) {
                 if let Some(s) = q.get() {
                     s.current = stamina.max(0) as u16;
+                    updated = true;
                 }
+            }
+            if updated {
+                let _ = w.insert(entity, (oxide_core::Dirty,));
             }
         });
     });
@@ -169,6 +190,7 @@ pub fn register(engine: &mut Engine) {
     engine.register_fn("set_attr", |entity: Entity, attr_name: String, val: i64| {
         with_current_world(|w| {
             let uval = val.clamp(3, 50) as u8;
+            let mut updated = false;
             if let Ok(mut q) = w.query_one::<&mut oxide_core::Attributes>(entity) {
                 if let Some(attrs) = q.get() {
                     match attr_name.to_lowercase().as_str() {
@@ -180,8 +202,12 @@ pub fn register(engine: &mut Engine) {
                         "cha" | "charisma" => attrs.charisma = uval,
                         _ => {}
                     }
-                    return;
+                    updated = true;
                 }
+            }
+            if updated {
+                let _ = w.insert(entity, (oxide_core::Dirty,));
+                return;
             }
             let mut attrs = oxide_core::Attributes::default();
             match attr_name.to_lowercase().as_str() {
@@ -193,7 +219,7 @@ pub fn register(engine: &mut Engine) {
                 "cha" | "charisma" => attrs.charisma = uval,
                 _ => {}
             }
-            let _ = w.insert(entity, (attrs,));
+            let _ = w.insert(entity, (attrs, oxide_core::Dirty));
         });
     });
     engine.register_fn("set_script_param", |key: String, val: String| {

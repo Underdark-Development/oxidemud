@@ -114,13 +114,26 @@ fn get_weapon_data(world: &World, entity: Entity, slot: EquipmentSlot) -> Option
 }
 
 pub fn degrade_combat_durability(world: &mut World, attacker: Entity, target: Entity) {
+    let mut attacker_degraded = false;
     if let Some((weapon_ent, _)) = get_weapon_data(world, attacker, EquipmentSlot::Weapon) {
         if let Ok(mut q) = world.query_one::<&mut crate::components::Durability>(weapon_ent) {
             if let Some(dur) = q.get() {
-                dur.damage(1);
+                if !dur.is_broken() {
+                    dur.damage(1);
+                    attacker_degraded = true;
+                }
             }
         }
     }
+    if attacker_degraded
+        && world
+            .query_one::<&crate::Player>(attacker)
+            .is_ok_and(|mut q| q.get().is_some())
+    {
+        let _ = world.insert(attacker, (crate::Dirty,));
+    }
+
+    let mut target_degraded = false;
     if let Ok(mut eq_q) = world.query_one::<&Equipment>(target) {
         if let Some(eq) = eq_q.get() {
             for slot in &[
@@ -134,13 +147,23 @@ pub fn degrade_combat_durability(world: &mut World, attacker: Entity, target: En
                         world.query_one::<&mut crate::components::Durability>(armor_ent)
                     {
                         if let Some(dur) = dur_q.get() {
-                            dur.damage(1);
+                            if !dur.is_broken() {
+                                dur.damage(1);
+                                target_degraded = true;
+                            }
                             break;
                         }
                     }
                 }
             }
         }
+    }
+    if target_degraded
+        && world
+            .query_one::<&crate::Player>(target)
+            .is_ok_and(|mut q| q.get().is_some())
+    {
+        let _ = world.insert(target, (crate::Dirty,));
     }
 }
 

@@ -21,8 +21,7 @@ use crate::telnet::codec::TelnetReader;
 use crate::telnet::INITIAL_NEGOTIATION;
 use oxide_core::templates::TemplateRegistry;
 use oxide_core::{
-    Alignment, Attributes, DbId, Description, Entity, Equipment, Experience, Health, Inventory,
-    LearnedSkills, Level, Name, Player, Position, PracticePoints, RoomKey, Wallet, World,
+    DbId, Entity, Equipment, Experience, Inventory, Level, Name, Player, Position, RoomKey, World,
 };
 
 static SERVER_START: OnceLock<Instant> = OnceLock::new();
@@ -338,7 +337,7 @@ impl Server {
 
         // Spawn the game loop for combat/AI/corpse pulses
         let server_shutdown_rx = shutdown.clone();
-        spawn_game_loop(
+        let game_loop_handle = spawn_game_loop(
             world.clone(),
             db.clone(),
             registry.clone(),
@@ -398,6 +397,7 @@ impl Server {
         let ip_counts: Arc<
             std::sync::Mutex<std::collections::HashMap<std::net::IpAddr, (u32, u8)>>,
         > = Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
+        let mut conn_tasks = tokio::task::JoinSet::new();
 
         loop {
             tokio::select! {
@@ -406,10 +406,11 @@ impl Server {
                     tracing::info!("Shutdown signal received");
                     let final_msg = crate::shutdown::final_shutdown_message();
                     console_broadcast(final_msg).await;
-                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    registry.lock().await.close_all_sessions("Server is shutting down.");
                     break;
                 }
                 accept = listener.accept() => {
+                    while conn_tasks.try_join_next().is_some() {}
                     let (stream, addr) = accept?;
                     let ip = addr.ip();
                     let index = {
@@ -432,7 +433,7 @@ impl Server {
                     let templates = templates.clone();
                     let on_entity_spawned = self.on_entity_spawned.clone();
                     let ip_counts_task = Arc::clone(&ip_counts);
-                    tokio::spawn(async move {
+                    conn_tasks.spawn(async move {
                         struct IpCountGuard {
                             ip: std::net::IpAddr,
                             counts: Arc<std::sync::Mutex<std::collections::HashMap<std::net::IpAddr, (u32, u8)>>>,
@@ -470,7 +471,17 @@ impl Server {
             }
         }
 
-        tracing::info!("All connections closed");
+        let drain_res = tokio::time::timeout(Duration::from_secs(5), async {
+            let _ = game_loop_handle.await;
+            while conn_tasks.join_next().await.is_some() {}
+        })
+        .await;
+        if drain_res.is_err() {
+            tracing::warn!("Timed out draining active connections/game loop on shutdown");
+            conn_tasks.abort_all();
+        } else {
+            tracing::info!("All connections closed");
+        }
 
         if let Some(ref db) = db {
             let mut w = world.lock().await;
@@ -1070,425 +1081,109 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
         let _ = crate::preview::exit_preview(&mut w, &mut reg, &mut conn, false);
     }
 
-    // Player cleanup: save progress, broadcast departure, unregister, despawn
+    // Player cleanup: unregister, broadcast departure, save progress, despawn atomically
     if let Some(entity) = conn.entity() {
-        // 1. Extract player data for saving
-        let player_save_data = {
-            let w = world.lock().await;
-            if let Some(db_id) = w
-                .query_one::<&DbId>(entity)
-                .ok()
-                .and_then(|mut q| q.get().copied())
-            {
-                let level = w
-                    .query_one::<&Level>(entity)
-                    .ok()
-                    .and_then(|mut q| q.get().copied());
-                let xp = w
-                    .query_one::<&Experience>(entity)
-                    .ok()
-                    .and_then(|mut q| q.get().copied());
-                let health = w
-                    .query_one::<&Health>(entity)
-                    .ok()
-                    .and_then(|mut q| q.get().cloned());
-                let mana = w
-                    .query_one::<&oxide_core::Mana>(entity)
-                    .ok()
-                    .and_then(|mut q| q.get().cloned());
-                let stamina = w
-                    .query_one::<&oxide_core::Stamina>(entity)
-                    .ok()
-                    .and_then(|mut q| q.get().cloned());
-                let position = w
-                    .query_one::<&Position>(entity)
-                    .ok()
-                    .and_then(|mut q| q.get().map(|p| p.room));
-                let wallet = w
-                    .query_one::<&Wallet>(entity)
-                    .ok()
-                    .and_then(|mut q| q.get().cloned());
-                let bank_account = w
-                    .query_one::<&oxide_core::BankAccount>(entity)
-                    .ok()
-                    .and_then(|mut q| q.get().copied());
-                let skills = w
-                    .query_one::<&LearnedSkills>(entity)
-                    .ok()
-                    .and_then(|mut q| q.get().cloned());
-                let practice_points = w
-                    .query_one::<&PracticePoints>(entity)
-                    .ok()
-                    .and_then(|mut q| q.get().copied());
-                let player_comp = w
-                    .query_one::<&Player>(entity)
-                    .ok()
-                    .and_then(|mut q| q.get().cloned());
-                let attrs = w
-                    .query_one::<&Attributes>(entity)
-                    .ok()
-                    .and_then(|mut q| q.get().cloned());
-                let alignment = w
-                    .query_one::<&Alignment>(entity)
-                    .ok()
-                    .and_then(|mut q| q.get().cloned());
-                let description = w
-                    .query_one::<&Description>(entity)
-                    .ok()
-                    .and_then(|mut q| q.get().cloned());
+        let mut w = world.lock().await;
+        let mut reg = registry.lock().await;
 
-                let room_key = position.and_then(|room_entity| {
-                    w.query_one::<&RoomKey>(room_entity)
-                        .ok()
-                        .and_then(|mut q| q.get().map(|sk| sk.0.clone()))
-                });
+        let name = w
+            .query_one::<&Name>(entity)
+            .ok()
+            .and_then(|mut q| q.get().cloned())
+            .unwrap_or(Name::new("Someone"));
 
-                let mut inventory_items = Vec::new();
-                if let Ok(mut q) = w.query_one::<&Inventory>(entity) {
-                    if let Some(inv) = q.get() {
-                        for &item_entity in &inv.0 {
-                            if let Ok(mut item_q) =
-                                w.query_one::<(&oxide_core::Item, Option<&DbId>)>(item_entity)
-                            {
-                                if let Some((item, opt_db_id)) = item_q.get() {
-                                    inventory_items
-                                        .push((item.template_id.clone(), opt_db_id.map(|d| d.0)));
-                                }
-                            }
-                        }
-                    }
-                }
+        let room = w
+            .query_one::<&Position>(entity)
+            .ok()
+            .and_then(|mut q| q.get().map(|p| p.room));
 
-                let mut equipment_items = Vec::new();
-                if let Ok(mut q) = w.query_one::<&Equipment>(entity) {
-                    if let Some(eq) = q.get() {
-                        for &(slot, item_entity) in &eq.slots {
-                            if let Ok(mut item_q) =
-                                w.query_one::<(&oxide_core::Item, Option<&DbId>)>(item_entity)
-                            {
-                                if let Some((item, opt_db_id)) = item_q.get() {
-                                    equipment_items.push((
-                                        slot,
-                                        item.template_id.clone(),
-                                        opt_db_id.map(|d| d.0),
-                                    ));
-                                }
-                            }
-                        }
-                    }
-                }
+        reg.unregister(entity);
 
-                Some((
-                    db_id,
-                    level,
-                    xp,
-                    health,
-                    mana,
-                    stamina,
-                    position,
-                    room_key,
-                    wallet,
-                    bank_account,
-                    skills,
-                    practice_points,
-                    player_comp,
-                    attrs,
-                    alignment,
-                    description,
-                    inventory_items,
-                    equipment_items,
-                ))
-            } else {
-                None
+        if let Some(room) = room {
+            use oxide_core::format::{conventions, RichText, Segment};
+            let mut msg = RichText::new();
+            msg.push(conventions::player_name_segment(name.as_str()));
+            msg.push(Segment::new(" has disconnected."));
+            reg.broadcast_to_room(&w, room, &msg.render(true, true), Some(entity));
+        }
+
+        if let Some(ref db) = db {
+            let db_guard = db.lock().await;
+            if let Err(e) = crate::persistence::save_player_progress(&mut w, entity, &db_guard) {
+                tracing::error!(
+                    "Connection ({conn_id}) disconnect: failed to save player progress: {e}"
+                );
             }
-        };
-
-        // 2a. Extract channel prefs separately
-        let channel_prefs_json: Option<String> = world
-            .lock()
-            .await
-            .query_one::<&oxide_core::ChannelPrefs>(entity)
-            .ok()
-            .and_then(|mut q| q.get().cloned())
-            .and_then(|prefs| serde_json::to_string(&prefs).ok());
-
-        // 2a2. Extract player aliases separately
-        let aliases_json: Option<String> = world
-            .lock()
-            .await
-            .query_one::<&oxide_core::Aliases>(entity)
-            .ok()
-            .and_then(|mut q| q.get().cloned())
-            .and_then(|aliases| serde_json::to_string(&aliases).ok());
-
-        // 2b. Save player progress to DB while not holding world lock
-        if let Some((
-            db_id,
-            level,
-            xp,
-            health,
-            mana,
-            stamina,
-            _room_entity,
-            room_key,
-            wallet,
-            bank_account,
-            skills,
-            practice_points,
-            player_comp,
-            attrs,
-            alignment,
-            description,
-            inventory_items,
-            equipment_items,
-        )) = player_save_data
-        {
-            if let Some(ref db) = db {
-                let db_guard = db.lock().await;
-                let conn_db = db_guard.conn();
-
-                // Save Level & XP
-                if let Some(level) = level {
-                    let _ = oxide_data::save_level_component(conn_db, db_id.0, level.0 as i64);
-                    let xp_val = xp.map(|x| x.0).unwrap_or(0);
-                    let _ = oxide_data::update_character_level(
-                        conn_db,
-                        db_id.0,
-                        level.0.into(),
-                        xp_val as i64,
-                    );
-                }
-                if let Some(xp) = xp {
-                    let _ = oxide_data::save_experience_component(conn_db, db_id.0, xp.0 as i64);
-                }
-                // Save Health
-                if let Some(health) = health {
-                    let _ = oxide_data::save_health_component(
-                        conn_db,
-                        db_id.0,
-                        health.current,
-                        health.max,
-                    );
-                }
-                // Save Mana
-                if let Some(mana) = mana {
-                    let _ = oxide_data::save_mana_component(conn_db, db_id.0, mana.current as i32);
-                }
-                // Save Stamina
-                if let Some(stamina) = stamina {
-                    let _ = oxide_data::save_stamina_component(
-                        conn_db,
-                        db_id.0,
-                        stamina.current as i32,
-                    );
-                }
-                // Save Wallet
-                if let Some(wallet) = wallet {
-                    let _ = oxide_data::save_golds_component(
-                        conn_db,
-                        db_id.0,
-                        wallet.copper as i64,
-                        wallet.silver as i64,
-                        wallet.gold as i64,
-                        wallet.platinum as i64,
-                    );
-                }
-                // Save BankAccount
-                if let Some(bank_account) = bank_account {
-                    let _ = oxide_data::save_bank_account_component(
-                        conn_db,
-                        db_id.0,
-                        bank_account.0 as i64,
-                    );
-                }
-                // Save LearnedSkills
-                if let Some(skills) = skills {
-                    if let Err(e) = oxide_data::save_skills(conn_db, db_id.0, &skills.skills) {
-                        tracing::error!(
-                            "Connection ({conn_id}) disconnect: failed to save skills for entity {}: {}",
-                            db_id.0,
-                            e
-                        );
-                    }
-                }
-
-                // Save PracticePoints
-                if let Some(pp) = practice_points {
-                    let _ = oxide_data::save_practice_points(conn_db, db_id.0, pp.0 as i64);
-                }
-
-                // Save Player component
-                if let Some(ref player_comp) = player_comp {
-                    if let Err(e) = oxide_data::save_player_component(
-                        conn_db,
-                        db_id.0,
-                        player_comp.account_id,
-                        player_comp.prompt.as_deref(),
-                        player_comp.screen_width,
-                    ) {
-                        tracing::error!(
-                            "Connection ({conn_id}) disconnect: failed to save player component for entity {}: {}",
-                            db_id.0,
-                            e
-                        );
-                    } else {
-                        // Readback verify
-                        match oxide_data::load_player_component(conn_db, db_id.0) {
-                            Ok(Some((_, _, _))) => {
-                                tracing::debug!(
-                                    "Connection ({conn_id}) disconnect: player component readback verified for entity {}",
-                                    db_id.0
-                                );
-                            }
-                            Ok(None) => {
-                                tracing::error!(
-                                    "Connection ({conn_id}) disconnect: player component not found after save for entity {}",
-                                    db_id.0
-                                );
-                            }
-                            Err(e) => {
-                                tracing::error!(
-                                    "Connection ({conn_id}) disconnect: readback failed for entity {}: {}",
-                                    db_id.0,
-                                    e
-                                );
-                            }
-                        }
-                    }
-                }
-                // Save Attributes
-                if let Some(attrs) = attrs {
-                    let _ = oxide_data::save_attributes_component(
-                        conn_db,
-                        db_id.0,
-                        &oxide_data::AttributesRow {
-                            strength: attrs.strength,
-                            dexterity: attrs.dexterity,
-                            intelligence: attrs.intelligence,
-                            wisdom: attrs.wisdom,
-                            constitution: attrs.constitution,
-                            charisma: attrs.charisma,
-                        },
-                    );
-                }
-                // Save Alignment
-                if let Some(alignment) = alignment {
-                    let _ = oxide_data::save_alignment_component(conn_db, db_id.0, &alignment.0);
-                }
-                // Save Description
-                if let Some(description) = description {
-                    let _ =
-                        oxide_data::save_description_component(conn_db, db_id.0, &description.0);
-                }
-                // Save Position (room key)
-                if let Some(ref key) = room_key {
-                    let _ = oxide_data::update_character_current_room_key(conn_db, db_id.0, key);
-                    let _ = oxide_data::update_character_last_seen(conn_db, db_id.0);
-                }
-
-                // Save Inventory
-                let _ = oxide_data::delete_all_inventory(conn_db, db_id.0);
-                for (slot_idx, (template_id, opt_db_id)) in inventory_items.into_iter().enumerate()
+            if let (Some(db_id), Some(room_ent)) = (
+                w.query_one::<&DbId>(entity)
+                    .ok()
+                    .and_then(|mut q| q.get().copied()),
+                room,
+            ) {
+                if let Some(room_key) = w
+                    .query_one::<&RoomKey>(room_ent)
+                    .ok()
+                    .and_then(|mut q| q.get().map(|sk| sk.0.clone()))
                 {
-                    let item_db_id = match opt_db_id {
-                        Some(id) => id,
-                        None => {
-                            if let Ok(new_id) = oxide_data::insert_entity(conn_db, "item") {
-                                new_id
-                            } else {
-                                continue;
-                            }
-                        }
-                    };
-                    let _ = oxide_data::save_item_component(conn_db, item_db_id, &template_id);
-                    let _ = oxide_data::add_inventory_item(
-                        conn_db,
+                    let _ = oxide_data::update_character_current_room_key(
+                        db_guard.conn(),
                         db_id.0,
-                        item_db_id,
-                        slot_idx as i32,
+                        &room_key,
                     );
-                }
-
-                // Save Equipment
-                let _ = oxide_data::delete_all_equipment(conn_db, db_id.0);
-                for (slot, template_id, opt_db_id) in equipment_items {
-                    let item_db_id = match opt_db_id {
-                        Some(id) => id,
-                        None => {
-                            if let Ok(new_id) = oxide_data::insert_entity(conn_db, "item") {
-                                new_id
-                            } else {
-                                continue;
-                            }
-                        }
-                    };
-                    let _ = oxide_data::save_item_component(conn_db, item_db_id, &template_id);
-                    let slot_str = format!("{:?}", slot).to_lowercase();
-                    let _ =
-                        oxide_data::save_equipment_slot(conn_db, db_id.0, &slot_str, item_db_id);
-                }
-
-                // Save ChannelPrefs
-                if let Some(ref json) = channel_prefs_json {
-                    let _ = oxide_data::save_channel_prefs(conn_db, db_id.0, json);
-                }
-
-                // Save player aliases
-                if let Some(ref json) = aliases_json {
-                    let _ = oxide_data::save_player_aliases(conn_db, db_id.0, json);
+                    let _ = oxide_data::update_character_last_seen(db_guard.conn(), db_id.0);
                 }
             }
         }
 
-        // 3. Lock world and registry again to remove connection and despawn
-        {
-            let mut w = world.lock().await;
-            let mut reg = registry.lock().await;
+        // Recursively collect and despawn inventory, equipment, and nested container items
+        let mut items_to_despawn = Vec::new();
+        let mut visited_items = std::collections::HashSet::new();
+        let mut frontier: Vec<(Entity, usize)> = Vec::new();
 
-            // Despawn inventory and equipment items
-            let mut items_to_despawn = Vec::new();
-            if let Ok(mut q) = w.query_one::<&Inventory>(entity) {
-                if let Some(inv) = q.get() {
-                    items_to_despawn.extend(inv.0.iter().copied());
-                }
-            }
-            if let Ok(mut q) = w.query_one::<&Equipment>(entity) {
-                if let Some(eq) = q.get() {
-                    for &(_, item) in &eq.slots {
+        if let Ok(mut q) = w.query_one::<&Inventory>(entity) {
+            if let Some(inv) = q.get() {
+                for &item in &inv.0 {
+                    if visited_items.insert(item) {
                         items_to_despawn.push(item);
+                        frontier.push((item, 0));
                     }
                 }
             }
-            for item in items_to_despawn {
-                let _ = w.despawn(item);
-            }
-
-            let name = w
-                .query_one::<&Name>(entity)
-                .ok()
-                .and_then(|mut q| q.get().cloned())
-                .unwrap_or(Name::new("Someone"));
-
-            let room = w
-                .query_one::<&Position>(entity)
-                .ok()
-                .and_then(|mut q| q.get().map(|p| p.room));
-
-            if let Some(room) = room {
-                use oxide_core::format::{conventions, RichText, Segment};
-                let mut msg = RichText::new();
-                msg.push(conventions::player_name_segment(name.as_str()));
-                msg.push(Segment::new(" has disconnected."));
-                reg.broadcast_to_room(&w, room, &msg.render(true, true), Some(entity));
-            }
-
-            tracing::info!("Player '{}' ({conn_id}) disconnected", name);
-            reg.unregister(entity);
-            oxide_core::handle_player_disconnect_group(&mut w, entity);
-            let _ = w.despawn(entity).inspect_err(|e| {
-                tracing::warn!("Connection ({conn_id}) failed to despawn entity {entity:?}: {e}");
-            });
         }
+        if let Ok(mut q) = w.query_one::<&Equipment>(entity) {
+            if let Some(eq) = q.get() {
+                for &(_, item) in &eq.slots {
+                    if visited_items.insert(item) {
+                        items_to_despawn.push(item);
+                        frontier.push((item, 0));
+                    }
+                }
+            }
+        }
+        while let Some((cont_ent, depth)) = frontier.pop() {
+            if depth >= 8 {
+                continue;
+            }
+            if let Ok(mut q) = w.query_one::<&oxide_core::ItemContainer>(cont_ent) {
+                if let Some(cont) = q.get() {
+                    for &child in &cont.contents {
+                        if visited_items.insert(child) {
+                            items_to_despawn.push(child);
+                            frontier.push((child, depth + 1));
+                        }
+                    }
+                }
+            }
+        }
+        for item in items_to_despawn {
+            let _ = w.despawn(item);
+        }
+
+        tracing::info!("Player '{}' ({conn_id}) disconnected", name);
+        oxide_core::handle_player_disconnect_group(&mut w, entity);
+        let _ = w.despawn(entity).inspect_err(|e| {
+            tracing::warn!("Connection ({conn_id}) failed to despawn entity {entity:?}: {e}");
+        });
     }
 
     if let Some(aid) = authenticated_account_id {
@@ -2302,7 +1997,7 @@ pub fn advance_player_class(
 mod tests {
     use super::*;
     use oxide_core::templates::{ClassAttributeMods, ClassTemplate, DeityPolicy, WalletAmount};
-    use oxide_core::CombatStats;
+    use oxide_core::{Attributes, CombatStats, Health, PracticePoints};
     use std::collections::HashMap;
 
     fn make_player(world: &mut World, level: u8, xp: u64, attrs: Attributes) -> Entity {

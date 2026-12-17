@@ -58,6 +58,19 @@ impl ConnectionRegistry {
             .any(|(_, (_, db_id))| db_id.0 == entity_db_id)
     }
 
+    /// Close all active connections (authenticated accounts and spawned entities)
+    /// using the internal `\x00\xFFCLOSE:` frame (distinct from `imm.kick`).
+    pub fn close_all_sessions(&self, message: &str) {
+        let mut frame = b"\x00\xFFCLOSE:".to_vec();
+        frame.extend_from_slice(message.as_bytes());
+        for session in self.active_accounts.values() {
+            let _ = session.tx.send(frame.clone());
+        }
+        for tx in self.map.values() {
+            let _ = tx.send(frame.clone());
+        }
+    }
+
     pub fn register(&mut self, entity: Entity, tx: mpsc::UnboundedSender<Vec<u8>>) {
         self.map.insert(entity, tx);
     }

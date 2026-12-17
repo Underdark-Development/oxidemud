@@ -6,9 +6,9 @@ mod schema;
 pub use integrity::*;
 pub use password::*;
 pub use queries::*;
+pub use rusqlite::{Connection, Error as DbError};
 pub use schema::*;
 
-use rusqlite::Connection;
 use std::path::Path;
 
 pub struct Database {
@@ -39,6 +39,17 @@ impl Database {
     /// Filesystem path of the underlying SQLite database, if file-backed.
     pub fn path(&self) -> Option<&Path> {
         self.path.as_deref()
+    }
+
+    /// Execute `f` inside a SQLite transaction, committing on `Ok` and rolling back on `Err`.
+    pub fn with_transaction<T, F>(&self, f: F) -> Result<T, rusqlite::Error>
+    where
+        F: FnOnce(&Connection) -> Result<T, rusqlite::Error>,
+    {
+        let tx = self.conn.unchecked_transaction()?;
+        let res = f(&tx)?;
+        tx.commit()?;
+        Ok(res)
     }
 
     fn run_migrations(&mut self) -> Result<(), rusqlite::Error> {
@@ -564,6 +575,34 @@ impl Database {
             )?;
             self.conn.execute(
                 "INSERT OR IGNORE INTO schema_version (version) VALUES (31)",
+                [],
+            )?;
+        }
+
+        if current < 32 {
+            // Migration 32: add components_item_instance and components_container_items tables
+            self.conn.execute_batch(
+                "CREATE TABLE IF NOT EXISTS components_item_instance (
+                    entity_id INTEGER PRIMARY KEY REFERENCES entities(id) ON DELETE CASCADE,
+                    custom_name TEXT,
+                    affix_names_json TEXT,
+                    affix_mods_json TEXT,
+                    consumable_charges INTEGER,
+                    drink_charges INTEGER,
+                    drink_liquid_type TEXT,
+                    container_is_closed INTEGER,
+                    container_is_locked INTEGER
+                );
+                CREATE TABLE IF NOT EXISTS components_container_items (
+                    container_entity_id INTEGER NOT NULL REFERENCES entities(id) ON DELETE CASCADE,
+                    item_entity_id INTEGER NOT NULL REFERENCES entities(id) ON DELETE CASCADE,
+                    slot INTEGER NOT NULL,
+                    PRIMARY KEY (container_entity_id, item_entity_id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_components_container_item ON components_container_items(item_entity_id);",
+            )?;
+            self.conn.execute(
+                "INSERT OR IGNORE INTO schema_version (version) VALUES (32)",
                 [],
             )?;
         }

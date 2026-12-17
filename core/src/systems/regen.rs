@@ -118,11 +118,23 @@ fn regen_pool<T: PoolRegen + Send + Sync + 'static>(world: &mut World, tick_dura
 
     for (entity, amount) in targets {
         if amount > 0 {
+            let mut increased = false;
             if let Ok(mut q) = world.query_one::<&mut T>(entity) {
                 if let Some(pool) = q.get() {
-                    let new = pool.current().saturating_add(amount).min(pool.max());
-                    pool.set_current(new);
+                    let old = pool.current();
+                    let new = old.saturating_add(amount).min(pool.max());
+                    if new > old {
+                        pool.set_current(new);
+                        increased = true;
+                    }
                 }
+            }
+            if increased
+                && world
+                    .query_one::<&crate::Player>(entity)
+                    .is_ok_and(|mut q| q.get().is_some())
+            {
+                let _ = world.insert(entity, (crate::Dirty,));
             }
         }
     }

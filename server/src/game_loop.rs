@@ -19,7 +19,7 @@ pub fn spawn_game_loop(
     db: Option<Arc<Mutex<oxide_data::Database>>>,
     registry: Arc<Mutex<ConnectionRegistry>>,
     mut shutdown: tokio::sync::watch::Receiver<bool>,
-) {
+) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let mut combat_tick = interval(Duration::from_secs(2));
 
@@ -340,5 +340,5 @@ pub fn spawn_game_loop(
 
             }
         }
-    });
+    })
 }

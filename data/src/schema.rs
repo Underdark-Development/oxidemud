@@ -183,6 +183,25 @@ CREATE TABLE IF NOT EXISTS components_inventory_items (
     PRIMARY KEY (entity_id, item_entity_id)
 );
 
+CREATE TABLE IF NOT EXISTS components_item_instance (
+    entity_id INTEGER PRIMARY KEY REFERENCES entities(id) ON DELETE CASCADE,
+    custom_name TEXT,
+    affix_names_json TEXT,
+    affix_mods_json TEXT,
+    consumable_charges INTEGER,
+    drink_charges INTEGER,
+    drink_liquid_type TEXT,
+    container_is_closed INTEGER,
+    container_is_locked INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS components_container_items (
+    container_entity_id INTEGER NOT NULL REFERENCES entities(id) ON DELETE CASCADE,
+    item_entity_id INTEGER NOT NULL REFERENCES entities(id) ON DELETE CASCADE,
+    slot INTEGER NOT NULL,
+    PRIMARY KEY (container_entity_id, item_entity_id)
+);
+
 CREATE TABLE IF NOT EXISTS components_stance (
     entity_id INTEGER PRIMARY KEY REFERENCES entities(id) ON DELETE CASCADE,
     stance_id TEXT
@@ -200,6 +219,7 @@ CREATE INDEX IF NOT EXISTS idx_entities_type ON entities(type);
 CREATE INDEX IF NOT EXISTS idx_components_exit_dest ON components_exit(dest_entity_id);
 CREATE INDEX IF NOT EXISTS idx_components_equipment_item ON components_equipment(item_entity_id);
 CREATE INDEX IF NOT EXISTS idx_components_inventory_item ON components_inventory_items(item_entity_id);
+CREATE INDEX IF NOT EXISTS idx_components_container_item ON components_container_items(item_entity_id);
 
 -- existing tables
 CREATE TABLE IF NOT EXISTS accounts (
@@ -320,7 +340,7 @@ CREATE INDEX IF NOT EXISTS idx_reports_reporter ON reports(reporter_name);
 CREATE INDEX IF NOT EXISTS idx_report_replies_report ON report_replies(report_id);
 ";
 
-pub const VERSION: i64 = 31;
+pub const VERSION: i64 = 32;
 
 #[cfg(test)]
 mod tests {
@@ -358,6 +378,7 @@ mod tests {
             "components_channel_prefs",
             "components_attributes",
             "components_combat_stats",
+            "components_container_items",
             "components_deity",
             "components_description",
             "components_durability",
@@ -369,6 +390,7 @@ mod tests {
             "components_health",
             "components_inventory_items",
             "components_item",
+            "components_item_instance",
             "components_level",
             "components_learned_recipes",
             "components_multiclass",

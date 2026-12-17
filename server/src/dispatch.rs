@@ -102,10 +102,22 @@ pub fn process_combat_pulse_results(
                             let _ = tx.send(format!("{msg}\r\n").into_bytes());
                         }
                     }
+                    let mut saved = false;
                     if let Some(ref db) = db {
                         if let Ok(db_guard) = db.try_lock() {
-                            save_player_progress(world, player, &db_guard);
+                            match save_player_progress(world, player, &db_guard) {
+                                Ok(()) => {
+                                    let _ = world.remove_one::<oxide_core::Dirty>(player);
+                                    saved = true;
+                                }
+                                Err(e) => {
+                                    tracing::error!(?player, error = %e, "Failed to save combat kill progress");
+                                }
+                            }
                         }
+                    }
+                    if !saved {
+                        let _ = world.insert(player, (oxide_core::Dirty,));
                     }
                 }
             }

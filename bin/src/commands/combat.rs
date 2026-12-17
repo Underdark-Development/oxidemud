@@ -286,6 +286,6 @@ pub fn cmd_stance(
         Some(stance_name.clone())
     };
 
-    let _ = world.insert(entity, (core::ActiveStance(new_stance),));
+    let _ = world.insert(entity, (core::ActiveStance(new_stance), core::Dirty));
     conn.send_line(&format!("You adopt a {stance_name} stance."));
 }

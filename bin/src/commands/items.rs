@@ -437,6 +437,7 @@ pub fn cmd_wear(
         conn.send_line(&trigger_message(&trigger, world));
     }
     notify_equip_commands(world, conn, item);
+    let _ = world.insert(entity, (core::Dirty,));
 }
 
 fn notify_equip_commands(world: &World, conn: &mut dyn Connection, item: core::Entity) {
@@ -594,6 +595,7 @@ pub fn cmd_wield(
         conn.send_line(&trigger_message(&trigger, world));
     }
     notify_equip_commands(world, conn, item);
+    let _ = world.insert(entity, (core::Dirty,));
 }
 
 pub fn cmd_remove(
@@ -659,6 +661,7 @@ pub fn cmd_remove(
     for trigger in core::systems::trigger::process_triggers(world, entity, "on_remove") {
         conn.send_line(&trigger_message(&trigger, world));
     }
+    let _ = world.insert(entity, (core::Dirty,));
 }
 
 pub fn cmd_examine(
@@ -924,6 +927,7 @@ pub fn cmd_get(
         }
 
         let _ = world.insert(container_ent, (item_container,));
+        let _ = world.insert(entity, (core::Dirty,));
         return;
     }
 
@@ -991,6 +995,7 @@ pub fn cmd_get(
             conn.send_line(&msg);
         }
     }
+    let _ = world.insert(entity, (core::Dirty,));
 }
 
 pub fn cmd_drop(
@@ -1049,6 +1054,7 @@ pub fn cmd_drop(
             conn.send_line(&msg);
         }
     }
+    let _ = world.insert(entity, (core::Dirty,));
 }
 
 pub fn cmd_put(
@@ -1176,6 +1182,7 @@ pub fn cmd_put(
     }
 
     let _ = world.insert(container_ent, (item_container,));
+    let _ = world.insert(entity, (core::Dirty,));
 }
 
 pub fn cmd_give(

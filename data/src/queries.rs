@@ -15,6 +15,24 @@ pub fn delete_entity(conn: &Connection, entity_id: i64) -> Result<(), rusqlite::
     Ok(())
 }
 
+fn with_savepoint<T, F>(conn: &Connection, name: &str, f: F) -> Result<T, rusqlite::Error>
+where
+    F: FnOnce() -> Result<T, rusqlite::Error>,
+{
+    conn.execute(&format!("SAVEPOINT {name}"), [])?;
+    match f() {
+        Ok(val) => {
+            conn.execute(&format!("RELEASE SAVEPOINT {name}"), [])?;
+            Ok(val)
+        }
+        Err(err) => {
+            let _ = conn.execute(&format!("ROLLBACK TO SAVEPOINT {name}"), []);
+            let _ = conn.execute(&format!("RELEASE SAVEPOINT {name}"), []);
+            Err(err)
+        }
+    }
+}
+
 pub fn insert_api_key(
     conn: &Connection,
     key: &str,
@@ -369,26 +387,37 @@ pub fn create_character(
 }
 
 pub fn delete_character(conn: &Connection, character_id: i64) -> Result<(), rusqlite::Error> {
-    // 1. Get the entity_id of the character
-    let mut stmt = conn.prepare("SELECT entity_id FROM characters WHERE id = ?1")?;
-    let mut rows = stmt.query(params![character_id])?;
-    let entity_id = match rows.next()? {
-        Some(row) => Some(row.get::<_, i64>(0)?),
-        None => None,
-    };
+    with_savepoint(conn, "delete_character_sp", || {
+        let entity_id = {
+            let mut stmt = conn.prepare("SELECT entity_id FROM characters WHERE id = ?1")?;
+            let mut rows = stmt.query(params![character_id])?;
+            match rows.next()? {
+                Some(row) => Some(row.get::<_, i64>(0)?),
+                None => None,
+            }
+        };
 
-    // 2. Delete the character row
-    conn.execute(
-        "DELETE FROM characters WHERE id = ?1",
-        params![character_id],
-    )?;
+        let owned_items = if let Some(eid) = entity_id {
+            collect_owned_item_entity_ids(conn, eid)?
+        } else {
+            Vec::new()
+        };
 
-    // 3. Delete the entity row (which cascades and deletes components)
-    if let Some(eid) = entity_id {
-        conn.execute("DELETE FROM entities WHERE id = ?1", params![eid])?;
-    }
+        conn.execute(
+            "DELETE FROM characters WHERE id = ?1",
+            params![character_id],
+        )?;
 
-    Ok(())
+        if let Some(eid) = entity_id {
+            delete_entity(conn, eid)?;
+        }
+
+        for item_id in owned_items {
+            delete_entity(conn, item_id)?;
+        }
+
+        Ok(())
+    })
 }
 
 pub fn update_account_password(
@@ -404,23 +433,35 @@ pub fn update_account_password(
 }
 
 pub fn delete_account(conn: &Connection, account_id: i64) -> Result<(), rusqlite::Error> {
-    // 1. Get all character entity IDs for this account
-    let mut stmt = conn.prepare("SELECT entity_id FROM characters WHERE account_id = ?1")?;
-    let mut rows = stmt.query(params![account_id])?;
-    let mut entity_ids = Vec::new();
-    while let Some(row) = rows.next()? {
-        entity_ids.push(row.get::<_, i64>(0)?);
-    }
+    with_savepoint(conn, "delete_account_sp", || {
+        let entity_ids = {
+            let mut stmt =
+                conn.prepare("SELECT entity_id FROM characters WHERE account_id = ?1")?;
+            let mut rows = stmt.query(params![account_id])?;
+            let mut ids = Vec::new();
+            while let Some(row) = rows.next()? {
+                ids.push(row.get::<_, i64>(0)?);
+            }
+            ids
+        };
 
-    // 2. Delete the account (this will cascade delete api_keys and characters)
-    conn.execute("DELETE FROM accounts WHERE id = ?1", params![account_id])?;
+        let mut owned_items = Vec::new();
+        for &eid in &entity_ids {
+            owned_items.extend(collect_owned_item_entity_ids(conn, eid)?);
+        }
 
-    // 3. Delete the entities (this will cascade delete all component tables data)
-    for entity_id in entity_ids {
-        conn.execute("DELETE FROM entities WHERE id = ?1", params![entity_id])?;
-    }
+        conn.execute("DELETE FROM accounts WHERE id = ?1", params![account_id])?;
 
-    Ok(())
+        for entity_id in entity_ids {
+            delete_entity(conn, entity_id)?;
+        }
+
+        for item_id in owned_items {
+            delete_entity(conn, item_id)?;
+        }
+
+        Ok(())
+    })
 }
 
 pub fn update_character_level(
@@ -1058,25 +1099,43 @@ pub fn set_character_field(
     field: &str,
     value: &str,
 ) -> Result<(), rusqlite::Error> {
-    match field {
-        "level" | "experience" | "xp" => {
-            let val: i64 = value
-                .parse()
-                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
-            let sql = format!("UPDATE characters SET {field} = ?1 WHERE id = ?2");
-            conn.execute(&sql, params![val, character_id])?;
+    with_savepoint(conn, "set_character_field_sp", || {
+        match field {
+            "level" | "experience" | "xp" => {
+                let col = if field == "xp" { "experience" } else { field };
+                let val: i64 = value
+                    .parse()
+                    .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+                let sql = format!("UPDATE characters SET {col} = ?1 WHERE id = ?2");
+                conn.execute(&sql, params![val, character_id])?;
+
+                let entity_id: Option<i64> = conn
+                    .query_row(
+                        "SELECT entity_id FROM characters WHERE id = ?1",
+                        params![character_id],
+                        |row| row.get(0),
+                    )
+                    .ok();
+                if let Some(eid) = entity_id {
+                    if col == "level" {
+                        save_level_component(conn, eid, val)?;
+                    } else {
+                        save_experience_component(conn, eid, val)?;
+                    }
+                }
+            }
+            "name" | "race" | "class" => {
+                let sql = format!("UPDATE characters SET {field} = ?1 WHERE id = ?2");
+                conn.execute(&sql, params![value, character_id])?;
+            }
+            _ => {
+                return Err(rusqlite::Error::InvalidParameterName(format!(
+                    "Unknown character field '{field}'. Valid: level, xp, name, race, class"
+                )));
+            }
         }
-        "name" | "race" | "class" => {
-            let sql = format!("UPDATE characters SET {field} = ?1 WHERE id = ?2");
-            conn.execute(&sql, params![value, character_id])?;
-        }
-        _ => {
-            return Err(rusqlite::Error::InvalidParameterName(format!(
-                "Unknown character field '{field}'. Valid: level, xp, name, race, class"
-            )));
-        }
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 pub fn update_last_login(conn: &Connection, account_id: i64) -> Result<(), rusqlite::Error> {
@@ -1473,6 +1532,176 @@ pub fn load_inventory(
     )?;
     let rows = stmt.query_map(params![entity_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
     rows.collect()
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ItemInstanceRow {
+    pub custom_name: Option<String>,
+    pub affix_names_json: Option<String>,
+    pub affix_mods_json: Option<String>,
+    pub consumable_charges: Option<u16>,
+    pub drink_charges: Option<u16>,
+    pub drink_liquid_type: Option<String>,
+    pub container_is_closed: Option<bool>,
+    pub container_is_locked: Option<bool>,
+}
+
+impl ItemInstanceRow {
+    pub fn is_empty(&self) -> bool {
+        self.custom_name.is_none()
+            && self.affix_names_json.is_none()
+            && self.affix_mods_json.is_none()
+            && self.consumable_charges.is_none()
+            && self.drink_charges.is_none()
+            && self.drink_liquid_type.is_none()
+            && self.container_is_closed.is_none()
+            && self.container_is_locked.is_none()
+    }
+}
+
+pub fn save_item_instance_component(
+    conn: &Connection,
+    entity_id: i64,
+    row: &ItemInstanceRow,
+) -> Result<(), rusqlite::Error> {
+    conn.execute(
+        "INSERT OR REPLACE INTO components_item_instance (
+            entity_id, custom_name, affix_names_json, affix_mods_json,
+            consumable_charges, drink_charges, drink_liquid_type,
+            container_is_closed, container_is_locked
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        params![
+            entity_id,
+            row.custom_name,
+            row.affix_names_json,
+            row.affix_mods_json,
+            row.consumable_charges.map(i64::from),
+            row.drink_charges.map(i64::from),
+            row.drink_liquid_type,
+            row.container_is_closed.map(i64::from),
+            row.container_is_locked.map(i64::from),
+        ],
+    )?;
+    Ok(())
+}
+
+pub fn load_item_instance_component(
+    conn: &Connection,
+    entity_id: i64,
+) -> Result<Option<ItemInstanceRow>, rusqlite::Error> {
+    let mut stmt = conn.prepare(
+        "SELECT custom_name, affix_names_json, affix_mods_json,
+                consumable_charges, drink_charges, drink_liquid_type,
+                container_is_closed, container_is_locked
+         FROM components_item_instance WHERE entity_id = ?1",
+    )?;
+    let mut rows = stmt.query(params![entity_id])?;
+    match rows.next()? {
+        Some(row) => {
+            let consumable_charges: Option<i64> = row.get(3)?;
+            let drink_charges: Option<i64> = row.get(4)?;
+            let container_is_closed: Option<i64> = row.get(6)?;
+            let container_is_locked: Option<i64> = row.get(7)?;
+            Ok(Some(ItemInstanceRow {
+                custom_name: row.get(0)?,
+                affix_names_json: row.get(1)?,
+                affix_mods_json: row.get(2)?,
+                consumable_charges: consumable_charges.and_then(|v| u16::try_from(v).ok()),
+                drink_charges: drink_charges.and_then(|v| u16::try_from(v).ok()),
+                drink_liquid_type: row.get(5)?,
+                container_is_closed: container_is_closed.map(|v| v != 0),
+                container_is_locked: container_is_locked.map(|v| v != 0),
+            }))
+        }
+        None => Ok(None),
+    }
+}
+
+pub fn delete_item_instance_component(
+    conn: &Connection,
+    entity_id: i64,
+) -> Result<(), rusqlite::Error> {
+    conn.execute(
+        "DELETE FROM components_item_instance WHERE entity_id = ?1",
+        params![entity_id],
+    )?;
+    Ok(())
+}
+
+pub fn delete_all_container_items(
+    conn: &Connection,
+    container_entity_id: i64,
+) -> Result<(), rusqlite::Error> {
+    conn.execute(
+        "DELETE FROM components_container_items WHERE container_entity_id = ?1",
+        params![container_entity_id],
+    )?;
+    Ok(())
+}
+
+pub fn add_container_item(
+    conn: &Connection,
+    container_entity_id: i64,
+    item_entity_id: i64,
+    slot: i32,
+) -> Result<(), rusqlite::Error> {
+    conn.execute(
+        "INSERT OR REPLACE INTO components_container_items (container_entity_id, item_entity_id, slot) VALUES (?1, ?2, ?3)",
+        params![container_entity_id, item_entity_id, slot],
+    )?;
+    Ok(())
+}
+
+pub fn load_container_items(
+    conn: &Connection,
+    container_entity_id: i64,
+) -> Result<Vec<(i64, i32)>, rusqlite::Error> {
+    let mut stmt = conn.prepare(
+        "SELECT item_entity_id, slot FROM components_container_items WHERE container_entity_id = ?1 ORDER BY slot",
+    )?;
+    let rows = stmt.query_map(params![container_entity_id], |row| {
+        Ok((row.get(0)?, row.get(1)?))
+    })?;
+    rows.collect()
+}
+
+/// Recursively collect all item entity IDs owned by `owner_entity_id`
+/// (inventory, equipment, and nested container items).
+pub fn collect_owned_item_entity_ids(
+    conn: &Connection,
+    owner_entity_id: i64,
+) -> Result<Vec<i64>, rusqlite::Error> {
+    const MAX_DEPTH: usize = 8;
+    let mut visited = std::collections::HashSet::new();
+    let mut result = Vec::new();
+    let mut frontier: Vec<(i64, usize)> = Vec::new();
+
+    for (item_id, _) in load_inventory(conn, owner_entity_id)? {
+        if visited.insert(item_id) {
+            result.push(item_id);
+            frontier.push((item_id, 0));
+        }
+    }
+    for (_, item_id) in load_equipment(conn, owner_entity_id)? {
+        if visited.insert(item_id) {
+            result.push(item_id);
+            frontier.push((item_id, 0));
+        }
+    }
+
+    while let Some((container_id, depth)) = frontier.pop() {
+        if depth >= MAX_DEPTH {
+            continue;
+        }
+        for (child_id, _) in load_container_items(conn, container_id)? {
+            if visited.insert(child_id) {
+                result.push(child_id);
+                frontier.push((child_id, depth + 1));
+            }
+        }
+    }
+
+    Ok(result)
 }
 
 pub fn save_stance_component(
@@ -2617,5 +2846,75 @@ mod tests {
         assert!(load_bank_account_component(&conn, entity_id)
             .unwrap()
             .is_none());
+    }
+
+    #[test]
+    fn test_item_instance_and_nested_container_cleanup() {
+        let conn = setup();
+        let acc_id = create_account(&conn, "owner_acc", "hash").unwrap();
+        let char_eid = insert_entity(&conn, "player").unwrap();
+        let char_id = create_character(
+            &conn,
+            &CreateCharacterParams {
+                account_id: acc_id,
+                name: "ContainerHero".into(),
+                race: "human".into(),
+                class: "warrior".into(),
+                entity_id: char_eid,
+                spawn_key: None,
+                current_room_key: None,
+            },
+        )
+        .unwrap();
+
+        let bag_eid = insert_entity(&conn, "item").unwrap();
+        let potion_eid = insert_entity(&conn, "item").unwrap();
+        save_item_component(&conn, bag_eid, "leather_bag").unwrap();
+        save_item_component(&conn, potion_eid, "healing_potion").unwrap();
+        save_item_instance_component(
+            &conn,
+            bag_eid,
+            &ItemInstanceRow {
+                custom_name: Some("Masterwork Bag".into()),
+                container_is_closed: Some(true),
+                container_is_locked: Some(false),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        save_item_instance_component(
+            &conn,
+            potion_eid,
+            &ItemInstanceRow {
+                consumable_charges: Some(2),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        add_inventory_item(&conn, char_eid, bag_eid, 0).unwrap();
+        add_container_item(&conn, bag_eid, potion_eid, 0).unwrap();
+
+        let owned = collect_owned_item_entity_ids(&conn, char_eid).unwrap();
+        assert_eq!(owned.len(), 2);
+        assert!(owned.contains(&bag_eid));
+        assert!(owned.contains(&potion_eid));
+
+        let loaded_bag = load_item_instance_component(&conn, bag_eid)
+            .unwrap()
+            .unwrap();
+        assert_eq!(loaded_bag.custom_name.as_deref(), Some("Masterwork Bag"));
+        assert_eq!(loaded_bag.container_is_closed, Some(true));
+
+        set_character_field(&conn, char_id, "xp", "500").unwrap();
+        assert_eq!(
+            load_experience_component(&conn, char_eid).unwrap(),
+            Some(500)
+        );
+
+        // Deleting character removes both character and nested item entities
+        delete_character(&conn, char_id).unwrap();
+        assert!(load_item_component(&conn, bag_eid).unwrap().is_none());
+        assert!(load_item_component(&conn, potion_eid).unwrap().is_none());
     }
 }

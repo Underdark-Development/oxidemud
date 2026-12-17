@@ -867,41 +867,55 @@ pub fn run_formation_effects(world: &mut World) {
         }
     }
 
-    // 2. Apply the active effects to each entity
-    // We do this by clearing all "formation" effects and then adding new ones.
-    let mut all_entities_to_clear = Vec::new();
-    for (ent, _effs) in world.query::<&Vec<ActiveEffect>>().iter() {
-        all_entities_to_clear.push(ent);
+    // 2. Apply formation effects only for entities whose formation bonus actually changed
+    let mut desired_by_entity: std::collections::HashMap<Entity, Vec<ActiveEffect>> =
+        std::collections::HashMap::new();
+    for (ent, effs) in group_effects {
+        desired_by_entity.entry(ent).or_default().extend(effs);
     }
 
-    for ent in all_entities_to_clear {
-        let mut existing = Vec::new();
-        if let Ok(mut q) = world.query_one::<&Vec<ActiveEffect>>(ent) {
-            if let Some(effs) = q.get() {
-                existing = effs.clone();
-            }
-        }
-        let old_len = existing.len();
-        existing.retain(|e| e.source != "formation");
-        if existing.len() != old_len {
-            if existing.is_empty() {
-                let _ = world.remove_one::<Vec<ActiveEffect>>(ent);
-            } else {
-                let _ = world.insert(ent, (existing,));
-            }
-            let _ = world.insert(ent, (crate::Dirty,));
+    let mut candidate_entities: Vec<Entity> = world
+        .query::<&Vec<ActiveEffect>>()
+        .iter()
+        .filter_map(|(ent, effs)| effs.iter().any(|e| e.source == "formation").then_some(ent))
+        .collect();
+    for &ent in desired_by_entity.keys() {
+        if !candidate_entities.contains(&ent) {
+            candidate_entities.push(ent);
         }
     }
 
-    for (ent, new_effs) in group_effects {
-        let mut existing = Vec::new();
-        if let Ok(mut q) = world.query_one::<&Vec<ActiveEffect>>(ent) {
-            if let Some(effs) = q.get() {
-                existing = effs.clone();
-            }
+    for ent in candidate_entities {
+        let existing = world
+            .query_one::<&Vec<ActiveEffect>>(ent)
+            .ok()
+            .and_then(|mut q| q.get().cloned())
+            .unwrap_or_default();
+
+        let new_formation = desired_by_entity.remove(&ent).unwrap_or_default();
+        let old_formation: Vec<(&Option<String>, &Option<i32>)> = existing
+            .iter()
+            .filter(|e| e.source == "formation")
+            .map(|e| (&e.stat, &e.amount))
+            .collect();
+        let new_formation_sig: Vec<(&Option<String>, &Option<i32>)> =
+            new_formation.iter().map(|e| (&e.stat, &e.amount)).collect();
+
+        if old_formation == new_formation_sig {
+            continue;
         }
-        existing.extend(new_effs);
-        let _ = world.insert(ent, (existing,));
+
+        let mut updated: Vec<ActiveEffect> = existing
+            .into_iter()
+            .filter(|e| e.source != "formation")
+            .collect();
+        updated.extend(new_formation);
+
+        if updated.is_empty() {
+            let _ = world.remove_one::<Vec<ActiveEffect>>(ent);
+        } else {
+            let _ = world.insert(ent, (updated,));
+        }
         let _ = world.insert(ent, (crate::Dirty,));
     }
 }
@@ -1041,5 +1055,20 @@ mod tests {
         assert!(!effs2
             .iter()
             .any(|e| e.source == "formation" && e.stat == Some("ac".to_string())));
+
+        // Clear Dirty, then run formation effects again with no changes: Dirty must NOT be re-added
+        let _ = world.remove_one::<crate::Dirty>(p1);
+        let _ = world.remove_one::<crate::Dirty>(p2);
+        let _ = world.remove_one::<crate::Dirty>(p3);
+        run_formation_effects(&mut world);
+        assert!(!world
+            .query_one::<&crate::Dirty>(p1)
+            .is_ok_and(|mut q| q.get().is_some()));
+        assert!(!world
+            .query_one::<&crate::Dirty>(p2)
+            .is_ok_and(|mut q| q.get().is_some()));
+        assert!(!world
+            .query_one::<&crate::Dirty>(p3)
+            .is_ok_and(|mut q| q.get().is_some()));
     }
 }

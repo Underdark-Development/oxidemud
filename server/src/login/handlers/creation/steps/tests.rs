@@ -700,3 +700,87 @@ async fn test_load_character_restores_durability_and_stance() {
     assert!((dur.decay_rate - 0.5).abs() < 1e-5);
     let _ = entity_id;
 }
+
+#[tokio::test]
+async fn test_finalize_character_attaches_all_expected_components() {
+    let _lock_guard = crate::server::TEMPLATE_TEST_LOCK.lock().unwrap();
+    let mut registry = TemplateRegistry::new();
+    let class_t = oxide_core::templates::ClassTemplate {
+        id: "warrior".to_string(),
+        name: "Warrior".to_string(),
+        description: "A skilled fighter".to_string(),
+        prestige: false,
+        prestige_gate: None,
+        hit_die: 10,
+        attribute_mods: oxide_core::templates::ClassAttributeMods::default(),
+        bab: "full".to_string(),
+        fort_save: "good".to_string(),
+        ref_save: "poor".to_string(),
+        will_save: "poor".to_string(),
+        allowed_races: vec![],
+        allowed_alignments: vec![],
+        auto_skills: vec![],
+        params: Default::default(),
+        skill_pool: vec![],
+        starting_skill_slots: 3,
+        starting_items: vec![],
+        starting_gold: oxide_core::templates::WalletAmount::default(),
+        deity_policy: oxide_core::templates::DeityPolicy::Any,
+    };
+    registry.classes.insert("warrior".to_string(), class_t);
+    let race_t = oxide_core::templates::RaceTemplate {
+        id: "human".to_string(),
+        name: "Human".to_string(),
+        description: "A versatile human".to_string(),
+        attributes: Default::default(),
+        allowed_classes: vec![],
+        allowed_alignments: vec![],
+        racial_abilities: vec![],
+        allowed_genders: Default::default(),
+        appearance_bounds: Default::default(),
+        age_default: 20,
+        age_max: 100,
+        params: Default::default(),
+    };
+    registry.races.insert("human".to_string(), race_t);
+
+    let db = Mutex::new(oxide_data::Database::open_in_memory().unwrap());
+    let account_id = {
+        let db_guard = db.lock().await;
+        oxide_data::create_account(db_guard.conn(), "newbie_acct", "hash").unwrap()
+    };
+
+    let mut world = World::new();
+    let _void = oxide_core::ensure_void_room(&mut world);
+    let mut flow = LoginFlow::new();
+    flow.account_id = Some(account_id);
+    flow.create_buffer.name = Some("FreshHero".to_string());
+    flow.create_buffer.race = Some("human".to_string());
+    flow.create_buffer.class = Some("warrior".to_string());
+    flow.create_buffer.attributes = Some(oxide_core::Attributes::default());
+    flow.create_buffer.alignment = Some("true_neutral".to_string());
+    flow.create_buffer.spawn_key = Some(oxide_core::VOID_ROOM_KEY.to_string());
+
+    let _lines = handle_character_create_confirm_state(
+        &mut flow,
+        "yes",
+        Some(&db),
+        &mut world,
+        Some(&registry),
+    )
+    .await;
+
+    let player = flow.entity.expect("character should be spawned");
+    assert!(world
+        .query_one::<&oxide_core::PracticePoints>(player)
+        .is_ok());
+    assert!(world.query_one::<&oxide_core::CombatStats>(player).is_ok());
+    assert!(world.query_one::<&oxide_core::BankAccount>(player).is_ok());
+    assert!(world.query_one::<&oxide_core::QuestLog>(player).is_ok());
+    assert!(world
+        .query_one::<&oxide_core::FactionStanding>(player)
+        .is_ok());
+    assert!(world
+        .query_one::<&oxide_core::LearnedRecipes>(player)
+        .is_ok());
+}
