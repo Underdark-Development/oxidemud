@@ -246,6 +246,12 @@ pub fn cmd_use(
             if occupant == entity {
                 continue;
             }
+            let has_health = world
+                .query_one::<&core::Health>(occupant)
+                .is_ok_and(|mut q| q.get().is_some());
+            if !has_health {
+                continue;
+            }
             if let Ok(mut q_name) = world.query_one::<&core::Name>(occupant) {
                 if let Some(name) = q_name.get() {
                     if name
@@ -280,6 +286,45 @@ pub fn cmd_use(
         return;
     }
 
+    let is_offensive = matches!(
+        skill_def.effect,
+        Some(core::EffectTemplate::Damage { .. } | core::EffectTemplate::Debuff { .. })
+    );
+    if is_offensive {
+        if let Some(room) = get_pos_room(world, entity) {
+            if world
+                .query_one::<&core::RoomFlags>(room)
+                .ok()
+                .and_then(|mut q| q.get().map(|f| f.is_safe()))
+                .unwrap_or(false)
+            {
+                conn.send_line("Violence is not permitted here.");
+                return;
+            }
+        }
+        if let Some(t) = target_entity {
+            if world
+                .query_one::<&core::Player>(t)
+                .is_ok_and(|mut q| q.get().is_some())
+            {
+                conn.send_line("You cannot attack other players yet.");
+                return;
+            }
+        }
+    }
+
+    let resolved_targets = match skill_def.targeting {
+        core::Targeting::Room | core::Targeting::Area { .. } => {
+            let list = core::resolve_skill_targets(world, entity, skill_def, target_entity);
+            if list.is_empty() && is_offensive {
+                conn.send_line("There are no valid targets here.");
+                return;
+            }
+            list
+        }
+        _ => vec![target_entity.unwrap_or(entity)],
+    };
+
     let _ = core::deduct_resource_cost(world, entity, &skill_def.cost);
 
     if skill_def.cooldown_secs > 0 {
@@ -305,31 +350,38 @@ pub fn cmd_use(
         }
     }
 
-    if let Some(ref effect) = skill_def.effect {
-        let msgs = core::apply_skill_effect(
-            world,
-            entity,
-            target_entity,
-            effect,
-            &skill_def.name,
-            &templates,
-        );
-        for msg in msgs {
-            conn.send_line(&msg);
+    for target_ent in resolved_targets {
+        let eff_target = if matches!(skill_def.targeting, core::Targeting::SelfTarget) {
+            target_entity
+        } else {
+            Some(target_ent)
+        };
+        if let Some(ref effect) = skill_def.effect {
+            let msgs = core::apply_skill_effect(
+                world,
+                entity,
+                eff_target,
+                effect,
+                &skill_def.name,
+                &templates,
+            );
+            for msg in msgs {
+                conn.send_line(&msg);
+            }
         }
-    }
 
-    if let Some(ref script) = skill_def.script {
-        if !script.is_empty() {
-            if let Some(bridge) = core::get_scripting_bridge() {
-                if let Err(e) = bridge.execute_use_skill(script, entity, target_entity, world) {
-                    tracing::warn!(
-                        skill = %skill_def.id,
-                        script = %script,
-                        error = %e,
-                        "Skill script execution failed"
-                    );
-                    conn.send_line(&format!("{} failed to take effect.", skill_def.name));
+        if let Some(ref script) = skill_def.script {
+            if !script.is_empty() {
+                if let Some(bridge) = core::get_scripting_bridge() {
+                    if let Err(e) = bridge.execute_use_skill(script, entity, eff_target, world) {
+                        tracing::warn!(
+                            skill = %skill_def.id,
+                            script = %script,
+                            error = %e,
+                            "Skill script execution failed"
+                        );
+                        conn.send_line(&format!("{} failed to take effect.", skill_def.name));
+                    }
                 }
             }
         }
@@ -366,6 +418,42 @@ pub fn cmd_cast(
         if let Some(entity) = conn.entity() {
             if core::is_void_isolated(world, entity) {
                 conn.send_line("You cannot do that right now");
+                return;
+            }
+            if let Ok(mut q_state) = world.query_one::<&core::PlayerState>(entity) {
+                if let Some(ps) = q_state.get() {
+                    match ps {
+                        core::PlayerState::Dead
+                        | core::PlayerState::Resting(core::RestState::Dead) => {
+                            conn.send_line("You cannot do that while dead.");
+                            return;
+                        }
+                        core::PlayerState::Stunned { .. } => {
+                            conn.send_line("You are stunned!");
+                            return;
+                        }
+                        core::PlayerState::Casting { .. } => {
+                            conn.send_line("You are already casting a spell.");
+                            return;
+                        }
+                        core::PlayerState::Resting(
+                            core::RestState::Sleeping | core::RestState::Unconscious,
+                        ) => {
+                            conn.send_line("You cannot do that while sleeping or unconscious.");
+                            return;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            if let Err(msg) = oxide_server::check_command_restrictions(
+                world,
+                entity,
+                None,
+                false,
+                &spell.restrictions,
+            ) {
+                conn.send_line(&msg);
                 return;
             }
             if let Some(bridge) = core::get_scripting_bridge() {
@@ -1250,5 +1338,66 @@ mod tests {
         assert!(lines
             .iter()
             .any(|l| l.contains("You don't have that container")));
+    }
+
+    #[test]
+    fn test_cmd_use_blocks_safe_room_and_pvp() {
+        let _guard = init_test_templates();
+        let (mut world, _void, room_a, _room_b) = test_world();
+        let (player, mut conn, conn_reg) = test_player(&mut world, room_a);
+        world
+            .insert(
+                player,
+                (
+                    core::Mana::new(50),
+                    core::LearnedSkills {
+                        skills: [("spell_fireball".to_string(), 1)].into_iter().collect(),
+                    },
+                ),
+            )
+            .unwrap();
+
+        let other_player = world.spawn((
+            core::Player::new(99),
+            core::Position::new(room_a),
+            core::Name::new("Bob"),
+            core::Health::new(100),
+            core::PlayerState::Resting(core::RestState::Standing),
+        ));
+        let _ = other_player;
+
+        cmd_use(
+            &mut world,
+            &mut conn,
+            "use",
+            "spell_fireball Bob",
+            &conn_reg,
+        );
+        let lines = conn.take_lines();
+        assert!(lines
+            .iter()
+            .any(|l| l.contains("cannot attack other players")));
+
+        // Mark room_a safe and try casting offensive spell at an NPC
+        let _mob = world.spawn((
+            core::Position::new(room_a),
+            core::Name::new("Goblin"),
+            core::Health::new(100),
+            core::Npc::new("goblin"),
+        ));
+        world
+            .insert(room_a, (core::RoomFlags(core::ROOM_SAFE),))
+            .unwrap();
+        cmd_use(
+            &mut world,
+            &mut conn,
+            "use",
+            "spell_fireball Goblin",
+            &conn_reg,
+        );
+        let lines = conn.take_lines();
+        assert!(lines
+            .iter()
+            .any(|l| l.contains("Violence is not permitted")));
     }
 }

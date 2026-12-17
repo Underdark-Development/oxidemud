@@ -278,6 +278,8 @@ pub struct Npc {
     pub aggro_mobs: bool,
     pub aggro_race: Vec<String>,
     pub script: Option<String>,
+    pub spawn_room: Option<Entity>,
+    pub flee_attempts: u8,
 }
 
 impl Npc {
@@ -290,6 +292,8 @@ impl Npc {
             aggro_mobs: false,
             aggro_race: Vec::new(),
             script: None,
+            spawn_room: None,
+            flee_attempts: 0,
         }
     }
 
@@ -308,6 +312,8 @@ impl Npc {
             aggro_mobs,
             aggro_race,
             script: None,
+            spawn_room: None,
+            flee_attempts: 0,
         }
     }
 
@@ -318,6 +324,11 @@ impl Npc {
 
     pub fn with_script(mut self, script: Option<String>) -> Self {
         self.script = script;
+        self
+    }
+
+    pub fn with_spawn_room(mut self, room: Entity) -> Self {
+        self.spawn_room = Some(room);
         self
     }
 }

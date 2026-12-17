@@ -176,6 +176,14 @@ impl EntityInspectorScreen {
                             errors.push(format!("equipment.slot: invalid slot '{}'", eq.slot));
                         }
                     }
+                    if let Some(ref a) = item.armor {
+                        if a.base < 0 {
+                            errors.push(format!(
+                                "armor.base: armor base ({}) cannot be negative",
+                                a.base
+                            ));
+                        }
+                    }
                 }
             }
             "mobs" => {

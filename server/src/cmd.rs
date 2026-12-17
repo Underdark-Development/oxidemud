@@ -353,7 +353,7 @@ impl Default for CommandDispatch {
     }
 }
 
-fn check_command_restrictions(
+pub fn check_command_restrictions(
     world: &mut World,
     actor: oxide_core::Entity,
     target_entity: Option<oxide_core::Entity>,

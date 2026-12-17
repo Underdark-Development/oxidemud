@@ -32,6 +32,7 @@ impl MobTemplate {
                 self.aggro_race.clone(),
             )
             .with_ai_mode(&self.ai_mode)
+            .with_spawn_room(room_entity)
             .with_script(
                 self.scripts
                     .iter()
@@ -132,58 +133,7 @@ impl MobTemplate {
 
         for entry in &self.equipment {
             if let Some(item_tpl) = registry.items.get(&entry.template_id) {
-                let item = world.spawn((
-                    crate::components::Name::new(&item_tpl.name),
-                    crate::components::Item::new(&item_tpl.id),
-                ));
-
-                if let Some(weapon_def) = &item_tpl.weapon {
-                    if let Ok(weapon_dice) = weapon_def.damage.0.parse::<crate::dice::DiceRoll>() {
-                        if let Ok(dt) =
-                            crate::components::DamageType::from_str(&weapon_def.damage_type)
-                        {
-                            let range = match weapon_def.range.to_lowercase().as_str() {
-                                "ranged" => crate::components::WeaponRange::Ranged,
-                                "reach" => crate::components::WeaponRange::Reach,
-                                "thrown" => crate::components::WeaponRange::Thrown,
-                                _ => crate::components::WeaponRange::Melee,
-                            };
-                            let hands = match weapon_def.hands.to_lowercase().as_str() {
-                                "twohand" | "twohanded" | "two_hand" | "two_handed" => {
-                                    crate::components::WeaponHands::TwoHand
-                                }
-                                _ => crate::components::WeaponHands::OneHand,
-                            };
-                            let weapon = crate::components::Weapon {
-                                damage_dice: weapon_dice,
-                                damage_type: dt,
-                                speed: weapon_def.speed,
-                                range,
-                                hands,
-                            };
-                            let _ = world.insert(item, (weapon,));
-                        }
-                    }
-                }
-
-                if let Some(ref set) = item_tpl.set {
-                    let membership = crate::components::SetMembership::from(set.clone());
-                    let _ = world.insert(item, (membership,));
-                }
-
-                if !item_tpl.triggers.is_empty() {
-                    let _ = world.insert(item, (crate::ItemTriggers(item_tpl.triggers.clone()),));
-                }
-
-                if let Some(ref req) = item_tpl.requires_skill {
-                    let _ = world.insert(
-                        item,
-                        (crate::components::ItemSkillRequirement {
-                            id: req.id.clone(),
-                            level: req.level,
-                        },),
-                    );
-                }
+                let item = item_tpl.spawn(world);
 
                 let slot = crate::components::EquipmentSlot::from_str(&entry.slot)
                     .ok()
@@ -227,7 +177,18 @@ impl super::defs::ItemTemplate {
         let item = world.spawn((
             crate::components::Name::new(&self.name),
             crate::components::Item::new(&self.id),
+            crate::components::ScriptParams(self.params.clone()),
         ));
+
+        if let Some(ref armor_def) = self.armor {
+            let _ = world.insert(
+                item,
+                (crate::components::Armor {
+                    base: armor_def.base,
+                    bonus: armor_def.bonus,
+                },),
+            );
+        }
 
         if let Some(weapon_def) = &self.weapon {
             if let Ok(weapon_dice) = weapon_def.damage.0.parse::<crate::dice::DiceRoll>() {

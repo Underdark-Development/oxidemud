@@ -2,10 +2,7 @@ use std::str::FromStr;
 
 use crate::dice::DiceRoll;
 use crate::templates::{AffixDef, LootTable, TemplateRegistry};
-use crate::{
-    AffixMod, AffixModifiers, AffixNames, Entity, Item, ItemSkillRequirement, Name, SetMembership,
-    Weapon, WeaponHands, WeaponRange, World,
-};
+use crate::{AffixMod, AffixModifiers, AffixNames, Entity, World};
 
 /// Quality tiers that determine how many affixes an item can roll.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -116,14 +113,21 @@ fn roll_quality(mob_level: u8) -> QualityTier {
 }
 
 /// Quality thresholds per mob level (out of 10,000).
-/// Higher-level mobs drop better loot more often.
+/// Higher-level mobs drop better loot more often while keeping all tiers reachable.
 fn quality_thresholds(level: u8) -> (u64, u64, u64, u64) {
     let l = level as u64;
-    // Common threshold decreases with level; uncommon/rare/epic increase.
+    // Common threshold decreases from 80% (lv 0) to 20% (lv 60+).
     let common = 8000u64.saturating_sub(l * 100).max(2000);
-    let uncommon = common + 1500 + l * 50;
-    let rare = uncommon + 300 + l * 30;
-    let epic = rare + 150 + l * 15;
+    let remaining = 10_000 - common;
+    let uncommon_w = 1500 + l.min(100) * 30;
+    let rare_w = 300 + l * 25;
+    let epic_w = 150 + l * 15;
+    let legendary_w = 50 + l * 10;
+    let total_w = uncommon_w + rare_w + epic_w + legendary_w;
+
+    let uncommon = common + (remaining * uncommon_w) / total_w;
+    let rare = uncommon + (remaining * rare_w) / total_w;
+    let epic = (rare + (remaining * epic_w) / total_w).min(9999);
     (common, uncommon, rare, epic)
 }
 
@@ -222,8 +226,8 @@ fn weighted_sample(affixes: &[&&AffixDef], count: usize) -> Vec<String> {
         return vec![];
     }
 
-    let total_weight: u32 = affixes.iter().map(|a| a.weight).sum();
-    if total_weight == 0 {
+    let mut remaining_weight: u32 = affixes.iter().map(|a| a.weight).sum();
+    if remaining_weight == 0 {
         return vec![];
     }
 
@@ -231,19 +235,20 @@ fn weighted_sample(affixes: &[&&AffixDef], count: usize) -> Vec<String> {
     let mut used: HashMap<usize, bool> = HashMap::new();
 
     for _ in 0..count {
-        if used.len() >= affixes.len() {
+        if used.len() >= affixes.len() || remaining_weight == 0 {
             break;
         }
-        let roll = fastrand::u32(0..total_weight);
+        let roll = fastrand::u32(0..remaining_weight);
         let mut cumulative = 0u32;
         for (i, affix) in affixes.iter().enumerate() {
-            if used.contains_key(&i) {
+            if used.contains_key(&i) || affix.weight == 0 {
                 continue;
             }
             cumulative += affix.weight;
             if roll < cumulative {
                 selected.push(affix.id.clone());
                 used.insert(i, true);
+                remaining_weight = remaining_weight.saturating_sub(affix.weight);
                 break;
             }
         }
@@ -274,10 +279,9 @@ pub fn apply_affixes_to_item(
 
             if let (Some(stat), Some(amount)) = (&affix.stat, &affix.amount) {
                 let resolved = resolve_amount(amount);
-                mods.push(AffixMod {
-                    stat: stat.clone(),
-                    amount: resolved,
-                });
+                mods.push(AffixMod::stat(stat, resolved));
+            } else if let (Some(element), Some(amount)) = (&affix.element, &affix.amount) {
+                mods.push(AffixMod::elemental(element, amount));
             }
         }
     }
@@ -305,64 +309,7 @@ pub fn spawn_loot_item(
     templates: &TemplateRegistry,
 ) -> Option<Entity> {
     let item_tmpl = templates.get_item(&spawn.template_id)?;
-
-    // Core: Item + Name + ScriptParams
-    let entity = world.spawn((
-        Item::new(&spawn.template_id),
-        Name::new(&item_tmpl.name),
-        crate::ScriptParams(item_tmpl.params.clone()),
-    ));
-
-    // Weapon stats
-    if let Some(wpn) = &item_tmpl.weapon {
-        if let Ok(dice) = DiceRoll::from_str(wpn.damage.as_str()) {
-            let damage_type = wpn
-                .damage_type
-                .parse()
-                .unwrap_or(crate::DamageType::Bludgeon);
-            let range = match wpn.range.to_lowercase().as_str() {
-                "ranged" => WeaponRange::Ranged,
-                "reach" => WeaponRange::Reach,
-                "thrown" => WeaponRange::Thrown,
-                _ => WeaponRange::Melee,
-            };
-            let hands = match wpn.hands.to_lowercase().as_str() {
-                "twohand" | "twohanded" | "two_hand" | "two_handed" => WeaponHands::TwoHand,
-                _ => WeaponHands::OneHand,
-            };
-            let _ = world.insert(
-                entity,
-                (Weapon {
-                    damage_dice: dice,
-                    damage_type,
-                    speed: wpn.speed,
-                    range,
-                    hands,
-                },),
-            );
-        }
-    }
-
-    // Set membership
-    if let Some(set) = &item_tmpl.set {
-        let _ = world.insert(entity, (SetMembership::from(set.clone()),));
-    }
-
-    // Item triggers
-    if !item_tmpl.triggers.is_empty() {
-        let _ = world.insert(entity, (crate::ItemTriggers(item_tmpl.triggers.clone()),));
-    }
-
-    // Skill requirement
-    if let Some(req) = &item_tmpl.requires_skill {
-        let _ = world.insert(
-            entity,
-            (ItemSkillRequirement {
-                id: req.id.clone(),
-                level: req.level,
-            },),
-        );
-    }
+    let entity = item_tmpl.spawn(world);
 
     // Apply affixes (names + modifiers)
     apply_affixes_to_item(
@@ -402,6 +349,7 @@ mod tests {
                 allowed_alignments: vec![],
                 requires_skill: None,
                 weapon: None,
+                armor: None,
                 equipment: Some(EquipmentDef {
                     slot: "weapon".into(),
                 }),
@@ -517,6 +465,7 @@ mod tests {
                 allowed_alignments: vec![],
                 requires_skill: None,
                 weapon: None,
+                armor: None,
                 equipment: Some(EquipmentDef {
                     slot: "weapon".into(),
                 }),
@@ -557,5 +506,119 @@ mod tests {
         let spawns = roll_loot(&table, 10, &t);
         assert_eq!(spawns.len(), 1);
         assert_eq!(spawns[0].template_id, "test_item");
+    }
+
+    #[test]
+    fn test_quality_thresholds_reachable_at_high_levels() {
+        for lvl in [0u8, 64, 100, 200, 255] {
+            let (common, uncommon, rare, epic) = quality_thresholds(lvl);
+            assert!(common < uncommon, "level {lvl}: {common} < {uncommon}");
+            assert!(uncommon < rare, "level {lvl}: {uncommon} < {rare}");
+            assert!(rare < epic, "level {lvl}: {rare} < {epic}");
+            assert!(epic < 10_000, "level {lvl}: {epic} < 10_000");
+        }
+    }
+
+    #[test]
+    fn test_weighted_sample_returns_full_count_and_unique() {
+        let a1 = AffixDef {
+            id: "a1".into(),
+            name: "A1".into(),
+            description: String::new(),
+            affix_type: "prefix".into(),
+            element: None,
+            amount: Some("1".into()),
+            stat: Some("damage".into()),
+            quality_min: "common".into(),
+            slot: vec![],
+            weight: 100,
+            params: std::collections::HashMap::new(),
+        };
+        let a2 = AffixDef {
+            id: "a2".into(),
+            name: "A2".into(),
+            description: String::new(),
+            affix_type: "prefix".into(),
+            element: None,
+            amount: Some("1".into()),
+            stat: Some("hit".into()),
+            quality_min: "common".into(),
+            slot: vec![],
+            weight: 1,
+            params: std::collections::HashMap::new(),
+        };
+        let r1 = &a1;
+        let r2 = &a2;
+        let rr1 = &r1;
+        let rr2 = &r2;
+        for _ in 0..20 {
+            let picked = weighted_sample(&[rr1, rr2], 2);
+            assert_eq!(picked.len(), 2);
+            assert_ne!(picked[0], picked[1]);
+        }
+    }
+
+    #[test]
+    fn test_spawn_loot_item_preserves_components_armor_and_elemental_affix() {
+        let mut t = make_templates();
+        t.items.insert(
+            "frost_buckler".into(),
+            ItemTemplate {
+                id: "frost_buckler".into(),
+                name: "Frost Buckler".into(),
+                description: "Chilly shield.".into(),
+                item_type: "armor".into(),
+                subtype: "shield".into(),
+                armor: Some(crate::templates::ArmorDef { base: 4, bonus: 1 }),
+                durability: Some(crate::templates::defs::DurabilityDef {
+                    max: 25,
+                    decay_rate: 1.0,
+                }),
+                flags: vec!["!gettable".into()],
+                equipment: Some(EquipmentDef {
+                    slot: "shield".into(),
+                }),
+                ..Default::default()
+            },
+        );
+        let mut world = World::new();
+        let spawn = ItemSpawn {
+            template_id: "frost_buckler".into(),
+            quality: QualityTier::Uncommon,
+            count: 1,
+            prefix_ids: vec![],
+            suffix_ids: vec!["of_frost".into()],
+        };
+        let item = spawn_loot_item(&mut world, &spawn, &t).unwrap();
+
+        let armor = world
+            .query_one::<&crate::Armor>(item)
+            .unwrap()
+            .get()
+            .unwrap()
+            .clone();
+        assert_eq!(armor.total(), 5);
+        assert!(world
+            .query_one::<&crate::Durability>(item)
+            .unwrap()
+            .get()
+            .is_some());
+        assert!(
+            world
+                .query_one::<&crate::ItemFlags>(item)
+                .unwrap()
+                .get()
+                .unwrap()
+                .fixed
+        );
+        let mods = world
+            .query_one::<&AffixModifiers>(item)
+            .unwrap()
+            .get()
+            .unwrap()
+            .clone();
+        assert_eq!(mods.0.len(), 1);
+        assert_eq!(mods.0[0].element.as_deref(), Some("cold"));
+        assert_eq!(mods.0[0].dice.as_deref(), Some("1d6"));
     }
 }

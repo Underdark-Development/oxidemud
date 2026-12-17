@@ -14,3 +14,6 @@ value = 3
 
 [equipment]
 slot = "torso"
+
+[armor]
+base = 1

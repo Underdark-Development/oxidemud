@@ -805,6 +805,7 @@ mod tests {
                 allowed_alignments: Vec::new(),
                 requires_skill: None,
                 weapon: None,
+                armor: None,
                 equipment: None,
                 set: None,
                 consumable: None,
@@ -834,6 +835,7 @@ mod tests {
                 allowed_alignments: Vec::new(),
                 requires_skill: None,
                 weapon: None,
+                armor: None,
                 equipment: Some(crate::templates::EquipmentDef {
                     slot: "finger".to_string(),
                 }),

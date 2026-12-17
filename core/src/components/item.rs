@@ -321,6 +321,31 @@ pub struct AffixModifiers(pub Vec<AffixMod>);
 pub struct AffixMod {
     pub stat: String,
     pub amount: i32,
+    #[serde(default)]
+    pub element: Option<String>,
+    #[serde(default)]
+    pub dice: Option<String>,
+}
+
+impl AffixMod {
+    pub fn stat(stat: impl Into<String>, amount: i32) -> Self {
+        Self {
+            stat: stat.into(),
+            amount,
+            element: None,
+            dice: None,
+        }
+    }
+
+    pub fn elemental(element: impl Into<String>, dice: impl Into<String>) -> Self {
+        let el = element.into();
+        Self {
+            stat: format!("elemental:{el}"),
+            amount: 0,
+            element: Some(el),
+            dice: Some(dice.into()),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

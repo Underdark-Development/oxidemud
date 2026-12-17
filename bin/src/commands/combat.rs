@@ -171,16 +171,23 @@ pub fn cmd_kill(
             .query_one::<&core::Friendly>(target)
             .is_ok_and(|mut q| q.get().is_some())
     {
-        let target_stance = core::systems::stance::get_active_stance(world, target);
-        core::systems::combat::transition_combat_state(
-            world,
-            target,
-            core::CombatState::Engaged {
-                target: entity,
-                round_started: std::time::Instant::now(),
-                stance: target_stance,
-            },
-        );
+        let current_target_state = world
+            .query_one::<&core::CombatState>(target)
+            .ok()
+            .and_then(|mut q| q.get().cloned())
+            .unwrap_or(core::CombatState::NotInCombat);
+        if current_target_state == core::CombatState::NotInCombat {
+            let target_stance = core::systems::stance::get_active_stance(world, target);
+            core::systems::combat::transition_combat_state(
+                world,
+                target,
+                core::CombatState::Engaged {
+                    target: entity,
+                    round_started: std::time::Instant::now(),
+                    stance: target_stance,
+                },
+            );
+        }
     }
     conn.send_line("You attack!");
 }
@@ -228,8 +235,8 @@ pub fn cmd_flee(
 
     let exits_exist = match world.query_one::<&core::RoomExits>(room) {
         Ok(mut q) => q.get().is_some_and(|e| {
-            let visible_exits: Vec<_> = e.0.iter().filter(|x| !x.is_hidden()).collect();
-            !visible_exits.is_empty()
+            e.0.iter()
+                .any(|x| !x.is_hidden() && !x.is_closed() && !x.is_locked())
         }),
         Err(_) => false,
     };
@@ -287,5 +294,106 @@ pub fn cmd_stance(
     };
 
     let _ = world.insert(entity, (core::ActiveStance(new_stance), core::Dirty));
+    core::systems::combat::expire_effects_by_condition(
+        world,
+        entity,
+        core::EffectExpireCondition::ChangeStance,
+    );
     conn.send_line(&format!("You adopt a {stance_name} stance."));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::commands::test_helpers::{test_player, test_world};
+
+    #[test]
+    fn test_cmd_kill_does_not_hijack_engaged_mob_and_stance_expires_effects() {
+        let (mut world, _void, room_a, room_b) = test_world();
+        let (p1, mut conn1, conn_reg) = test_player(&mut world, room_a);
+        let (p2, mut conn2, _conn_reg2) = test_player(&mut world, room_a);
+
+        let mob = world.spawn((
+            core::Position::new(room_a),
+            core::Name::new("Orc"),
+            core::Health::new(100),
+            core::Npc::new("orc"),
+            core::CombatState::Engaged {
+                target: p1,
+                round_started: std::time::Instant::now(),
+                stance: None,
+            },
+        ));
+
+        cmd_kill(&mut world, &mut conn2, "kill", "Orc", &conn_reg);
+        let _ = conn2.take_lines();
+
+        let mob_target = world
+            .query_one::<&core::CombatState>(mob)
+            .unwrap()
+            .get()
+            .unwrap()
+            .target();
+        assert_eq!(
+            mob_target,
+            Some(p1),
+            "cmd_kill must not hijack engaged mob aggro"
+        );
+
+        // Flee must fail when only exit is closed
+        let mut closed = core::Exit::new(core::Direction::North, room_b);
+        closed.flags |= core::EXIT_IS_DOOR | core::EXIT_IS_CLOSED;
+        world
+            .insert(room_a, (core::RoomExits(vec![closed]),))
+            .unwrap();
+        world
+            .insert(
+                p1,
+                (core::CombatState::Engaged {
+                    target: mob,
+                    round_started: std::time::Instant::now(),
+                    stance: None,
+                },),
+            )
+            .unwrap();
+        cmd_flee(&mut world, &mut conn1, "flee", "", &conn_reg);
+        let lines = conn1.take_lines();
+        assert!(lines.iter().any(|l| l.contains("nowhere to flee")));
+
+        // cmd_stance must expire ChangeStance script effects
+        world
+            .insert(
+                p2,
+                (core::ActiveScriptEffects {
+                    effects: vec![core::ActiveScriptEffect {
+                        id: "brace".into(),
+                        display_name: "Brace".into(),
+                        source: "brace".into(),
+                        description: "".into(),
+                        remaining_secs: 30,
+                        expire_message: None,
+                        affects_display: None,
+                        show_remaining_time: true,
+                        visible_in_affects: true,
+                        name_prefix: None,
+                        name_suffix: None,
+                        short_desc_override: None,
+                        visible_on_look: false,
+                        look_aura: None,
+                        expire_conditions: vec![core::EffectExpireCondition::ChangeStance],
+                        params: Default::default(),
+                    }],
+                },),
+            )
+            .unwrap();
+        cmd_stance(&mut world, &mut conn2, "stance", "defensive", &conn_reg);
+        let remaining = world
+            .query_one::<&core::ActiveScriptEffects>(p2)
+            .unwrap()
+            .get()
+            .unwrap()
+            .effects
+            .len();
+        assert_eq!(remaining, 0);
+    }
 }

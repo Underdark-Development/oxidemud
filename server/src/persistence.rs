@@ -858,10 +858,7 @@ mod tests {
                 hands: oxide_core::WeaponHands::OneHand,
             },
             oxide_core::AffixNames(vec!["of Precision".to_string()]),
-            oxide_core::AffixModifiers(vec![oxide_core::AffixMod {
-                stat: "hit".to_string(),
-                amount: 2,
-            }]),
+            oxide_core::AffixModifiers(vec![oxide_core::AffixMod::stat("hit", 2)]),
         ));
 
         let mut inv = Inventory::new();

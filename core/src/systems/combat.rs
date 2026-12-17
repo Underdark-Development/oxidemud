@@ -1,5 +1,5 @@
 use crate::dice::DiceRoll;
-use crate::systems::trigger::process_triggers;
+use crate::systems::trigger::{execute_triggered_effects, process_triggers};
 use crate::{
     Armor, CombatState, Corpse, DamageType, Entity, Equipment, EquipmentSlot, Friendly, Health,
     Inventory, LastActivity, LastMessenger, Level, LootRule, Name, Npc, Player, PlayerState,
@@ -68,30 +68,17 @@ fn get_shield(world: &World, entity: Entity) -> Option<Entity> {
         })
 }
 
-/// Check if attacker is dual-wielding (weapon in both Weapon and Shield slots).
+/// Check if attacker is dual-wielding (non-broken one-handed weapon in Weapon slot
+/// and non-broken weapon in Shield slot).
 fn is_dual_wielding(world: &World, entity: Entity) -> bool {
-    let has_weapon = world
-        .query_one::<&Equipment>(entity)
-        .ok()
-        .and_then(|mut q| {
-            q.get().and_then(|eq| {
-                eq.equipped(&EquipmentSlot::Weapon)
-                    .and_then(|e| world.query_one::<&Weapon>(*e).ok())
-                    .and_then(|mut wq| wq.get().map(|w| w.hands == WeaponHands::OneHand))
-            })
-        })
-        .unwrap_or(false);
-
-    if !has_weapon {
+    let Some((_, main_weapon)) = get_weapon_data(world, entity, EquipmentSlot::Weapon) else {
+        return false;
+    };
+    if main_weapon.hands != WeaponHands::OneHand {
         return false;
     }
 
-    // Check if Shield slot has a weapon (not an actual shield)
-    get_shield(world, entity).is_some_and(|s| {
-        world
-            .query_one::<&Weapon>(s)
-            .is_ok_and(|mut q| q.get().is_some())
-    })
+    get_weapon_data(world, entity, EquipmentSlot::Shield).is_some()
 }
 
 /// Get the equipped weapon entity and data for a given slot.
@@ -113,15 +100,32 @@ fn get_weapon_data(world: &World, entity: Entity, slot: EquipmentSlot) -> Option
     Some((weapon_entity, weapon))
 }
 
-pub fn degrade_combat_durability(world: &mut World, attacker: Entity, target: Entity) {
+fn apply_durability_wear(dur: &mut crate::components::Durability) -> bool {
+    if dur.is_broken() || dur.decay_rate <= 0.0 {
+        return false;
+    }
+    if dur.decay_rate >= 1.0 {
+        dur.damage(dur.decay_rate.round().clamp(1.0, u16::MAX as f32) as u16);
+        return true;
+    }
+    if fastrand::f32() < dur.decay_rate {
+        dur.damage(1);
+        return true;
+    }
+    false
+}
+
+pub fn degrade_combat_durability(
+    world: &mut World,
+    attacker: Entity,
+    target: Entity,
+    weapon_slot: EquipmentSlot,
+) {
     let mut attacker_degraded = false;
-    if let Some((weapon_ent, _)) = get_weapon_data(world, attacker, EquipmentSlot::Weapon) {
+    if let Some((weapon_ent, _)) = get_weapon_data(world, attacker, weapon_slot) {
         if let Ok(mut q) = world.query_one::<&mut crate::components::Durability>(weapon_ent) {
             if let Some(dur) = q.get() {
-                if !dur.is_broken() {
-                    dur.damage(1);
-                    attacker_degraded = true;
-                }
+                attacker_degraded = apply_durability_wear(dur);
             }
         }
     }
@@ -147,10 +151,10 @@ pub fn degrade_combat_durability(world: &mut World, attacker: Entity, target: En
                         world.query_one::<&mut crate::components::Durability>(armor_ent)
                     {
                         if let Some(dur) = dur_q.get() {
-                            if !dur.is_broken() {
-                                dur.damage(1);
-                                target_degraded = true;
+                            if dur.is_broken() {
+                                continue;
                             }
+                            target_degraded = apply_durability_wear(dur);
                             break;
                         }
                     }
@@ -184,18 +188,23 @@ pub fn calculate_ac(world: &World, entity: Entity) -> i32 {
         .unwrap_or(Armor { base: 0, bonus: 0 });
 
     // Shield AC bonus (broken shields provide no protection)
-    let shield_bonus = get_shield(world, entity).is_some_and(|s| {
-        let broken = world
-            .query_one::<&crate::components::Durability>(s)
-            .ok()
-            .and_then(|mut q| q.get().map(|d| d.is_broken()))
-            .unwrap_or(false);
-        !broken
-            && world
-                .query_one::<&Armor>(s)
-                .is_ok_and(|mut q| q.get().is_some())
-    }) as i32
-        * 2;
+    let shield_bonus = get_shield(world, entity)
+        .and_then(|s| {
+            let broken = world
+                .query_one::<&crate::components::Durability>(s)
+                .ok()
+                .and_then(|mut q| q.get().map(|d| d.is_broken()))
+                .unwrap_or(false);
+            if broken {
+                None
+            } else {
+                world
+                    .query_one::<&Armor>(s)
+                    .ok()
+                    .and_then(|mut q| q.get().map(|a| a.total()))
+            }
+        })
+        .unwrap_or(0);
 
     // Sum armor from non-broken equipped armor pieces (excluding Weapon/Shield)
     let mut equipped_armor = 0;
@@ -221,18 +230,8 @@ pub fn calculate_ac(world: &World, entity: Entity) -> i32 {
         }
     }
 
-    let mut ac_modifier = 0;
-    if let Ok(mut q) = world.query_one::<&Vec<crate::ActiveEffect>>(entity) {
-        if let Some(effects) = q.get() {
-            for effect in effects {
-                if let (Some(stat), Some(amount)) = (&effect.stat, effect.amount) {
-                    if stat.eq_ignore_ascii_case("ac") || stat.eq_ignore_ascii_case("armor_class") {
-                        ac_modifier += amount;
-                    }
-                }
-            }
-        }
-    }
+    let ac_modifier =
+        crate::systems::skill_use::get_stat_bonus(world, entity, &["ac", "armor_class"]);
 
     10 + level.0 as i32
         + ability_mod(dex)
@@ -240,43 +239,6 @@ pub fn calculate_ac(world: &World, entity: Entity) -> i32 {
         + equipped_armor
         + shield_bonus
         + ac_modifier
-}
-
-/// Fire `on_hit` script triggers attached to the weapon in `slot`.
-fn fire_weapon_on_hit_triggers(
-    world: &mut World,
-    attacker: Entity,
-    target: Entity,
-    slot: EquipmentSlot,
-) {
-    let Some((weapon_ent, _)) = get_weapon_data(world, attacker, slot) else {
-        return;
-    };
-    let Some(triggers) = world
-        .query_one::<&crate::ItemTriggers>(weapon_ent)
-        .ok()
-        .and_then(|mut q| q.get().map(|t| t.0.clone()))
-    else {
-        return;
-    };
-    let Some(bridge) = crate::scripting::get_scripting_bridge() else {
-        return;
-    };
-    for trigger in triggers {
-        if trigger.event == "on_hit" && fastrand::u8(0..100) < trigger.chance {
-            if let Some(ref script) = trigger.script {
-                if !script.is_empty() {
-                    let _ = bridge.execute_trigger(
-                        script,
-                        weapon_ent,
-                        Some(attacker),
-                        Some(target),
-                        world,
-                    );
-                }
-            }
-        }
-    }
 }
 
 /// Calculate to-hit penalty for dual-wielding.
@@ -346,18 +308,7 @@ pub fn calculate_damage(
         }
     }
 
-    let mut dmg_modifier = 0;
-    if let Ok(mut q) = world.query_one::<&Vec<crate::ActiveEffect>>(attacker) {
-        if let Some(effects) = q.get() {
-            for effect in effects {
-                if let (Some(stat), Some(amount)) = (&effect.stat, effect.amount) {
-                    if stat.eq_ignore_ascii_case("damage") {
-                        dmg_modifier += amount;
-                    }
-                }
-            }
-        }
-    }
+    let mut dmg_modifier = crate::systems::skill_use::get_stat_bonus(world, attacker, &["damage"]);
 
     // Weather damage modifiers (damage_fire, damage_lightning, ranged_attack)
     let room_opt = world
@@ -470,18 +421,8 @@ pub fn calculate_hit(
         return HitResult::Hit; // auto-crit
     }
 
-    let mut atk_modifier = 0;
-    if let Ok(mut q) = world.query_one::<&Vec<crate::ActiveEffect>>(attacker) {
-        if let Some(effects) = q.get() {
-            for effect in effects {
-                if let (Some(stat), Some(amount)) = (&effect.stat, effect.amount) {
-                    if stat.eq_ignore_ascii_case("attack") || stat.eq_ignore_ascii_case("hit") {
-                        atk_modifier += amount;
-                    }
-                }
-            }
-        }
-    }
+    let mut atk_modifier =
+        crate::systems::skill_use::get_stat_bonus(world, attacker, &["attack", "hit", "to_hit"]);
 
     // Weather ranged accuracy modifiers
     let room_opt = world
@@ -513,18 +454,7 @@ pub fn calculate_hit(
         }
     }
 
-    let mut dodge_modifier = 0;
-    if let Ok(mut q) = world.query_one::<&Vec<crate::ActiveEffect>>(target) {
-        if let Some(effects) = q.get() {
-            for effect in effects {
-                if let (Some(stat), Some(amount)) = (&effect.stat, effect.amount) {
-                    if stat.eq_ignore_ascii_case("dodge") {
-                        dodge_modifier += amount;
-                    }
-                }
-            }
-        }
-    }
+    let dodge_modifier = crate::systems::skill_use::get_stat_bonus(world, target, &["dodge"]);
 
     if roll + atk_level + ability_mod(str) + dw_penalty + hit_ctx.hit_modifier + atk_modifier
         >= ac + dodge_modifier
@@ -591,22 +521,84 @@ pub fn transition_combat_state(world: &mut World, entity: Entity, new_state: Com
     }
 }
 
+fn apply_weapon_elemental_affix_damage(
+    world: &mut World,
+    attacker: Entity,
+    target: Entity,
+    slot: EquipmentSlot,
+) -> (i32, bool, bool, u64, Option<Entity>) {
+    let Some((weapon_ent, _)) = get_weapon_data(world, attacker, slot) else {
+        return (0, false, false, 0, None);
+    };
+    let mods = world
+        .query_one::<&crate::components::AffixModifiers>(weapon_ent)
+        .ok()
+        .and_then(|mut q| q.get().cloned());
+    let Some(mods) = mods else {
+        return (0, false, false, 0, None);
+    };
+
+    let mut total_dmg = 0;
+    let mut killed = false;
+    let mut unconscious = false;
+    let mut xp_gained: u64 = 0;
+    let mut corpse = None;
+
+    for m in &mods.0 {
+        if let (Some(ref el), Some(ref dice_str)) = (&m.element, &m.dice) {
+            if let (Ok(dt), Ok(dice)) = (el.parse::<DamageType>(), dice_str.parse::<DiceRoll>()) {
+                let roll = dice.roll();
+                let (d, k, u, xp, c) =
+                    apply_damage_with_triggers(world, attacker, target, roll, dt, false);
+                total_dmg += d;
+                if u {
+                    unconscious = true;
+                }
+                if k {
+                    killed = true;
+                    xp_gained = xp_gained.saturating_add(xp);
+                    if corpse.is_none() {
+                        corpse = c;
+                    }
+                    break;
+                }
+            }
+        }
+    }
+
+    (total_dmg, killed, unconscious, xp_gained, corpse)
+}
+
 /// Run one combat pulse for all entities with CombatState.
 /// Returns one outcome per attack swing for the server layer to dispatch as messages.
 pub fn run_combat_pulse(world: &mut World) -> Vec<CombatOutcome> {
-    let attackers: Vec<(Entity, CombatState, Entity)> = {
+    let attacker_ids: Vec<Entity> = {
         let mut q = world.query::<(&CombatState, &Health, &Position)>();
-        q.iter()
-            .map(|(raw, (state, _health, pos))| {
-                let attacker = raw;
-                (attacker, state.clone(), pos.room)
-            })
-            .collect()
+        q.iter().map(|(raw, _)| raw).collect()
     };
 
     let mut outcomes = Vec::new();
 
-    for (attacker, state, room) in attackers {
+    for attacker in attacker_ids {
+        // Re-query current state & room so mutations from earlier swings in this pulse are observed.
+        let Some(state) = world
+            .query_one::<&CombatState>(attacker)
+            .ok()
+            .and_then(|mut q| q.get().cloned())
+        else {
+            continue;
+        };
+        if state == CombatState::NotInCombat {
+            continue;
+        }
+        let Some(room) = world
+            .query_one::<&Position>(attacker)
+            .ok()
+            .and_then(|mut q| q.get().map(|p| p.room))
+        else {
+            continue;
+        };
+
         // Verify attacker still exists and is conscious
         let attacker_conscious = world
             .query_one::<&Health>(attacker)
@@ -626,6 +618,7 @@ pub fn run_combat_pulse(world: &mut World) -> Vec<CombatOutcome> {
                 match state {
                     PlayerState::Dead
                     | PlayerState::Stunned { .. }
+                    | PlayerState::Casting { .. }
                     | PlayerState::Resting(crate::RestState::Sleeping)
                     | PlayerState::Resting(crate::RestState::Unconscious)
                     | PlayerState::Resting(crate::RestState::Dead) => {
@@ -635,7 +628,7 @@ pub fn run_combat_pulse(world: &mut World) -> Vec<CombatOutcome> {
                     | PlayerState::Resting(crate::RestState::Resting) => {
                         attacker_should_stand = true;
                     }
-                    _ => {}
+                    PlayerState::Resting(crate::RestState::Standing) => {}
                 }
             }
         }
@@ -778,17 +771,39 @@ pub fn run_combat_pulse(world: &mut World) -> Vec<CombatOutcome> {
                             .unwrap_or(crate::Level(1))
                             .0;
 
-                        let (final_damage, killed, unconscious, xp_gained, corpse) =
-                            apply_damage(world, attacker, target, damage, damage_type);
+                        let (
+                            mut final_damage,
+                            mut killed,
+                            mut unconscious,
+                            mut xp_gained,
+                            mut corpse,
+                        ) = apply_damage(world, attacker, target, damage, damage_type);
                         if final_damage > 0 {
-                            degrade_combat_durability(world, attacker, target);
+                            degrade_combat_durability(
+                                world,
+                                attacker,
+                                target,
+                                EquipmentSlot::Weapon,
+                            );
                             if !killed {
-                                fire_weapon_on_hit_triggers(
-                                    world,
-                                    attacker,
-                                    target,
-                                    EquipmentSlot::Weapon,
-                                );
+                                let (el_dmg, el_killed, el_unconscious, el_xp, el_corpse) =
+                                    apply_weapon_elemental_affix_damage(
+                                        world,
+                                        attacker,
+                                        target,
+                                        EquipmentSlot::Weapon,
+                                    );
+                                final_damage += el_dmg;
+                                if el_unconscious {
+                                    unconscious = true;
+                                }
+                                if el_killed {
+                                    killed = true;
+                                    xp_gained = xp_gained.saturating_add(el_xp);
+                                    if corpse.is_none() {
+                                        corpse = el_corpse;
+                                    }
+                                }
                             }
                             let kind = if killed {
                                 CombatOutcomeKind::Killed {
@@ -817,7 +832,7 @@ pub fn run_combat_pulse(world: &mut World) -> Vec<CombatOutcome> {
                                 kind,
                             });
                         }
-                        if killed {
+                        if killed || unconscious {
                             continue;
                         }
                     }
@@ -834,18 +849,24 @@ pub fn run_combat_pulse(world: &mut World) -> Vec<CombatOutcome> {
                         });
                     }
                     HitResult::Aborted => {
-                        // Hook has run and aborts default attack messages.
-                        // But if this attack killed/despawned/aborted, we might still check if we are dual-wielding,
-                        // or we might want to continue to offhand. Let's check if target is still valid/conscious.
-                        let target_exists = world.query_one::<&Health>(target).is_ok();
-                        if !target_exists {
+                        let target_conscious = world
+                            .query_one::<&Health>(target)
+                            .ok()
+                            .and_then(|mut q| q.get().map(|h| h.is_conscious()))
+                            .unwrap_or(false);
+                        if !target_conscious {
                             continue;
                         }
                     }
                 }
 
-                // Offhand attack if dual-wielding
-                if is_dual_wielding(world, attacker) {
+                // Offhand attack if dual-wielding and target is still conscious
+                let target_still_conscious = world
+                    .query_one::<&Health>(target)
+                    .ok()
+                    .and_then(|mut q| q.get().map(|h| h.is_conscious()))
+                    .unwrap_or(false);
+                if target_still_conscious && is_dual_wielding(world, attacker) {
                     let oh_hit = calculate_hit(world, attacker, target, true);
                     match oh_hit {
                         HitResult::Hit => {
@@ -863,17 +884,39 @@ pub fn run_combat_pulse(world: &mut World) -> Vec<CombatOutcome> {
                                 .unwrap_or(crate::Level(1))
                                 .0;
 
-                            let (final_damage, killed, unconscious, xp_gained, corpse) =
-                                apply_damage(world, attacker, target, oh_dmg, oh_type);
+                            let (
+                                mut final_damage,
+                                mut killed,
+                                mut unconscious,
+                                mut xp_gained,
+                                mut corpse,
+                            ) = apply_damage(world, attacker, target, oh_dmg, oh_type);
                             if final_damage > 0 {
-                                degrade_combat_durability(world, attacker, target);
+                                degrade_combat_durability(
+                                    world,
+                                    attacker,
+                                    target,
+                                    EquipmentSlot::Shield,
+                                );
                                 if !killed {
-                                    fire_weapon_on_hit_triggers(
-                                        world,
-                                        attacker,
-                                        target,
-                                        EquipmentSlot::Shield,
-                                    );
+                                    let (el_dmg, el_killed, el_unconscious, el_xp, el_corpse) =
+                                        apply_weapon_elemental_affix_damage(
+                                            world,
+                                            attacker,
+                                            target,
+                                            EquipmentSlot::Shield,
+                                        );
+                                    final_damage += el_dmg;
+                                    if el_unconscious {
+                                        unconscious = true;
+                                    }
+                                    if el_killed {
+                                        killed = true;
+                                        xp_gained = xp_gained.saturating_add(el_xp);
+                                        if corpse.is_none() {
+                                            corpse = el_corpse;
+                                        }
+                                    }
                                 }
                                 let kind = if killed {
                                     CombatOutcomeKind::Killed {
@@ -973,26 +1016,29 @@ pub fn run_combat_pulse(world: &mut World) -> Vec<CombatOutcome> {
                 let roll = fastrand::i32(1..=20);
                 let success = roll + dex_mod >= 10;
 
-                if success {
-                    // Move to random room exit if possible
-                    let exits = world
+                let dest_opt = if success {
+                    world
                         .query_one::<&RoomExits>(room)
                         .ok()
-                        .and_then(|mut q| q.get().map(|e| e.0.clone()));
+                        .and_then(|mut q| q.get().map(|e| e.0.clone()))
+                        .and_then(|exits| {
+                            let passable: Vec<_> = exits
+                                .iter()
+                                .filter(|e| !e.is_hidden() && !e.is_closed() && !e.is_locked())
+                                .collect();
+                            if passable.is_empty() {
+                                None
+                            } else {
+                                let idx = fastrand::usize(..passable.len());
+                                Some(passable[idx].dest)
+                            }
+                        })
+                } else {
+                    None
+                };
 
-                    let mut moved = false;
-                    let mut dest_room = room;
-                    if let Some(exits) = exits {
-                        let visible: Vec<_> = exits.iter().filter(|e| !e.is_hidden()).collect();
-                        if !visible.is_empty() {
-                            let idx = fastrand::usize(..visible.len());
-                            let dest = visible[idx].dest;
-                            let _ = world.insert(attacker, (Position::new(dest),));
-                            dest_room = dest;
-                            moved = true;
-                        }
-                    }
-
+                if let Some(dest) = dest_opt {
+                    let _ = world.insert(attacker, (Position::new(dest),));
                     transition_combat_state(world, attacker, CombatState::NotInCombat);
                     outcomes.push(CombatOutcome {
                         attacker,
@@ -1002,13 +1048,10 @@ pub fn run_combat_pulse(world: &mut World) -> Vec<CombatOutcome> {
                         target_name,
                         attacker_is_player,
                         target_is_player,
-                        kind: CombatOutcomeKind::FleeSuccess {
-                            dest: dest_room,
-                            moved,
-                        },
+                        kind: CombatOutcomeKind::FleeSuccess { dest, moved: true },
                     });
                 } else {
-                    // Flee failed: transition back to Engaged
+                    // Flee failed or no passable exit (dead-end / closed / locked): return to Engaged
                     let active_stance = crate::systems::stance::get_active_stance(world, attacker);
                     transition_combat_state(
                         world,
@@ -1040,9 +1083,9 @@ pub fn run_combat_pulse(world: &mut World) -> Vec<CombatOutcome> {
     outcomes
 }
 
-/// Apply damage to target, handling resistance, death, corpse, and XP.
+/// Apply damage to target, handling resistance, triggers, death, corpse, and XP.
 /// Returns `(final_damage, killed, unconscious, xp_gained, corpse_entity)`.
-/// On kill: spawns a corpse, grants XP to attacker, despawens the target.
+/// On kill: spawns a corpse, grants XP to attacker, despawns the target.
 /// `corpse_entity` is `Some(entity)` on kill, `None` otherwise.
 pub fn apply_damage(
     world: &mut World,
@@ -1050,6 +1093,17 @@ pub fn apply_damage(
     target: Entity,
     damage: i32,
     damage_type: DamageType,
+) -> (i32, bool, bool, u64, Option<Entity>) {
+    apply_damage_with_triggers(world, attacker, target, damage, damage_type, true)
+}
+
+pub(crate) fn apply_damage_with_triggers(
+    world: &mut World,
+    attacker: Entity,
+    target: Entity,
+    damage: i32,
+    damage_type: DamageType,
+    fire_triggers: bool,
 ) -> (i32, bool, bool, u64, Option<Entity>) {
     // Check if target is Immortal
     if world
@@ -1070,13 +1124,43 @@ pub fn apply_damage(
         damage
     };
 
-    if final_damage <= 0 {
+    if final_damage < 0 {
+        let heal_amount = -final_damage;
+        let healed = if let Ok(mut q) = world.query_one::<&mut Health>(target) {
+            if let Some(hp) = q.get() {
+                hp.heal(heal_amount);
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        if healed
+            && world
+                .query_one::<&crate::Player>(target)
+                .is_ok_and(|mut q| q.get().is_some())
+        {
+            let _ = world.insert(target, (crate::Dirty,));
+        }
         return (0, false, false, 0, None);
     }
 
-    // Process on_hit triggers on attacker and defender
-    process_triggers(world, attacker, "on_hit");
-    process_triggers(world, target, "on_hit");
+    if final_damage == 0 {
+        return (0, false, false, 0, None);
+    }
+
+    // Process & execute on_hit triggers on attacker and defender
+    if fire_triggers {
+        let atk_triggers = process_triggers(world, attacker, "on_hit");
+        if !atk_triggers.is_empty() {
+            let _ = execute_triggered_effects(world, attacker, Some(target), &atk_triggers);
+        }
+        let def_triggers = process_triggers(world, target, "on_hit");
+        if !def_triggers.is_empty() {
+            let _ = execute_triggered_effects(world, target, Some(attacker), &def_triggers);
+        }
+    }
 
     // Apply damage to target
     let (killed, unconscious) = {
@@ -1136,7 +1220,27 @@ pub fn apply_damage(
                                         .query_one::<&Position>(m_ent)
                                         .ok()
                                         .and_then(|mut q| q.get().map(|p| p.room));
-                                    if m_room == Some(room) {
+                                    let m_conscious = world
+                                        .query_one::<&Health>(m_ent)
+                                        .ok()
+                                        .and_then(|mut q| q.get().map(|h| h.is_conscious()))
+                                        .unwrap_or(false);
+                                    let m_dead_state = world
+                                        .query_one::<&PlayerState>(m_ent)
+                                        .ok()
+                                        .and_then(|mut q| {
+                                            q.get().map(|ps| {
+                                                matches!(
+                                                    ps,
+                                                    PlayerState::Dead
+                                                        | PlayerState::Resting(
+                                                            crate::RestState::Dead
+                                                        )
+                                                )
+                                            })
+                                        })
+                                        .unwrap_or(false);
+                                    if m_room == Some(room) && m_conscious && !m_dead_state {
                                         group_members_in_room.push(m_ent);
                                     }
                                 }
@@ -1147,7 +1251,7 @@ pub fn apply_damage(
             }
         }
 
-        let mut xp_gained = 0;
+        let mut xp_gained: u64 = 0;
 
         if group_members_in_room.len() > 1 {
             let n = group_members_in_room.len();
@@ -2176,7 +2280,7 @@ mod tests {
             .unwrap()
             .equip(EquipmentSlot::Torso, armor);
 
-        degrade_combat_durability(&mut world, attacker, target);
+        degrade_combat_durability(&mut world, attacker, target, EquipmentSlot::Weapon);
 
         let w_dur = world
             .query_one::<&crate::components::Durability>(weapon)
@@ -2192,5 +2296,151 @@ mod tests {
             .current;
         assert_eq!(w_dur, 9);
         assert_eq!(a_dur, 9);
+    }
+
+    #[test]
+    fn test_absorption_heals_instead_of_damaging() {
+        let (mut world, attacker, target) = setup_world();
+        {
+            let mut q = world.query_one::<&mut Health>(target).unwrap();
+            q.get().unwrap().current = 20;
+        }
+        let mut map = std::collections::HashMap::new();
+        map.insert(DamageType::Fire, -1.0);
+        world.insert(target, (Resistance(map),)).unwrap();
+
+        let (dmg, killed, unconscious, _xp, _corpse) =
+            apply_damage(&mut world, attacker, target, 20, DamageType::Fire);
+        assert_eq!(dmg, 0);
+        assert!(!killed);
+        assert!(!unconscious);
+        let hp = world
+            .query_one::<&Health>(target)
+            .unwrap()
+            .get()
+            .unwrap()
+            .current;
+        assert_eq!(hp, 40, "absorbed damage must heal the target");
+    }
+
+    #[test]
+    fn test_durability_skips_broken_torso_and_offhand_degrades_shield_slot() {
+        let (mut world, attacker, target) = setup_world();
+        let offhand_wep = world.spawn((
+            Weapon {
+                damage_dice: "1d4".parse().unwrap(),
+                damage_type: DamageType::Pierce,
+                speed: 1.5,
+                range: crate::WeaponRange::Melee,
+                hands: WeaponHands::OneHand,
+            },
+            crate::components::Durability::new(10),
+        ));
+        let broken_torso = world.spawn((
+            Armor { base: 3, bonus: 0 },
+            crate::components::Durability {
+                current: 0,
+                max: 10,
+                decay_rate: 1.0,
+            },
+        ));
+        let head_armor = world.spawn((
+            Armor { base: 2, bonus: 0 },
+            crate::components::Durability {
+                current: 10,
+                max: 10,
+                decay_rate: 2.0,
+            },
+        ));
+        let mut atk_eq = Equipment::new();
+        atk_eq.equip(EquipmentSlot::Shield, offhand_wep);
+        world.insert(attacker, (atk_eq,)).unwrap();
+
+        let mut tgt_eq = Equipment::new();
+        tgt_eq.equip(EquipmentSlot::Torso, broken_torso);
+        tgt_eq.equip(EquipmentSlot::Head, head_armor);
+        world.insert(target, (tgt_eq,)).unwrap();
+
+        degrade_combat_durability(&mut world, attacker, target, EquipmentSlot::Shield);
+
+        assert_eq!(
+            world
+                .query_one::<&crate::components::Durability>(offhand_wep)
+                .unwrap()
+                .get()
+                .unwrap()
+                .current,
+            9
+        );
+        assert_eq!(
+            world.query_one::<&crate::components::Durability>(head_armor).unwrap().get().unwrap().current,
+            8,
+            "broken Torso must not block Head armor degradation, and decay_rate=2.0 must apply 2 wear"
+        );
+    }
+
+    #[test]
+    fn test_calculate_ac_uses_real_shield_armor_and_affixes() {
+        let (mut world, _attacker, target) = setup_world();
+        let ac_base = calculate_ac(&world, target);
+
+        let shield = world.spawn((
+            Armor { base: 5, bonus: 1 },
+            crate::components::AffixModifiers(vec![crate::AffixMod::stat("ac", 2)]),
+        ));
+        let mut eq = Equipment::new();
+        eq.equip(EquipmentSlot::Shield, shield);
+        world.insert(target, (eq,)).unwrap();
+
+        let ac_with_shield = calculate_ac(&world, target);
+        assert_eq!(ac_with_shield, ac_base + 8);
+    }
+
+    #[test]
+    fn test_flee_fails_in_dead_end_or_closed_exit_and_casting_no_auto_attack() {
+        let mut world = World::new();
+        let room_a = world.spawn((crate::Room::new("Dead End", "No way out."),));
+        let room_b = world.spawn((crate::Room::new("Locked Beyond", "Locked."),));
+        let mut closed_exit = crate::Exit::new(crate::Direction::North, room_b);
+        closed_exit.flags |= crate::EXIT_IS_DOOR | crate::EXIT_IS_CLOSED;
+        world
+            .insert(room_a, (RoomExits(vec![closed_exit]),))
+            .unwrap();
+
+        let target = world.spawn((Position::new(room_a), Health::new(100), Name::new("Goblin")));
+        let fleer = world.spawn((
+            Position::new(room_a),
+            Health::new(100),
+            Attributes::new(10, 50, 10, 10, 10, 10),
+            Name::new("Runner"),
+            CombatState::Fleeing {
+                target,
+                attempts: 0,
+            },
+        ));
+        let caster = world.spawn((
+            Position::new(room_a),
+            Health::new(100),
+            Name::new("Mage"),
+            PlayerState::Casting { remaining_ms: 1000 },
+            CombatState::Engaged {
+                target,
+                round_started: std::time::Instant::now(),
+                stance: None,
+            },
+        ));
+
+        let outcomes = run_combat_pulse(&mut world);
+        // Caster must not auto-attack
+        assert!(!outcomes.iter().any(|o| o.attacker == caster));
+        // Fleer must remain Engaged because only exit is closed
+        assert!(matches!(
+            world
+                .query_one::<&CombatState>(fleer)
+                .unwrap()
+                .get()
+                .unwrap(),
+            CombatState::Engaged { .. }
+        ));
     }
 }

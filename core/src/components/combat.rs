@@ -204,7 +204,7 @@ pub struct CombatStats {
 pub struct ActiveStance(pub Option<String>);
 
 /// Damage type → multiplier. 1.0 = normal, 2.0 = vulnerable,
-/// 0.5 = resistant, 0.0 = immune, -1.0 = absorbed (healed).
+/// 0.5 = resistant, 0.0 = immune, -1.0 = absorbed (healed; `apply` returns negative).
 #[derive(Debug, Clone)]
 pub struct Resistance(pub HashMap<DamageType, f32>);
 
@@ -213,14 +213,16 @@ impl Resistance {
         self.0.get(dt).copied().unwrap_or(1.0)
     }
 
+    /// Returns positive damage dealt, `0` if immune, or negative amount (`-heal`)
+    /// when `multiplier < 0.0` (damage absorption).
     pub fn apply(&self, amount: i32, dt: &DamageType) -> i32 {
         let mult = self.multiplier(dt);
         if mult == 0.0 {
             return 0;
         }
         if mult < 0.0 {
-            // Absorbed — heal instead
-            return (amount as f32 * -mult) as i32;
+            // Absorbed — return negative amount so callers heal |val| instead of dealing damage.
+            return -((amount as f32 * -mult).round() as i32);
         }
         (amount as f32 * mult).round() as i32
     }

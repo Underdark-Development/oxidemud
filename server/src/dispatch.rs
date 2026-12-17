@@ -83,7 +83,32 @@ pub fn process_combat_pulse_results(
                                                     .query_one::<&oxide_core::Position>(m_ent)
                                                     .ok()
                                                     .and_then(|mut q| q.get().map(|p| p.room));
-                                                if m_room == Some(room) {
+                                                let m_conscious = world
+                                                    .query_one::<&Health>(m_ent)
+                                                    .ok()
+                                                    .and_then(|mut q| {
+                                                        q.get().map(|h| h.is_conscious())
+                                                    })
+                                                    .unwrap_or(false);
+                                                let m_dead_state = world
+                                                    .query_one::<&oxide_core::PlayerState>(m_ent)
+                                                    .ok()
+                                                    .and_then(|mut q| {
+                                                        q.get().map(|ps| {
+                                                            matches!(
+                                                                ps,
+                                                                oxide_core::PlayerState::Dead
+                                                                    | oxide_core::PlayerState::Resting(
+                                                                        oxide_core::RestState::Dead
+                                                                    )
+                                                            )
+                                                        })
+                                                    })
+                                                    .unwrap_or(false);
+                                                if m_room == Some(room)
+                                                    && m_conscious
+                                                    && !m_dead_state
+                                                {
                                                     players_to_award.push(m_ent);
                                                 }
                                             }
@@ -274,17 +299,19 @@ pub fn dispatch_combat_outcomes(
                                         &templates,
                                     );
                                     for spawn in spawns {
-                                        if let Some(item) =
-                                            oxide_core::systems::loot::spawn_loot_item(
-                                                world, &spawn, &templates,
-                                            )
-                                        {
-                                            // Add item to corpse's inventory
-                                            if let Ok(mut q) =
-                                                world.query_one::<&mut Inventory>(corpse_ent)
+                                        for _ in 0..spawn.count.max(1) {
+                                            if let Some(item) =
+                                                oxide_core::systems::loot::spawn_loot_item(
+                                                    world, &spawn, &templates,
+                                                )
                                             {
-                                                if let Some(inv) = q.get() {
-                                                    inv.0.push(item);
+                                                // Add item to corpse's inventory
+                                                if let Ok(mut q) =
+                                                    world.query_one::<&mut Inventory>(corpse_ent)
+                                                {
+                                                    if let Some(inv) = q.get() {
+                                                        inv.0.push(item);
+                                                    }
                                                 }
                                             }
                                         }

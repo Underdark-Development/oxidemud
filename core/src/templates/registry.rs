@@ -203,6 +203,18 @@ impl TemplateRegistry {
                 }
             }
 
+            // Armor validation
+            if let Some(ref a) = item.armor {
+                if a.base < 0 {
+                    errors.push(ValidationError {
+                        template_type: "item",
+                        template_id: id.clone(),
+                        field: "armor.base".into(),
+                        message: format!("armor base ({}) cannot be negative", a.base),
+                    });
+                }
+            }
+
             // Allowed races
             for race_id in &item.allowed_races {
                 if !self.races.contains_key(race_id) {
@@ -663,6 +675,17 @@ impl TemplateRegistry {
     /// Validate non-fatal template consistency warnings (e.g. mismatched bidirectional exit distances).
     pub fn validate_warnings(&self) -> Vec<ValidationWarning> {
         let mut warnings = Vec::new();
+
+        for (id, item) in &self.items {
+            if item.item_type == "armor" && item.armor.is_none() {
+                warnings.push(ValidationWarning {
+                    template_type: "item",
+                    template_id: id.clone(),
+                    field: "armor".into(),
+                    message: "armor item has no [armor] base/bonus section".into(),
+                });
+            }
+        }
 
         for (area_id, area) in &self.areas {
             for (room_id, room) in &area.rooms {

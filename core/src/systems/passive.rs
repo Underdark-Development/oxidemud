@@ -42,7 +42,7 @@ pub fn apply_racial_passives(
         }
     }
 
-    apply_passive_effects(world, entity, &effects);
+    apply_passive_effects(world, entity, "passive:race:", &effects);
     descriptions
 }
 
@@ -102,7 +102,7 @@ pub fn apply_class_passives(
         }
     }
 
-    apply_passive_effects(world, entity, &effects);
+    apply_passive_effects(world, entity, "passive:class:", &effects);
     descriptions
 }
 
@@ -119,8 +119,13 @@ pub fn apply_all_passives(
     descriptions
 }
 
-/// Remove all passive-sourced ActiveEffects and replace with given.
-fn apply_passive_effects(world: &mut World, entity: Entity, new_effects: &[ActiveEffect]) {
+/// Replace passive-sourced ActiveEffects matching `source_prefix`, keeping all others.
+fn apply_passive_effects(
+    world: &mut World,
+    entity: Entity,
+    source_prefix: &str,
+    new_effects: &[ActiveEffect],
+) {
     let existing = world
         .query_one::<&Vec<ActiveEffect>>(entity)
         .ok()
@@ -129,7 +134,7 @@ fn apply_passive_effects(world: &mut World, entity: Entity, new_effects: &[Activ
 
     let filtered: Vec<ActiveEffect> = existing
         .into_iter()
-        .filter(|e| !e.source.starts_with("passive:"))
+        .filter(|e| !e.source.starts_with(source_prefix))
         .collect();
 
     let _ = world.remove_one::<Vec<ActiveEffect>>(entity);
@@ -155,7 +160,11 @@ mod tests {
                 id: "adaptability".into(),
                 name: "Adaptability".into(),
                 description: "Versatile and adaptable.".into(),
-                effects: vec![],
+                effects: vec![crate::templates::PassiveEffect {
+                    effect_type: "stat".into(),
+                    target: "charisma".into(),
+                    amount: Some(1),
+                }],
                 params: std::collections::HashMap::new(),
             },
         );
@@ -269,5 +278,24 @@ mod tests {
 
         let descs = apply_all_passives(&mut world, e, &templates);
         assert_eq!(descs.len(), 3); // 2 racial + 1 class
+
+        let effects = world
+            .query_one::<&Vec<ActiveEffect>>(e)
+            .unwrap()
+            .get()
+            .unwrap()
+            .clone();
+        assert!(
+            effects
+                .iter()
+                .any(|ef| ef.source.starts_with("passive:race:")),
+            "apply_class_passives must preserve racial passive effects"
+        );
+        assert!(
+            effects
+                .iter()
+                .any(|ef| ef.source.starts_with("passive:class:")),
+            "class passive effects must be present"
+        );
     }
 }

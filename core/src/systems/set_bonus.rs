@@ -121,18 +121,23 @@ pub fn evaluate_set_bonuses(
     merged.extend(active_bonuses);
     let _ = world.insert(entity, (merged,));
 
-    // Collect set bonus changes (for callers to react to)
+    // Collect set bonus changes across both current and previously active sets
+    // so dropping from N -> 0 pieces is emitted as well.
     let mut changes: Vec<SetBonusChange> = Vec::new();
     let old_counts = &old_tracker.0;
-    for (set_id, new_count) in &counts {
+    let mut all_set_ids: std::collections::HashSet<&String> = counts.keys().collect();
+    all_set_ids.extend(old_counts.keys());
+
+    for set_id in all_set_ids {
+        let new_count = counts.get(set_id).copied().unwrap_or(0);
         let old_count = old_counts.get(set_id).copied().unwrap_or(0);
-        if *new_count != old_count {
+        if new_count != old_count {
             let active_tiers: Vec<u8> = set_defs
                 .get(set_id)
                 .map(|def| {
                     def.bonuses
                         .iter()
-                        .filter(|b| *new_count >= b.min_pieces)
+                        .filter(|b| new_count >= b.min_pieces)
                         .map(|b| b.min_pieces)
                         .collect()
                 })
@@ -140,12 +145,12 @@ pub fn evaluate_set_bonuses(
             let set_name = set_defs
                 .get(set_id)
                 .map(|d| d.name.clone())
-                .unwrap_or_default();
+                .unwrap_or_else(|| set_id.clone());
             changes.push(SetBonusChange {
                 set_id: set_id.clone(),
                 set_name,
                 old_count,
-                new_count: *new_count,
+                new_count,
                 active_tiers,
             });
         }
@@ -275,5 +280,19 @@ mod tests {
         assert_eq!(effects.len(), 1);
         assert_eq!(effects[0].stat, Some("constitution".to_string()));
         assert_eq!(effects[0].amount, Some(2));
+        drop(q_effects);
+
+        // Removing the last piece must emit a N -> 0 change
+        world
+            .query_one::<&mut Equipment>(e)
+            .unwrap()
+            .get()
+            .unwrap()
+            .unequip(&crate::EquipmentSlot::Torso);
+        let changes = evaluate_set_bonuses(&mut world, e, &set_defs);
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].old_count, 1);
+        assert_eq!(changes[0].new_count, 0);
+        assert!(changes[0].active_tiers.is_empty());
     }
 }

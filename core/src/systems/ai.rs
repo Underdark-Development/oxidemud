@@ -114,7 +114,7 @@ pub fn run_ai_pulse(world: &mut World) {
             .and_then(|mut q| q.get().cloned())
             .unwrap_or(CombatState::NotInCombat);
 
-        let npc = match world
+        let mut npc = match world
             .query_one::<&Npc>(entity)
             .ok()
             .and_then(|mut q| q.get().cloned())
@@ -124,10 +124,14 @@ pub fn run_ai_pulse(world: &mut World) {
         };
 
         let old_state = state.clone();
-        let new_state = tick_ai(state, &combat_state, &npc, world, entity);
+        let old_attempts = npc.flee_attempts;
+        let new_state = tick_ai(state, &combat_state, &mut npc, world, entity);
 
         if new_state != old_state {
             let _ = world.insert(entity, (new_state,));
+        }
+        if npc.flee_attempts != old_attempts {
+            let _ = world.insert(entity, (npc,));
         }
     }
 }
@@ -137,17 +141,23 @@ pub fn run_ai_pulse(world: &mut World) {
 fn tick_ai(
     state: AiState,
     combat_state: &CombatState,
-    npc: &Npc,
+    npc: &mut Npc,
     world: &mut World,
     entity: Entity,
 ) -> AiState {
-    // Combat ended — transition out of combat AI states
+    // Combat ended — reset flee counter and transition out of combat AI states
+    if !combat_state.is_in_combat() {
+        npc.flee_attempts = 0;
+    }
     if matches!(state, AiState::Combat) && !combat_state.is_in_combat() {
         let current_room = world
             .query_one::<&Position>(entity)
             .ok()
             .and_then(|mut q| q.get().map(|p| p.room));
-        return current_room.map_or(AiState::Idle, |room| AiState::Return { home: room });
+        return npc
+            .spawn_room
+            .or(current_room)
+            .map_or(AiState::Idle, |room| AiState::Return { home: room });
     }
 
     if matches!(state, AiState::Flee { .. }) && !combat_state.is_in_combat() {
@@ -156,16 +166,19 @@ fn tick_ai(
 
     // In combat — handle combat-specific logic
     if combat_state.is_in_combat() {
-        // Check flee threshold when engaged
-        if matches!(combat_state, CombatState::Engaged { .. }) {
+        // Check flee threshold when engaged (capped at 3 attempts per engagement)
+        if matches!(combat_state, CombatState::Engaged { .. }) && npc.flee_attempts < 3 {
             if let Some(health) = world
                 .query_one::<&Health>(entity)
                 .ok()
                 .and_then(|mut q| q.get().cloned())
             {
-                if (health.current as f32 / health.max as f32) < 0.25 {
+                if health.max > 0 && (health.current as f32 / health.max as f32) < 0.25 {
+                    npc.flee_attempts = npc.flee_attempts.saturating_add(1);
                     try_flee(world, entity);
-                    return AiState::Flee { attempts: 0 };
+                    return AiState::Flee {
+                        attempts: npc.flee_attempts,
+                    };
                 }
             }
         }
@@ -272,36 +285,44 @@ fn tick_patrol(
             .filter(|wps| !wps.is_empty());
 
         if let Some(route) = route {
-            {
-                let len = route.len();
-                if index < len {
-                    let _ = world.insert(entity, (Position::new(route[index]),));
-                }
-
-                let is_loop = len >= 2 && route[0] == route[len - 1];
-                let (next_index, next_forward) = if is_loop {
-                    ((index + 1) % len, true)
-                } else if forward {
-                    if index + 1 >= len {
-                        (index.saturating_sub(1), false)
-                    } else {
-                        (index + 1, true)
-                    }
-                } else if index == 0 {
-                    (1, true)
-                } else {
-                    (index - 1, false)
-                };
-
+            let len = route.len();
+            if index < len {
+                let _ = world.insert(entity, (Position::new(route[index]),));
+            }
+            if len <= 1 {
                 if check_aggro(world, entity, npc) {
                     return AiState::Combat;
                 }
                 return AiState::Patrol {
                     counter: 0,
-                    index: next_index,
-                    forward: next_forward,
+                    index: 0,
+                    forward: true,
                 };
             }
+
+            let is_loop = route[0] == route[len - 1];
+            let (next_index, next_forward) = if is_loop {
+                ((index + 1) % len, true)
+            } else if forward {
+                if index + 1 >= len {
+                    (index.saturating_sub(1), false)
+                } else {
+                    (index + 1, true)
+                }
+            } else if index == 0 {
+                (1, true)
+            } else {
+                (index - 1, false)
+            };
+
+            if check_aggro(world, entity, npc) {
+                return AiState::Combat;
+            }
+            return AiState::Patrol {
+                counter: 0,
+                index: next_index,
+                forward: next_forward,
+            };
         }
         // No route — fall back to random wander (respect bounds if set)
         let bounds = world
@@ -366,7 +387,7 @@ fn do_wander_move(world: &mut World, entity: Entity, bounds: Option<&WanderBound
     let visible: Vec<_> = exits
         .iter()
         .filter(|e| {
-            if e.is_hidden() {
+            if e.is_hidden() || e.is_closed() || e.is_locked() {
                 return false;
             }
             if let Some(b) = bounds {
@@ -405,6 +426,36 @@ fn check_aggro(world: &mut World, entity: Entity, npc: &Npc) -> bool {
     };
 
     for target in targets {
+        let is_conscious = world
+            .query_one::<&Health>(target)
+            .ok()
+            .and_then(|mut q| q.get().map(|h| h.is_conscious()))
+            .unwrap_or(false);
+        if !is_conscious {
+            continue;
+        }
+        let is_untargetable_state = world
+            .query_one::<&PlayerState>(target)
+            .ok()
+            .and_then(|mut q| {
+                q.get().map(|s| {
+                    matches!(
+                        s,
+                        PlayerState::Dead | PlayerState::Resting(crate::RestState::Dead)
+                    )
+                })
+            })
+            .unwrap_or(false);
+        let is_immortal_or_wizin = world
+            .query_one::<&crate::components::Immortal>(target)
+            .is_ok_and(|mut q| q.get().is_some())
+            || world
+                .query_one::<&crate::components::Wizin>(target)
+                .is_ok_and(|mut q| q.get().is_some_and(|w| w.0 > 0));
+        if is_untargetable_state || is_immortal_or_wizin {
+            continue;
+        }
+
         // Aggro unfriendly NPCs
         if npc.aggro_mobs
             && world
@@ -438,30 +489,23 @@ fn check_aggro(world: &mut World, entity: Entity, npc: &Npc) -> bool {
                 .query_one::<&crate::Player>(target)
                 .is_ok_and(|mut q| q.get().is_some())
             {
-                let is_ghost = world
-                    .query_one::<&crate::PlayerState>(target)
+                let standing = world
+                    .query_one::<&crate::components::FactionStanding>(target)
                     .ok()
-                    .and_then(|mut q| q.get().map(|s| matches!(s, crate::PlayerState::Dead)))
-                    .unwrap_or(false);
-                if !is_ghost {
-                    let standing = world
-                        .query_one::<&crate::components::FactionStanding>(target)
-                        .ok()
-                        .and_then(|mut q| q.get().map(|fs| fs.standing(&fac.faction_id)))
-                        .unwrap_or(0);
-                    if standing < fac.aggro_below {
-                        let stance = crate::systems::stance::get_active_stance(world, entity);
-                        crate::systems::combat::transition_combat_state(
-                            world,
-                            entity,
-                            CombatState::Engaged {
-                                target,
-                                round_started: std::time::Instant::now(),
-                                stance,
-                            },
-                        );
-                        return true;
-                    }
+                    .and_then(|mut q| q.get().map(|fs| fs.standing(&fac.faction_id)))
+                    .unwrap_or(0);
+                if standing < fac.aggro_below {
+                    let stance = crate::systems::stance::get_active_stance(world, entity);
+                    crate::systems::combat::transition_combat_state(
+                        world,
+                        entity,
+                        CombatState::Engaged {
+                            target,
+                            round_started: std::time::Instant::now(),
+                            stance,
+                        },
+                    );
+                    return true;
                 }
             }
         }
@@ -472,15 +516,6 @@ fn check_aggro(world: &mut World, entity: Entity, npc: &Npc) -> bool {
                 .query_one::<&crate::Player>(target)
                 .is_ok_and(|mut q| q.get().is_some())
         {
-            let is_ghost = world
-                .query_one::<&crate::PlayerState>(target)
-                .ok()
-                .and_then(|mut q| q.get().map(|s| matches!(s, crate::PlayerState::Dead)))
-                .unwrap_or(false);
-            if is_ghost {
-                continue;
-            }
-
             let target_level = world
                 .query_one::<&Level>(target)
                 .ok()
@@ -1086,5 +1121,184 @@ mod tests {
             .unwrap()
             .room;
         assert_eq!(pos, room_a);
+    }
+
+    #[test]
+    fn test_ai_return_uses_spawn_room_and_patrol_single_waypoint_safe() {
+        let mut world = World::new();
+        let spawn_room = world.spawn(());
+        let away_room = world.spawn(());
+
+        let mob = world.spawn((
+            Position::new(away_room),
+            Health::new(50),
+            Npc::new("guard").with_spawn_room(spawn_room),
+            Level(1),
+            Name::new("Guard"),
+            AiState::Combat,
+            CombatState::NotInCombat,
+            PlayerState::Resting(crate::RestState::Standing),
+        ));
+
+        run_ai_pulse(&mut world);
+        let ai = world
+            .query_one::<&AiState>(mob)
+            .unwrap()
+            .get()
+            .unwrap()
+            .clone();
+        assert_eq!(ai, AiState::Return { home: spawn_room });
+
+        // Single-waypoint patrol must not go OOB to index 1
+        let patrol_mob = world.spawn((
+            Position::new(spawn_room),
+            Health::new(50),
+            Npc::new("sentry").with_ai_mode("patrol"),
+            Level(1),
+            Name::new("Sentry"),
+            PatrolRoute(vec![spawn_room]),
+            AiState::Patrol {
+                counter: 5,
+                index: 0,
+                forward: false,
+            },
+            PlayerState::Resting(crate::RestState::Standing),
+        ));
+        run_ai_pulse(&mut world);
+        let patrol_ai = world
+            .query_one::<&AiState>(patrol_mob)
+            .unwrap()
+            .get()
+            .unwrap()
+            .clone();
+        assert_eq!(
+            patrol_ai,
+            AiState::Patrol {
+                counter: 0,
+                index: 0,
+                forward: true,
+            }
+        );
+    }
+
+    #[test]
+    fn test_ai_wander_skips_closed_locked_and_aggro_skips_untargetable() {
+        let mut world = World::new();
+        let room_a = world.spawn(());
+        let room_b = world.spawn(());
+        let mut closed_exit = crate::Exit::new(crate::Direction::North, room_b);
+        closed_exit.flags |= crate::EXIT_IS_DOOR | crate::EXIT_IS_CLOSED;
+        world
+            .insert(room_a, (RoomExits(vec![closed_exit]),))
+            .unwrap();
+
+        let wanderer = world.spawn((
+            Position::new(room_a),
+            Health::new(50),
+            Npc::new("wanderer").with_ai_mode("wander"),
+            Level(1),
+            Name::new("Wanderer"),
+            AiState::Wander {
+                counter: WANDER_PULSE_THRESHOLD - 1,
+            },
+            PlayerState::Resting(crate::RestState::Standing),
+        ));
+        run_ai_pulse(&mut world);
+        assert_eq!(
+            world
+                .query_one::<&Position>(wanderer)
+                .unwrap()
+                .get()
+                .unwrap()
+                .room,
+            room_a
+        );
+
+        let npc = Npc::new_with_aggro("orc", 0, true, false, vec![]);
+        let aggro_mob = world.spawn((
+            Position::new(room_a),
+            Health::new(50),
+            npc.clone(),
+            Level(10),
+            Name::new("Orc"),
+            AiState::Aggro { hunt_target: None },
+            PlayerState::Resting(crate::RestState::Standing),
+        ));
+        // Unconscious, Immortal, and Wizin players must be ignored
+        let _unconscious_p = world.spawn((
+            crate::Player::new(1),
+            Position::new(room_a),
+            Health {
+                current: -2,
+                max: 50,
+            },
+            Level(1),
+            Name::new("Downed"),
+            PlayerState::Resting(crate::RestState::Unconscious),
+        ));
+        let _immortal_p = world.spawn((
+            crate::Player::new(2),
+            Position::new(room_a),
+            Health::new(50),
+            Level(1),
+            Name::new("Imm"),
+            crate::components::Immortal,
+            PlayerState::Resting(crate::RestState::Standing),
+        ));
+        let _wizin_p = world.spawn((
+            crate::Player::new(3),
+            Position::new(room_a),
+            Health::new(50),
+            Level(1),
+            Name::new("Wiz"),
+            crate::components::Wizin(1),
+            PlayerState::Resting(crate::RestState::Standing),
+        ));
+
+        assert!(!check_aggro(&mut world, aggro_mob, &npc));
+    }
+
+    #[test]
+    fn test_ai_flee_attempts_capped() {
+        let mut world = World::new();
+        let room = world.spawn(());
+        let player = world.spawn((Position::new(room), Health::new(100)));
+        let mob = world.spawn((
+            Position::new(room),
+            Health {
+                current: 10,
+                max: 100,
+            },
+            Npc::new("coward"),
+            Level(1),
+            Name::new("Coward"),
+            AiState::Combat,
+            CombatState::Engaged {
+                target: player,
+                round_started: std::time::Instant::now(),
+                stance: None,
+            },
+            PlayerState::Resting(crate::RestState::Standing),
+        ));
+
+        for _ in 0..3 {
+            run_ai_pulse(&mut world);
+            // Simulate flee failure resetting combat state to Engaged
+            let _ = world.insert(
+                mob,
+                (CombatState::Engaged {
+                    target: player,
+                    round_started: std::time::Instant::now(),
+                    stance: None,
+                },),
+            );
+        }
+
+        // 4th pulse: flee_attempts == 3, so mob must stay Engaged rather than trying to flee again
+        run_ai_pulse(&mut world);
+        assert!(matches!(
+            world.query_one::<&CombatState>(mob).unwrap().get().unwrap(),
+            CombatState::Engaged { .. }
+        ));
     }
 }

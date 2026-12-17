@@ -726,6 +726,14 @@ pub struct ContainerDef {
     pub key_template_id: Option<String>,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ArmorDef {
+    #[serde(default)]
+    pub base: i32,
+    #[serde(default)]
+    pub bonus: i32,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DurabilityDef {
     pub max: u16,
@@ -772,6 +780,8 @@ pub struct ItemTemplate {
     pub requires_skill: Option<SkillRequirement>,
     #[serde(default)]
     pub weapon: Option<WeaponDef>,
+    #[serde(default)]
+    pub armor: Option<ArmorDef>,
     #[serde(default)]
     pub equipment: Option<EquipmentDef>,
     #[serde(default)]

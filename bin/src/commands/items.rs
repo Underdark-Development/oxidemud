@@ -292,6 +292,18 @@ fn evaluate_equipment_sets(world: &mut World, entity: core::Entity) -> Option<St
                         change.set_name, tier_str
                     ));
                 }
+            } else if change.new_count < change.old_count {
+                if change.new_count == 0 {
+                    msgs.push(format!(
+                        "You are no longer wearing any pieces of the {} set.",
+                        change.set_name
+                    ));
+                } else {
+                    msgs.push(format!(
+                        "Your {} pieces drop to {}.",
+                        change.set_name, change.new_count
+                    ));
+                }
             }
         }
         if msgs.is_empty() {
@@ -433,8 +445,12 @@ pub fn cmd_wear(
         conn.send_line(&msg);
     }
 
-    for trigger in core::systems::trigger::process_triggers(world, entity, "on_wear") {
-        conn.send_line(&trigger_message(&trigger, world));
+    let triggers = core::systems::trigger::process_triggers(world, entity, "on_wear");
+    for trigger in &triggers {
+        conn.send_line(&trigger_message(trigger, world));
+    }
+    for msg in core::execute_triggered_effects(world, entity, None, &triggers) {
+        conn.send_line(&msg);
     }
     notify_equip_commands(world, conn, item);
     let _ = world.insert(entity, (core::Dirty,));
@@ -591,8 +607,12 @@ pub fn cmd_wield(
         conn.send_line(&msg);
     }
 
-    for trigger in core::systems::trigger::process_triggers(world, entity, "on_wear") {
-        conn.send_line(&trigger_message(&trigger, world));
+    let triggers = core::systems::trigger::process_triggers(world, entity, "on_wear");
+    for trigger in &triggers {
+        conn.send_line(&trigger_message(trigger, world));
+    }
+    for msg in core::execute_triggered_effects(world, entity, None, &triggers) {
+        conn.send_line(&msg);
     }
     notify_equip_commands(world, conn, item);
     let _ = world.insert(entity, (core::Dirty,));
@@ -658,8 +678,12 @@ pub fn cmd_remove(
         conn.send_line(&msg);
     }
 
-    for trigger in core::systems::trigger::process_triggers(world, entity, "on_remove") {
-        conn.send_line(&trigger_message(&trigger, world));
+    let triggers = core::systems::trigger::process_triggers(world, entity, "on_remove");
+    for trigger in &triggers {
+        conn.send_line(&trigger_message(trigger, world));
+    }
+    for msg in core::execute_triggered_effects(world, entity, None, &triggers) {
+        conn.send_line(&msg);
     }
     let _ = world.insert(entity, (core::Dirty,));
 }

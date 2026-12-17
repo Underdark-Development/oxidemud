@@ -14,6 +14,9 @@ allowed_classes = ["mage"]
 [equipment]
 slot = "head"
 
+[armor]
+base = 1
+
 [set]
 id = "apprentice_set"
 piece_type = "hat"

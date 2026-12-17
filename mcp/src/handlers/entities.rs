@@ -133,10 +133,23 @@ pub async fn get_item(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -> 
         Err(e) => return format!("Error: {e}"),
     };
     match registry.get_item(&p.id) {
-        Some(item) => format!(
-            "id: {}\nname: {}\ntype: {}\nrarity: {}\nquality: {}\ndescription: {}",
-            p.id, item.name, item.item_type, item.rarity, item.quality, item.description
-        ),
+        Some(item) => {
+            let armor_line = item
+                .armor
+                .as_ref()
+                .map(|a| format!("\narmor: base {} bonus {}", a.base, a.bonus))
+                .unwrap_or_default();
+            format!(
+                "id: {}\nname: {}\ntype: {}\nrarity: {}\nquality: {}{}\ndescription: {}",
+                p.id,
+                item.name,
+                item.item_type,
+                item.rarity,
+                item.quality,
+                armor_line,
+                item.description
+            )
+        }
         None => format!("Error: item '{}' not found", p.id),
     }
 }

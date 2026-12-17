@@ -15,6 +15,9 @@ value = 15
 [equipment]
 slot = "torso"
 
+[armor]
+base = 3
+
 [set]
 id = "leather_set"
 piece_type = "torso"

@@ -436,6 +436,7 @@ affects_display = "The keen blade grants +1 to attack rolls."
 | `allowed_alignments` | Array        | Alignments permitted to equip/use (empty = all).                                                                                                    |
 | `requires_skill`     | Inline Table | `{ id = "skill_id", level = N }` — Skill gate checked continuously.                                                                                 |
 | `weapon`             | Section      | Defines weapon performance stats (see below).                                                                                                       |
+| `armor`              | Section      | Defines armor AC base and bonus stats (see below).                                                                                                  |
 | `equipment`          | Section      | Defines wear slot/equipment info (see below).                                                                                                       |
 | `set`                | Section      | Associates the item with an item set (see below).                                                                                                   |
 | `consumable`         | Section      | Defines potion, scroll, wand, food, or drink consumable properties.                                                                                 |
@@ -450,6 +451,9 @@ affects_display = "The keen blade grants +1 to attack rolls."
   - `damage_type`: String representing damage category: `slash`, `pierce`, `bludgeon`, `fire`, `cold`, `lightning`, `acid`, `poison`, `magic`, `true`.
   - `speed`: Float specifying attack delay in seconds (default is `2.5`s).
   - `range`: String specifying attack reach: `melee`, `ranged`, `reach`, `thrown`.
+- **`[armor]` Section**:
+  - `base`: Base armor class granted when equipped (integer ≥ 0).
+  - `bonus`: Additional flat armor class bonus (integer, default `0`).
 - **`[equipment]` Section**:
   - `slot`: String matching equipped slot location: `head`, `neck`, `torso`, `arms`, `hands`, `finger`, `legs`, `feet`, `weapon`, `shield`, `ammo`, `back`, `waist`.
 - **`[consumable]` Section**:

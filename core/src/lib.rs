@@ -77,10 +77,10 @@ pub use systems::shop::{
 pub use systems::skill_gate::run_skill_gate_pulse;
 pub use systems::skill_use::{
     apply_skill_effect, can_use_skill, deduct_resource_cost, get_modified_attributes,
-    run_cooldown_decay, run_temporary_effect_decay,
+    get_stat_bonus, resolve_skill_targets, run_cooldown_decay, run_temporary_effect_decay,
 };
 pub use systems::time::{advance_time, GameTime, Season, TimeConfig, TimeEvent};
-pub use systems::trigger::{ItemTriggers, TriggeredEffect};
+pub use systems::trigger::{execute_triggered_effects, ItemTriggers, TriggeredEffect};
 pub use systems::weather::{
     get_effective_weather_effects, resolve_weather_weights, roll_modifier, roll_weather,
     ResolutionParams, WeatherState,

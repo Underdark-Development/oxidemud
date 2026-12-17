@@ -1203,6 +1203,8 @@ fn inject_missing_fields(rows: &mut Vec<FlattenedRow>, category: &str) {
             "allowed_races",
             "allowed_alignments",
             "requires_skill.id",
+            "armor.base",
+            "armor.bonus",
             "consumable.effect_script",
             "consumable.charges",
             "consumable.restore_health",
