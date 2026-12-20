@@ -18,7 +18,8 @@ description: >-
    - Targeted tests: `cd oxidemud && cargo test -p <crate> <test_filter> --offline`
    - Lint matching `just lint`: `cd oxidemud && cargo clippy --workspace --offline -- -D warnings`
    - Extra `--all-targets` lint (clean crates): `cd oxidemud && cargo clippy -p oxide-mcp -p oxide-data --all-targets --offline -- -D warnings`
-   - Note: `cargo clippy -p oxide-server --all-targets` currently hits pre-existing `await_holding_lock` / test-module lints in untouched test blocks (`cmd.rs`, `auth.rs`, `creation/steps/tests.rs`, `server.rs`); avoid treating those pre-existing test lints as regressions from new code.
+   - Note: `--tests` / `--all-targets` clippy currently hits pre-existing lints in untouched test modules across `oxide-core` (`useless_conversion`, `field_reassign_with_default`, `manual_range_contains`), `oxide-scripting` (`module_inception`), and `oxide-server` (`await_holding_lock`). Run clippy without `--tests` to match `just lint`.
+4. **Pre-commit & Commit-msg Hooks (`lefthook`):** Commits run `just fmt` (`cargo fmt --all` + `dprint fmt`), `just lint`, `just test-staged {staged_files}`, and `cog verify` (requiring `type(scope): summary`). Check `git status` and stage only task-relevant files so `dprint`/`test-staged` stay scoped and unrelated working-tree edits are never swept in.
 
 ## `oxide-mcp` Development Rules
 
@@ -32,5 +33,16 @@ description: >-
 - **Staging order for linked rooms (`@dig` / `link_rooms`):** Stage newly created room TOMLs _before_ updating the linking room's `[exits]`, because `stage_write_sync` validates the merged tree on every write and rejects exits targeting missing rooms.
 - **Lock ordering for Builder Preview:** Acquire locks strictly in `world -> registry -> PREVIEW` order; `execute_preview_command` and `reload_preview` must never lock `WORLD` or `ConnectionRegistry`, and never hold `std::sync::Mutex` across `.await`.
 - **Global state in tests:**
-  - Any `oxide-server` test that mutates or replaces global `TEMPLATES` MUST hold `crate::server::TEMPLATE_TEST_LOCK` so parallel tests (`load_character` / creation steps) never race.
+  - Any `oxide-server` test that mutates or replaces global `TEMPLATES` MUST hold `crate::server::TEMPLATE_TEST_LOCK` and call `crate::config::init(std::path::Path::new(""))` so parallel tests never race.
+  - In `oxide-bin` tests, hold `commands::test_helpers::TEST_MUTEX` (via `init_test_templates()`) and update templates with `oxide_server::init_templates_for_test(...)` so both `oxide-server`'s `TEMPLATES` and `oxide-core`'s global templates stay synchronized.
   - Never set the process-global `CONTENT_PATH` `OnceLock` from multiple independent tests; keep per-test staging/OLC tests scoped to a thread-local override or direct path parameters.
+
+## Core & Server API Gotchas
+
+- `oxide_core::get_entity_name` returns **lowercase** strings; use `oxide_core::get_name` when display casing matters.
+- `Wallet::new(copper, silver, gold, platinum)` takes **copper first** and platinum last.
+- `Equipment.slots` is `Vec<(EquipmentSlot, Entity)>` (prefer `.equipped(&slot)` / `.equip(slot, item)`).
+- `PlayerState` variants are `Resting(RestState)`, `Dead`, `Stunned { remaining_ms: u64 }`, and `Casting { remaining_ms: u64 }`.
+- `TimePeriod` lives at `oxide_core::systems::time::TimePeriod` (not re-exported at the `oxide_core` root).
+- Social templates interpolate `$n` / `$N` / `$m` / `$M` / `$s` / `$S` / `$o` / `$O` tokens (not `{actor}` / `{target}`).
+- `ConnectionRegistry::broadcast_to_room*` sends raw bytes verbatim without appending `\r\n`; callers must include `\r\n` (unlike `commands::common::broadcast_to_room_except` and `ServerMessageBridge`, which append/normalize `\r\n`).

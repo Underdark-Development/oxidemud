@@ -69,11 +69,11 @@ Concurrent execution is split into two main Tokio loop layers:
    - **Player State (250ms):** Casting and stun timer decrements.
    - **Skill Decay (1s):** Cooldowns and temporary buff duration decrements.
    - **Combat Pulse (2s):** Hit/damage processing, stance updates, NPC AI ticks.
-   - **Maintenance (5s):** Dirty stat flushing, position saving, group cleanup.
+   - **Maintenance (5s):** Dirty stat flushing, corpse decay (with room broadcasts), shop restocking, area resets, group cleanup, and hourly off-thread log pruning via `tokio::task::spawn_blocking`.
    - **Set Bonus (10s):** Re-evaluates equipped item set bonus thresholds.
-   - **Weather (5min):** Rolls weather transitions per zone.
-   - **Time Advance:** Advances in-game clock and emits period/season events.
-   - **Big Tick (30–90s random):** HP/Mana/Stamina recovery and prompt broadcasts.
+   - **Weather (5min):** Rolls weather transitions per area, respecting `no_weather`, `exclude_weather`, and room-specific `additional_weather` overrides/augmentations, with severe base and modifier alerts.
+   - **Time Advance:** Advances in-game clock and broadcasts `PeriodChanged` and `SeasonChanged` flavor text to outdoor (`!no_weather`) non-Void rooms only.
+   - **Big Tick (30–90s random):** HP/Mana/Stamina/Energy/Psi recovery (`0.25x` in combat, `0` when dead or unconscious) and prompt broadcasts.
 
 ---
 
@@ -112,6 +112,8 @@ The server uses a **single configurable base directory** for all paths.
 
 `server/src/shutdown.rs` owns the single source of truth for server shutdown control. It exposes a registered `watch` channel, an immediate-shutdown request path, and an **announced countdown scheduler** with epoch-based cancellation. Delayed shutdowns (console `/api/imm/shutdown`, in-game `shutdown <minutes>`, MCP `imm_shutdown`, or the deploy `SIGUSR1` restart countdown) broadcast a shared mark schedule — schedule-time, hourly while more than five minutes remain, per-minute in the final five, a seconds tail, then the final "now" message — and fire the shutdown signal at the deadline. A delay cap is enforced from `[shutdown] max_delay_mins` (default 300). `cancel_scheduled_shutdown` bumps the epoch so any in-flight countdown task aborts before its next broadcast or fire.
 
+**Account-Level Single Session Takeover:** A duplicate login on an already-connected account disconnects the prior session via `ConnectionRegistry` internal teardown in favor of the new connection. Internal lifecycle systems never invoke `imm.*` commands or RPC handlers (which are strictly for immortal/staff invocation).
+
 ### Scripting & Engine Decoupling
 
 Core Rust engine systems (`combat.rs`, `regen.rs`, etc.) do **not** contain hardcoded skill names, spell IDs, or content strings:
@@ -143,8 +145,9 @@ The MCP crate (`mcp/`) exposes 105 tools over stdio (`rmcp`) to bridge AI agent 
 
 ## Gameplay Systems Guidance
 
-- **Combat System:** Handles hit rolls, armor class, damage types, resistances, weapon styles (two-handed speed, dual-wield penalties, ambidexterity), and target switching in `core/src/systems/combat.rs` (with secondary overview in [`docs/game_mechanics.md`](docs/game_mechanics.md)).
-- **Corpse & Looting:** Spawns corpses on death with decay timers (30 min player, 5 min mob) and configurable ownership rules (`Public`, `GroupOnly`, `OwnerOnly`).
+- **Combat System:** Handles hit rolls, armor class, damage types, resistances, weapon styles (two-handed speed, dual-wield penalties, ambidexterity), weapon speed, critical hits, stances, BAB/saves, and target switching in `core/src/systems/combat.rs` (with secondary overview in [`docs/game_mechanics.md`](docs/game_mechanics.md)). PvP `Hit`/`Miss` outcomes deliver to both combatants; room bystanders receive `Hit`, `Killed` (naming the killer and using `outcome.room`), `FleeSuccess` (departure direction + destination arrival), and `FleeFail` broadcasts, while combat `Miss` messages are squelched for room bystanders.
+- **Corpse & Looting:** Spawns corpses on death with decay timers (30 min player, 5 min mob) and configurable ownership rules (`Public`, `GroupOnly`, `OwnerOnly`, and `Faction` requiring standing ≥ 0). Expired corpses broadcast decay (and spilled-contents notices when items drop) to room occupants.
+- **Action Gating & Visibility:** Gameplay commands (including read-only shop `list`/`value` and bank `balance`) share `require_conscious_action` (`AllowSittingResting` / `RequireStanding`) to gate dead, unconscious, sleeping, stunned, and casting states. Room display, target lookup, `who` (`list_who_for`), socials, and group invites enforce `Wizin` hiding (visible to equal/higher-access staff tagged `[Wizin]`), ghost visibility (visible to staff `Immortal+`, other ghosts, and ghost-detectors), and `EXIT_HIDDEN` filtering (visible to staff `Immortal+` or `HolyLight` tagged `[Hidden]`).
 - **Group & Party System:** Managed by `GroupManager` resource. Supports leadership, member roles, loot distribution modes, formations (Line, Column, Wedge, Shield Wall), XP bonuses, and grace periods for disconnects.
 - **Unified Skill Model:** All abilities (combat, magic, tech, psionics, crafting, social) are defined as `SkillDef` templates in `content/skills/`. Supports auto-learning, trainer requirements, resource costs, cooldowns, and partial name resolution.
 - **Races & Classes:** Fully data-driven via TOML templates in `content/races/` and `content/classes/`. Controls attributes, size, languages, traits, BAB/save progression, auto-skills, stances, and passives.
@@ -155,11 +158,11 @@ The MCP crate (`mcp/`) exposes 105 tools over stdio (`rmcp`) to bridge AI agent 
 - **Deity System:** Templates in `content/deities/*.toml`. Characters adopt deities subject to class policy (`any`, `none`, `required`, `subset`), granting prayer buffs subject to cooldowns.
 - **Crafting & Recipes:** Material consumption, station verification (room flags/entities), difficulty checks, and quality margin scaling.
 - **Quests & Factions:** Objective tracking (kill, gather, deliver, explore, escort), reward delivery, and faction standing propagation matrices.
-- **Time & Weather Systems:** Independent in-game clock (configurable minutes per game hour, 8 named time periods, seasons). Data-driven composition weather model (base + modifier, area/room overrides, season weights) in `content/weather.toml`.
-- **Telnet & Communication:** Telnet IAC state machine parser (ANSI 16-color, NAWS, UTF-8, Keepalive). Channels (say, tell, shout, emote, ooc, gtell, etc.) and TOML socials (`content/socials.toml`).
+- **Time & Weather Systems:** Independent in-game clock (configurable minutes per game hour, 8 named time periods, seasons) that broadcasts `PeriodChanged` and `SeasonChanged` flavor text to outdoor (`!no_weather`) non-Void rooms only. Data-driven composition weather model (base + modifier, season weights) in `content/weather.toml`: weather rolls **per area** to match `weather_states(zone_id, base, modifier)` persistence, skipping `no_weather` rooms and preferring canonical outdoor rooms (without `exclude_weather` or `additional_weather`) on save, keeping `no_weather` rooms clear on load, and letting room-specific `additional_weather` / `exclude_weather` override or augment area weather. Severe alerts fire for both base and modifier conditions.
+- **Telnet & Communication:** Telnet IAC state machine parser (ANSI 16-color, NAWS, UTF-8, Keepalive). Channels (say, tell, shout, emote, ooc, gtell, etc.) and TOML socials (`content/socials.toml`, supporting self-targeting and color tags). `ROOM_SILENT` enforces Diku/Merc-style vocal suppression (blocking speech and verbal casting while permitting non-verbal/physical actions).
 - **Player Activity & Safe Recall:** Tracks player idle duration since last command or combat exit (`LastActivity` in [`core/src/systems/activity.rs`](core/src/systems/activity.rs)). Supports `bind` and `recall` safe-room mechanics.
 - **The Void:** Hardcoded, unmodifiable, always-resident holding room (`system:void`). Seeded by `bin::init::init_world` with `VoidRoom` + `RoomKey("system:void")` + `ROOM_NO_TELEPORT_IN | ROOM_NO_TELEPORT_OUT | ROOM_SILENT`; recreation is guaranteed via `ensure_void_room` so it is never permanently absent. Serves as (a) the character-creation spawn fallback when no content spawn point is valid (`server::login::creation` keeps the Void key un-healed; `finalize_character` places the player there), (b) the recall/home fallback for orphaned positions (`.expect` removed in favor of `ensure_void_room`), and (c) an imm secure-holding area. Core exposes guards in `core::util`: `is_void_room`, `is_staff` (access ≥ Immortal), and `is_void_isolated` (non-staff occupant). Isolation rules are enforced at the command layer: movement (out/in/follow), builder topology (`@dig`/`@link`/`@unlink`/`@portal`/delete/`@set`), recall/teleport (`EffectTemplate::Teleport`), and the `cmd_use` skill gate all reject with _"You cannot do that right now"_; death in the Void does not recall (`core::combat::handle_death` keeps the victim in place). Communication is room-local only: `say`/`emote` are allowed, while tells/reply/whisper/channels/shout/group chat are gated bidirectionally for isolated non-staff via `bin::commands::common` helpers (`void_gags_sending` for outbound, `void_blocks_delivery` for inbound), with staff senders bypassing. System/self feedback (prompts, regen/tick notices, staff `gecho`) is never filtered.
-- **Persistence & Content Loading:** Two-tier SQLite persistence in WAL mode with dirty flushing every 5s and automated hot backups. Content is loaded from TOML files into `TemplateRegistry` with hot-reloading via `notify`; files that fail to parse are reported (never silently skipped) via startup warnings and `oxide-server --validate-content` preflight checks. A content library with zero usable spawn points is a startup **warning**, not an error — the Void fallback keeps new characters loadable.
+- **Persistence & Content Loading:** Two-tier SQLite persistence in WAL mode with dirty flushing every 5s, transactional player saves (`save_player_progress`, covering nested containers, custom item instances such as durability/affixes/consumable charges/weapon & armor overrides, stances, and channel preferences), and automated hot backups. Content is loaded from TOML files into `TemplateRegistry` with hot-reloading via `notify`; files that fail to parse are reported (never silently skipped) via startup warnings and `oxide-server --validate-content` preflight checks. A content library with zero usable spawn points is a startup **warning**, not an error — the Void fallback keeps new characters loadable.
 - **Zone & Area System:** Areas group rooms into directories (`content/areas/<area_id>/`). Handles doors/locks, area flags, room flags, and automated area resets.
 - **spade (Builder TUI):** Terminal tool providing world-building and live-server operations across two implemented modes, with a third planned:
   - **Offline Mode (Implemented):** Full-screen offline content creation (tree sidebar with substring search highlighting, schema-driven structured form editor with framed sub-tables and modals, raw TOML editor, 5-column sortable validation panel, 2-pane 3D BFS map view, cross-category search, script console, and spade logs).
@@ -242,12 +245,9 @@ Primary navigation exposes 5 core screens (`F1 Entities`, `F2 Map`, `F3 Validati
 
 The following sections detail features that are currently planned, partially implemented, or scheduled for future phases.
 
-### 1. Item Durability, Containers & Consumables (Partial)
+### 1. Item Durability, Containers & Consumables (Implemented)
 
-- **Implemented:** `Durability` component/template, combat wear (`degrade_combat_durability` for weapons & armor), broken armor/shield AC skip (`current == 0`), `repair` command, DB durability persistence (`save_durability_component` / `load_durability_component`), `ItemContainer`/`DrinkContainer` open/close/lock/unlock interactions, and `quaff`/`recite`/`zap`/`eat`/`drink`/`fill` commands (with script execution + depletion on `recite` and `zap`).
-- **Remaining work:**
-  - Container content persistence across logout/restart.
-  - Custom `effect_script` execution for `drink`.
+- **Implemented:** `Durability` component/template, combat wear (`degrade_combat_durability` for weapons & armor), broken armor/shield AC skip (`current == 0`), `repair` command (inventory + equipped items, including `station:forge`), DB durability persistence, nested container content persistence across logout/restart, `ItemContainer`/`DrinkContainer` open/close/lock/unlock interactions, and `quaff`/`recite`/`zap`/`eat`/`drink`/`fill` commands (with multi-word targeting, script execution, and depletion handling).
 
 ---
 
@@ -259,6 +259,26 @@ Structured JSON over telnet subnegotiation (IAC SB GMCP ... IAC SE).
 
 - **Modules:** Core (hello/supports), Room (Info), Char (Info/Skills/Inventory/QuestList), Comm (Channel), MGK (Target/Spell).
 - Opt-in per client during negotiation.
+
+> note: a user is requesting a custom GMCP feature:
+> Hey, I've been thinking about it, and I'd really like to be able to tell what GMCP packages are being offered by by servers.
+> [12:45 PM]Rahjiii 🗿: The GMCP protocol as originally defined, has the Core.Supports.Set function that the client uses to inform the server about what packages the client can support, but there is no corresponding message to let the server inform the client about what packages the servers supports.
+> [12:47 PM]Rahjiii 🗿: I think the missing message could be solved by having the Server send its own Core.Supports.Set message listing the packages that it can offer.
+> [12:48 PM]Rahjiii 🗿: Its already a well defined message, and it doesn't appear to break anything if the server sends it.
+> [12:50 PM]Rahjiii 🗿: My goal is to be able to collect and make available raw real-world GMCP package deployment data, like I already do with TELOPT data, a-la https://lociterm.com/telnetsupport.json .
+> [12:51 PM]Rahjiii 🗿: Would any game server operators be willing to add a server-generated Core.Supports.Set message at the start of GMCP to test it out?
+> [12:51 PM]Rahjiii 🗿: Or is there maybe a better way to do this that I'm not seeing?
+> [12:52 PM]xnimrodx: I would appreciate that sort of a data set.
+> [12:57 PM]Rahjiii 🗿: And to be clear, all I am proposing is that the game server should send one message stating exactly which gmcp packages it supports, right after accepting the GMCP telopt, in the same format that the client sends its own. ex:
+> Core.Supports.Set [
+> "loci.clihelper 1",
+> "client.media 1",
+> "loci.hotkey 2",
+> "loci.menu 1",
+> "char.login 2"
+> ]
+>
+> would there be any reason we couldn't implement something like this? is there a better way to do it?
 
 #### MXP (Planned)
 

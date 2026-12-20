@@ -40,6 +40,7 @@ These rules are absolute. No PR, no matter how small, may violate them.
 - **Scoped & Deferred Verification:** NEVER run `cargo test --workspace`. Full workspace test suite verification is handled by `lefthook` pre-commit hooks (`just test-staged` on crates with staged changes) and CI. Verification of changes should be deferred to `lefthook` whenever possible. Avoid long-running test/build commands in favor of quick verification methods (e.g., `cargo check -p <crate>` or targeted per-test execution) or deferred verification. Only run explicit tests per-crate or per-test function when strictly necessary.
 - **Real-Engine Simulators:** MCP simulation tools MUST execute real `oxide-core` systems directly against loaded templates (extract shared pure functions/systems into `core` if needed), never hand-rolled shadow formulas.
 - **Staged Live Content & Safe Creation:** Local `.toml` template changes require a server restart (template hot-reload stays disabled; only Rhai scripts, `motd.txt`, and `banner.txt` hot-reload). Live edits via MCP or in-game OLC (`@preview`) must stage into `content/.staging/` isolated from live players until published via validated `content.commit`. All `create_*` tools and commands must refuse existing IDs.
+- **Immortal Commands Are Staff-Only:** Never invoke `imm.*` commands or RPC handlers from internal engine/server lifecycle systems (e.g., duplicate-login session takeover, disconnect cleanup, maintenance). `imm.*` is strictly for immortal/staff invocation; internal systems must call `ConnectionRegistry` or core primitives directly.
 
 ## Conventions
 
@@ -102,7 +103,7 @@ These rules are absolute. No PR, no matter how small, may violate them.
 
 ## Commit style
 
-Use conventional commits (`type(scope): message`). Never run `git push` unless the user explicitly asks to push.
+Use conventional commits (`type(scope): message` — enforced by `cog verify` in `lefthook`). Inspect `git status` and stage only task-relevant files (avoid blind `git add -A` when unrelated edits exist in the working tree). Never run `git push` unless the user explicitly asks to push.
 
 ### Type rules
 
