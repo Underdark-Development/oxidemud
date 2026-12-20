@@ -3,7 +3,26 @@ use oxide_core as core;
 use oxide_core::{AccessLevel, World};
 use oxide_server::{Command, CommandHelp, Connection, ConnectionRegistry, Server};
 
-pub const HELP_GROUP: &str = "Usage: group [status|invite <player>|accept|leave|disband|kick <player>|loot <mode>|formation <type>|leader <player>]\n  loot modes: freeforall, roundrobin, master\n  formations: default, line, scattered, column, wedge, shieldwall";
+pub const HELP_GROUP: &str = "Usage: group [status|invite <player>|accept|leave|disband|kick <player>|loot <mode>|formation <type>|leader <player>|say <msg>|tell <msg>]\n  loot modes: freeforall, roundrobin, master\n  formations: default, line, scattered, column, wedge, shieldwall";
+
+fn format_loot_mode(mode: core::LootMode) -> &'static str {
+    match mode {
+        core::LootMode::FreeForAll => "Free-for-All",
+        core::LootMode::RoundRobin => "Round-Robin",
+        core::LootMode::MasterLooter => "Master Looter",
+    }
+}
+
+fn format_formation(formation: core::Formation) -> &'static str {
+    match formation {
+        core::Formation::Default => "Default",
+        core::Formation::Line => "Line",
+        core::Formation::Scattered => "Scattered",
+        core::Formation::Column => "Column",
+        core::Formation::Wedge => "Wedge",
+        core::Formation::ShieldWall => "Shield Wall",
+    }
+}
 
 pub fn register(server: &mut Server) {
     server.register_command(Command {
@@ -55,8 +74,14 @@ pub fn cmd_group(
             if let Some(group) = q_group.get() {
                 conn.send_line("--------------------------------------------------");
                 conn.send_line("Group Status");
-                conn.send_line(&format!("  Loot Mode: {:?}", group.loot_mode));
-                conn.send_line(&format!("  Formation: {:?}", group.formation));
+                conn.send_line(&format!(
+                    "  Loot Mode: {}",
+                    format_loot_mode(group.loot_mode)
+                ));
+                conn.send_line(&format!(
+                    "  Formation: {}",
+                    format_formation(group.formation)
+                ));
                 conn.send_line("Members:");
 
                 for m in &group.members {
@@ -66,35 +91,33 @@ pub fn cmd_group(
                     };
 
                     if let Some(m_ent) = m.entity {
-                        let hp_str = if let Ok(mut q_hp) = world.query_one::<&core::Health>(m_ent) {
-                            q_hp.get()
-                                .map(|h| format!("HP: {}/{}", h.current, h.max))
-                                .unwrap_or_default()
-                        } else {
-                            "".to_string()
-                        };
+                        let mut vitals = Vec::new();
+                        if let Ok(mut q_hp) = world.query_one::<&core::Health>(m_ent) {
+                            if let Some(h) = q_hp.get() {
+                                vitals.push(format!("HP: {}/{}", h.current, h.max));
+                            }
+                        }
+                        if let Ok(mut q_mn) = world.query_one::<&core::Mana>(m_ent) {
+                            if let Some(mn) = q_mn.get() {
+                                vitals.push(format!("Mana: {}/{}", mn.current, mn.max));
+                            }
+                        }
+                        if let Ok(mut q_st) = world.query_one::<&core::Stamina>(m_ent) {
+                            if let Some(st) = q_st.get() {
+                                vitals.push(format!("Stamina: {}/{}", st.current, st.max));
+                            }
+                        }
 
-                        let mn_str = if let Ok(mut q_mn) = world.query_one::<&core::Mana>(m_ent) {
-                            q_mn.get()
-                                .map(|m| format!("Mana: {}/{}", m.current, m.max))
-                                .unwrap_or_default()
+                        if vitals.is_empty() {
+                            conn.send_line(&format!("  * {}{}", m.name, role_str));
                         } else {
-                            "".to_string()
-                        };
-
-                        let st_str = if let Ok(mut q_st) = world.query_one::<&core::Stamina>(m_ent)
-                        {
-                            q_st.get()
-                                .map(|s| format!("Stamina: {}/{}", s.current, s.max))
-                                .unwrap_or_default()
-                        } else {
-                            "".to_string()
-                        };
-
-                        conn.send_line(&format!(
-                            "  * {}{} - {}, {}, {}",
-                            m.name, role_str, hp_str, mn_str, st_str
-                        ));
+                            conn.send_line(&format!(
+                                "  * {}{} - {}",
+                                m.name,
+                                role_str,
+                                vitals.join(", ")
+                            ));
+                        }
                     } else {
                         conn.send_line(&format!("  * {} (Offline)", m.name));
                     }
@@ -115,12 +138,17 @@ pub fn cmd_group(
             let target_name = parts[1];
 
             let mut target_entity = None;
-            for (ent, (n_comp, _player_comp)) in
-                world.query::<(&core::Name, &core::Player)>().iter()
-            {
-                if n_comp.as_str().eq_ignore_ascii_case(target_name) {
-                    target_entity = Some(ent);
-                    break;
+            for ent in registry.connected_entities() {
+                if !super::common::can_see_wizin(world, conn.access_level(), ent) {
+                    continue;
+                }
+                if let Ok(mut q) = world.query_one::<(&core::Name, &core::Player)>(ent) {
+                    if let Some((n_comp, _)) = q.get() {
+                        if n_comp.as_str().eq_ignore_ascii_case(target_name) {
+                            target_entity = Some(ent);
+                            break;
+                        }
+                    }
                 }
             }
 
@@ -209,6 +237,9 @@ pub fn cmd_group(
             Ok((active_members, msg)) => {
                 conn.send_line(&msg);
                 for member in active_members {
+                    if member == entity {
+                        continue;
+                    }
                     if let Some(tx) = registry.sender(member) {
                         let _ = tx.send(format!("{}\r\n", msg).into_bytes());
                     }
@@ -229,6 +260,10 @@ pub fn cmd_group(
                 Ok((group_entity, kicked_entity, msg)) => {
                     conn.send_line(&msg);
 
+                    let display_name = kicked_entity
+                        .and_then(|e| core::get_name(world, e).map(|n| n.0))
+                        .unwrap_or_else(|| target_name.to_string());
+
                     if let Some(kicked) = kicked_entity {
                         if let Some(tx) = registry.sender(kicked) {
                             let _ = tx.send(b"You have been kicked from the group.\r\n".to_vec());
@@ -239,11 +274,14 @@ pub fn cmd_group(
                         if let Some(group) = q_group.get() {
                             for m in &group.members {
                                 if let Some(m_ent) = m.entity {
+                                    if m_ent == entity {
+                                        continue;
+                                    }
                                     if let Some(tx) = registry.sender(m_ent) {
                                         let _ = tx.send(
                                             format!(
                                                 "{} has been kicked from the group.\r\n",
-                                                target_name
+                                                display_name
                                             )
                                             .into_bytes(),
                                         );
@@ -267,7 +305,7 @@ pub fn cmd_group(
 
             match core::handle_group_loot(world, entity, mode_str) {
                 Ok(mode) => {
-                    let msg = format!("Loot mode changed to {:?}.\r\n", mode);
+                    let msg = format!("Loot mode changed to {}.\r\n", format_loot_mode(mode));
 
                     if let Ok(mut q_gm) = world.query_one::<&core::GroupMember>(entity) {
                         if let Some(gm) = q_gm.get() {
@@ -301,7 +339,7 @@ pub fn cmd_group(
 
             match core::handle_group_formation(world, entity, form_str) {
                 Ok(formation) => {
-                    let msg = format!("Formation changed to {:?}.\r\n", formation);
+                    let msg = format!("Formation changed to {}.\r\n", format_formation(formation));
 
                     if let Ok(mut q_gm) = world.query_one::<&core::GroupMember>(entity) {
                         if let Some(gm) = q_gm.get() {
@@ -335,6 +373,10 @@ pub fn cmd_group(
                 Ok((new_leader_entity, msg)) => {
                     conn.send_line(&msg);
 
+                    let canonical_leader = core::get_name(world, new_leader_entity)
+                        .map(|n| n.0)
+                        .unwrap_or_else(|| target_name.to_string());
+
                     if let Ok(mut q_gm) = world.query_one::<&core::GroupMember>(new_leader_entity) {
                         if let Some(gm) = q_gm.get() {
                             if let Ok(mut q_group) = world.query_one::<&core::Group>(gm.group_id) {
@@ -346,7 +388,7 @@ pub fn cmd_group(
                                                     let _ = tx.send(
                                                         format!(
                                                             "{} is now the group leader.\r\n",
-                                                            target_name
+                                                            canonical_leader
                                                         )
                                                         .into_bytes(),
                                                     );
@@ -387,5 +429,86 @@ pub fn cmd_group(
         _ => {
             conn.send_line("Invalid group subcommand. Type 'help group' for help.");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::commands::test_helpers::{test_player, test_world};
+
+    #[test]
+    fn test_phase6_group_status_formatting_invite_wizin_and_no_double_msgs() {
+        let (mut world, _void, room_a, _room_b) = test_world();
+        let (leader, mut leader_conn, mut registry) = test_player(&mut world, room_a);
+        world
+            .insert(leader, (core::Health::new(100), core::Stamina::new(50)))
+            .unwrap();
+
+        let member = world.spawn((
+            core::Position::new(room_a),
+            core::Name::new("Ally"),
+            core::Player::new(2),
+            core::Health::new(80),
+        ));
+        let (tx_m, mut rx_m) = tokio::sync::mpsc::unbounded_channel();
+        registry.register(member, tx_m);
+
+        let wizin = world.spawn((
+            core::Position::new(room_a),
+            core::Name::new("StealthMod"),
+            core::Player::new(3),
+            core::Wizin(AccessLevel::Admin as u8),
+        ));
+        let (tx_w, _rx_w) = tokio::sync::mpsc::unbounded_channel();
+        registry.register(wizin, tx_w);
+
+        // Wizin player cannot be invited by regular player
+        cmd_group(
+            &mut world,
+            &mut leader_conn,
+            "group",
+            "invite StealthMod",
+            &registry,
+        );
+        let lines = leader_conn.take_lines();
+        assert!(lines
+            .iter()
+            .any(|l| l.contains("No player by that name is online.")));
+
+        // Invite and accept Ally
+        cmd_group(
+            &mut world,
+            &mut leader_conn,
+            "group",
+            "invite Ally",
+            &registry,
+        );
+        let _ = leader_conn.take_lines();
+        let _ = rx_m.try_recv();
+        let mut ally_conn = crate::commands::test_helpers::MockConnection::new();
+        ally_conn.set_entity(member);
+        cmd_group(&mut world, &mut ally_conn, "group", "accept", &registry);
+        let _ = ally_conn.take_lines();
+
+        // Status has no dangling commas and readable enum labels
+        cmd_group(&mut world, &mut leader_conn, "group", "status", &registry);
+        let lines = leader_conn.take_lines();
+        assert!(lines.iter().any(|l| l.contains("Loot Mode: Free-for-All")));
+        assert!(lines.iter().any(|l| l.contains("Formation: Default")));
+        assert!(!lines.iter().any(|l| l.contains(", ,")));
+
+        // Leader disband does not receive duplicate message
+        let (tx_l, mut rx_l) = tokio::sync::mpsc::unbounded_channel();
+        registry.register(leader, tx_l);
+        cmd_group(&mut world, &mut leader_conn, "group", "disband", &registry);
+        let l_lines = leader_conn.take_lines();
+        assert_eq!(
+            l_lines.iter().filter(|l| l.contains("disbanded")).count(),
+            1
+        );
+        assert!(rx_l.try_recv().is_err());
+        let m_msg = String::from_utf8(rx_m.try_recv().unwrap()).unwrap();
+        assert!(m_msg.contains("disbanded"));
     }
 }

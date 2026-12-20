@@ -210,7 +210,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         init::spawn_all_areas(&mut w, reg);
         w
     });
-    oxide_server::persistence::load_weather_states(&mut world, &db, templates.weather.as_ref());
+    oxide_server::persistence::load_weather_states_with_templates(
+        &mut world,
+        &db,
+        templates.weather.as_ref(),
+        Some(&templates),
+    );
     for area in templates.areas.values() {
         let sub_count = templates
             .areas

@@ -827,28 +827,119 @@ pub fn show_spawn_prompt(flow: &LoginFlow, templates: &TemplateRegistry) -> Vec<
 // WHO list
 // ---------------------------------------------------------------------------
 
-/// Return a list of online players as output lines.
-pub fn list_who(world: &World, registry: &ConnectionRegistry) -> Vec<String> {
+/// Return a list of online players visible to an observer of `observer_access`, sorted by name.
+pub fn list_who_for(
+    world: &World,
+    registry: &ConnectionRegistry,
+    observer_access: oxide_core::AccessLevel,
+) -> Vec<String> {
     let mut lines = Vec::new();
-    let entities = registry.connected_entities();
-    let count = entities.len();
+    let mut entries: Vec<(String, String)> = Vec::new();
+
+    for entity in registry.connected_entities() {
+        let wizin = world
+            .query_one::<&oxide_core::Wizin>(entity)
+            .ok()
+            .and_then(|mut q| q.get().map(|w| w.0))
+            .unwrap_or(0);
+        if wizin > observer_access as u8 {
+            continue;
+        }
+
+        let Some(name) = world
+            .query_one::<&Name>(entity)
+            .ok()
+            .and_then(|mut q| q.get().map(|n| n.as_str().to_string()))
+        else {
+            continue;
+        };
+
+        let level = world
+            .query_one::<&oxide_core::Level>(entity)
+            .ok()
+            .and_then(|mut q| q.get().map(|l| l.0));
+        let race = world
+            .query_one::<&oxide_core::Race>(entity)
+            .ok()
+            .and_then(|mut q| q.get().map(|r| r.0.clone()));
+        let class_name = world
+            .query_one::<&oxide_core::MultiClassInfo>(entity)
+            .ok()
+            .and_then(|mut q| {
+                q.get().filter(|mc| !mc.classes.is_empty()).map(|mc| {
+                    mc.classes
+                        .iter()
+                        .map(|c| c.id.clone())
+                        .collect::<Vec<_>>()
+                        .join("/")
+                })
+            })
+            .or_else(|| {
+                world
+                    .query_one::<&oxide_core::Class>(entity)
+                    .ok()
+                    .and_then(|mut q| q.get().map(|c| c.0.clone()))
+            });
+
+        let is_ghost = world
+            .query_one::<&oxide_core::PlayerState>(entity)
+            .ok()
+            .and_then(|mut q| {
+                q.get().map(|s| {
+                    matches!(
+                        s,
+                        oxide_core::PlayerState::Dead
+                            | oxide_core::PlayerState::Resting(oxide_core::RestState::Dead)
+                    )
+                })
+            })
+            .unwrap_or(false);
+
+        let mut info_parts = Vec::new();
+        if let Some(lv) = level {
+            info_parts.push(format!("Lv {lv}"));
+        }
+        if let Some(r) = race {
+            info_parts.push(r);
+        }
+        if let Some(c) = class_name {
+            info_parts.push(c);
+        }
+
+        let mut tags = String::new();
+        if !info_parts.is_empty() {
+            tags.push_str(&format!("[{}] ", info_parts.join(" ")));
+        }
+        let mut suffixes = String::new();
+        if wizin > 0 {
+            suffixes.push_str(" [Wizin]");
+        }
+        if is_ghost {
+            suffixes.push_str(" [Ghost]");
+        }
+
+        entries.push((name.to_lowercase(), format!("  {tags}{name}{suffixes}")));
+    }
+
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
 
     lines.push(String::new());
-    if count == 0 {
+    if entries.is_empty() {
         lines.push("No one else is online.".to_string());
         return lines;
     }
 
-    lines.push(format!("Players online ({count}):"));
-    for entity in entities {
-        if let Ok(mut q) = world.query_one::<&Name>(entity) {
-            if let Some(name) = q.get() {
-                lines.push(format!("  {}", name.as_str()));
-            }
-        }
+    lines.push(format!("Players online ({}):", entries.len()));
+    for (_, line) in entries {
+        lines.push(line);
     }
     lines.push(String::new());
     lines
+}
+
+/// Return a list of online players as output lines (filtering out hidden staff).
+pub fn list_who(world: &World, registry: &ConnectionRegistry) -> Vec<String> {
+    list_who_for(world, registry, oxide_core::AccessLevel::Player)
 }
 
 // ---------------------------------------------------------------------------
@@ -1060,5 +1151,54 @@ mod tests {
         assert_eq!(lines.len(), 2);
         assert_eq!(lines[0], "A Option | B Option");
         assert_eq!(lines[1], "C Option");
+    }
+
+    #[test]
+    fn test_phase6_list_who_for_filters_wizin_and_sorts() {
+        let mut world = World::new();
+        let mut reg = ConnectionRegistry::new();
+
+        let (tx1, _rx1) = tokio::sync::mpsc::unbounded_channel();
+        let (tx2, _rx2) = tokio::sync::mpsc::unbounded_channel();
+        let (tx3, _rx3) = tokio::sync::mpsc::unbounded_channel();
+
+        let zeta = world.spawn((
+            Name::new("Zeta"),
+            oxide_core::Level(5),
+            oxide_core::Race("Elf".into()),
+            oxide_core::Class("Mage".into()),
+            oxide_core::PlayerState::Resting(oxide_core::RestState::Standing),
+        ));
+        let alpha = world.spawn((
+            Name::new("Alpha"),
+            oxide_core::Level(3),
+            oxide_core::PlayerState::Dead,
+        ));
+        let hidden_admin = world.spawn((
+            Name::new("HiddenAdmin"),
+            oxide_core::Level(99),
+            oxide_core::Wizin(oxide_core::AccessLevel::Admin as u8),
+        ));
+
+        reg.register(zeta, tx1);
+        reg.register(alpha, tx2);
+        reg.register(hidden_admin, tx3);
+
+        // Player observer does not see HiddenAdmin in list or count
+        let player_who = list_who_for(&world, &reg, oxide_core::AccessLevel::Player);
+        assert!(player_who.iter().any(|l| l == "Players online (2):"));
+        assert!(!player_who.iter().any(|l| l.contains("HiddenAdmin")));
+        let alpha_idx = player_who.iter().position(|l| l.contains("Alpha")).unwrap();
+        let zeta_idx = player_who.iter().position(|l| l.contains("Zeta")).unwrap();
+        assert!(alpha_idx < zeta_idx);
+        assert!(player_who[alpha_idx].contains("[Lv 3] Alpha [Ghost]"));
+        assert!(player_who[zeta_idx].contains("[Lv 5 Elf Mage] Zeta"));
+
+        // Admin observer sees HiddenAdmin tagged [Wizin]
+        let admin_who = list_who_for(&world, &reg, oxide_core::AccessLevel::Admin);
+        assert!(admin_who.iter().any(|l| l == "Players online (3):"));
+        assert!(admin_who
+            .iter()
+            .any(|l| l.contains("HiddenAdmin") && l.contains("[Wizin]")));
     }
 }

@@ -262,6 +262,15 @@ fn cmd_list(
         }
     };
 
+    if let Err(msg) = super::common::require_conscious_action(
+        world,
+        entity,
+        super::common::ActionPosture::AllowSittingResting,
+    ) {
+        conn.send_line(msg);
+        return;
+    }
+
     let templates = match oxide_server::get_templates() {
         Some(t) => t,
         None => {
@@ -359,6 +368,15 @@ fn cmd_buy(
             return;
         }
     };
+
+    if let Err(msg) = super::common::require_conscious_action(
+        world,
+        entity,
+        super::common::ActionPosture::AllowSittingResting,
+    ) {
+        conn.send_line(msg);
+        return;
+    }
 
     let input = args.trim();
     if input.is_empty() {
@@ -514,6 +532,15 @@ fn cmd_sell(
         }
     };
 
+    if let Err(msg) = super::common::require_conscious_action(
+        world,
+        entity,
+        super::common::ActionPosture::AllowSittingResting,
+    ) {
+        conn.send_line(msg);
+        return;
+    }
+
     let item_query = args.trim();
     if item_query.is_empty() {
         conn.send_line("Sell what?");
@@ -633,6 +660,15 @@ fn cmd_value(
             return;
         }
     };
+
+    if let Err(msg) = super::common::require_conscious_action(
+        world,
+        entity,
+        super::common::ActionPosture::AllowSittingResting,
+    ) {
+        conn.send_line(msg);
+        return;
+    }
 
     let item_query = args.trim();
     if item_query.is_empty() {

@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use oxide_core::systems;
-use oxide_core::templates::SetDef;
+use oxide_core::templates::TemplateRegistry;
 use oxide_core::{run_player_state_decay, World};
 
 use tokio::sync::Mutex;
@@ -34,6 +34,7 @@ pub fn spawn_game_loop(
         let mut last_player_state_tick = Instant::now();
         let mut skill_decay_tick = interval(Duration::from_secs(1));
         let mut last_backup = Instant::now();
+        let mut last_log_prune = Instant::now();
         let real_mins = crate::config::get().time.real_minutes_per_game_hour.max(1);
         let mut time_tick = interval(Duration::from_secs(real_mins));
         let mut weather_tick = interval(Duration::from_secs(300));
@@ -56,79 +57,7 @@ pub fn spawn_game_loop(
                     };
 
                     if let Some(templates) = crate::get_templates() {
-                        if let Some(ref weather_config) = templates.weather {
-                            let room_keys: Vec<(oxide_core::Entity, String)> = w
-                                .query::<&oxide_core::RoomKey>()
-                                .iter()
-                                .map(|(e, rk)| (e, rk.0.clone()))
-                                .collect();
-
-                            let empty_map = std::collections::HashMap::new();
-
-                            for (room_ent, room_key_str) in room_keys {
-                                let mut parts = room_key_str.split(':');
-                                let area_id = parts.next().unwrap_or("");
-                                let room_id = parts.next().unwrap_or("");
-
-                                let area_tmpl = templates.areas.get(area_id);
-                                let room_tmpl = area_tmpl.and_then(|a| a.rooms.get(room_id));
-
-                                let (room_no_weather, room_exclude, room_add) = if let Some(rt) = room_tmpl {
-                                    (rt.no_weather, rt.exclude_weather.as_slice(), &rt.additional_weather)
-                                } else {
-                                    (false, [].as_slice(), &empty_map)
-                                };
-
-                                let (area_no_weather, area_zone, area_matrix) = if let Some(at) = area_tmpl {
-                                    (
-                                        at.no_weather,
-                                        at.weather_zone.as_deref(),
-                                        if at.weather_matrix.is_empty() {
-                                            None
-                                        } else {
-                                            Some(&at.weather_matrix)
-                                        },
-                                    )
-                                } else {
-                                    (false, None, None)
-                                };
-
-                                let params = oxide_core::ResolutionParams {
-                                    season: current_season,
-                                    area_no_weather,
-                                    area_weather_zone: area_zone,
-                                    area_weather_matrix: area_matrix,
-                                    room_no_weather,
-                                    room_exclude_weather: room_exclude,
-                                    room_additional_weather: room_add,
-                                };
-
-                                let base_weights = oxide_core::resolve_weather_weights(&params, weather_config, oxide_core::templates::weather::ConditionType::Base);
-                                let mod_weights = oxide_core::resolve_weather_weights(&params, weather_config, oxide_core::templates::weather::ConditionType::Modifier);
-
-                                let rolled_base = oxide_core::roll_weather(&base_weights);
-                                let rolled_mod = oxide_core::roll_modifier(&mod_weights);
-
-                                let old_state = w.query_one::<&oxide_core::WeatherState>(room_ent)
-                                    .ok()
-                                    .and_then(|mut q| q.get().cloned())
-                                    .unwrap_or_default();
-
-                                let mut new_state = oxide_core::WeatherState::new(Some(rolled_base.clone()), rolled_mod.clone());
-                                new_state.effects = oxide_core::get_effective_weather_effects(&new_state, weather_config);
-
-                                if old_state != new_state {
-                                    let _ = w.insert(room_ent, (new_state.clone(),));
-
-                                    if let Some(def) = weather_config.conditions.get(&rolled_base) {
-                                        if def.severity == oxide_core::templates::weather::WeatherSeverity::Severe {
-                                            let broadcast_msg = format!("\r\n[Weather] {}\r\n", def.description);
-                                            reg.broadcast_to_room(&w, room_ent, &broadcast_msg, None);
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        apply_weather_tick(&mut w, &reg, &templates, current_season);
                     }
                 }
                 _ = time_tick.tick() => {
@@ -143,15 +72,36 @@ pub fn spawn_game_loop(
                         }
                     };
 
+                    let mut broadcasts = Vec::new();
                     for event in events {
                         match event {
                             oxide_core::TimeEvent::PeriodChanged { old_period, new_period } => {
                                 tracing::info!("Time period changed from {} to {}", old_period.name(), new_period.name());
+                                broadcasts.push(time_period_flavor(new_period));
                             }
                             oxide_core::TimeEvent::SeasonChanged { old_season, new_season } => {
                                 tracing::info!("Season changed from {} to {}", old_season.name(), new_season.name());
+                                broadcasts.push(format!("The seasons turn — {} has arrived.\r\n", new_season.name()));
                             }
                             _ => {}
+                        }
+                    }
+
+                    if !broadcasts.is_empty() {
+                        let reg = registry.lock().await;
+                        let templates = crate::get_templates();
+                        let combined = broadcasts.concat();
+                        let bytes = combined.into_bytes();
+                        for player in reg.connected_entities() {
+                            if oxide_core::is_void_isolated(&w, player) {
+                                continue;
+                            }
+                            if !is_player_outdoors(&w, player, templates.as_deref()) {
+                                continue;
+                            }
+                            if let Some(tx) = reg.sender(player) {
+                                let _ = tx.send(bytes.clone());
+                            }
                         }
                     }
                 }
@@ -216,7 +166,17 @@ pub fn spawn_game_loop(
                 _ = maintenance_tick.tick() => {
                     {
                         let mut w = world.lock().await;
-                        systems::corpse::run_corpse_pulse(&mut w);
+                        let decayed = systems::corpse::run_corpse_pulse(&mut w);
+                        if !decayed.is_empty() {
+                            let reg = registry.lock().await;
+                            for event in decayed {
+                                let mut msg = format!("{} decays into dust.\r\n", event.corpse_name);
+                                if event.spilled_items {
+                                    msg.push_str("Its contents spill onto the ground.\r\n");
+                                }
+                                reg.broadcast_to_room(&w, event.room, &msg, None);
+                            }
+                        }
                         oxide_core::run_skill_gate_pulse(&mut w);
                         oxide_core::run_group_cleanup(&mut w, Instant::now());
                         if let Some(templates) = crate::get_templates() {
@@ -235,9 +195,17 @@ pub fn spawn_game_loop(
                         }
                     }
 
-                    let retention = crate::config::get().logging.retention_days;
-                    if let Some(log_dir) = crate::config::log_dir() {
-                        crate::config::prune_old_logs(retention, log_dir);
+                    if last_log_prune.elapsed() >= Duration::from_secs(3600) {
+                        last_log_prune = Instant::now();
+                        let retention = crate::config::get().logging.retention_days;
+                        if let Some(log_dir) = crate::config::log_dir() {
+                            tokio::spawn(async move {
+                                let _ = tokio::task::spawn_blocking(move || {
+                                    crate::config::prune_old_logs(retention, log_dir);
+                                })
+                                .await;
+                            });
+                        }
                     }
 
                     if last_backup.elapsed() >= Duration::from_secs(3600) {
@@ -269,8 +237,7 @@ pub fn spawn_game_loop(
                 _ = set_bonus_tick.tick() => {
                     let mut w = world.lock().await;
                     if let Some(templates) = crate::get_templates() {
-                        let set_defs: HashMap<String, SetDef> = templates.sets.clone();
-                        systems::set_bonus::reconcile_all_set_bonuses(&mut w, &set_defs);
+                        systems::set_bonus::reconcile_all_set_bonuses(&mut w, &templates.sets);
                     }
                     drop(w);
                 }
@@ -411,4 +378,376 @@ pub fn spawn_game_loop(
             }
         }
     })
+}
+
+fn time_period_flavor(period: systems::time::TimePeriod) -> String {
+    match period {
+        systems::time::TimePeriod::Midnight => {
+            "The dark of midnight settles over the land.\r\n".to_string()
+        }
+        systems::time::TimePeriod::Dawn => {
+            "The first pale light of dawn breaks across the horizon.\r\n".to_string()
+        }
+        systems::time::TimePeriod::Morning => {
+            "The morning sun climbs into the sky.\r\n".to_string()
+        }
+        systems::time::TimePeriod::Noon => {
+            "The sun reaches its zenith directly overhead.\r\n".to_string()
+        }
+        systems::time::TimePeriod::Afternoon => {
+            "The afternoon sun begins its slow descent westward.\r\n".to_string()
+        }
+        systems::time::TimePeriod::Dusk => {
+            "Twilight gathers as the sun dips toward the horizon.\r\n".to_string()
+        }
+        systems::time::TimePeriod::Evening => {
+            "Evening settles in as stars begin to appear above.\r\n".to_string()
+        }
+        systems::time::TimePeriod::Night => "Night blankets the world in shadow.\r\n".to_string(),
+    }
+}
+
+fn is_player_outdoors(
+    world: &World,
+    entity: oxide_core::Entity,
+    templates: Option<&TemplateRegistry>,
+) -> bool {
+    let Some(room) = oxide_core::get_pos_room(world, entity) else {
+        return false;
+    };
+    let Some(reg) = templates else {
+        return true;
+    };
+    let rk = world
+        .query_one::<&oxide_core::RoomKey>(room)
+        .ok()
+        .and_then(|mut q| q.get().map(|k| k.0.clone()));
+    let Some(room_key) = rk else {
+        return true;
+    };
+    let mut parts = room_key.split(':');
+    let area_id = parts.next().unwrap_or("");
+    let room_id = parts.next().unwrap_or("");
+    let area_tmpl = reg.areas.get(area_id);
+    let room_tmpl = area_tmpl.and_then(|a| a.rooms.get(room_id));
+    !(area_tmpl.is_some_and(|a| a.no_weather) || room_tmpl.is_some_and(|r| r.no_weather))
+}
+
+/// Roll per-area weather once per area and apply it across rooms, respecting `no_weather`,
+/// `exclude_weather`, and room-specific `additional_weather` overrides/augmentations.
+pub fn apply_weather_tick(
+    world: &mut World,
+    registry: &ConnectionRegistry,
+    templates: &TemplateRegistry,
+    current_season: oxide_core::Season,
+) {
+    let Some(ref weather_config) = templates.weather else {
+        return;
+    };
+
+    let room_keys: Vec<(oxide_core::Entity, String)> = world
+        .query::<&oxide_core::RoomKey>()
+        .iter()
+        .map(|(e, rk)| (e, rk.0.clone()))
+        .collect();
+
+    let empty_map: HashMap<String, u32> = HashMap::new();
+    let mut area_rolls: HashMap<String, (String, Option<String>)> = HashMap::new();
+
+    for (room_ent, room_key_str) in room_keys {
+        let mut parts = room_key_str.split(':');
+        let area_id = parts.next().unwrap_or("");
+        let room_id = parts.next().unwrap_or("");
+
+        let area_tmpl = templates.areas.get(area_id);
+        let room_tmpl = area_tmpl.and_then(|a| a.rooms.get(room_id));
+
+        let (room_no_weather, room_exclude, room_add) = if let Some(rt) = room_tmpl {
+            (
+                rt.no_weather,
+                rt.exclude_weather.as_slice(),
+                &rt.additional_weather,
+            )
+        } else {
+            (false, [].as_slice(), &empty_map)
+        };
+
+        let (area_no_weather, area_zone, area_matrix) = if let Some(at) = area_tmpl {
+            (
+                at.no_weather,
+                at.weather_zone.as_deref(),
+                if at.weather_matrix.is_empty() {
+                    None
+                } else {
+                    Some(&at.weather_matrix)
+                },
+            )
+        } else {
+            (false, None, None)
+        };
+
+        let (rolled_base, rolled_mod) = if area_no_weather || room_no_weather {
+            ("clear".to_string(), None)
+        } else {
+            let (area_base, area_mod) = area_rolls
+                .entry(area_id.to_string())
+                .or_insert_with(|| {
+                    let area_params = oxide_core::ResolutionParams {
+                        season: current_season,
+                        area_no_weather: false,
+                        area_weather_zone: area_zone,
+                        area_weather_matrix: area_matrix,
+                        room_no_weather: false,
+                        room_exclude_weather: &[],
+                        room_additional_weather: &empty_map,
+                    };
+                    let base_weights = oxide_core::resolve_weather_weights(
+                        &area_params,
+                        weather_config,
+                        oxide_core::templates::weather::ConditionType::Base,
+                    );
+                    let mod_weights = oxide_core::resolve_weather_weights(
+                        &area_params,
+                        weather_config,
+                        oxide_core::templates::weather::ConditionType::Modifier,
+                    );
+                    (
+                        oxide_core::roll_weather(&base_weights),
+                        oxide_core::roll_modifier(&mod_weights),
+                    )
+                })
+                .clone();
+
+            if !room_add.is_empty() {
+                // Room defines specific weather conditions: roll room-resolved weights to augment/override area weather.
+                let room_params = oxide_core::ResolutionParams {
+                    season: current_season,
+                    area_no_weather: false,
+                    area_weather_zone: area_zone,
+                    area_weather_matrix: area_matrix,
+                    room_no_weather: false,
+                    room_exclude_weather: room_exclude,
+                    room_additional_weather: room_add,
+                };
+                let room_base_weights = oxide_core::resolve_weather_weights(
+                    &room_params,
+                    weather_config,
+                    oxide_core::templates::weather::ConditionType::Base,
+                );
+                let room_mod_weights = oxide_core::resolve_weather_weights(
+                    &room_params,
+                    weather_config,
+                    oxide_core::templates::weather::ConditionType::Modifier,
+                );
+                let base = if room_base_weights.is_empty() {
+                    if room_exclude
+                        .iter()
+                        .any(|ex| ex.eq_ignore_ascii_case(&area_base))
+                    {
+                        "clear".to_string()
+                    } else {
+                        area_base
+                    }
+                } else {
+                    oxide_core::roll_weather(&room_base_weights)
+                };
+                let modifier = if room_mod_weights.is_empty() {
+                    area_mod.filter(|m| !room_exclude.iter().any(|ex| ex.eq_ignore_ascii_case(m)))
+                } else {
+                    oxide_core::roll_modifier(&room_mod_weights)
+                };
+                (base, modifier)
+            } else {
+                let base = if room_exclude
+                    .iter()
+                    .any(|ex| ex.eq_ignore_ascii_case(&area_base))
+                {
+                    let fallback_params = oxide_core::ResolutionParams {
+                        season: current_season,
+                        area_no_weather: false,
+                        area_weather_zone: area_zone,
+                        area_weather_matrix: area_matrix,
+                        room_no_weather: false,
+                        room_exclude_weather: room_exclude,
+                        room_additional_weather: &empty_map,
+                    };
+                    let bw = oxide_core::resolve_weather_weights(
+                        &fallback_params,
+                        weather_config,
+                        oxide_core::templates::weather::ConditionType::Base,
+                    );
+                    oxide_core::roll_weather(&bw)
+                } else {
+                    area_base
+                };
+                let modifier =
+                    area_mod.filter(|m| !room_exclude.iter().any(|ex| ex.eq_ignore_ascii_case(m)));
+                (base, modifier)
+            }
+        };
+
+        let old_state = world
+            .query_one::<&oxide_core::WeatherState>(room_ent)
+            .ok()
+            .and_then(|mut q| q.get().cloned())
+            .unwrap_or_default();
+
+        let mut new_state =
+            oxide_core::WeatherState::new(Some(rolled_base.clone()), rolled_mod.clone());
+        new_state.effects = oxide_core::get_effective_weather_effects(&new_state, weather_config);
+
+        if old_state != new_state {
+            let _ = world.insert(room_ent, (new_state.clone(),));
+
+            if let Some(def) = weather_config.conditions.get(&rolled_base) {
+                if def.severity == oxide_core::templates::weather::WeatherSeverity::Severe {
+                    let broadcast_msg = format!("\r\n[Weather] {}\r\n", def.description);
+                    registry.broadcast_to_room(world, room_ent, &broadcast_msg, None);
+                }
+            }
+            if let Some(ref mod_id) = rolled_mod {
+                if mod_id != &rolled_base {
+                    if let Some(def) = weather_config.conditions.get(mod_id) {
+                        if def.severity == oxide_core::templates::weather::WeatherSeverity::Severe {
+                            let broadcast_msg = format!("\r\n[Weather] {}\r\n", def.description);
+                            registry.broadcast_to_room(world, room_ent, &broadcast_msg, None);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_phase6_apply_weather_tick_per_area_and_room_overrides() {
+        let mut templates = TemplateRegistry::new();
+        let weather_cfg: oxide_core::templates::weather::WeatherConfig = toml::from_str(
+            r#"
+[conditions.rain]
+name = "Rain"
+description = "Rain pours down."
+severity = "minor"
+condition_type = "base"
+
+[conditions.storm]
+name = "Storm"
+description = "A violent storm rages!"
+severity = "severe"
+condition_type = "base"
+
+[conditions.thunder]
+name = "Thunder"
+description = "Lightning cracks overhead!"
+severity = "severe"
+condition_type = "modifier"
+
+[zones.temperate.spring]
+rain = 100
+"#,
+        )
+        .unwrap();
+        templates.weather = Some(weather_cfg);
+
+        let area: oxide_core::templates::AreaTemplate = toml::from_str(
+            r#"
+id = "valley"
+name = "Valley"
+description = "A valley"
+weather_zone = "temperate"
+
+[rooms.east]
+name = "East Field"
+description = "Open field"
+
+[rooms.west]
+name = "West Field"
+description = "Open field"
+
+[rooms.cave]
+name = "Cave"
+description = "Sheltered cave"
+no_weather = true
+
+[rooms.peak]
+name = "Stormy Peak"
+description = "Always stormy"
+exclude_weather = ["rain"]
+[rooms.peak.additional_weather]
+storm = 100
+thunder = 100
+"#,
+        )
+        .unwrap();
+        templates.areas.insert("valley".to_string(), area);
+
+        let mut world = World::new();
+        let east = world.spawn((
+            oxide_core::RoomKey("valley:east".into()),
+            oxide_core::WeatherState::default(),
+        ));
+        let west = world.spawn((
+            oxide_core::RoomKey("valley:west".into()),
+            oxide_core::WeatherState::default(),
+        ));
+        let cave = world.spawn((
+            oxide_core::RoomKey("valley:cave".into()),
+            oxide_core::WeatherState::new(Some("rain"), None::<String>),
+        ));
+        let peak = world.spawn((
+            oxide_core::RoomKey("valley:peak".into()),
+            oxide_core::WeatherState::default(),
+        ));
+
+        let watcher = world.spawn((oxide_core::Position::new(peak), oxide_core::Player::new(1)));
+        let mut reg = ConnectionRegistry::new();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        reg.register(watcher, tx);
+
+        apply_weather_tick(&mut world, &reg, &templates, oxide_core::Season::Spring);
+
+        let w_east = world
+            .query_one::<&oxide_core::WeatherState>(east)
+            .unwrap()
+            .get()
+            .unwrap()
+            .clone();
+        let w_west = world
+            .query_one::<&oxide_core::WeatherState>(west)
+            .unwrap()
+            .get()
+            .unwrap()
+            .clone();
+        assert_eq!(w_east.base.as_deref(), Some("rain"));
+        assert_eq!(w_west.base.as_deref(), Some("rain"));
+
+        let w_cave = world
+            .query_one::<&oxide_core::WeatherState>(cave)
+            .unwrap()
+            .get()
+            .unwrap()
+            .clone();
+        assert_eq!(w_cave.base.as_deref(), Some("clear"));
+        assert_eq!(w_cave.modifier, None);
+
+        let w_peak = world
+            .query_one::<&oxide_core::WeatherState>(peak)
+            .unwrap()
+            .get()
+            .unwrap()
+            .clone();
+        assert_eq!(w_peak.base.as_deref(), Some("storm"));
+        assert_eq!(w_peak.modifier.as_deref(), Some("thunder"));
+
+        let mut peak_msgs = String::new();
+        while let Ok(b) = rx.try_recv() {
+            peak_msgs.push_str(&String::from_utf8_lossy(&b));
+        }
+        assert!(peak_msgs.contains("A violent storm rages!"));
+        assert!(peak_msgs.contains("Lightning cracks overhead!"));
+    }
 }

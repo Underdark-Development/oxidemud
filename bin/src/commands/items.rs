@@ -286,7 +286,7 @@ pub fn register(server: &mut Server) {
         topic: "Items",
         help: CommandHelp {
             short: "Remove an equipped item",
-            body: None,
+            body: Some("Usage: remove <slot|item>\nRemoves the item equipped in a slot (head, neck, torso, arms, hands, finger, legs, feet, weapon, shield, back, waist, ammo) or matching an item name."),
         },
         handler: cmd_remove,
     });
@@ -549,14 +549,12 @@ pub fn cmd_wear(
         }
     };
 
-    let is_ghost = world
-        .query_one::<&core::PlayerState>(entity)
-        .ok()
-        .and_then(|mut q| q.get().map(|s| matches!(s, core::PlayerState::Dead)))
-        .unwrap_or(false);
-
-    if is_ghost {
-        conn.send_line("You are a ghost! You cannot wear items.");
+    if let Err(msg) = super::common::require_conscious_action(
+        world,
+        entity,
+        super::common::ActionPosture::AllowSittingResting,
+    ) {
+        conn.send_line(msg);
         return;
     }
 
@@ -753,14 +751,12 @@ pub fn cmd_wield(
         }
     };
 
-    let is_ghost = world
-        .query_one::<&core::PlayerState>(entity)
-        .ok()
-        .and_then(|mut q| q.get().map(|s| matches!(s, core::PlayerState::Dead)))
-        .unwrap_or(false);
-
-    if is_ghost {
-        conn.send_line("You are a ghost! You cannot wield items.");
+    if let Err(msg) = super::common::require_conscious_action(
+        world,
+        entity,
+        super::common::ActionPosture::AllowSittingResting,
+    ) {
+        conn.send_line(msg);
         return;
     }
 
@@ -874,29 +870,31 @@ pub fn cmd_remove(
         }
     };
 
-    let is_ghost = world
-        .query_one::<&core::PlayerState>(entity)
-        .ok()
-        .and_then(|mut q| q.get().map(|s| matches!(s, core::PlayerState::Dead)))
-        .unwrap_or(false);
-
-    if is_ghost {
-        conn.send_line("You are a ghost! You cannot equip or remove items.");
+    if let Err(msg) = super::common::require_conscious_action(
+        world,
+        entity,
+        super::common::ActionPosture::AllowSittingResting,
+    ) {
+        conn.send_line(msg);
         return;
     }
 
-    let slot_name = args.trim().to_lowercase();
-    if slot_name.is_empty() {
+    let raw_query = args.trim();
+    if raw_query.is_empty() {
         conn.send_line("Remove what?");
         return;
     }
 
+    let slot_name = raw_query.to_lowercase();
     let slot = match core::EquipmentSlot::from_str(&slot_name).ok() {
         Some(s) => s,
-        None => {
-            conn.send_line("Unknown slot. Try: head, neck, torso, arms, hands, finger, legs, feet, weapon, shield, back, waist.");
-            return;
-        }
+        None => match super::common::find_item_in_equipment(world, entity, raw_query) {
+            Some((s, _)) => s,
+            None => {
+                conn.send_line("Unknown slot or equipped item. Try: head, neck, torso, arms, hands, finger, legs, feet, weapon, shield, back, waist, ammo.");
+                return;
+            }
+        },
     };
 
     let has_inventory = world
@@ -958,26 +956,28 @@ pub fn cmd_examine(
         return;
     }
 
-    let item = find_item_in_inventory(world, entity, item_name).or_else(|| {
-        let room = get_pos_room(world, entity)?;
-        let mut floor_q = world.query_one::<&core::FloorItems>(room).ok()?;
-        let floor = floor_q.get()?;
-        if let Ok(idx) = item_name.parse::<usize>() {
-            if idx > 0 && idx <= floor.0.len() {
-                return Some(floor.0[idx - 1]);
+    let item = find_item_in_inventory(world, entity, item_name)
+        .or_else(|| super::common::find_item_in_equipment(world, entity, item_name).map(|(_, e)| e))
+        .or_else(|| {
+            let room = get_pos_room(world, entity)?;
+            let mut floor_q = world.query_one::<&core::FloorItems>(room).ok()?;
+            let floor = floor_q.get()?;
+            if let Ok(idx) = item_name.parse::<usize>() {
+                if idx > 0 && idx <= floor.0.len() {
+                    return Some(floor.0[idx - 1]);
+                }
             }
-        }
-        let candidates: Vec<(String, core::Entity)> = floor
-            .0
-            .iter()
-            .filter_map(|&item| get_entity_name(world, item).map(|name| (name, item)))
-            .collect();
-        match core::trie::trie_match(item_name, candidates) {
-            core::trie::TrieMatch::One(e) => Some(e),
-            core::trie::TrieMatch::Many(items) => items.into_iter().next(),
-            core::trie::TrieMatch::None => None,
-        }
-    });
+            let candidates: Vec<(String, core::Entity)> = floor
+                .0
+                .iter()
+                .filter_map(|&item| get_entity_name(world, item).map(|name| (name, item)))
+                .collect();
+            match core::trie::trie_match(item_name, candidates) {
+                core::trie::TrieMatch::One(e) => Some(e),
+                core::trie::TrieMatch::Many(items) => items.into_iter().next(),
+                core::trie::TrieMatch::None => None,
+            }
+        });
 
     let item = match item {
         Some(i) => i,
@@ -1101,14 +1101,12 @@ pub fn cmd_get(
         }
     };
 
-    let is_ghost = world
-        .query_one::<&core::PlayerState>(entity)
-        .ok()
-        .and_then(|mut q| q.get().map(|s| matches!(s, core::PlayerState::Dead)))
-        .unwrap_or(false);
-
-    if is_ghost {
-        conn.send_line("You are a ghost! You cannot pick up items.");
+    if let Err(msg) = super::common::require_conscious_action(
+        world,
+        entity,
+        super::common::ActionPosture::AllowSittingResting,
+    ) {
+        conn.send_line(msg);
         return;
     }
 
@@ -1318,6 +1316,15 @@ pub fn cmd_drop(
         }
     };
 
+    if let Err(msg) = super::common::require_conscious_action(
+        world,
+        entity,
+        super::common::ActionPosture::AllowSittingResting,
+    ) {
+        conn.send_line(msg);
+        return;
+    }
+
     let item_name = args.trim();
     if item_name.is_empty() {
         conn.send_line("Drop what?");
@@ -1381,6 +1388,15 @@ pub fn cmd_put(
             return;
         }
     };
+
+    if let Err(msg) = super::common::require_conscious_action(
+        world,
+        entity,
+        super::common::ActionPosture::AllowSittingResting,
+    ) {
+        conn.send_line(msg);
+        return;
+    }
 
     let input = args.trim();
     let in_pos = input
@@ -1528,6 +1544,15 @@ pub fn cmd_give(
             return;
         }
     };
+
+    if let Err(msg) = super::common::require_conscious_action(
+        world,
+        entity,
+        super::common::ActionPosture::AllowSittingResting,
+    ) {
+        conn.send_line(msg);
+        return;
+    }
 
     let input = args.trim();
     let pos = input
@@ -1714,6 +1739,15 @@ pub fn cmd_repair(
         }
     };
 
+    if let Err(msg) = super::common::require_conscious_action(
+        world,
+        entity,
+        super::common::ActionPosture::RequireStanding,
+    ) {
+        conn.send_line(msg);
+        return;
+    }
+
     let item_name = args.trim();
     if item_name.is_empty() {
         conn.send_line("Repair what item?");
@@ -1734,8 +1768,11 @@ pub fn cmd_repair(
                 .query_one::<&core::RoomTags>(room)
                 .ok()
                 .and_then(|mut q| {
-                    q.get()
-                        .map(|tags| tags.tags.iter().any(|t| t == "forge" || t == "smithy"))
+                    q.get().map(|tags| {
+                        tags.tags
+                            .iter()
+                            .any(|t| t == "forge" || t == "smithy" || t == "station:forge")
+                    })
                 })
                 .unwrap_or(false);
             let has_repair_npc = world.query::<(&core::Npc, &core::Position)>().iter().any(
@@ -1767,10 +1804,12 @@ pub fn cmd_repair(
         return;
     }
 
-    let item_ent = match super::common::find_item_in_inventory(world, entity, item_name) {
+    let item_ent = match super::common::find_item_in_inventory(world, entity, item_name)
+        .or_else(|| super::common::find_item_in_equipment(world, entity, item_name).map(|(_, e)| e))
+    {
         Some(i) => i,
         None => {
-            conn.send_line("You don't have that item in your inventory.");
+            conn.send_line("You don't have that item in your inventory or equipment.");
             return;
         }
     };
@@ -1843,6 +1882,15 @@ pub fn cmd_loot(
             return;
         }
     };
+
+    if let Err(msg) = super::common::require_conscious_action(
+        world,
+        entity,
+        super::common::ActionPosture::AllowSittingResting,
+    ) {
+        conn.send_line(msg);
+        return;
+    }
 
     let corpse_name = args.trim();
     if corpse_name.is_empty() {
@@ -2651,5 +2699,84 @@ mod tests {
             .unwrap()
             .0
             .contains(&worn_sword));
+    }
+
+    #[test]
+    fn test_phase6_remove_by_name_examine_repair_equipped_and_gating() {
+        let (mut world, _void, room_a, _room_b) = test_world();
+        let (player, mut conn, conn_reg) = test_player(&mut world, room_a);
+
+        world
+            .insert(
+                room_a,
+                (
+                    core::RoomTags {
+                        tags: vec!["station:forge".to_string()],
+                    },
+                    core::FloorItems::default(),
+                ),
+            )
+            .unwrap();
+
+        let quiver = world.spawn((core::Name::new("iron quiver"), core::Durability::new(50)));
+        world
+            .query_one::<&mut core::Durability>(quiver)
+            .unwrap()
+            .get()
+            .unwrap()
+            .current = 40;
+
+        let mut eq = core::Equipment::new();
+        eq.equip(core::EquipmentSlot::Ammo, quiver);
+        world
+            .insert(
+                player,
+                (
+                    eq,
+                    core::Inventory::new(),
+                    core::Wallet::new(0, 0, 100, 0),
+                    core::PlayerState::Resting(core::RestState::Standing),
+                ),
+            )
+            .unwrap();
+
+        cmd_examine(&mut world, &mut conn, "examine", "quiver", &conn_reg);
+        let lines = conn.take_lines();
+        assert!(lines.iter().any(|l| l.contains("iron quiver")));
+        assert!(lines.iter().any(|l| l.contains("Durability: 40/50")));
+
+        cmd_repair(&mut world, &mut conn, "repair", "quiver", &conn_reg);
+        let lines = conn.take_lines();
+        assert!(lines.iter().any(|l| l.contains("good as new")));
+        assert_eq!(
+            world
+                .query_one::<&core::Durability>(quiver)
+                .unwrap()
+                .get()
+                .unwrap()
+                .current,
+            50
+        );
+
+        cmd_remove(&mut world, &mut conn, "remove", "quiver", &conn_reg);
+        let lines = conn.take_lines();
+        assert!(lines.iter().any(|l| l.contains("You remove it.")));
+        assert!(world
+            .query_one::<&core::Inventory>(player)
+            .unwrap()
+            .get()
+            .unwrap()
+            .0
+            .contains(&quiver));
+
+        world
+            .insert(
+                player,
+                (core::PlayerState::Resting(core::RestState::Sleeping),),
+            )
+            .unwrap();
+        cmd_drop(&mut world, &mut conn, "drop", "quiver", &conn_reg);
+        let lines = conn.take_lines();
+        assert!(lines.iter().any(|l| l.contains("while sleeping")));
     }
 }

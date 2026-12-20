@@ -85,6 +85,15 @@ fn cmd_balance(
         }
     };
 
+    if let Err(msg) = super::common::require_conscious_action(
+        world,
+        entity,
+        super::common::ActionPosture::AllowSittingResting,
+    ) {
+        conn.send_line(msg);
+        return;
+    }
+
     if !has_banker(world, entity) {
         conn.send_line("You need a banker nearby to check your balance.");
         return;
@@ -142,6 +151,15 @@ fn cmd_deposit(
             return;
         }
     };
+
+    if let Err(msg) = super::common::require_conscious_action(
+        world,
+        entity,
+        super::common::ActionPosture::AllowSittingResting,
+    ) {
+        conn.send_line(msg);
+        return;
+    }
 
     if !has_banker(world, entity) {
         conn.send_line("You need a banker nearby to make a deposit.");
@@ -226,6 +244,15 @@ fn cmd_withdraw(
             return;
         }
     };
+
+    if let Err(msg) = super::common::require_conscious_action(
+        world,
+        entity,
+        super::common::ActionPosture::AllowSittingResting,
+    ) {
+        conn.send_line(msg);
+        return;
+    }
 
     if !has_banker(world, entity) {
         conn.send_line("You need a banker nearby to make a withdrawal.");

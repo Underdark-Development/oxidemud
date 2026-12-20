@@ -366,7 +366,7 @@ pub fn cmd_who(
     _args: &str,
     registry: &ConnectionRegistry,
 ) {
-    let lines = oxide_server::login::list_who(world, registry);
+    let lines = oxide_server::login::list_who_for(world, registry, conn.access_level());
     for line in &lines {
         conn.send_line(line);
     }

@@ -275,7 +275,7 @@ pub fn cmd_look(
     // Direction look: "look north" / "look n"
     if !args.is_empty() {
         if let Some(dir) = Direction::try_from(args) {
-            look_at_direction(world, conn, room, dir);
+            look_at_direction(world, conn, entity, room, dir);
             return;
         }
     }
@@ -342,17 +342,40 @@ pub fn cmd_look(
     }
 
     // Exits
-    let exits = get_exits(world, room);
-    send_formatted(conn, &core::format::conventions::exit_line(&exits));
+    let see_hidden = super::common::has_holy_light(world, entity, conn.access_level());
+    if see_hidden {
+        let mut exit_labels = Vec::new();
+        if let Ok(mut q) = world.query_one::<&RoomExits>(room) {
+            if let Some(exits) = q.get() {
+                for exit in &exits.0 {
+                    if exit.is_hidden() {
+                        exit_labels.push(format!("{} [Hidden]", exit.direction.long_name()));
+                    } else {
+                        exit_labels.push(exit.direction.long_name().to_string());
+                    }
+                }
+            }
+        }
+        send_formatted(conn, &core::format::conventions::exit_line(&exit_labels));
+    } else {
+        let exits = get_exits(world, room);
+        send_formatted(conn, &core::format::conventions::exit_line(&exits));
+    }
 
     // Visible portals
     if let Ok(mut q) = world.query_one::<&core::RoomPortals>(room) {
         if let Some(portals) = q.get() {
-            let visible: Vec<&str> = portals
+            let visible: Vec<String> = portals
                 .0
                 .iter()
-                .filter(|p| !p.is_hidden())
-                .map(|p| p.keyword.as_str())
+                .filter(|p| see_hidden || !p.is_hidden())
+                .map(|p| {
+                    if p.is_hidden() {
+                        format!("{} [Hidden]", p.keyword)
+                    } else {
+                        p.keyword.clone()
+                    }
+                })
                 .collect();
             if !visible.is_empty() {
                 conn.send_line(&format!("Portals: {}", visible.join(", ")));
@@ -372,10 +395,13 @@ pub fn cmd_look(
     }
 
     // Collect entities present in the room (excluding self)
+    let observer_access = conn.access_level();
     let players: Vec<_> = registry
         .occupants(world, room)
         .into_iter()
-        .filter(|&e| e != entity)
+        .filter(|&e| {
+            e != entity && super::common::can_observer_see_entity(world, entity, observer_access, e)
+        })
         .collect();
 
     let all_npcs: Vec<_> = {
@@ -411,7 +437,8 @@ pub fn cmd_look(
     };
 
     struct LookEntity {
-        name: String,
+        sort_key: String,
+        line: String,
         group: u8, // 0 = mob, 1 = corpse, 2 = friendly NPC, 3 = player
     }
 
@@ -419,8 +446,20 @@ pub fn cmd_look(
 
     for p in &players {
         if let Some(name) = get_name(world, *p) {
+            let is_wizin = world
+                .query_one::<&core::Wizin>(*p)
+                .ok()
+                .and_then(|mut q| q.get().map(|w| w.0 > 0))
+                .unwrap_or(false);
+            let wizin_tag = if is_wizin { " [Wizin]" } else { "" };
+            let line = if super::common::is_player_ghost(world, *p) {
+                format!("The ghost of {} floats here.{wizin_tag}", name.0)
+            } else {
+                format!("{} is here.{wizin_tag}", name.0)
+            };
             look_entities.push(LookEntity {
-                name: name.0,
+                sort_key: name.0.to_lowercase(),
+                line,
                 group: 3,
             });
         }
@@ -429,7 +468,8 @@ pub fn cmd_look(
     for n in &friendly {
         if let Some(desc) = get_short_desc(world, *n) {
             look_entities.push(LookEntity {
-                name: desc,
+                sort_key: desc.to_lowercase(),
+                line: format!("{desc} is here."),
                 group: 2,
             });
         }
@@ -438,7 +478,8 @@ pub fn cmd_look(
     for n in &non_friendly {
         if let Some(desc) = get_short_desc(world, *n) {
             look_entities.push(LookEntity {
-                name: desc,
+                sort_key: desc.to_lowercase(),
+                line: format!("{desc} is here."),
                 group: 0,
             });
         }
@@ -447,7 +488,8 @@ pub fn cmd_look(
     for corpse in &corpses {
         if let Some(name) = get_name(world, *corpse) {
             look_entities.push(LookEntity {
-                name: name.0,
+                sort_key: name.0.to_lowercase(),
+                line: format!("{} is here.", name.0),
                 group: 1,
             });
         }
@@ -456,12 +498,11 @@ pub fn cmd_look(
     look_entities.sort_by(|a, b| {
         a.group
             .cmp(&b.group)
-            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            .then_with(|| a.sort_key.cmp(&b.sort_key))
     });
 
     for entity_data in &look_entities {
-        let line = format!("{} is here.", entity_data.name);
-        conn.send_line(&line);
+        conn.send_line(&entity_data.line);
     }
 
     conn.send_line("");
@@ -485,6 +526,7 @@ fn find_target_in_room(
     world: &World,
     room: core::Entity,
     player_entity: core::Entity,
+    observer_access: AccessLevel,
     query: &str,
 ) -> Option<(TargetKind, core::Entity)> {
     let mut candidates: Vec<(String, (TargetKind, core::Entity))> = Vec::new();
@@ -510,6 +552,9 @@ fn find_target_in_room(
         }
         let e = raw;
         if e == player_entity {
+            continue;
+        }
+        if !super::common::can_observer_see_entity(world, player_entity, observer_access, e) {
             continue;
         }
         if let Some(name) = get_entity_name(world, e) {
@@ -551,6 +596,61 @@ fn find_target_in_room(
     }
 }
 
+fn send_look_auras(world: &World, conn: &mut dyn Connection, target: core::Entity) {
+    if let Ok(mut q) = world.query_one::<&core::ActiveScriptEffects>(target) {
+        if let Some(active) = q.get() {
+            for effect in &active.effects {
+                if !effect.visible_on_look {
+                    continue;
+                }
+                if let Some(ref aura) = effect.look_aura {
+                    if !aura.is_empty() {
+                        conn.send_line(&format!("Active Aura: {}", aura));
+                        continue;
+                    }
+                }
+                conn.send_line(&format!(
+                    "Active Effect: [{}] {}",
+                    effect.display_name, effect.description
+                ));
+            }
+        }
+    }
+}
+
+fn format_appearance(app: &core::Appearance) -> Option<String> {
+    let mut parts = Vec::new();
+    if app.height > 0 {
+        parts.push(format!("{}'{}\"", app.height / 12, app.height % 12));
+    }
+    if app.weight > 0 {
+        parts.push(format!("{} lbs", app.weight));
+    }
+    if !app.build.is_empty() {
+        parts.push(format!("{} build", app.build));
+    }
+    let hair = match (app.hair_style.is_empty(), app.hair_color.is_empty()) {
+        (false, false) => Some(format!("{} {} hair", app.hair_style, app.hair_color)),
+        (false, true) => Some(format!("{} hair", app.hair_style)),
+        (true, false) => Some(format!("{} hair", app.hair_color)),
+        (true, true) => None,
+    };
+    if let Some(h) = hair {
+        parts.push(h);
+    }
+    if !app.eye_color.is_empty() {
+        parts.push(format!("{} eyes", app.eye_color));
+    }
+    if !app.skin_tone.is_empty() {
+        parts.push(format!("{} skin", app.skin_tone));
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(format!("Appearance: {}", parts.join(", ")))
+    }
+}
+
 fn look_at_target(
     world: &mut World,
     conn: &mut dyn Connection,
@@ -558,7 +658,13 @@ fn look_at_target(
     room: core::Entity,
     target_query: &str,
 ) {
-    let Some((kind, target)) = find_target_in_room(world, room, player_entity, target_query) else {
+    let Some((kind, target)) = find_target_in_room(
+        world,
+        room,
+        player_entity,
+        conn.access_level(),
+        target_query,
+    ) else {
         conn.send_line("You don't see that here.");
         return;
     };
@@ -567,51 +673,59 @@ fn look_at_target(
 
     match kind {
         TargetKind::Mob => {
+            let mut printed = false;
             if let Some(templates) = oxide_server::get_templates() {
                 if let Ok(mut q) = world.query_one::<&Npc>(target) {
                     if let Some(npc) = q.get() {
                         if let Some(mob_tpl) = templates.mobs.get(&npc.template_id) {
                             send_formatted(conn, &mob_look_template(mob_tpl));
-                            return;
+                            printed = true;
                         }
                     }
                 }
             }
-            if let Some(sd) = get_short_desc(world, target) {
-                conn.send_line(&sd);
-            } else {
-                conn.send_line("You see nothing special.");
-            }
-            if let Ok(mut q) = world.query_one::<&core::ActiveScriptEffects>(target) {
-                if let Some(active) = q.get() {
-                    for effect in &active.effects {
-                        if effect.visible_on_look {
-                            if let Some(ref aura) = effect.look_aura {
-                                conn.send_line(&format!("Active Aura: {}", aura));
-                            }
-                        }
-                    }
+            if !printed {
+                if let Some(sd) = get_short_desc(world, target) {
+                    conn.send_line(&sd);
+                } else {
+                    conn.send_line("You see nothing special.");
                 }
             }
+            send_look_auras(world, conn, target);
         }
         TargetKind::Player => {
             if let Some(name) = get_name(world, target) {
-                conn.send_line(&name.0);
+                let header = if super::common::is_player_ghost(world, target) {
+                    format!("The ghost of {}", name.0)
+                } else {
+                    name.0.clone()
+                };
+                conn.send_line(&header);
                 send_formatted(
                     conn,
-                    &core::format::conventions::separator("-".repeat(name.0.len().min(40))),
+                    &core::format::conventions::separator("-".repeat(header.len().min(40))),
                 );
             }
-            if let Ok(mut q) = world.query_one::<&Description>(target) {
-                if let Some(desc) = q.get() {
-                    if !desc.0.is_empty() {
-                        send_formatted(conn, &core::format::parse_tags(&desc.0));
-                        conn.send_line("");
-                        return;
-                    }
-                }
+            let desc_text = world
+                .query_one::<&Description>(target)
+                .ok()
+                .and_then(|mut q| q.get().map(|d| d.0.clone()))
+                .filter(|d| !d.is_empty());
+            let appearance_text = world
+                .query_one::<&core::Appearance>(target)
+                .ok()
+                .and_then(|mut q| q.get().and_then(format_appearance));
+
+            if let Some(ref desc) = desc_text {
+                send_formatted(conn, &core::format::parse_tags(desc));
             }
-            conn.send_line("They are nothing special to look at.");
+            if let Some(ref app) = appearance_text {
+                conn.send_line(app);
+            }
+            if desc_text.is_none() && appearance_text.is_none() {
+                conn.send_line("They are nothing special to look at.");
+            }
+            send_look_auras(world, conn, target);
             conn.send_line("");
         }
         TargetKind::Corpse => {
@@ -630,22 +744,25 @@ fn look_at_target(
             }
         }
         TargetKind::Item => {
+            let mut printed = false;
             if let Some(templates) = oxide_server::get_templates() {
                 if let Ok(mut q) = world.query_one::<&Item>(target) {
                     if let Some(item_comp) = q.get() {
                         if let Some(item_tpl) = templates.items.get(&item_comp.template_id) {
                             send_formatted(conn, &item_look_template(item_tpl));
-                            conn.send_line("");
-                            return;
+                            printed = true;
                         }
                     }
                 }
             }
-            if let Some(name) = get_name(world, target) {
-                conn.send_line(&format!("You see {}.", name.0));
-            } else {
-                conn.send_line("You see nothing special.");
+            if !printed {
+                if let Some(name) = get_name(world, target) {
+                    conn.send_line(&format!("You see {}.", name.0));
+                } else {
+                    conn.send_line("You see nothing special.");
+                }
             }
+            send_look_auras(world, conn, target);
             conn.send_line("");
         }
     }
@@ -654,22 +771,32 @@ fn look_at_target(
 fn look_at_direction(
     world: &mut World,
     conn: &mut dyn Connection,
+    player_entity: core::Entity,
     room: core::Entity,
     dir: Direction,
 ) {
+    let see_hidden = super::common::has_holy_light(world, player_entity, conn.access_level());
     if let Ok(mut q) = world.query_one::<&RoomExits>(room) {
         if let Some(exits) = q.get() {
             for exit in &exits.0 {
                 if exit.direction == dir {
+                    if exit.is_hidden() && !see_hidden {
+                        continue;
+                    }
+                    let hidden_tag = if exit.is_hidden() { " [Hidden]" } else { "" };
                     if exit.is_closed() {
-                        conn.send_line("The door is closed.");
+                        conn.send_line(&format!("The door is closed.{hidden_tag}"));
                         return;
                     }
                     if let Some(name) = get_room_name_for_entity(world, exit.dest) {
-                        conn.send_line(&format!("Looking {}, you see: {}", dir.long_name(), name));
+                        conn.send_line(&format!(
+                            "Looking {}, you see: {}{hidden_tag}",
+                            dir.long_name(),
+                            name
+                        ));
                     } else {
                         conn.send_line(&format!(
-                            "Looking {}, you see nothing special.",
+                            "Looking {}, you see nothing special.{hidden_tag}",
                             dir.long_name()
                         ));
                     }
@@ -679,34 +806,6 @@ fn look_at_direction(
         }
     }
     conn.send_line("Nothing special in that direction.");
-}
-
-fn can_detect_ghost(world: &World, observer: core::Entity) -> bool {
-    if let Ok(mut q) = world.query_one::<&Vec<core::ActiveEffect>>(observer) {
-        if let Some(effects) = q.get() {
-            for eff in effects {
-                if let Some(stat) = &eff.stat {
-                    let lower = stat.to_lowercase();
-                    if lower.contains("detect_invisible")
-                        || lower.contains("detect_undead")
-                        || lower.contains("detect-invisible")
-                        || lower.contains("detect-undead")
-                    {
-                        return true;
-                    }
-                }
-                let source_lower = eff.source.to_lowercase();
-                if source_lower.contains("detect_invisible")
-                    || source_lower.contains("detect_undead")
-                    || source_lower.contains("detect-invisible")
-                    || source_lower.contains("detect-undead")
-                {
-                    return true;
-                }
-            }
-        }
-    }
-    false
 }
 
 fn send_leave_broadcast(
@@ -746,7 +845,7 @@ fn send_leave_broadcast(
         }
         if let Some(tx) = registry.sender(other) {
             let bytes = if is_ghost {
-                if can_detect_ghost(world, other) {
+                if super::common::can_detect_ghost(world, other) {
                     ghost_detector_bytes.clone()
                 } else {
                     chill_bytes.clone()
@@ -798,7 +897,7 @@ fn send_enter_broadcast(
         }
         if let Some(tx) = registry.sender(other) {
             let bytes = if is_ghost {
-                if can_detect_ghost(world, other) {
+                if super::common::can_detect_ghost(world, other) {
                     ghost_detector_bytes.clone()
                 } else {
                     chill_bytes.clone()
@@ -1349,6 +1448,15 @@ pub fn cmd_open(
         None => return,
     };
 
+    if let Err(msg) = super::common::require_conscious_action(
+        world,
+        entity,
+        super::common::ActionPosture::RequireStanding,
+    ) {
+        conn.send_line(msg);
+        return;
+    }
+
     let room = match get_pos_room(world, entity) {
         Some(r) => r,
         None => {
@@ -1459,6 +1567,15 @@ pub fn cmd_close(
         None => return,
     };
 
+    if let Err(msg) = super::common::require_conscious_action(
+        world,
+        entity,
+        super::common::ActionPosture::RequireStanding,
+    ) {
+        conn.send_line(msg);
+        return;
+    }
+
     let room = match get_pos_room(world, entity) {
         Some(r) => r,
         None => {
@@ -1558,6 +1675,15 @@ pub fn cmd_lock(
         Some(e) => e,
         None => return,
     };
+
+    if let Err(msg) = super::common::require_conscious_action(
+        world,
+        entity,
+        super::common::ActionPosture::RequireStanding,
+    ) {
+        conn.send_line(msg);
+        return;
+    }
 
     let room = match get_pos_room(world, entity) {
         Some(r) => r,
@@ -1698,6 +1824,15 @@ pub fn cmd_unlock(
         Some(e) => e,
         None => return,
     };
+
+    if let Err(msg) = super::common::require_conscious_action(
+        world,
+        entity,
+        super::common::ActionPosture::RequireStanding,
+    ) {
+        conn.send_line(msg);
+        return;
+    }
 
     let room = match get_pos_room(world, entity) {
         Some(r) => r,
@@ -2010,7 +2145,10 @@ pub fn cmd_recall(
                     conn.send_line("You are stunned and cannot recall.");
                     return;
                 }
-                core::PlayerState::Casting { .. } => {}
+                core::PlayerState::Casting { .. } => {
+                    conn.send_line("You cannot recall while casting.");
+                    return;
+                }
             }
         }
     }
@@ -2087,7 +2225,7 @@ pub fn cmd_recall(
     registry.broadcast_to_room(
         world,
         current_room,
-        &format!("{name} disappears in a flash of light!"),
+        &format!("{name} disappears in a flash of light!\r\n"),
         Some(entity),
     );
 
@@ -2099,7 +2237,7 @@ pub fn cmd_recall(
     registry.broadcast_to_room(
         world,
         recall_dest,
-        &format!("{name} appears in a flash of light!"),
+        &format!("{name} appears in a flash of light!\r\n"),
         Some(entity),
     );
 
@@ -2121,16 +2259,17 @@ pub fn cmd_bind(
         }
     };
 
-    if let Ok(mut q) = world.query_one::<&core::PlayerState>(entity) {
-        if let Some(state) = q.get() {
-            if matches!(
-                state,
-                core::PlayerState::Dead | core::PlayerState::Resting(core::RestState::Dead)
-            ) {
-                conn.send_line("You are a ghost! You cannot bind your recall point.");
-                return;
-            }
+    if let Err(msg) = super::common::require_conscious_action(
+        world,
+        entity,
+        super::common::ActionPosture::RequireStanding,
+    ) {
+        if super::common::is_player_ghost(world, entity) {
+            conn.send_line("You are a ghost! You cannot bind your recall point.");
+        } else {
+            conn.send_line(msg);
         }
+        return;
     }
 
     let room = match get_pos_room(world, entity) {
@@ -2972,7 +3111,7 @@ mod tests {
             core::Inventory::new(),
         ));
         assert!(matches!(
-            find_target_in_room(&mut world, room_a, leader, "corpse"),
+            find_target_in_room(&world, room_a, leader, AccessLevel::Player, "corpse"),
             Some((TargetKind::Corpse, _))
         ));
         cmd_follow(&mut world, &mut leader_conn, "follow", "corpse", &registry);
@@ -3025,5 +3164,153 @@ mod tests {
         assert_eq!(get_pos_room(&world, leader), Some(room_a));
         assert_eq!(get_pos_room(&world, awake_follower), Some(room_a));
         assert_eq!(get_pos_room(&world, sleeping_follower), Some(room_a));
+    }
+
+    #[test]
+    fn test_phase6_look_visibility_hidden_exits_auras_appearance_and_recall() {
+        let (mut world, _void, room_a, room_b) = test_world();
+        let (observer, mut obs_conn, mut registry) = test_player(&mut world, room_a);
+        let (tx_obs, _rx_obs) = tokio::sync::mpsc::unbounded_channel();
+        registry.register(observer, tx_obs);
+
+        let mut hidden_exit = Exit::new(Direction::North, room_b);
+        hidden_exit.flags |= core::EXIT_HIDDEN;
+        world
+            .query_one::<&mut RoomExits>(room_a)
+            .unwrap()
+            .get()
+            .unwrap()
+            .0
+            .push(hidden_exit);
+
+        let wizin_admin = world.spawn((
+            Position::new(room_a),
+            Name::new("SneakyAdmin"),
+            core::Player::new(2),
+            core::Wizin(AccessLevel::Admin as u8),
+        ));
+        let ghost_player = world.spawn((
+            Position::new(room_a),
+            Name::new("SpookyGhost"),
+            core::Player::new(3),
+            core::PlayerState::Dead,
+        ));
+        let visible_player = world.spawn((
+            Position::new(room_a),
+            Name::new("VisibleHero"),
+            core::Player::new(4),
+            core::Appearance::default(),
+            core::ActiveScriptEffects {
+                effects: vec![core::ActiveScriptEffect {
+                    id: "glow".into(),
+                    display_name: "Glow".into(),
+                    source: "spell".into(),
+                    description: "A radiant glow.".into(),
+                    remaining_secs: 60,
+                    expire_message: None,
+                    affects_display: None,
+                    show_remaining_time: true,
+                    visible_in_affects: true,
+                    name_prefix: None,
+                    name_suffix: None,
+                    short_desc_override: None,
+                    visible_on_look: true,
+                    look_aura: Some("A golden halo shimmers around them.".into()),
+                    expire_conditions: Vec::new(),
+                    params: std::collections::HashMap::new(),
+                }],
+            },
+        ));
+        let (tx_w, _rx_w) = tokio::sync::mpsc::unbounded_channel();
+        let (tx_g, _rx_g) = tokio::sync::mpsc::unbounded_channel();
+        let (tx_v, mut rx_v) = tokio::sync::mpsc::unbounded_channel();
+        registry.register(wizin_admin, tx_w);
+        registry.register(ghost_player, tx_g);
+        registry.register(visible_player, tx_v);
+
+        cmd_look(&mut world, &mut obs_conn, "look", "", &registry);
+        let lines = obs_conn.take_lines();
+        assert!(!lines.iter().any(|l| l.contains("SneakyAdmin")));
+        assert!(!lines.iter().any(|l| l.contains("SpookyGhost")));
+        assert!(lines.iter().any(|l| l.contains("VisibleHero is here.")));
+        assert!(!lines.iter().any(|l| l.contains("north")));
+
+        cmd_look(&mut world, &mut obs_conn, "look", "north", &registry);
+        let lines = obs_conn.take_lines();
+        assert!(lines
+            .iter()
+            .any(|l| l.contains("Nothing special in that direction.")));
+
+        cmd_look(&mut world, &mut obs_conn, "look", "VisibleHero", &registry);
+        let lines = obs_conn.take_lines();
+        assert!(lines
+            .iter()
+            .any(|l| l.contains("Appearance:") && l.contains("5'6\"")));
+        assert!(lines.iter().any(|l| l.contains("A golden halo shimmers")));
+
+        world.insert(observer, (core::PlayerState::Dead,)).unwrap();
+        cmd_look(&mut world, &mut obs_conn, "look", "", &registry);
+        let lines = obs_conn.take_lines();
+        assert!(lines
+            .iter()
+            .any(|l| l.contains("The ghost of SpookyGhost floats here.")));
+
+        world
+            .insert(
+                observer,
+                (core::PlayerState::Resting(core::RestState::Standing),),
+            )
+            .unwrap();
+        obs_conn.set_access_level(AccessLevel::Admin);
+        cmd_look(&mut world, &mut obs_conn, "look", "", &registry);
+        let lines = obs_conn.take_lines();
+        assert!(lines
+            .iter()
+            .any(|l| l.contains("SneakyAdmin") && l.contains("[Wizin]")));
+        assert!(lines.iter().any(|l| l.contains("north [Hidden]")));
+
+        cmd_look(&mut world, &mut obs_conn, "look", "north", &registry);
+        let lines = obs_conn.take_lines();
+        assert!(lines
+            .iter()
+            .any(|l| l.contains("Room B") && l.contains("[Hidden]")));
+
+        world
+            .insert(
+                observer,
+                (core::PlayerState::Resting(core::RestState::Sitting),),
+            )
+            .unwrap();
+        cmd_open(&mut world, &mut obs_conn, "open", "east", &registry);
+        let lines = obs_conn.take_lines();
+        assert!(lines.iter().any(|l| l.contains("must be standing")));
+
+        world
+            .insert(
+                observer,
+                (
+                    core::RecallRoom(room_b),
+                    core::Stamina::new(100),
+                    core::PlayerState::Casting { remaining_ms: 2000 },
+                ),
+            )
+            .unwrap();
+        cmd_recall(&mut world, &mut obs_conn, "recall", "", &registry);
+        let lines = obs_conn.take_lines();
+        assert!(lines
+            .iter()
+            .any(|l| l.contains("You cannot recall while casting.")));
+
+        world
+            .insert(
+                observer,
+                (core::PlayerState::Resting(core::RestState::Standing),),
+            )
+            .unwrap();
+        cmd_recall(&mut world, &mut obs_conn, "recall", "", &registry);
+        let _ = obs_conn.take_lines();
+        let bcast = String::from_utf8(rx_v.try_recv().unwrap()).unwrap();
+        assert!(bcast.ends_with("\r\n"));
+        assert!(bcast.contains("disappears in a flash of light!"));
     }
 }

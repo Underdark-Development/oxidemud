@@ -121,6 +121,15 @@ pub fn cmd_craft(
         }
     };
 
+    if let Err(msg) = super::common::require_conscious_action(
+        world,
+        entity,
+        super::common::ActionPosture::RequireStanding,
+    ) {
+        conn.send_line(msg);
+        return;
+    }
+
     let templates = match oxide_server::get_templates() {
         Some(t) => t,
         None => {
@@ -689,6 +698,99 @@ fn consume_item_effects(
     let _ = world.insert(entity, (core::Dirty,));
 }
 
+enum ItemTargetParse {
+    Matched {
+        item: core::Entity,
+        target: Option<core::Entity>,
+    },
+    NoItem,
+    TargetNotFound(String),
+}
+
+fn find_visible_target_in_room(
+    world: &World,
+    observer: core::Entity,
+    observer_access: AccessLevel,
+    room: core::Entity,
+    query: &str,
+) -> Option<core::Entity> {
+    let mut candidates: Vec<(String, core::Entity)> = Vec::new();
+    for occ in core::util::entities_in_room(world, room) {
+        if occ == observer {
+            continue;
+        }
+        let is_npc = world
+            .query_one::<&core::Npc>(occ)
+            .ok()
+            .is_some_and(|mut q| q.get().is_some());
+        let is_player = world
+            .query_one::<&core::Player>(occ)
+            .ok()
+            .is_some_and(|mut q| q.get().is_some());
+        if !is_npc && !is_player {
+            continue;
+        }
+        if is_player
+            && !super::common::can_observer_see_entity(world, observer, observer_access, occ)
+        {
+            continue;
+        }
+        if let Some(name) = core::get_entity_name(world, occ) {
+            candidates.push((name, occ));
+        }
+    }
+    match core::trie::trie_match(query, candidates) {
+        core::trie::TrieMatch::One(e) => Some(e),
+        core::trie::TrieMatch::Many(items) => items.into_iter().next(),
+        core::trie::TrieMatch::None => None,
+    }
+}
+
+fn resolve_item_and_room_target(
+    world: &World,
+    entity: core::Entity,
+    observer_access: AccessLevel,
+    input: &str,
+) -> ItemTargetParse {
+    if let Some(item) = super::common::find_item_in_inventory(world, entity, input) {
+        return ItemTargetParse::Matched { item, target: None };
+    }
+
+    let room = get_pos_room(world, entity);
+    let mut missing_target: Option<String> = None;
+
+    for (idx, ch) in input.char_indices().rev() {
+        if !ch.is_whitespace() {
+            continue;
+        }
+        let left = input[..idx].trim();
+        let right = input[idx..].trim();
+        if left.is_empty() || right.is_empty() {
+            continue;
+        }
+        if let Some(item) = super::common::find_item_in_inventory(world, entity, left) {
+            if let Some(r) = room {
+                if let Some(target) =
+                    find_visible_target_in_room(world, entity, observer_access, r, right)
+                {
+                    return ItemTargetParse::Matched {
+                        item,
+                        target: Some(target),
+                    };
+                }
+            }
+            if missing_target.is_none() {
+                missing_target = Some(right.to_string());
+            }
+        }
+    }
+
+    match missing_target {
+        Some(t) => ItemTargetParse::TargetNotFound(t),
+        None => ItemTargetParse::NoItem,
+    }
+}
+
 pub fn cmd_quaff(
     world: &mut World,
     conn: &mut dyn Connection,
@@ -703,6 +805,15 @@ pub fn cmd_quaff(
             return;
         }
     };
+
+    if let Err(msg) = super::common::require_conscious_action(
+        world,
+        entity,
+        super::common::ActionPosture::AllowSittingResting,
+    ) {
+        conn.send_line(msg);
+        return;
+    }
 
     let item_name = args.trim();
     if item_name.is_empty() {
@@ -776,19 +887,33 @@ pub fn cmd_recite(
         }
     };
 
+    if let Err(msg) = super::common::require_conscious_action(
+        world,
+        entity,
+        super::common::ActionPosture::AllowSittingResting,
+    ) {
+        conn.send_line(msg);
+        return;
+    }
+
     let input = args.trim();
     if input.is_empty() {
         conn.send_line("Recite what scroll?");
         return;
     }
 
-    let item = match super::common::find_item_in_inventory(world, entity, input) {
-        Some(i) => i,
-        None => {
-            conn.send_line("You don't have that scroll.");
-            return;
-        }
-    };
+    let (item, target_entity) =
+        match resolve_item_and_room_target(world, entity, conn.access_level(), input) {
+            ItemTargetParse::Matched { item, target } => (item, target),
+            ItemTargetParse::TargetNotFound(target_name) => {
+                conn.send_line(&format!("You don't see '{}' here.", target_name));
+                return;
+            }
+            ItemTargetParse::NoItem => {
+                conn.send_line("You don't have that scroll.");
+                return;
+            }
+        };
 
     let item_display_name =
         core::get_entity_name(world, item).unwrap_or_else(|| "scroll".to_string());
@@ -817,6 +942,19 @@ pub fn cmd_recite(
         return;
     }
 
+    let remaining = if consumable.replenishable {
+        consumable.charges
+    } else {
+        consumable.charges.saturating_sub(1)
+    };
+    let action_line = if !consumable.replenishable && remaining == 0 {
+        format!(
+            "You recite the mystic words upon the {item_display_name}. As you finish, the parchment bursts into glowing ash!"
+        )
+    } else {
+        format!("You recite the mystic words upon the {item_display_name}.")
+    };
+
     consume_item_effects(
         world,
         conn,
@@ -825,10 +963,8 @@ pub fn cmd_recite(
             item,
             consumable,
             room: None,
-            target_entity: None,
-            action_line: format!(
-                "You recite the mystic words upon the {item_display_name}. As you finish, the parchment bursts into glowing ash!"
-            ),
+            target_entity,
+            action_line,
         },
     );
 }
@@ -848,29 +984,33 @@ pub fn cmd_zap(
         }
     };
 
+    if let Err(msg) = super::common::require_conscious_action(
+        world,
+        entity,
+        super::common::ActionPosture::AllowSittingResting,
+    ) {
+        conn.send_line(msg);
+        return;
+    }
+
     let input = args.trim();
     if input.is_empty() {
         conn.send_line("Zap what wand?");
         return;
     }
 
-    let (item, target_arg) = match super::common::find_item_in_inventory(world, entity, input) {
-        Some(i) => (i, None),
-        None => {
-            if let Some((item_part, target_part)) = input.rsplit_once(char::is_whitespace) {
-                match super::common::find_item_in_inventory(world, entity, item_part.trim()) {
-                    Some(i) => (i, Some(target_part.trim())),
-                    None => {
-                        conn.send_line("You don't have that wand.");
-                        return;
-                    }
-                }
-            } else {
+    let (item, explicit_target) =
+        match resolve_item_and_room_target(world, entity, conn.access_level(), input) {
+            ItemTargetParse::Matched { item, target } => (item, target),
+            ItemTargetParse::TargetNotFound(target_name) => {
+                conn.send_line(&format!("You don't see '{}' here.", target_name));
+                return;
+            }
+            ItemTargetParse::NoItem => {
                 conn.send_line("You don't have that wand.");
                 return;
             }
-        }
-    };
+        };
 
     let item_display_name =
         core::get_entity_name(world, item).unwrap_or_else(|| "wand".to_string());
@@ -899,30 +1039,8 @@ pub fn cmd_zap(
         return;
     }
 
-    let target_entity = if let Some(target_name) = target_arg {
-        let Some(room) = get_pos_room(world, entity) else {
-            conn.send_line("You are nowhere.");
-            return;
-        };
-        let target_lower = target_name.to_lowercase();
-        let matched = core::util::entities_in_room(world, room)
-            .into_iter()
-            .filter(|&occ| occ != entity)
-            .find(|&occ| {
-                world
-                    .query_one::<&core::Name>(occ)
-                    .ok()
-                    .and_then(|mut q| {
-                        q.get()
-                            .map(|n| n.0.to_lowercase().starts_with(&target_lower))
-                    })
-                    .unwrap_or(false)
-            });
-        if matched.is_none() {
-            conn.send_line(&format!("You don't see '{}' here.", target_name));
-            return;
-        }
-        matched
+    let target_entity = if explicit_target.is_some() {
+        explicit_target
     } else {
         world
             .query_one::<&core::CombatState>(entity)
@@ -970,6 +1088,15 @@ pub fn cmd_eat(
             return;
         }
     };
+
+    if let Err(msg) = super::common::require_conscious_action(
+        world,
+        entity,
+        super::common::ActionPosture::AllowSittingResting,
+    ) {
+        conn.send_line(msg);
+        return;
+    }
 
     let input = args.trim();
     if input.is_empty() {
@@ -1040,6 +1167,15 @@ pub fn cmd_drink(
             return;
         }
     };
+
+    if let Err(msg) = super::common::require_conscious_action(
+        world,
+        entity,
+        super::common::ActionPosture::AllowSittingResting,
+    ) {
+        conn.send_line(msg);
+        return;
+    }
 
     let input = args.trim();
     let room = match get_pos_room(world, entity) {
@@ -1143,6 +1279,15 @@ pub fn cmd_fill(
             return;
         }
     };
+
+    if let Err(msg) = super::common::require_conscious_action(
+        world,
+        entity,
+        super::common::ActionPosture::AllowSittingResting,
+    ) {
+        conn.send_line(msg);
+        return;
+    }
 
     let input = args.trim();
     if input.is_empty() {
@@ -1917,5 +2062,96 @@ mod tests {
                 .charges,
             0
         );
+    }
+
+    #[test]
+    fn test_phase6_recite_zap_multiword_and_quaff_gating() {
+        let (mut world, _void, room_a, _room_b) = test_world();
+        let (player, mut conn, conn_reg) = test_player(&mut world, room_a);
+
+        let _goblin = world.spawn((
+            core::Position::new(room_a),
+            core::Name::new("dark goblin"),
+            core::Npc::new("goblin"),
+            core::Health::new(30),
+        ));
+
+        let scroll = world.spawn((
+            core::Name::new("scroll of spark"),
+            core::components::Consumable {
+                kind: core::components::ConsumableKind::Scroll,
+                charges: 2,
+                max_charges: 2,
+                replenishable: false,
+                restore_health: 0,
+                restore_mana: 0,
+                restore_stamina: 0,
+                effect_script: None,
+                liquid_type: None,
+                depleted_template: None,
+            },
+        ));
+        let wand = world.spawn((
+            core::Name::new("fire wand"),
+            core::components::Consumable {
+                kind: core::components::ConsumableKind::Wand,
+                charges: 3,
+                max_charges: 3,
+                replenishable: false,
+                restore_health: 0,
+                restore_mana: 0,
+                restore_stamina: 0,
+                effect_script: None,
+                liquid_type: None,
+                depleted_template: None,
+            },
+        ));
+        world
+            .insert(
+                player,
+                (
+                    core::Inventory(vec![scroll, wand]),
+                    core::PlayerState::Resting(core::RestState::Standing),
+                ),
+            )
+            .unwrap();
+
+        cmd_recite(
+            &mut world,
+            &mut conn,
+            "recite",
+            "scroll of spark dark goblin",
+            &conn_reg,
+        );
+        let lines = conn.take_lines();
+        assert!(lines.iter().any(|l| l.contains("mystic words")));
+        assert!(!lines.iter().any(|l| l.contains("glowing ash")));
+
+        cmd_recite(
+            &mut world,
+            &mut conn,
+            "recite",
+            "scroll of spark dark goblin",
+            &conn_reg,
+        );
+        let lines = conn.take_lines();
+        assert!(lines.iter().any(|l| l.contains("glowing ash")));
+
+        cmd_zap(
+            &mut world,
+            &mut conn,
+            "zap",
+            "fire wand dark goblin",
+            &conn_reg,
+        );
+        let lines = conn.take_lines();
+        assert!(lines.iter().any(|l| l.contains("2/3 charges remaining")));
+
+        world
+            .insert(player, (core::PlayerState::Stunned { remaining_ms: 3000 },))
+            .unwrap();
+        cmd_quaff(&mut world, &mut conn, "quaff", "potion", &conn_reg);
+        let lines = conn.take_lines();
+        assert!(lines.iter().any(|l| l.contains("stunned")));
     }
 }

@@ -105,7 +105,7 @@ fn cmd_social(
     let target_entity = if target_name.is_empty() {
         None
     } else {
-        resolve_target_in_room(world, room, actor, target_name)
+        resolve_target_in_room(world, room, actor, conn.access_level(), target_name)
     };
 
     if target_name.is_empty() {
@@ -127,7 +127,8 @@ fn cmd_social(
         let char_msg = interpolate(char_tpl, &actor_name, &actor_gender, None, None);
         let room_msg = interpolate(room_tpl, &actor_name, &actor_gender, None, None);
         send_to_conn(conn, &char_msg);
-        broadcast_to_room_except(world, registry, room, actor, &room_msg);
+        let rendered_room = core::format::parse_tags(&room_msg).render(true, true);
+        broadcast_to_room_except(world, registry, room, actor, &rendered_room);
         return;
     }
 
@@ -151,7 +152,8 @@ fn cmd_social(
             let char_msg = interpolate(char_tpl, &actor_name, &actor_gender, None, None);
             let room_msg = interpolate(room_tpl, &actor_name, &actor_gender, None, None);
             send_to_conn(conn, &char_msg);
-            broadcast_to_room_except(world, registry, room, actor, &room_msg);
+            let rendered_room = core::format::parse_tags(&room_msg).render(true, true);
+            broadcast_to_room_except(world, registry, room, actor, &rendered_room);
             return;
         }
         Some(e) => e,
@@ -217,7 +219,8 @@ fn cmd_social(
 
         send_to_conn(conn, &char_msg);
 
-        let bytes = format!("{}\r\n", room_msg).into_bytes();
+        let rendered_room = core::format::parse_tags(&room_msg).render(true, true);
+        let bytes = format!("{rendered_room}\r\n").into_bytes();
         for &other in &registry.occupants(world, room) {
             if other == actor || other == target {
                 continue;
@@ -235,17 +238,37 @@ fn resolve_target_in_room(
     world: &World,
     room: core::Entity,
     actor: core::Entity,
+    observer_access: AccessLevel,
     target_name: &str,
 ) -> Option<core::Entity> {
+    if target_name.eq_ignore_ascii_case("self") {
+        return Some(actor);
+    }
     let lower_target = target_name.to_lowercase();
     let entities = entities_in_room(world, room);
     let candidates: Vec<core::Entity> = entities
         .into_iter()
         .filter(|&e| {
-            e != actor
-                && get_name(world, e)
-                    .map(|n| n.0.to_lowercase().starts_with(&lower_target))
-                    .unwrap_or(false)
+            let is_npc = world
+                .query_one::<&core::Npc>(e)
+                .ok()
+                .is_some_and(|mut q| q.get().is_some());
+            let is_player = world
+                .query_one::<&core::Player>(e)
+                .ok()
+                .is_some_and(|mut q| q.get().is_some());
+            if !is_npc && !is_player && e != actor {
+                return false;
+            }
+            if is_player
+                && e != actor
+                && !super::common::can_observer_see_entity(world, actor, observer_access, e)
+            {
+                return false;
+            }
+            get_name(world, e)
+                .map(|n| n.0.to_lowercase().starts_with(&lower_target))
+                .unwrap_or(false)
         })
         .collect();
     if let Some(&exact) = candidates.iter().find(|&&e| {
@@ -275,4 +298,80 @@ fn interpolate(
         target_name,
         target_gender,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::commands::test_helpers::{init_test_templates, test_player, test_world};
+
+    #[test]
+    fn test_phase6_social_self_target_visibility_and_color_tags() {
+        let _guard = init_test_templates();
+        let mut reg = oxide_server::get_templates().unwrap().as_ref().clone();
+        reg.socials.insert(
+            "wave".into(),
+            core::templates::SocialDef {
+                id: "wave".into(),
+                name: "wave".into(),
+                char_no_target: Some("{yellow}You wave.{/}".into()),
+                room_no_target: Some("{yellow}$n waves.{/}".into()),
+                char_self: Some("You wave at yourself.".into()),
+                room_self: Some("$n waves at themselves.".into()),
+                char_target: Some("You wave at $N.".into()),
+                room_target: Some("{cyan}$n waves at $N.{/}".into()),
+                target_char: Some("$n waves at you.".into()),
+            },
+        );
+        oxide_server::init_templates_for_test(reg);
+
+        let (mut world, _void, room_a, _room_b) = test_world();
+        let (_actor, mut actor_conn, mut registry) = test_player(&mut world, room_a);
+        let bystander = world.spawn((
+            core::Position::new(room_a),
+            core::Name::new("Bystander"),
+            core::Player::new(2),
+        ));
+        let watcher = world.spawn((
+            core::Position::new(room_a),
+            core::Name::new("Watcher"),
+            core::Player::new(4),
+        ));
+        let (tx_b, mut rx_b) = tokio::sync::mpsc::unbounded_channel();
+        let (tx_w, mut rx_w) = tokio::sync::mpsc::unbounded_channel();
+        registry.register(bystander, tx_b);
+        registry.register(watcher, tx_w);
+
+        // Self-target with "self" reaches char_self / room_self
+        cmd_social(&mut world, &mut actor_conn, "wave", "self", &registry);
+        let lines = actor_conn.take_lines();
+        assert!(lines.iter().any(|l| l.contains("You wave at yourself.")));
+        let b_msg = String::from_utf8(rx_b.try_recv().unwrap()).unwrap();
+        assert!(b_msg.contains("TestPlayer waves at themselves."));
+        let _ = rx_w.try_recv();
+
+        // Room target broadcast parses color tags (no raw "{cyan}" left)
+        cmd_social(&mut world, &mut actor_conn, "wave", "Bystander", &registry);
+        let lines = actor_conn.take_lines();
+        assert!(lines.iter().any(|l| l.contains("You wave at Bystander.")));
+        let b_msg = String::from_utf8(rx_b.try_recv().unwrap()).unwrap();
+        assert!(b_msg.contains("waves at you."));
+        let w_msg = String::from_utf8(rx_w.try_recv().unwrap()).unwrap();
+        assert!(w_msg.contains("TestPlayer waves at Bystander."));
+        assert!(!w_msg.contains("{cyan}"));
+
+        // Hidden wizin player cannot be targeted
+        let wizin_player = world.spawn((
+            core::Position::new(room_a),
+            core::Name::new("GhostAdmin"),
+            core::Player::new(3),
+            core::Wizin(AccessLevel::Admin as u8),
+        ));
+        let _ = wizin_player;
+        cmd_social(&mut world, &mut actor_conn, "wave", "GhostAdmin", &registry);
+        let lines = actor_conn.take_lines();
+        assert!(lines
+            .iter()
+            .any(|l| l.contains("You don't see 'GhostAdmin' here.")));
+    }
 }

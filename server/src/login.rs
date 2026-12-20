@@ -7,7 +7,7 @@ pub use state::{
     LoginSubstate,
 };
 
-pub use prompt::list_who;
+pub use prompt::{list_who, list_who_for};
 
 use tokio::sync::Mutex;
 

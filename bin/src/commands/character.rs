@@ -43,7 +43,9 @@ pub fn register(server: &mut Server) {
         topic: "Character",
         help: CommandHelp {
             short: "Manage your quests",
-            body: None,
+            body: Some(
+                "Usage: quest [list|show <id>|accept <id>|complete <id>|abandon <id>]\n  list: show active and completed quests (default)\n  show <id>: inspect quest objectives and progress\n  accept <id>: accept an available quest\n  complete <id>: turn in a completed quest\n  abandon <id>: drop an active quest",
+            ),
         },
         handler: cmd_quest,
     });
@@ -331,6 +333,49 @@ pub fn cmd_score(
         .map(|d| d.0.unwrap_or_else(|| "none".to_string()))
         .unwrap_or_else(|| "none".to_string());
 
+    let race = world
+        .query_one::<&core::Race>(entity)
+        .ok()
+        .and_then(|mut q| q.get().map(|r| r.0.clone()));
+
+    let primary_class = world
+        .query_one::<&core::Class>(entity)
+        .ok()
+        .and_then(|mut q| q.get().map(|c| c.0.clone()));
+
+    let multiclass = world
+        .query_one::<&core::MultiClassInfo>(entity)
+        .ok()
+        .and_then(|mut q| q.get().cloned());
+
+    let class_display = if let Some(mc) = multiclass.filter(|m| !m.classes.is_empty()) {
+        mc.classes
+            .iter()
+            .map(|c| format!("{} {}", c.id, c.level))
+            .collect::<Vec<_>>()
+            .join(" / ")
+    } else {
+        primary_class.unwrap_or_else(|| "none".to_string())
+    };
+
+    let alignment = world
+        .query_one::<&core::Alignment>(entity)
+        .ok()
+        .and_then(|mut q| q.get().map(|a| a.0.clone()));
+
+    let stance = world
+        .query_one::<&core::ActiveStance>(entity)
+        .ok()
+        .and_then(|mut q| q.get().and_then(|s| s.0.clone()))
+        .unwrap_or_else(|| "normal".to_string());
+
+    let wallet = world
+        .query_one::<&core::Wallet>(entity)
+        .ok()
+        .and_then(|mut q| q.get().cloned());
+
+    let ac = core::systems::combat::calculate_ac(world, entity);
+
     let age = world
         .query_one::<&core::Age>(entity)
         .ok()
@@ -348,6 +393,13 @@ pub fn cmd_score(
     conn.send_line("");
     conn.send_line("--- Character Score ---");
     conn.send_line(&format!("  Name:            {}", name));
+    if let Some(race) = race {
+        conn.send_line(&format!("  Race:            {}", race));
+    }
+    conn.send_line(&format!("  Class:           {}", class_display));
+    if let Some(align) = alignment {
+        conn.send_line(&format!("  Alignment:       {}", align));
+    }
     conn.send_line(&format!("  Level:           {}", level.0));
     conn.send_line(&format!(
         "  Experience:      {} / {} ({} to next level)",
@@ -356,20 +408,30 @@ pub fn cmd_score(
         xp_to_next
     ));
     conn.send_line(&format!("  Practice Points: {}", practice_pts.0));
-    conn.send_line(&format!("  HP:              {} / {}", hp.current, hp.max));
     conn.send_line(&format!("  Deity:           {}", deity));
     conn.send_line(&format!("  Age:             {} years", age));
-    if let Some(app) = appearance {
+    conn.send_line(&format!("  Stance:          {}", stance));
+    if let Some(w) = wallet {
         conn.send_line(&format!(
-            "  Appearance:      {}in, {}lbs, {} build",
-            app.height, app.weight, app.build
+            "  Money:           {}p {}g {}s {}c",
+            w.platinum, w.gold, w.silver, w.copper
+        ));
+    }
+    if let Some(app) = appearance {
+        let feet = app.height / 12;
+        let inches = app.height % 12;
+        conn.send_line(&format!(
+            "  Appearance:      {}'{}\", {} lbs, {} build",
+            feet, inches, app.weight, app.build
         ));
         conn.send_line(&format!(
-            "                   Hair: {} ({}), Eyes: {}, Skin: {}",
+            "                   Hair: {} {}, Eyes: {}, Skin: {}",
             app.hair_style, app.hair_color, app.eye_color, app.skin_tone
         ));
     }
 
+    conn.send_line("");
+    conn.send_line(&format!("  HP:              {} / {}", hp.current, hp.max));
     if let Some(m) = mana {
         conn.send_line(&format!("  Mana:            {} / {}", m.current, m.max));
     }
@@ -392,6 +454,7 @@ pub fn cmd_score(
     };
 
     conn.send_line("");
+    conn.send_line(&format!("  Armor Class:     {}", ac));
     conn.send_line(&format!(
         "  BAB:             {}",
         format_modifier(combat_stats.base_attack_bonus)
@@ -1387,7 +1450,7 @@ pub fn cmd_stand(
                 "You are stunned and cannot move." => "You are stunned and cannot stand up.",
                 "You are unconscious." => "You are unconscious.",
                 "You are already standing." => "You are already standing.",
-                "You are too busy casting to do that." => "You stand up (you were already awake).",
+                "You are too busy casting to do that." => "You are too busy casting to stand up.",
                 "You are a ghost and cannot do that." => {
                     "You are a ghost! Ghosts stand in ethereal form."
                 }
@@ -1756,7 +1819,7 @@ pub fn cmd_quest(
         return;
     }
 
-    match parts[0] {
+    match parts[0].to_lowercase().as_str() {
         "list" => {
             list_quests(world, conn, entity, &templates);
         }
@@ -1822,7 +1885,10 @@ fn list_quests(
 
     if !quest_log.active.is_empty() {
         conn.send_line("Active Quests:");
-        for (quest_id, progress) in &quest_log.active {
+        let mut active_entries: Vec<(&String, &core::QuestProgress)> =
+            quest_log.active.iter().collect();
+        active_entries.sort_by(|a, b| a.0.cmp(b.0));
+        for (quest_id, progress) in active_entries {
             if let Some(quest_def) = templates.quests.get(quest_id) {
                 let all_done = progress.objectives.iter().all(|o| o.completed);
                 let status = if all_done { " (Ready to turn in)" } else { "" };
@@ -1838,7 +1904,9 @@ fn list_quests(
 
     if !quest_log.completed.is_empty() {
         conn.send_line("Completed Quests:");
-        for quest_id in &quest_log.completed {
+        let mut completed_ids: Vec<&String> = quest_log.completed.iter().collect();
+        completed_ids.sort();
+        for quest_id in completed_ids {
             if let Some(quest_def) = templates.quests.get(quest_id) {
                 conn.send_line(&format!("  {} - {}", quest_def.id, quest_def.name));
             } else {
@@ -1875,10 +1943,9 @@ fn show_quest(
         None => {
             if quest_log.completed.contains(quest_id) {
                 if let Some(quest_def) = templates.quests.get(quest_id) {
-                    conn.send_line(&format!(
-                        "Quest: {}\r\nStatus: Completed\r\nDescription: {}",
-                        quest_def.name, quest_def.description
-                    ));
+                    conn.send_line(&format!("Quest: {}", quest_def.name));
+                    conn.send_line("Status: Completed");
+                    conn.send_line(&format!("Description: {}", quest_def.description));
                 } else {
                     conn.send_line(&format!("Quest '{}' (Completed)", quest_id));
                 }
@@ -1942,7 +2009,17 @@ fn show_quest(
                 ));
             }
             core::templates::QuestObjective::Explore { room } => {
-                conn.send_line(&format!("  {} Explore room: {}", status, room));
+                let room_name = room
+                    .split_once(':')
+                    .and_then(|(area_id, room_id)| {
+                        templates
+                            .areas
+                            .get(area_id)
+                            .and_then(|a| a.rooms.get(room_id))
+                            .map(|r| r.name.as_str())
+                    })
+                    .unwrap_or(room.as_str());
+                conn.send_line(&format!("  {} Explore room: {}", status, room_name));
             }
             core::templates::QuestObjective::Talk { npc } => {
                 let npc_name = templates
@@ -2555,17 +2632,13 @@ pub fn cmd_affects(
         }
     };
 
-    conn.send_line("");
-    conn.send_line("Active Spells & Temporary Effects:");
-
-    let mut temp_count = 0;
+    let mut temp_lines: Vec<String> = Vec::new();
     if let Ok(mut q) = world.query_one::<&core::ActiveScriptEffects>(entity) {
         if let Some(active) = q.get() {
             for effect in &active.effects {
                 if !effect.visible_in_affects {
                     continue;
                 }
-                temp_count += 1;
                 let display = if let Some(ref custom) = effect.affects_display {
                     if effect.show_remaining_time && effect.remaining_secs > 0 {
                         format!("  {} ({}s remaining)", custom, effect.remaining_secs)
@@ -2580,18 +2653,51 @@ pub fn cmd_affects(
                 } else {
                     format!("  [{}] {}", effect.display_name, effect.description)
                 };
-                conn.send_line(&display);
+                temp_lines.push(display);
             }
         }
     }
 
-    if temp_count == 0 {
-        conn.send_line("  None");
+    if let Ok(mut q) = world.query_one::<&Vec<core::TemporaryEffect>>(entity) {
+        if let Some(effects) = q.get() {
+            for eff in effects {
+                let desc = match &eff.effect {
+                    core::EffectTemplate::Buff { stat, amount, .. } => {
+                        format!("{:+} {}", amount, stat)
+                    }
+                    core::EffectTemplate::Debuff { stat, amount, .. } => {
+                        format!("-{} {}", amount, stat)
+                    }
+                    core::EffectTemplate::Script { id } => format!("script:{id}"),
+                    other => format!("{other:?}"),
+                };
+                if eff.remaining_secs > 0 {
+                    temp_lines.push(format!(
+                        "  [{}] {} ({}s remaining)",
+                        eff.source, desc, eff.remaining_secs
+                    ));
+                } else {
+                    temp_lines.push(format!("  [{}] {}", eff.source, desc));
+                }
+            }
+        }
     }
 
-    conn.send_line("");
-    conn.send_line("Permanent Passives & Blessings:");
-    let mut perm_count = 0;
+    let mut perm_lines: Vec<String> = Vec::new();
+    if let Ok(mut q) = world.query_one::<&Vec<core::ActiveEffect>>(entity) {
+        if let Some(effects) = q.get() {
+            for eff in effects {
+                let detail = match (&eff.stat, eff.amount, &eff.aura_id) {
+                    (Some(stat), Some(amount), _) => format!("{} ({:+})", stat, amount),
+                    (Some(stat), None, _) => stat.clone(),
+                    (None, _, Some(aura)) => format!("aura: {}", aura),
+                    (None, Some(amount), None) => format!("{:+}", amount),
+                    (None, None, None) => "active".to_string(),
+                };
+                perm_lines.push(format!("  [{}] {}", eff.source, detail));
+            }
+        }
+    }
 
     let mut equipment_items = Vec::new();
     if let Ok(mut q) = world.query_one::<&core::Equipment>(entity) {
@@ -2608,20 +2714,40 @@ pub fn cmd_affects(
                 let item_name =
                     core::get_short_desc(world, item_entity).unwrap_or_else(|| "Item".to_string());
                 for affect in &perm.affects {
-                    perm_count += 1;
                     let display = if let Some(ref custom) = affect.affects_display {
                         format!("  [{item_name}] {custom}")
                     } else {
                         format!("  [{item_name}] {} ({:+})", affect.name, affect.amount)
                     };
-                    conn.send_line(&display);
+                    perm_lines.push(display);
                 }
             }
         }
     }
 
-    if perm_count == 0 {
+    if temp_lines.is_empty() && perm_lines.is_empty() {
+        conn.send_line("You are not affected by anything.");
+        return;
+    }
+
+    conn.send_line("");
+    conn.send_line("Active Spells & Temporary Effects:");
+    if temp_lines.is_empty() {
         conn.send_line("  None");
+    } else {
+        for line in &temp_lines {
+            conn.send_line(line);
+        }
+    }
+
+    conn.send_line("");
+    conn.send_line("Permanent Passives & Blessings:");
+    if perm_lines.is_empty() {
+        conn.send_line("  None");
+    } else {
+        for line in &perm_lines {
+            conn.send_line(line);
+        }
     }
     conn.send_line("");
 }
@@ -3360,5 +3486,109 @@ mod tests {
                 .equipped(&core::EquipmentSlot::Head),
             Some(&new_helm)
         );
+    }
+
+    #[test]
+    fn test_phase6_affects_stand_casting_and_quest_polish() {
+        let _guard = init_test_templates();
+        let (mut world, _void, room_a, _room_b) = test_world();
+        let (player, mut conn, conn_reg) = test_player(&mut world, room_a);
+
+        // Empty affects message
+        cmd_affects(&mut world, &mut conn, "affects", "", &conn_reg);
+        let lines = conn.take_lines();
+        assert!(lines
+            .iter()
+            .any(|l| l.contains("You are not affected by anything.")));
+
+        // TemporaryEffect + ActiveEffect appear in cmd_affects
+        let temps = vec![core::TemporaryEffect {
+            effect: core::EffectTemplate::Buff {
+                stat: "strength".into(),
+                amount: 4,
+                duration: 30,
+            },
+            remaining_secs: 25,
+            source: "Giant Strength".into(),
+        }];
+        let actives = vec![core::ActiveEffect {
+            source: "Elven Keenness".into(),
+            stat: Some("dexterity".into()),
+            amount: Some(2),
+            aura_id: None,
+            radius: None,
+        }];
+        world.insert(player, (temps, actives)).unwrap();
+        cmd_affects(&mut world, &mut conn, "affects", "", &conn_reg);
+        let lines = conn.take_lines();
+        assert!(lines.iter().any(|l| l.contains("Giant Strength")
+            && l.contains("+4 strength")
+            && l.contains("25s")));
+        assert!(lines
+            .iter()
+            .any(|l| l.contains("Elven Keenness") && l.contains("dexterity (+2)")));
+
+        // cmd_stand while casting reports failure message, not standing up
+        world
+            .insert(player, (core::PlayerState::Casting { remaining_ms: 2000 },))
+            .unwrap();
+        cmd_stand(&mut world, &mut conn, "stand", "", &conn_reg);
+        let lines = conn.take_lines();
+        assert!(lines
+            .iter()
+            .any(|l| l.contains("You are too busy casting to stand up.")));
+
+        // cmd_quest case-insensitive subcommand + Explore room name resolution
+        let mut reg = oxide_server::get_templates().unwrap().as_ref().clone();
+        let area: core::templates::AreaTemplate = toml::from_str(
+            r#"
+id = "crypt"
+name = "Crypt"
+description = "Dark crypt"
+[rooms.hall]
+name = "Hall of Echoes"
+description = "Echoes."
+"#,
+        )
+        .unwrap();
+        reg.areas.insert("crypt".into(), area);
+        reg.quests.insert(
+            "explore_crypt".into(),
+            core::templates::QuestDef {
+                id: "explore_crypt".into(),
+                name: "Explore Crypt".into(),
+                description: "Find the hall.".into(),
+                level_requirement: 1,
+                repeatable: false,
+                auto_complete: false,
+                giver_npc: None,
+                turn_in_npc: None,
+                prerequisites: vec![],
+                objectives: vec![core::templates::QuestObjective::Explore {
+                    room: "crypt:hall".into(),
+                }],
+                rewards: core::templates::QuestRewards {
+                    xp: 0,
+                    gold: 0,
+                    items: vec![],
+                    faction: vec![],
+                },
+                scripts: None,
+                params: std::collections::HashMap::new(),
+            },
+        );
+        oxide_server::init_templates_for_test(reg.clone());
+
+        world.insert(player, (core::QuestLog::new(),)).unwrap();
+        core::accept_quest(&mut world, player, "explore_crypt", &reg).unwrap();
+        cmd_quest(
+            &mut world,
+            &mut conn,
+            "quest",
+            "SHOW explore_crypt",
+            &conn_reg,
+        );
+        let lines = conn.take_lines();
+        assert!(lines.iter().any(|l| l.contains("Hall of Echoes")));
     }
 }

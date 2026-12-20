@@ -1,6 +1,6 @@
 use crate::{
-    CombatState, Entity, Friendly, Health, Level, Npc, PatrolRoute, PlayerState, Position,
-    RoomExits, WanderBounds, World,
+    CombatState, Direction, Entity, Friendly, Health, Level, Npc, PatrolRoute, PlayerState,
+    Position, RoomExits, WanderBounds, World,
 };
 
 const WANDER_PULSE_THRESHOLD: u8 = 15;
@@ -264,6 +264,53 @@ fn tick_wander(world: &mut World, entity: Entity, npc: &Npc, counter: u8) -> AiS
     }
 }
 
+/// Emit departure and arrival room messages for NPC movement via MessageOutputBridge.
+fn emit_ai_move_messages(
+    world: &World,
+    entity: Entity,
+    from_room: Entity,
+    to_room: Entity,
+    dir: Option<Direction>,
+) {
+    let Some(bridge) = crate::get_message_bridge() else {
+        return;
+    };
+    let mob_name = crate::get_name(world, entity)
+        .map(|n| n.0)
+        .unwrap_or_else(|| "Something".to_string());
+    let leave_msg = match dir {
+        Some(d) => format!("{} leaves {}.\r\n", mob_name, d.long_name()),
+        None => format!("{} leaves.\r\n", mob_name),
+    };
+    let arrive_msg = format!("{} arrives.\r\n", mob_name);
+    bridge.echo_to_room_except(from_room, &leave_msg, &[entity]);
+    bridge.echo_to_room_except(to_room, &arrive_msg, &[entity]);
+}
+
+/// Emit target and room bystander messages when an aggressive NPC engages a target.
+fn emit_aggro_messages(world: &World, attacker: Entity, target: Entity, room: Entity) {
+    let Some(bridge) = crate::get_message_bridge() else {
+        return;
+    };
+    let attacker_name = crate::get_name(world, attacker)
+        .map(|n| n.0)
+        .unwrap_or_else(|| "Something".to_string());
+    let target_name = crate::get_name(world, target)
+        .map(|n| n.0)
+        .unwrap_or_else(|| "someone".to_string());
+    if world
+        .query_one::<&crate::Player>(target)
+        .is_ok_and(|mut q| q.get().is_some())
+    {
+        bridge.send_to_entity(target, &format!("{attacker_name} attacks you!\r\n"));
+    }
+    bridge.echo_to_room_except(
+        room,
+        &format!("{attacker_name} attacks {target_name}!\r\n"),
+        &[attacker, target],
+    );
+}
+
 /// Patrol: follow a defined route every 6 pulses.
 /// Loops if start and end waypoints are the same, ping-pongs otherwise.
 /// Falls back to random wander if no PatrolRoute component is attached.
@@ -287,7 +334,28 @@ fn tick_patrol(
         if let Some(route) = route {
             let len = route.len();
             if index < len {
-                let _ = world.insert(entity, (Position::new(route[index]),));
+                let dest = route[index];
+                let old_room = world
+                    .query_one::<&Position>(entity)
+                    .ok()
+                    .and_then(|mut q| q.get().map(|p| p.room));
+                if let Some(from_room) = old_room {
+                    if from_room != dest {
+                        let dir =
+                            world
+                                .query_one::<&RoomExits>(from_room)
+                                .ok()
+                                .and_then(|mut q| {
+                                    q.get().and_then(|ex| {
+                                        ex.0.iter().find(|e| e.dest == dest).map(|e| e.direction)
+                                    })
+                                });
+                        let _ = world.insert(entity, (Position::new(dest),));
+                        emit_ai_move_messages(world, entity, from_room, dest, dir);
+                    }
+                } else {
+                    let _ = world.insert(entity, (Position::new(dest),));
+                }
             }
             if len <= 1 {
                 if check_aggro(world, entity, npc) {
@@ -400,7 +468,9 @@ fn do_wander_move(world: &mut World, entity: Entity, bounds: Option<&WanderBound
     if !visible.is_empty() {
         let idx = fastrand::usize(..visible.len());
         let dest = visible[idx].dest;
+        let dir = visible[idx].direction;
         let _ = world.insert(entity, (Position::new(dest),));
+        emit_ai_move_messages(world, entity, room, dest, Some(dir));
     }
 }
 
@@ -475,6 +545,7 @@ fn check_aggro(world: &mut World, entity: Entity, npc: &Npc) -> bool {
                     stance,
                 },
             );
+            emit_aggro_messages(world, entity, target, room);
             return true;
         }
 
@@ -505,6 +576,7 @@ fn check_aggro(world: &mut World, entity: Entity, npc: &Npc) -> bool {
                             stance,
                         },
                     );
+                    emit_aggro_messages(world, entity, target, room);
                     return true;
                 }
             }
@@ -539,6 +611,7 @@ fn check_aggro(world: &mut World, entity: Entity, npc: &Npc) -> bool {
                         stance,
                     },
                 );
+                emit_aggro_messages(world, entity, target, room);
                 return true;
             }
         }

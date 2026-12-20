@@ -45,7 +45,7 @@ pub fn cmd_kill(
     conn: &mut dyn Connection,
     _name: &str,
     args: &str,
-    _registry: &ConnectionRegistry,
+    registry: &ConnectionRegistry,
 ) {
     let entity = match conn.entity() {
         Some(e) => e,
@@ -121,7 +121,9 @@ pub fn cmd_kill(
             .iter()
             .filter(|(raw, (_, pos, _))| {
                 let e = *raw;
-                pos.room == room && e != entity
+                pos.room == room
+                    && e != entity
+                    && super::common::can_observer_see_entity(world, entity, conn.access_level(), e)
             })
             .map(|(raw, (name, _, _))| (name.as_str().to_lowercase(), raw))
             .collect();
@@ -190,6 +192,21 @@ pub fn cmd_kill(
         }
     }
     conn.send_line("You attack!");
+    let attacker_name = core::get_name(world, entity)
+        .map(|n| n.0)
+        .unwrap_or_else(|| "Someone".to_string());
+    let target_name = core::get_name(world, target)
+        .map(|n| n.0)
+        .unwrap_or_else(|| "them".to_string());
+    if let Some(tx) = registry.sender(target) {
+        let _ = tx.send(format!("{attacker_name} attacks you!\r\n").into_bytes());
+    }
+    registry.broadcast_to_room_except(
+        world,
+        room,
+        &format!("{attacker_name} attacks {target_name}!\r\n"),
+        &[entity, target],
+    );
 }
 
 pub fn cmd_flee(
@@ -206,6 +223,15 @@ pub fn cmd_flee(
             return;
         }
     };
+
+    if let Err(msg) = super::common::require_conscious_action(
+        world,
+        entity,
+        super::common::ActionPosture::RequireStanding,
+    ) {
+        conn.send_line(msg);
+        return;
+    }
 
     let combat_state = world
         .query_one::<&core::CombatState>(entity)
@@ -268,6 +294,15 @@ pub fn cmd_stance(
             return;
         }
     };
+
+    if let Err(msg) = super::common::require_conscious_action(
+        world,
+        entity,
+        super::common::ActionPosture::AllowSittingResting,
+    ) {
+        conn.send_line(msg);
+        return;
+    }
 
     let stance_name = args.trim().to_lowercase();
     if stance_name.is_empty() {

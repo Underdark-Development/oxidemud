@@ -1,5 +1,5 @@
 use oxide_core::systems::combat::{CombatOutcome, CombatOutcomeKind};
-use oxide_core::{Entity, Health, Inventory, Position, World};
+use oxide_core::{Entity, Health, Inventory, World};
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
@@ -128,7 +128,8 @@ pub fn dispatch_combat_outcomes(
                         };
                         let _ = tx.send(line.into_bytes());
                     }
-                } else if outcome.target_is_player {
+                }
+                if outcome.target_is_player {
                     if let Some(tx) = registry.sender(outcome.target) {
                         let line = if is_crit {
                             format!(
@@ -159,21 +160,32 @@ pub fn dispatch_combat_outcomes(
                             }
                             let _ = tx.send(msg.into_bytes());
 
-                            if let Ok(mut q_pos) = world.query_one::<&Position>(outcome.target) {
-                                if let Some(pos) = q_pos.get() {
-                                    let room_msg_bytes = room_msg.into_bytes();
-                                    for &other in &registry.occupants(world, pos.room) {
-                                        if other != outcome.target {
-                                            if let Some(other_tx) = registry.sender(other) {
-                                                let _ = other_tx.send(room_msg_bytes.clone());
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                            registry.broadcast_to_room_except(
+                                world,
+                                outcome.room,
+                                &room_msg,
+                                &[outcome.target],
+                            );
                         }
                     }
                 }
+                let bystander_hit = if is_crit {
+                    format!(
+                        "{} critically hits {}!\r\n",
+                        outcome.attacker_name, outcome.target_name
+                    )
+                } else {
+                    format!(
+                        "{} hits {}.\r\n",
+                        outcome.attacker_name, outcome.target_name
+                    )
+                };
+                registry.broadcast_to_room_except(
+                    world,
+                    outcome.room,
+                    &bystander_hit,
+                    &[outcome.attacker, outcome.target],
+                );
             }
             CombatOutcomeKind::Miss => {
                 if outcome.attacker_is_player {
@@ -181,7 +193,8 @@ pub fn dispatch_combat_outcomes(
                         let _ =
                             tx.send(format!("You miss {}.\r\n", outcome.target_name).into_bytes());
                     }
-                } else if outcome.target_is_player {
+                }
+                if outcome.target_is_player {
                     if let Some(tx) = registry.sender(outcome.target) {
                         let _ = tx.send(
                             format!("{} misses you.\r\n", outcome.attacker_name).into_bytes(),
@@ -241,19 +254,16 @@ pub fn dispatch_combat_outcomes(
                 }
 
                 // Broadcast death to others in the room
-                if let Ok(mut q_pos) = world.query_one::<&Position>(outcome.attacker) {
-                    if let Some(pos) = q_pos.get() {
-                        let room_msg = format!("{} is dead! R.I.P.\r\n", outcome.target_name);
-                        let room_msg_bytes = room_msg.into_bytes();
-                        for &other in &registry.occupants(world, pos.room) {
-                            if other != outcome.target && other != outcome.attacker {
-                                if let Some(other_tx) = registry.sender(other) {
-                                    let _ = other_tx.send(room_msg_bytes.clone());
-                                }
-                            }
-                        }
-                    }
-                }
+                let room_msg = format!(
+                    "{} has slain {}! {} is dead! R.I.P.\r\n",
+                    outcome.attacker_name, outcome.target_name, outcome.target_name
+                );
+                registry.broadcast_to_room_except(
+                    world,
+                    outcome.room,
+                    &room_msg,
+                    &[outcome.attacker, outcome.target],
+                );
 
                 // Loot spawning for NPC kills
                 if let Some(corpse_ent) = corpse {
@@ -290,7 +300,11 @@ pub fn dispatch_combat_outcomes(
                     }
                 }
             }
-            CombatOutcomeKind::FleeSuccess { dest: _, moved } => {
+            CombatOutcomeKind::FleeSuccess {
+                dest,
+                moved,
+                direction,
+            } => {
                 if outcome.attacker_is_player {
                     if let Some(tx) = registry.sender(outcome.attacker) {
                         if moved {
@@ -312,6 +326,29 @@ pub fn dispatch_combat_outcomes(
                         );
                     }
                 }
+                if moved {
+                    let leave_msg = match direction {
+                        Some(dir) => {
+                            format!("{} flees {}!\r\n", outcome.attacker_name, dir.long_name())
+                        }
+                        None => format!("{} flees!\r\n", outcome.attacker_name),
+                    };
+                    registry.broadcast_to_room_except(
+                        world,
+                        outcome.room,
+                        &leave_msg,
+                        &[outcome.attacker, outcome.target],
+                    );
+                    registry.broadcast_to_room(
+                        world,
+                        dest,
+                        &format!(
+                            "{} arrives, fleeing from combat!\r\n",
+                            outcome.attacker_name
+                        ),
+                        Some(outcome.attacker),
+                    );
+                }
             }
             CombatOutcomeKind::FleeFail { attempts } => {
                 if outcome.attacker_is_player {
@@ -329,6 +366,12 @@ pub fn dispatch_combat_outcomes(
                         );
                     }
                 }
+                registry.broadcast_to_room_except(
+                    world,
+                    outcome.room,
+                    &format!("{} tries to flee, but fails!\r\n", outcome.attacker_name),
+                    &[outcome.attacker, outcome.target],
+                );
             }
         }
     }
@@ -342,7 +385,7 @@ mod tests {
     };
     use oxide_core::{
         accept_quest, handle_group_accept, handle_group_invite, DamageType, DbId, Experience,
-        FactionStanding, Health, Level, Name, Player, PlayerState, QuestLog,
+        FactionStanding, Health, Level, Name, Player, PlayerState, Position, QuestLog,
     };
     use std::collections::HashMap;
 
@@ -500,5 +543,153 @@ faction = "bandits"
         );
         assert_eq!(world.query_one::<&Level>(mate).unwrap().get().unwrap().0, 2);
         assert!(rx_m.try_recv().is_ok());
+    }
+
+    #[test]
+    fn test_phase6_combat_broadcasts_pvp_hit_miss_flee_kill() {
+        let mut world = World::new();
+        let origin = world.spawn(());
+        let dest = world.spawn(());
+
+        let attacker = world.spawn((Position::new(origin), Name::new("Attacker"), Player::new(1)));
+        let target = world.spawn((Position::new(origin), Name::new("Target"), Player::new(2)));
+        let bystander = world.spawn((
+            Position::new(origin),
+            Name::new("Bystander"),
+            Player::new(3),
+        ));
+        let dest_watcher = world.spawn((Position::new(dest), Name::new("Watcher"), Player::new(4)));
+
+        let mut registry = ConnectionRegistry::new();
+        let (tx_a, mut rx_a) = tokio::sync::mpsc::unbounded_channel();
+        let (tx_t, mut rx_t) = tokio::sync::mpsc::unbounded_channel();
+        let (tx_b, mut rx_b) = tokio::sync::mpsc::unbounded_channel();
+        let (tx_w, mut rx_w) = tokio::sync::mpsc::unbounded_channel();
+        registry.register(attacker, tx_a);
+        registry.register(target, tx_t);
+        registry.register(bystander, tx_b);
+        registry.register(dest_watcher, tx_w);
+
+        let drain = |rx: &mut tokio::sync::mpsc::UnboundedReceiver<Vec<u8>>| -> String {
+            let mut out = String::new();
+            while let Ok(bytes) = rx.try_recv() {
+                out.push_str(&String::from_utf8_lossy(&bytes));
+            }
+            out
+        };
+
+        // 1. PvP Hit: reaches attacker, PvP target, and bystander
+        dispatch_combat_outcomes(
+            &registry,
+            &mut world,
+            vec![CombatOutcome {
+                attacker,
+                target,
+                room: origin,
+                attacker_name: "Attacker".into(),
+                target_name: "Target".into(),
+                attacker_is_player: true,
+                target_is_player: true,
+                kind: CombatOutcomeKind::Hit {
+                    damage: 12,
+                    damage_type: DamageType::Slash,
+                    unconscious: false,
+                    is_crit: false,
+                },
+            }],
+        );
+        assert!(drain(&mut rx_a).contains("You hit Target for 12 damage."));
+        assert!(drain(&mut rx_t).contains("Attacker hits you for 12 damage."));
+        assert!(drain(&mut rx_b).contains("Attacker hits Target."));
+
+        // 2. PvP Miss: reaches attacker and target, squelched for bystander
+        dispatch_combat_outcomes(
+            &registry,
+            &mut world,
+            vec![CombatOutcome {
+                attacker,
+                target,
+                room: origin,
+                attacker_name: "Attacker".into(),
+                target_name: "Target".into(),
+                attacker_is_player: true,
+                target_is_player: true,
+                kind: CombatOutcomeKind::Miss,
+            }],
+        );
+        assert!(drain(&mut rx_a).contains("You miss Target."));
+        assert!(drain(&mut rx_t).contains("Attacker misses you."));
+        assert!(drain(&mut rx_b).is_empty());
+
+        // 3. FleeFail: notifies fleer, target, and origin bystander
+        dispatch_combat_outcomes(
+            &registry,
+            &mut world,
+            vec![CombatOutcome {
+                attacker,
+                target,
+                room: origin,
+                attacker_name: "Attacker".into(),
+                target_name: "Target".into(),
+                attacker_is_player: true,
+                target_is_player: true,
+                kind: CombatOutcomeKind::FleeFail { attempts: 1 },
+            }],
+        );
+        assert!(drain(&mut rx_a).contains("You failed to flee! (Attempt 1)"));
+        assert!(drain(&mut rx_t).contains("Attacker attempts to flee, but fails!"));
+        assert!(drain(&mut rx_b).contains("Attacker tries to flee, but fails!"));
+
+        // 4. FleeSuccess: departure with direction to origin bystander & arrival to dest watcher
+        let _ = world.insert(attacker, (Position::new(dest),));
+        dispatch_combat_outcomes(
+            &registry,
+            &mut world,
+            vec![CombatOutcome {
+                attacker,
+                target,
+                room: origin,
+                attacker_name: "Attacker".into(),
+                target_name: "Target".into(),
+                attacker_is_player: true,
+                target_is_player: true,
+                kind: CombatOutcomeKind::FleeSuccess {
+                    dest,
+                    moved: true,
+                    direction: Some(oxide_core::Direction::North),
+                },
+            }],
+        );
+        assert!(drain(&mut rx_a).contains("You flee from combat!"));
+        assert!(drain(&mut rx_t).contains("Attacker flees from combat!"));
+        assert!(drain(&mut rx_b).contains("Attacker flees north!"));
+        assert!(drain(&mut rx_w).contains("Attacker arrives, fleeing from combat!"));
+
+        // 5. Killed: uses outcome.room even though attacker moved away, and names killer
+        dispatch_combat_outcomes(
+            &registry,
+            &mut world,
+            vec![CombatOutcome {
+                attacker,
+                target,
+                room: origin,
+                attacker_name: "Attacker".into(),
+                target_name: "Target".into(),
+                attacker_is_player: true,
+                target_is_player: true,
+                kind: CombatOutcomeKind::Killed {
+                    damage: 25,
+                    damage_type: DamageType::Slash,
+                    xp_gained: 100,
+                    corpse: None,
+                    mob_template_id: None,
+                    mob_level: 1,
+                    is_crit: true,
+                },
+            }],
+        );
+        assert!(drain(&mut rx_a).contains("You kill Target!"));
+        assert!(drain(&mut rx_t).contains("You have been slain by Attacker!"));
+        assert!(drain(&mut rx_b).contains("Attacker has slain Target! Target is dead! R.I.P."));
     }
 }

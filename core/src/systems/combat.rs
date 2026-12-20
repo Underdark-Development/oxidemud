@@ -1,9 +1,9 @@
 use crate::dice::DiceRoll;
 use crate::systems::trigger::{execute_triggered_effects, process_triggers};
 use crate::{
-    Armor, CombatState, Corpse, DamageType, Entity, Equipment, EquipmentSlot, Friendly, Health,
-    Inventory, LastActivity, LastMessenger, Level, LootRule, Name, Npc, Player, PlayerState,
-    Position, RecallRoom, Resistance, RoomExits, Weapon, WeaponHands, World,
+    Armor, CombatState, Corpse, DamageType, Direction, Entity, Equipment, EquipmentSlot, Friendly,
+    Health, Inventory, LastActivity, LastMessenger, Level, LootRule, Name, Npc, Player,
+    PlayerState, Position, RecallRoom, Resistance, RoomExits, Weapon, WeaponHands, World,
 };
 
 // ---------------------------------------------------------------------------
@@ -104,6 +104,7 @@ pub enum CombatOutcomeKind {
     FleeSuccess {
         dest: Entity,
         moved: bool,
+        direction: Option<Direction>,
     },
     FleeFail {
         attempts: u8,
@@ -1059,6 +1060,7 @@ pub fn run_combat_pulse(world: &mut World) -> Vec<CombatOutcome> {
                         kind: CombatOutcomeKind::FleeSuccess {
                             dest: room,
                             moved: false,
+                            direction: None,
                         },
                     });
                     continue;
@@ -1085,14 +1087,14 @@ pub fn run_combat_pulse(world: &mut World) -> Vec<CombatOutcome> {
                                 None
                             } else {
                                 let idx = fastrand::usize(..passable.len());
-                                Some(passable[idx].dest)
+                                Some((passable[idx].dest, passable[idx].direction))
                             }
                         })
                 } else {
                     None
                 };
 
-                if let Some(dest) = dest_opt {
+                if let Some((dest, dir)) = dest_opt {
                     let _ = world.insert(attacker, (Position::new(dest),));
                     transition_combat_state(world, attacker, CombatState::NotInCombat);
                     outcomes.push(CombatOutcome {
@@ -1103,7 +1105,11 @@ pub fn run_combat_pulse(world: &mut World) -> Vec<CombatOutcome> {
                         target_name,
                         attacker_is_player,
                         target_is_player,
-                        kind: CombatOutcomeKind::FleeSuccess { dest, moved: true },
+                        kind: CombatOutcomeKind::FleeSuccess {
+                            dest,
+                            moved: true,
+                            direction: Some(dir),
+                        },
                     });
                 } else {
                     // Flee failed or no passable exit (dead-end / closed / locked): return to Engaged

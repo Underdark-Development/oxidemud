@@ -1,9 +1,17 @@
 use std::time::Instant;
 
-use crate::{Corpse, Entity, Equipment, FloorItems, Inventory, Position, World};
+use crate::{Corpse, Entity, Equipment, FloorItems, Inventory, Name, Position, World};
 
-/// Sweep expired corpses, transfer items to room floor.
-pub fn run_corpse_pulse(world: &mut World) {
+/// Details about a corpse that expired and decayed into dust.
+#[derive(Debug, Clone)]
+pub struct CorpseDecayEvent {
+    pub room: Entity,
+    pub corpse_name: String,
+    pub spilled_items: bool,
+}
+
+/// Sweep expired corpses, transfer items to room floor, and report decay events.
+pub fn run_corpse_pulse(world: &mut World) -> Vec<CorpseDecayEvent> {
     let now = Instant::now();
     let expired: Vec<(Entity, Entity)> = {
         let mut q = world.query::<(&Corpse, &Position)>();
@@ -19,7 +27,15 @@ pub fn run_corpse_pulse(world: &mut World) {
             .collect()
     };
 
+    let mut events = Vec::new();
+
     for (corpse, room) in expired {
+        let corpse_name = world
+            .query_one::<&Name>(corpse)
+            .ok()
+            .and_then(|mut q| q.get().map(|n| n.0.clone()))
+            .unwrap_or_else(|| "A corpse".to_string());
+
         // Transfer inventory items to room floor
         let items = world
             .query_one::<&Inventory>(corpse)
@@ -43,9 +59,10 @@ pub fn run_corpse_pulse(world: &mut World) {
 
         let mut all_items = items;
         all_items.extend(eq_items);
+        let spilled_items = !all_items.is_empty();
 
         // Add items to room's FloorItems
-        if !all_items.is_empty() {
+        if spilled_items {
             let appended = {
                 if let Ok(mut q) = world.query_one::<&mut FloorItems>(room) {
                     if let Some(floor) = q.get() {
@@ -64,8 +81,16 @@ pub fn run_corpse_pulse(world: &mut World) {
         }
 
         // Despawn corpse
-        let _ = world.despawn(corpse);
+        if world.despawn(corpse).is_ok() {
+            events.push(CorpseDecayEvent {
+                room,
+                corpse_name,
+                spilled_items,
+            });
+        }
     }
+
+    events
 }
 
 #[cfg(test)]
@@ -112,7 +137,11 @@ mod tests {
             Inventory(vec![sword]),
         ));
 
-        run_corpse_pulse(&mut world);
+        let events = run_corpse_pulse(&mut world);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].room, room);
+        assert_eq!(events[0].corpse_name, "A corpse");
+        assert!(events[0].spilled_items);
 
         assert!(world.query_one::<&Corpse>(corpse).is_err());
         let floor = world
@@ -123,5 +152,25 @@ mod tests {
             .0
             .clone();
         assert_eq!(floor, vec![sword]);
+
+        // Empty expired corpse emits spilled_items = false and preserves corpse Name
+        let empty_corpse = world.spawn((
+            Name::new("corpse of goblin"),
+            Corpse {
+                owner: None,
+                owner_db_id: None,
+                created_at: Instant::now() - std::time::Duration::from_secs(400),
+                decay_secs: 300,
+                lootable_by: LootRule::Public,
+                faction_id: None,
+            },
+            Position::new(room),
+            Inventory::new(),
+        ));
+        let empty_events = run_corpse_pulse(&mut world);
+        assert_eq!(empty_events.len(), 1);
+        assert_eq!(empty_events[0].corpse_name, "corpse of goblin");
+        assert!(!empty_events[0].spilled_items);
+        assert!(world.query_one::<&Corpse>(empty_corpse).is_err());
     }
 }

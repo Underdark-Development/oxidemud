@@ -634,22 +634,58 @@ pub fn load_or_init_world_time(
     world.spawn((gt,))
 }
 
+/// Save per-area weather states to the database using loaded global templates (if any)
+/// to skip `no_weather` indoor rooms.
 pub fn save_weather_states(world: &World, db: &oxide_data::Database) {
-    let mut zone_states: std::collections::HashMap<String, (Option<String>, Option<String>)> =
+    let templates = crate::get_templates();
+    save_weather_states_with_templates(world, db, templates.as_deref());
+}
+
+/// Save per-area weather states to the database, skipping `no_weather` rooms and preferring
+/// rooms without room-specific `additional_weather` overrides.
+pub fn save_weather_states_with_templates(
+    world: &World,
+    db: &oxide_data::Database,
+    templates: Option<&oxide_core::templates::TemplateRegistry>,
+) {
+    let mut canonical_states: std::collections::HashMap<String, (Option<String>, Option<String>)> =
+        std::collections::HashMap::new();
+    let mut fallback_states: std::collections::HashMap<String, (Option<String>, Option<String>)> =
         std::collections::HashMap::new();
 
     for (_, (rk, ws)) in world
         .query::<(&oxide_core::RoomKey, &oxide_core::WeatherState)>()
         .iter()
     {
-        if let Some(area_id) = rk.0.split(':').next() {
-            if !area_id.is_empty() {
-                zone_states.insert(area_id.to_string(), (ws.base.clone(), ws.modifier.clone()));
+        let mut parts = rk.0.split(':');
+        let area_id = parts.next().unwrap_or("");
+        let room_id = parts.next().unwrap_or("");
+        if area_id.is_empty() {
+            continue;
+        }
+
+        if let Some(reg) = templates {
+            let area_tmpl = reg.areas.get(area_id);
+            let room_tmpl = area_tmpl.and_then(|a| a.rooms.get(room_id));
+            if area_tmpl.is_some_and(|a| a.no_weather) || room_tmpl.is_some_and(|r| r.no_weather) {
+                continue;
+            }
+            if room_tmpl
+                .is_some_and(|r| !r.additional_weather.is_empty() || !r.exclude_weather.is_empty())
+            {
+                fallback_states.insert(area_id.to_string(), (ws.base.clone(), ws.modifier.clone()));
+                continue;
             }
         }
+
+        canonical_states.insert(area_id.to_string(), (ws.base.clone(), ws.modifier.clone()));
     }
 
-    for (zone_id, (base, modifier)) in zone_states {
+    for (zone_id, state) in fallback_states {
+        canonical_states.entry(zone_id).or_insert(state);
+    }
+
+    for (zone_id, (base, modifier)) in canonical_states {
         let _ = db.save_weather_state(&zone_id, base.as_deref(), modifier.as_deref());
     }
 }
@@ -659,6 +695,18 @@ pub fn load_weather_states(
     world: &mut World,
     db: &oxide_data::Database,
     weather_config: Option<&oxide_core::templates::weather::WeatherConfig>,
+) {
+    let templates = crate::get_templates();
+    load_weather_states_with_templates(world, db, weather_config, templates.as_deref());
+}
+
+/// Restore saved per-area weather states from the database onto spawned rooms while
+/// keeping `no_weather` rooms clear and respecting `exclude_weather`.
+pub fn load_weather_states_with_templates(
+    world: &mut World,
+    db: &oxide_data::Database,
+    weather_config: Option<&oxide_core::templates::weather::WeatherConfig>,
+    templates: Option<&oxide_core::templates::TemplateRegistry>,
 ) {
     let Ok(records) = db.load_weather_states() else {
         return;
@@ -676,11 +724,45 @@ pub fn load_weather_states(
         .query::<(&oxide_core::RoomKey, &mut oxide_core::WeatherState)>()
         .iter()
     {
-        let Some(area_id) = rk.0.split(':').next() else {
+        let mut parts = rk.0.split(':');
+        let area_id = parts.next().unwrap_or("");
+        let room_id = parts.next().unwrap_or("");
+        if area_id.is_empty() {
             continue;
-        };
+        }
+
+        let room_tmpl = templates.and_then(|reg| reg.areas.get(area_id)).map(|a| {
+            if a.no_weather {
+                (true, None)
+            } else {
+                (false, a.rooms.get(room_id))
+            }
+        });
+
+        if let Some((area_no_weather, rt_opt)) = room_tmpl {
+            if area_no_weather || rt_opt.is_some_and(|r| r.no_weather) {
+                *ws = oxide_core::WeatherState::new(Some("clear"), None::<String>);
+                continue;
+            }
+        }
+
         if let Some((base, modifier)) = zone_map.get(area_id) {
-            let mut restored = oxide_core::WeatherState::new(base.clone(), modifier.clone());
+            let excludes: &[String] = room_tmpl
+                .and_then(|(_, rt)| rt.map(|r| r.exclude_weather.as_slice()))
+                .unwrap_or(&[]);
+
+            let eff_base = match base {
+                Some(b) if excludes.iter().any(|ex| ex.eq_ignore_ascii_case(b)) => {
+                    Some("clear".to_string())
+                }
+                other => other.clone(),
+            };
+            let eff_mod = match modifier {
+                Some(m) if excludes.iter().any(|ex| ex.eq_ignore_ascii_case(m)) => None,
+                other => other.clone(),
+            };
+
+            let mut restored = oxide_core::WeatherState::new(eff_base, eff_mod);
             if let Some(cfg) = weather_config {
                 restored.effects = oxide_core::get_effective_weather_effects(&restored, cfg);
             }
@@ -740,6 +822,94 @@ mod tests {
             .clone();
         assert_eq!(w2.base.as_deref(), Some("clear"));
         assert_eq!(w2.modifier, None);
+    }
+
+    #[test]
+    fn test_phase6_weather_save_load_respects_no_weather_and_excludes() {
+        let db = oxide_data::Database::open_in_memory().unwrap();
+        let mut reg = oxide_core::templates::TemplateRegistry::new();
+        let area: oxide_core::templates::AreaTemplate = toml::from_str(
+            r#"
+id = "town"
+name = "Town"
+description = "A town"
+
+[rooms.square]
+name = "Square"
+description = "Open square"
+
+[rooms.inn]
+name = "Inn"
+description = "Indoor inn"
+no_weather = true
+
+[rooms.alley]
+name = "Alley"
+description = "Sheltered alley"
+exclude_weather = ["thunderstorm"]
+"#,
+        )
+        .unwrap();
+        reg.areas.insert("town".to_string(), area);
+
+        let mut world = World::new();
+        let square = world.spawn((
+            RoomKey("town:square".to_string()),
+            oxide_core::WeatherState::new(Some("rain"), Some("thunderstorm")),
+        ));
+        // Spawn indoor room AFTER outdoor room; previously this would overwrite saved state with "clear"!
+        let inn = world.spawn((
+            RoomKey("town:inn".to_string()),
+            oxide_core::WeatherState::new(Some("clear"), None::<String>),
+        ));
+        let alley = world.spawn((
+            RoomKey("town:alley".to_string()),
+            oxide_core::WeatherState::new(Some("clear"), None::<String>),
+        ));
+
+        save_weather_states_with_templates(&world, &db, Some(&reg));
+
+        // Reset square, put bad rain on inn to prove load forces no_weather rooms clear
+        *world
+            .query_one::<&mut oxide_core::WeatherState>(square)
+            .unwrap()
+            .get()
+            .unwrap() = oxide_core::WeatherState::default();
+        *world
+            .query_one::<&mut oxide_core::WeatherState>(inn)
+            .unwrap()
+            .get()
+            .unwrap() = oxide_core::WeatherState::new(Some("rain"), Some("thunderstorm"));
+
+        let cfg = oxide_core::templates::weather::WeatherConfig::default();
+        load_weather_states_with_templates(&mut world, &db, Some(&cfg), Some(&reg));
+
+        let sq_ws = world
+            .query_one::<&oxide_core::WeatherState>(square)
+            .unwrap()
+            .get()
+            .unwrap()
+            .clone();
+        assert_eq!(sq_ws.base.as_deref(), Some("rain"));
+        assert_eq!(sq_ws.modifier.as_deref(), Some("thunderstorm"));
+
+        let inn_ws = world
+            .query_one::<&oxide_core::WeatherState>(inn)
+            .unwrap()
+            .get()
+            .unwrap()
+            .clone();
+        assert_eq!(inn_ws.base.as_deref(), Some("clear"));
+        assert_eq!(inn_ws.modifier, None);
+
+        let alley_ws = world
+            .query_one::<&oxide_core::WeatherState>(alley)
+            .unwrap()
+            .get()
+            .unwrap()
+            .clone();
+        assert_eq!(alley_ws.base.as_deref(), Some("rain"));
+        assert_eq!(alley_ws.modifier, None);
     }
 
     #[test]

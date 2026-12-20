@@ -164,6 +164,218 @@ pub fn find_item_in_inv_or_room(
     find_item_in_inventory(world, player, query).or_else(|| find_item_in_room(world, room, query))
 }
 
+/// Find an equipped item on `player` matching `query` via trie matching.
+pub fn find_item_in_equipment(
+    world: &core::World,
+    player: core::Entity,
+    query: &str,
+) -> Option<(core::EquipmentSlot, core::Entity)> {
+    let slots = world
+        .query_one::<&core::Equipment>(player)
+        .ok()?
+        .get()?
+        .slots
+        .clone();
+    let candidates: Vec<(String, usize)> = slots
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, (_, e))| core::get_name(world, *e).map(|n| (n.0.clone(), idx)))
+        .collect();
+    let idx = match core::trie::trie_match(query, candidates) {
+        core::trie::TrieMatch::One(i) => i,
+        core::trie::TrieMatch::Many(items) => items.into_iter().next()?,
+        core::trie::TrieMatch::None => return None,
+    };
+    slots.get(idx).cloned()
+}
+
+/// Posture requirement when validating whether a player can perform an action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActionPosture {
+    /// Allows standing, sitting, or resting (blocks dead, unconscious, sleeping, stunned, casting).
+    AllowSittingResting,
+    /// Requires standing (blocks dead, unconscious, sleeping, stunned, casting, sitting, resting).
+    RequireStanding,
+}
+
+/// Validate that `entity`'s current `PlayerState` permits an action requiring `posture`.
+///
+/// Entities without a `PlayerState` component (such as minimal test fixtures) are allowed.
+pub fn require_conscious_action(
+    world: &core::World,
+    entity: core::Entity,
+    posture: ActionPosture,
+) -> Result<(), &'static str> {
+    let Ok(mut q) = world.query_one::<&core::PlayerState>(entity) else {
+        return Ok(());
+    };
+    let Some(ps) = q.get() else {
+        return Ok(());
+    };
+    match ps {
+        core::PlayerState::Dead | core::PlayerState::Resting(core::RestState::Dead) => {
+            Err("You cannot do that while dead.")
+        }
+        core::PlayerState::Resting(core::RestState::Unconscious) => {
+            Err("You are unconscious and cannot do that.")
+        }
+        core::PlayerState::Resting(core::RestState::Sleeping) => {
+            Err("You cannot do that while sleeping. Try waking up first.")
+        }
+        core::PlayerState::Stunned { .. } => Err("You are stunned and cannot do that."),
+        core::PlayerState::Casting { .. } => Err("You are too busy casting to do that."),
+        core::PlayerState::Resting(core::RestState::Sitting | core::RestState::Resting) => {
+            match posture {
+                ActionPosture::AllowSittingResting => Ok(()),
+                ActionPosture::RequireStanding => Err("You must be standing to do that."),
+            }
+        }
+        core::PlayerState::Resting(core::RestState::Standing) => Ok(()),
+    }
+}
+
+/// Returns true if `entity` is currently dead (ghost form).
+pub fn is_player_ghost(world: &core::World, entity: core::Entity) -> bool {
+    world
+        .query_one::<&core::PlayerState>(entity)
+        .ok()
+        .and_then(|mut q| {
+            q.get().map(|s| {
+                matches!(
+                    s,
+                    core::PlayerState::Dead | core::PlayerState::Resting(core::RestState::Dead)
+                )
+            })
+        })
+        .unwrap_or(false)
+}
+
+/// Returns true if `observer` has an active effect enabling ghost/invisible detection.
+pub fn can_detect_ghost(world: &core::World, observer: core::Entity) -> bool {
+    if let Ok(mut q) = world.query_one::<&Vec<core::ActiveEffect>>(observer) {
+        if let Some(effects) = q.get() {
+            for eff in effects {
+                if let Some(stat) = &eff.stat {
+                    let lower = stat.to_lowercase();
+                    if lower.contains("detect_invisible")
+                        || lower.contains("detect_undead")
+                        || lower.contains("detect-invisible")
+                        || lower.contains("detect-undead")
+                    {
+                        return true;
+                    }
+                }
+                let source_lower = eff.source.to_lowercase();
+                if source_lower.contains("detect_invisible")
+                    || source_lower.contains("detect_undead")
+                    || source_lower.contains("detect-invisible")
+                    || source_lower.contains("detect-undead")
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Returns true if `observer_access` meets or exceeds `target`'s `Wizin` level.
+pub fn can_see_wizin(
+    world: &core::World,
+    observer_access: core::AccessLevel,
+    target: core::Entity,
+) -> bool {
+    let wizin = world
+        .query_one::<&core::Wizin>(target)
+        .ok()
+        .and_then(|mut q| q.get().map(|w| w.0))
+        .unwrap_or(0);
+    wizin <= observer_access as u8
+}
+
+/// Returns true if `observer` can perceive `target` when `target` is in ghost form.
+pub fn can_see_ghost(
+    world: &core::World,
+    observer: core::Entity,
+    observer_access: core::AccessLevel,
+    target: core::Entity,
+) -> bool {
+    if !is_player_ghost(world, target) {
+        return true;
+    }
+    observer_access >= core::AccessLevel::Immortal
+        || is_player_ghost(world, observer)
+        || can_detect_ghost(world, observer)
+}
+
+/// Combined visibility check (`Wizin` + ghost) for `observer` perceiving `target`.
+pub fn can_observer_see_entity(
+    world: &core::World,
+    observer: core::Entity,
+    observer_access: core::AccessLevel,
+    target: core::Entity,
+) -> bool {
+    can_see_wizin(world, observer_access, target)
+        && can_see_ghost(world, observer, observer_access, target)
+}
+
+/// Returns true if `observer` is staff (`Immortal+`) or has `HolyLight`.
+pub fn has_holy_light(
+    world: &core::World,
+    observer: core::Entity,
+    observer_access: core::AccessLevel,
+) -> bool {
+    observer_access >= core::AccessLevel::Immortal
+        || world
+            .query_one::<&core::HolyLight>(observer)
+            .ok()
+            .is_some_and(|mut q| q.get().is_some())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_require_conscious_action_all_states() {
+        let mut world = core::World::new();
+        let e = world.spawn(());
+        assert!(require_conscious_action(&world, e, ActionPosture::RequireStanding).is_ok());
+
+        world
+            .insert(e, (core::PlayerState::Resting(core::RestState::Standing),))
+            .unwrap();
+        assert!(require_conscious_action(&world, e, ActionPosture::AllowSittingResting).is_ok());
+        assert!(require_conscious_action(&world, e, ActionPosture::RequireStanding).is_ok());
+
+        for rest in [core::RestState::Sitting, core::RestState::Resting] {
+            world
+                .insert(e, (core::PlayerState::Resting(rest),))
+                .unwrap();
+            assert!(
+                require_conscious_action(&world, e, ActionPosture::AllowSittingResting).is_ok()
+            );
+            assert!(require_conscious_action(&world, e, ActionPosture::RequireStanding).is_err());
+        }
+
+        let blocked_states = [
+            core::PlayerState::Dead,
+            core::PlayerState::Resting(core::RestState::Dead),
+            core::PlayerState::Resting(core::RestState::Unconscious),
+            core::PlayerState::Resting(core::RestState::Sleeping),
+            core::PlayerState::Stunned { remaining_ms: 2000 },
+            core::PlayerState::Casting { remaining_ms: 2000 },
+        ];
+        for state in blocked_states {
+            world.insert(e, (state,)).unwrap();
+            assert!(
+                require_conscious_action(&world, e, ActionPosture::AllowSittingResting).is_err()
+            );
+            assert!(require_conscious_action(&world, e, ActionPosture::RequireStanding).is_err());
+        }
+    }
+}
+
 /// Reconcile gather quest objectives for `player` and check for level-up XP
 /// rewards if any quest auto-completed.
 pub fn reconcile_quests_and_award_xp(
