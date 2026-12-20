@@ -351,6 +351,12 @@ async fn finalize_character(
     );
 
     if let Some(templates) = templates {
+        let unarmed = templates
+            .get_race(&race_id)
+            .and_then(|r| r.unarmed_attack.as_ref())
+            .map(oxide_core::UnarmedAttack::from_def)
+            .unwrap_or_default();
+        let _ = world.insert(player, (unarmed,));
         oxide_core::systems::passive::apply_all_passives(world, player, templates);
     }
 
@@ -828,6 +834,15 @@ pub async fn load_character(
     if let Some(stance) = active_stance {
         let _ = world.insert(player, (stance,));
     }
+
+    let unarmed = crate::get_templates()
+        .and_then(|t| {
+            t.get_race(&char_row.race)
+                .and_then(|r| r.unarmed_attack.as_ref())
+                .map(oxide_core::UnarmedAttack::from_def)
+        })
+        .unwrap_or_default();
+    let _ = world.insert(player, (unarmed,));
 
     if let Some(templates) = crate::get_templates() {
         oxide_core::systems::passive::apply_all_passives(world, player, &templates);

@@ -19,7 +19,7 @@ pub use _hecs::Entity;
 pub use components::{
     AccessLevel, ActiveEffect, ActiveScriptEffect, ActiveScriptEffects, ActiveStance, AffixMod,
     AffixModifiers, AffixNames, Age, Aliases, Alignment, Appearance, Armor, AttackTimer,
-    Attributes, BankAccount, Banker, ChannelPrefs, Class, CombatState, CombatStats,
+    AttackVerb, Attributes, BankAccount, Banker, ChannelPrefs, Class, CombatState, CombatStats,
     CommandRestrictions, Consumable, ConsumableKind, Corpse, DamageType, DbId, Deity, Description,
     Direction, Dirty, DrinkContainer, Durability, EffectExpireCondition, EffectTemplate,
     EntityCommandDef, EntityCommands, Equipment, EquipmentSlot, Exit, ExitFlags, Experience,
@@ -32,8 +32,8 @@ pub use components::{
     RecallRoom, Resistance, ResourceCost, RestState, Room, RoomAllowRevive, RoomExits,
     RoomFlagBits, RoomFlags, RoomKey, RoomPortals, RoomTags, ScriptParams, SetMembership,
     SetTracker, ShortDesc, SkillCooldowns, SkillDef, SkillType, Switched, Targeting,
-    TemporaryEffect, Trainer, VoidRoom, Wallet, WanderBounds, Weapon, WeaponHands, WeaponRange,
-    Wizin, EXIT_HIDDEN, EXIT_IS_CLOSED, EXIT_IS_DOOR, EXIT_IS_LOCKED, PORTAL_HIDDEN,
+    TemporaryEffect, Trainer, UnarmedAttack, VoidRoom, Wallet, WanderBounds, Weapon, WeaponHands,
+    WeaponRange, Wizin, EXIT_HIDDEN, EXIT_IS_CLOSED, EXIT_IS_DOOR, EXIT_IS_LOCKED, PORTAL_HIDDEN,
     ROOM_NO_RECALL, ROOM_NO_TELEPORT_IN, ROOM_NO_TELEPORT_OUT, ROOM_PORTAL_IN, ROOM_PORTAL_OUT,
     ROOM_SAFE, ROOM_SILENT,
 };
@@ -94,9 +94,10 @@ pub use templates::{
     PrestigeGate, RecipeDef, RecipeMaterial, RecipeResult, RecipeSkillReq, SocialDef,
 };
 pub use util::{
-    collect_rooms_by_scope, ensure_void_room, entities_in_room, get_entity_name, get_exits,
-    get_name, get_pos_room, get_room_desc, get_room_name, get_short_desc, is_staff,
-    is_void_isolated, is_void_room, void_room, VOID_ROOM_KEY,
+    collect_rooms_by_scope, effective_access_level, ensure_void_room, entities_in_room,
+    get_entity_name, get_exits, get_name, get_pos_room, get_room_desc, get_room_name,
+    get_short_desc, is_staff, is_void_isolated, is_void_room, resolve_original_entity, void_room,
+    VOID_ROOM_KEY,
 };
 
 use hecs as _hecs;

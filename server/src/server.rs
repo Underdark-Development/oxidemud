@@ -816,9 +816,19 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
                         }
                     } else {
                         let mut world_lock = world.lock().await;
-                        let reg = registry.lock().await;
+                        let mut reg = registry.lock().await;
+                        if let Some(ent) = conn.entity() {
+                            if let Some(orig) = reg.take_rebind(ent) {
+                                conn.set_entity(orig);
+                            }
+                        }
                         commands.execute(&mut world_lock, &mut conn, &rewritten, &reg);
                         crate::flush_pending_messages(&world_lock, &reg);
+                        if let Some(crate::SwitchAction::TransferRegistry { from, to }) =
+                            conn.take_switch_action()
+                        {
+                            reg.transfer_entity(from, to);
+                        }
                         drop(reg);
                         if conn.is_disconnected() {
                             tracing::info!(
@@ -1085,6 +1095,27 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
     if let Some(entity) = conn.entity() {
         let mut w = world.lock().await;
         let mut reg = registry.lock().await;
+
+        // If the connection was possessing a mob (or its possessed mob died), return to the
+        // original player entity first so the mob stays alive and the player is cleanly saved
+        // and despawned with no dangling ConnectionRegistry sender.
+        let entity = if let Some(orig) = reg.take_rebind(entity) {
+            conn.set_entity(orig);
+            orig
+        } else if let Some(orig) = w
+            .query_one::<&oxide_core::Switched>(entity)
+            .ok()
+            .and_then(|mut q| q.get().map(|s| s.original_entity))
+            .or_else(|| reg.original_entity(entity))
+        {
+            let _ = w.remove_one::<oxide_core::Switched>(entity);
+            reg.transfer_entity(entity, orig);
+            reg.unregister(entity);
+            conn.set_entity(orig);
+            orig
+        } else {
+            entity
+        };
 
         let name = w
             .query_one::<&Name>(entity)

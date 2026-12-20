@@ -84,6 +84,7 @@ pub async fn create_mob(
         armor: 0,
         damage: None,
         damage_type: None,
+        unarmed_attack: None,
         race: None,
         size: "medium".to_string(),
         equipment: Vec::new(),
@@ -876,6 +877,7 @@ pub async fn create_race(
         appearance_bounds: oxide_core::templates::AppearanceBounds::default(),
         age_default: 20,
         age_max: 100,
+        unarmed_attack: None,
         params: HashMap::new(),
     };
     crate::crud::create(ctx, &p.id, "races", "race", race).await

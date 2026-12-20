@@ -138,16 +138,30 @@ pub fn ensure_void_room(world: &mut World) -> Entity {
     room
 }
 
+/// If `entity` is a possessed NPC (`Switched`), returns its `original_entity`; otherwise `entity`.
+pub fn resolve_original_entity(world: &World, entity: Entity) -> Entity {
+    world
+        .query_one::<&crate::Switched>(entity)
+        .ok()
+        .and_then(|mut q| q.get().map(|s| s.original_entity))
+        .unwrap_or(entity)
+}
+
+/// Resolves the effective `AccessLevel` of `entity`, following `Switched` to the controlling player.
+pub fn effective_access_level(world: &World, entity: Entity) -> crate::AccessLevel {
+    let target = resolve_original_entity(world, entity);
+    world
+        .query_one::<&crate::AccessLevel>(target)
+        .ok()
+        .and_then(|mut q| q.get().copied())
+        .unwrap_or(crate::AccessLevel::Player)
+}
+
 /// Whether an entity holds staff rank (access of Immortal or higher).
 ///
 /// Staff characters bypass all Void isolation rules.
 pub fn is_staff(world: &World, entity: Entity) -> bool {
-    world
-        .query_one::<&crate::AccessLevel>(entity)
-        .ok()
-        .and_then(|mut q| q.get().copied())
-        .map(|level| level >= crate::AccessLevel::Immortal)
-        .unwrap_or(false)
+    effective_access_level(world, entity) >= crate::AccessLevel::Immortal
 }
 
 /// Whether an entity is a non-staff occupant of the Void.

@@ -1054,6 +1054,7 @@ mod tests {
             appearance_bounds: AppearanceBounds::default(),
             age_default: 20,
             age_max: 100,
+            unarmed_attack: None,
             params: HashMap::new(),
         }
     }
@@ -1232,6 +1233,7 @@ effects = [{ effect_type = "stat", stat = "constitution", amount = 2 }]
             appearance_bounds: AppearanceBounds::default(),
             age_default: 20,
             age_max: 100,
+            unarmed_attack: None,
             params: HashMap::new(),
         };
         assert_eq!(r.attributes.strength, 10);

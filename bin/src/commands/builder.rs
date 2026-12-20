@@ -267,7 +267,7 @@ pub fn register(server: &mut Server) {
     });
     server.register_command(Command {
         name: "@load",
-        aliases: &[],
+        aliases: &["@spawn"],
         access: AccessLevel::Builder,
         topic: "Builder",
         help: CommandHelp {
@@ -668,12 +668,7 @@ pub fn cmd_force(
     let executor_entity = conn.entity();
 
     let target_entity = if let Some(player_ent) = find_player_by_name(world, target_name) {
-        let target_access = {
-            let mut q = world.query_one::<&core::AccessLevel>(player_ent).ok();
-            q.as_mut()
-                .and_then(|q| q.get().copied())
-                .unwrap_or(core::AccessLevel::Player)
-        };
+        let target_access = core::effective_access_level(world, player_ent);
         if target_access >= self_access {
             conn.send_line("You cannot force someone of equal or higher rank.");
             return;
@@ -735,12 +730,7 @@ pub fn cmd_force(
         }
     }
 
-    let target_access = {
-        let mut q = world.query_one::<&core::AccessLevel>(target).ok();
-        q.as_mut()
-            .and_then(|q| q.get().copied())
-            .unwrap_or(core::AccessLevel::Player)
-    };
+    let target_access = core::effective_access_level(world, target);
 
     let mut mock_conn = MockConnection {
         entity: Some(target),
@@ -863,10 +853,17 @@ pub fn cmd_olocate(
                 }
             }
 
-            let mut q_floor = world.query::<(&core::FloorItems, &core::Name)>();
-            for (_, (floor, room_name)) in q_floor.iter() {
+            let mut q_floor = world.query::<(&core::FloorItems, &core::Room, &core::RoomKey)>();
+            for (_, (floor, room, room_key)) in q_floor.iter() {
                 if floor.0.contains(&entity) {
-                    holder_info = format!("On floor of room '{}'", room_name.0);
+                    holder_info = format!("On floor of '{}' ({})", room.name, room_key.0);
+                }
+            }
+
+            let mut q_cont = world.query::<(&core::components::ItemContainer, &core::Name)>();
+            for (_, (cont, cont_name)) in q_cont.iter() {
+                if cont.contents.contains(&entity) {
+                    holder_info = format!("Inside container '{}'", cont_name.0);
                 }
             }
 
@@ -920,6 +917,7 @@ pub fn cmd_immtalk(
 
     let sender_name = conn
         .entity()
+        .map(|e| core::resolve_original_entity(world, e))
         .and_then(|e| {
             world
                 .query_one::<&core::Name>(e)
@@ -931,13 +929,8 @@ pub fn cmd_immtalk(
     let formatted = format!("[Staff Channel] {sender_name}: {msg}\r\n").into_bytes();
 
     for entity in registry.connected_entities() {
-        let has_staff_access = {
-            let mut q = world.query_one::<&core::AccessLevel>(entity).ok();
-            q.as_mut()
-                .and_then(|q| q.get().copied())
-                .unwrap_or(core::AccessLevel::Player)
-                >= core::AccessLevel::Builder
-        };
+        let has_staff_access =
+            core::effective_access_level(world, entity) >= core::AccessLevel::Builder;
         if has_staff_access {
             if let Some(tx) = registry.sender(entity) {
                 let _ = tx.send(formatted.clone());
@@ -956,18 +949,14 @@ pub fn cmd_wizwho(
     conn.send_line("Staff Online:");
     let mut staff = Vec::new();
     for entity in registry.connected_entities() {
-        let access = {
-            let mut q = world.query_one::<&core::AccessLevel>(entity).ok();
-            q.as_mut()
-                .and_then(|q| q.get().copied())
-                .unwrap_or(core::AccessLevel::Player)
-        };
+        let access = core::effective_access_level(world, entity);
         if access >= core::AccessLevel::Builder {
+            let orig = core::resolve_original_entity(world, entity);
             let name = world
-                .query_one::<&core::Name>(entity)
+                .query_one::<&core::Name>(orig)
                 .ok()
                 .and_then(|mut q| q.get().map(|n| n.0.clone()))
-                .unwrap_or_else(|| format!("Entity {}", entity.id()));
+                .unwrap_or_else(|| format!("Entity {}", orig.id()));
             staff.push((name, access));
         }
     }
@@ -1103,10 +1092,21 @@ pub fn cmd_switch(
     args: &str,
     _registry: &ConnectionRegistry,
 ) {
+    if conn.is_in_preview() {
+        conn.send_line("Exit Builder Preview mode before switching into a mob.");
+        return;
+    }
     let player_ent = match conn.entity() {
         Some(e) => e,
         None => return,
     };
+    if world
+        .query_one::<&core::Switched>(player_ent)
+        .is_ok_and(|mut q| q.get().is_some())
+    {
+        conn.send_line("You are already possessing a mob. Use 'return' first.");
+        return;
+    }
     let arg = args.trim();
     if arg.is_empty() {
         conn.send_line("Usage: switch <mob_name>");
@@ -1131,6 +1131,22 @@ pub fn cmd_switch(
         return;
     };
 
+    if world
+        .query_one::<&core::Switched>(mob)
+        .is_ok_and(|mut q| q.get().is_some())
+    {
+        conn.send_line("That creature is already being possessed.");
+        return;
+    }
+
+    if world.query_one::<&core::Inventory>(mob).is_err() {
+        let _ = world.insert(mob, (core::Inventory::new(),));
+    }
+
+    let mob_name = core::get_name(world, mob)
+        .map(|n| n.0)
+        .unwrap_or_else(|| "the creature".to_string());
+
     let _ = world.insert(
         mob,
         (core::Switched {
@@ -1138,7 +1154,11 @@ pub fn cmd_switch(
         },),
     );
     conn.set_entity(mob);
-    conn.send_line("You possess the body.");
+    conn.request_switch_action(oxide_server::SwitchAction::TransferRegistry {
+        from: player_ent,
+        to: mob,
+    });
+    conn.send_line(&format!("You possess the body of {mob_name}."));
     cmd_look(world, conn, "look", "", _registry);
 }
 
@@ -1164,9 +1184,19 @@ pub fn cmd_return(
         return;
     };
 
+    let mob_name = core::get_name(world, current_ent)
+        .map(|n| n.0)
+        .unwrap_or_else(|| "the creature".to_string());
+
     let _ = world.remove_one::<core::Switched>(current_ent);
     conn.set_entity(orig);
-    conn.send_line("You return to your original form.");
+    conn.request_switch_action(oxide_server::SwitchAction::TransferRegistry {
+        from: current_ent,
+        to: orig,
+    });
+    conn.send_line(&format!(
+        "You release control of {mob_name} and return to your original form."
+    ));
     cmd_look(world, conn, "look", "", _registry);
 }
 
@@ -2350,12 +2380,12 @@ pub fn cmd_load(
     conn: &mut dyn Connection,
     _name: &str,
     args: &str,
-    _registry: &ConnectionRegistry,
+    registry: &ConnectionRegistry,
 ) {
     let args = args.trim();
     let parts: Vec<&str> = args.split_whitespace().collect();
     if parts.len() < 2 {
-        conn.send_line("Usage: @load <item|mob> <template_id>");
+        conn.send_line("Usage: @load <item|mob> <template_id> [count] [player]");
         return;
     }
 
@@ -2376,23 +2406,101 @@ pub fn cmd_load(
                 }
             };
 
-            let item_ent = world.spawn((
-                core::Item::new(template_id),
-                core::Name::new(&item_tpl.name),
-            ));
+            let (count, target_player_name) = match parts.get(2) {
+                None => (1usize, None),
+                Some(arg2) => {
+                    if let Ok(n) = arg2.parse::<usize>() {
+                        if n == 0 || n > 20 {
+                            conn.send_line("Count must be between 1 and 20.");
+                            return;
+                        }
+                        (n, parts.get(3).copied())
+                    } else {
+                        (1usize, Some(*arg2))
+                    }
+                }
+            };
 
-            let entity = match conn.entity() {
+            let executor = match conn.entity() {
                 Some(e) => e,
                 None => return,
             };
 
-            if let Ok(mut q) = world.query_one::<&mut core::Inventory>(entity) {
-                if let Some(inv) = q.get() {
-                    inv.0.push(item_ent);
-                    conn.send_line(&format!("Loaded '{}' into your inventory.", item_tpl.name));
+            let target = if let Some(player_name) = target_player_name {
+                if conn.access_level() < AccessLevel::Immortal {
+                    conn.send_line("Only Immortal+ staff can spawn items for other players.");
+                    return;
+                }
+                match find_player_by_name(world, player_name) {
+                    Some(p) => p,
+                    None => {
+                        conn.send_line(&format!("Player '{}' not found online.", player_name));
+                        return;
+                    }
                 }
             } else {
-                conn.send_line("You have no inventory component to receive the item.");
+                executor
+            };
+
+            let has_inv = world
+                .query_one::<&core::Inventory>(target)
+                .is_ok_and(|mut q| q.get().is_some());
+            if !has_inv {
+                conn.send_line("Target has no inventory component to receive the item.");
+                return;
+            }
+
+            let mut spawned = Vec::with_capacity(count);
+            for _ in 0..count {
+                spawned.push(item_tpl.spawn(world));
+            }
+            if let Ok(mut q) = world.query_one::<&mut core::Inventory>(target) {
+                if let Some(inv) = q.get() {
+                    inv.0.extend(spawned);
+                }
+            }
+            let _ = world.insert(target, (core::Dirty,));
+
+            if target == executor {
+                if count == 1 {
+                    conn.send_line(&format!(
+                        "{} has been added to your inventory.",
+                        item_tpl.name
+                    ));
+                } else {
+                    conn.send_line(&format!(
+                        "{count}x {} have been added to your inventory.",
+                        item_tpl.name
+                    ));
+                }
+            } else {
+                let target_name = core::get_name(world, target)
+                    .map(|n| n.0)
+                    .unwrap_or_else(|| "player".to_string());
+                if count == 1 {
+                    conn.send_line(&format!(
+                        "{} has been added to {target_name}'s inventory.",
+                        item_tpl.name
+                    ));
+                    super::common::send_to_online_player(
+                        registry,
+                        target,
+                        &format!("{} has been added to your inventory.", item_tpl.name),
+                    );
+                } else {
+                    conn.send_line(&format!(
+                        "{count}x {} have been added to {target_name}'s inventory.",
+                        item_tpl.name
+                    ));
+                    super::common::send_to_online_player(
+                        registry,
+                        target,
+                        &format!(
+                            "{count}x {} have been added to your inventory.",
+                            item_tpl.name
+                        ),
+                    );
+                }
             }
         }
         "mob" => {
@@ -2402,6 +2510,17 @@ pub fn cmd_load(
                     conn.send_line(&format!("Mob template '{}' not found.", template_id));
                     return;
                 }
+            };
+
+            let count = match parts.get(2) {
+                None => 1usize,
+                Some(arg2) => match arg2.parse::<usize>() {
+                    Ok(n) if (1..=10).contains(&n) => n,
+                    _ => {
+                        conn.send_line("Mob count must be between 1 and 10.");
+                        return;
+                    }
+                },
             };
 
             let entity = match conn.entity() {
@@ -2418,16 +2537,26 @@ pub fn cmd_load(
                 None => return,
             };
 
-            let mob_ent = mob_tpl.spawn(world, current_room, &templates);
-            conn.send_line(&format!(
-                "Loaded '{}' into the room (Entity ID: {}).",
-                mob_tpl.name,
-                mob_ent.id()
-            ));
+            if count == 1 {
+                let mob_ent = mob_tpl.spawn(world, current_room, &templates);
+                conn.send_line(&format!(
+                    "Loaded '{}' into the room (Entity ID: {}).",
+                    mob_tpl.name,
+                    mob_ent.id()
+                ));
+            } else {
+                for _ in 0..count {
+                    mob_tpl.spawn(world, current_room, &templates);
+                }
+                conn.send_line(&format!(
+                    "Loaded {count}x '{}' into the room.",
+                    mob_tpl.name
+                ));
+            }
         }
         _ => {
             conn.send_line(
-                "Invalid load type. Use: @load item <template_id> or @load mob <template_id>",
+                "Invalid load type. Use: @load item <template_id> [count] [player] or @load mob <template_id> [count]",
             );
         }
     }
@@ -3270,7 +3399,9 @@ mod tests {
         cmd_switch(&mut world, &mut conn, "switch", "goblin", &conn_reg);
 
         let lines = conn.take_lines();
-        assert!(lines.iter().any(|l| l.contains("You possess the body.")));
+        assert!(lines
+            .iter()
+            .any(|l| l.contains("You possess the body of Goblin Guard.")));
 
         assert_eq!(conn.entity(), Some(mob));
 
@@ -3322,9 +3453,9 @@ mod tests {
         cmd_return(&mut world, &mut conn, "return", "", &conn_reg);
 
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("You return to your original form.")));
+        assert!(lines.iter().any(
+            |l| l.contains("You release control of Goblin Guard and return to your original form.")
+        ));
 
         assert_eq!(conn.entity(), Some(player));
 

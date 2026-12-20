@@ -57,6 +57,7 @@ impl MobTemplate {
                 bonus: 0,
             },
             crate::components::Equipment::new(),
+            crate::components::Inventory::new(),
             ai_state,
             crate::components::ScriptParams(self.params.clone()),
             crate::components::PlayerState::Resting(crate::components::RestState::Standing),
@@ -106,30 +107,32 @@ impl MobTemplate {
             );
         }
 
-        // Equip natural weapon and equipment from templates
-        if let (Some(damage), Some(damage_type)) = (&self.damage, &self.damage_type) {
-            if let Ok(weapon_dice) = damage.parse::<crate::dice::DiceRoll>() {
-                if let Ok(dt) = crate::components::DamageType::from_str(damage_type) {
-                    let weapon = crate::components::Weapon {
-                        damage_dice: weapon_dice,
-                        damage_type: dt,
-                        speed: 2.5,
-                        range: crate::components::WeaponRange::Melee,
-                        hands: crate::components::WeaponHands::OneHand,
-                    };
-                    let natural_weapon = world.spawn((
-                        crate::components::Name::new(format!("{} attack", self.name)),
-                        crate::components::Item::new(format!("{}:natural_attack", self.id)),
-                        weapon,
-                    ));
-                    if let Ok(mut q) = world.query_one::<&mut crate::components::Equipment>(npc) {
-                        if let Some(eq) = q.get() {
-                            eq.equip(crate::components::EquipmentSlot::Weapon, natural_weapon);
-                        }
-                    }
+        // Configure unarmed/barehand attack from mob template, race fallback, or legacy damage/damage_type.
+        let mut unarmed = if let Some(ref def) = self.unarmed_attack {
+            crate::components::UnarmedAttack::from_def(def)
+        } else {
+            let mut base = self
+                .race
+                .as_deref()
+                .and_then(|rid| registry.races.get(rid))
+                .and_then(|r| r.unarmed_attack.as_ref())
+                .map(crate::components::UnarmedAttack::from_def)
+                .unwrap_or_default();
+            if let Some(ref damage) = self.damage {
+                if let Ok(weapon_dice) = damage.parse::<crate::dice::DiceRoll>() {
+                    base.damage_dice = weapon_dice;
+                    base.speed = 2.5;
                 }
             }
-        }
+            if let Some(ref damage_type) = self.damage_type {
+                if let Ok(dt) = crate::components::DamageType::from_str(damage_type) {
+                    base.damage_type = dt;
+                }
+            }
+            base
+        };
+        unarmed.speed = unarmed.speed.max(0.5);
+        let _ = world.insert(npc, (unarmed,));
 
         for entry in &self.equipment {
             if let Some(item_tpl) = registry.items.get(&entry.template_id) {
@@ -330,6 +333,7 @@ mod tests {
             armor: 0,
             damage: None,
             damage_type: None,
+            unarmed_attack: None,
             race: None,
             size: "medium".to_string(),
             equipment: Vec::new(),

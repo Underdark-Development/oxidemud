@@ -18,6 +18,10 @@ pub struct ConnectionRegistry {
     map: HashMap<Entity, mpsc::UnboundedSender<Vec<u8>>>,
     protocols: HashMap<Entity, &'static str>,
     active_accounts: HashMap<i64, ActiveAccountSession>,
+    /// Active possessed mob entity -> parked original player entity.
+    switched_originals: HashMap<Entity, Entity>,
+    /// Dead/despawned possessed mob entity -> original player entity for async rebind.
+    pending_rebinds: HashMap<Entity, Entity>,
 }
 
 impl ConnectionRegistry {
@@ -26,6 +30,8 @@ impl ConnectionRegistry {
             map: HashMap::new(),
             protocols: HashMap::new(),
             active_accounts: HashMap::new(),
+            switched_originals: HashMap::new(),
+            pending_rebinds: HashMap::new(),
         }
     }
 
@@ -86,6 +92,38 @@ impl ConnectionRegistry {
     pub fn unregister(&mut self, entity: Entity) {
         self.map.remove(&entity);
         self.protocols.remove(&entity);
+        self.switched_originals.remove(&entity);
+        self.pending_rebinds.remove(&entity);
+    }
+
+    /// Atomically move a connection's sender and protocol from `from` to `to`.
+    /// Tracks `switched_originals` when possessing and clears it when returning.
+    pub fn transfer_entity(&mut self, from: Entity, to: Entity) {
+        if let Some(tx) = self.map.remove(&from) {
+            self.map.insert(to, tx);
+        }
+        if let Some(proto) = self.protocols.remove(&from) {
+            self.protocols.insert(to, proto);
+        }
+        if self.switched_originals.remove(&from).is_none() {
+            self.switched_originals.insert(to, from);
+        }
+    }
+
+    /// Returns the parked original player entity for a possessed mob entity.
+    pub fn original_entity(&self, active: Entity) -> Option<Entity> {
+        self.switched_originals.get(&active).copied()
+    }
+
+    /// Record that `from_dead` (a possessed mob) was slain and its connection
+    /// should rebind its `conn.entity()` back to `to_original`.
+    pub fn record_rebind(&mut self, from_dead: Entity, to_original: Entity) {
+        self.pending_rebinds.insert(from_dead, to_original);
+    }
+
+    /// Consume any pending rebind for `entity`.
+    pub fn take_rebind(&mut self, entity: Entity) -> Option<Entity> {
+        self.pending_rebinds.remove(&entity)
     }
 
     pub fn is_connected(&self, entity: Entity) -> bool {
@@ -299,5 +337,39 @@ mod tests {
 
         registry.remove_account_session(42, "c2");
         assert!(!registry.is_account_online(42));
+    }
+
+    #[test]
+    fn test_transfer_entity_and_rebind() {
+        let mut world = World::new();
+        let player = world.spawn(());
+        let mob = world.spawn(());
+        let mut registry = ConnectionRegistry::new();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+
+        registry.register(player, tx);
+        registry.set_protocol(player, "WebSocket");
+
+        registry.transfer_entity(player, mob);
+        assert!(!registry.is_connected(player));
+        assert!(registry.is_connected(mob));
+        assert_eq!(registry.protocol(mob), "WebSocket");
+        assert_eq!(registry.original_entity(mob), Some(player));
+        assert!(registry.sender(player).is_none());
+
+        let _ = registry.sender(mob).unwrap().send(b"hi".to_vec());
+        assert_eq!(rx.try_recv().unwrap(), b"hi".to_vec());
+
+        // Return back to player clears switched_originals
+        registry.transfer_entity(mob, player);
+        assert!(registry.is_connected(player));
+        assert!(!registry.is_connected(mob));
+        assert_eq!(registry.protocol(player), "WebSocket");
+        assert_eq!(registry.original_entity(mob), None);
+
+        // Async rebind tracking on possessed mob death
+        registry.record_rebind(mob, player);
+        assert_eq!(registry.take_rebind(mob), Some(player));
+        assert_eq!(registry.take_rebind(mob), None);
     }
 }

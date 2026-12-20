@@ -881,6 +881,7 @@ pub(super) fn generate_default_content(
             armor: 0,
             damage: None,
             damage_type: None,
+            unarmed_attack: None,
             race: None,
             size: "medium".to_string(),
             equipment: Vec::new(),
@@ -917,6 +918,7 @@ pub(super) fn generate_default_content(
             appearance_bounds: AppearanceBounds::default(),
             age_default: 20,
             age_max: 100,
+            unarmed_attack: None,
             params: HashMap::new(),
         })?,
         "classes" => toml::to_string_pretty(&ClassTemplate {

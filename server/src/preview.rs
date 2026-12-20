@@ -92,7 +92,7 @@ fn snapshot_avatar(world: &World, entity: Entity) -> PreviewAvatarSpec {
         .and_then(|mut q| q.get().cloned())
         .unwrap_or_else(|| Player::new(0));
     let access_level = world
-        .query_one::<&AccessLevel>(entity)
+        .query_one::<&AccessLevel>(oxide_core::resolve_original_entity(world, entity))
         .ok()
         .and_then(|mut q| q.get().copied())
         .unwrap_or(AccessLevel::Builder);
@@ -410,6 +410,14 @@ pub fn enter_preview(
     let live_entity = conn
         .entity()
         .ok_or_else(|| "No active player entity to enter preview with.".to_string())?;
+    if live_world
+        .query_one::<&oxide_core::Switched>(live_entity)
+        .is_ok_and(|mut q| q.get().is_some())
+    {
+        return Err(
+            "Return to your original body before entering Builder Preview mode.".to_string(),
+        );
+    }
 
     let spec = snapshot_avatar(live_world, live_entity);
     let player_name = spec.name.0.clone();

@@ -1976,6 +1976,7 @@ mod tests {
             armor: 5,
             damage: None,
             damage_type: None,
+            unarmed_attack: None,
             race: None,
             size: "medium".to_string(),
             equipment: vec![],
@@ -2052,6 +2053,7 @@ mod tests {
             appearance_bounds: AppearanceBounds::default(),
             age_default: 20,
             age_max: 100,
+            unarmed_attack: None,
             params: HashMap::new(),
         };
         let class = ClassTemplate {
@@ -2105,6 +2107,7 @@ mod tests {
             appearance_bounds: AppearanceBounds::default(),
             age_default: 20,
             age_max: 100,
+            unarmed_attack: None,
             params: HashMap::new(),
         };
         let class = ClassTemplate {
@@ -2204,6 +2207,7 @@ mod tests {
             appearance_bounds: AppearanceBounds::default(),
             age_default: 20,
             age_max: 100,
+            unarmed_attack: None,
             params: HashMap::new(),
         };
         let class = ClassTemplate {
@@ -2283,6 +2287,7 @@ mod tests {
             armor: 5,
             damage: None,
             damage_type: None,
+            unarmed_attack: None,
             race: None,
             size: "medium".to_string(),
             equipment: vec![],
@@ -2563,6 +2568,7 @@ mod tests {
             appearance_bounds: AppearanceBounds::default(),
             age_default: 20,
             age_max: 100,
+            unarmed_attack: None,
             params: HashMap::new(),
         };
         let class = ClassTemplate {
@@ -2766,6 +2772,7 @@ mod tests {
             armor: 0,
             damage: None,
             damage_type: None,
+            unarmed_attack: None,
             race: None,
             size: "medium".to_string(),
             equipment: vec![],

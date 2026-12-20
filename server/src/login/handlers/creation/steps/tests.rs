@@ -488,6 +488,7 @@ fn test_gender_selection_sorting() {
         appearance_bounds: AppearanceBounds::default(),
         age_default: 20,
         age_max: 100,
+        unarmed_attack: None,
         params: HashMap::new(),
     };
     race.allowed_genders.insert(
@@ -740,6 +741,7 @@ async fn test_finalize_character_attaches_all_expected_components() {
         appearance_bounds: Default::default(),
         age_default: 20,
         age_max: 100,
+        unarmed_attack: None,
         params: Default::default(),
     };
     registry.races.insert("human".to_string(), race_t);

@@ -125,7 +125,8 @@ impl CommandDispatch {
         registry: &ConnectionRegistry,
     ) {
         if let Some(entity) = conn.entity() {
-            if let Ok(mut q) = world.query_one::<&AccessLevel>(entity) {
+            let eff_ent = oxide_core::resolve_original_entity(world, entity);
+            if let Ok(mut q) = world.query_one::<&AccessLevel>(eff_ent) {
                 if let Some(&level) = q.get() {
                     conn.set_access_level(level);
                 }
@@ -241,7 +242,13 @@ impl CommandDispatch {
         }
 
         if let Some(cmd) = self.find(&name) {
-            if conn.access_level() < cmd.access {
+            let is_switched_return = cmd.name == "return"
+                && conn.entity().is_some_and(|e| {
+                    world
+                        .query_one::<&oxide_core::Switched>(e)
+                        .is_ok_and(|mut q| q.get().is_some())
+                });
+            if !is_switched_return && conn.access_level() < cmd.access {
                 conn.send_line("Huh? Type 'help' for a list of commands.");
                 return;
             }

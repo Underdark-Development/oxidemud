@@ -19,8 +19,8 @@ pub use character::{
     WanderBounds, Wizin,
 };
 pub use combat::{
-    ActiveStance, Armor, AttackTimer, CombatState, CombatStats, Corpse, DamageType, Health,
-    LootRule, Resistance,
+    ActiveStance, Armor, AttackTimer, AttackVerb, CombatState, CombatStats, Corpse, DamageType,
+    Health, LootRule, Resistance, UnarmedAttack,
 };
 pub use crafting::{LearnedRecipes, RoomTags};
 pub use faction::{FactionMember, FactionStanding};

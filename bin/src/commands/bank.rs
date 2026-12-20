@@ -116,24 +116,27 @@ fn cmd_balance(
     let on_hand_gold = total_cp / copper_per_gold;
 
     conn.send_line("--- Bank of Oxide ---");
-    conn.send_line(&format!(
-        "{{yellow}}Bank balance: {} gold{{/}}",
-        bank_balance
-    ));
+    super::common::send_to_conn(
+        conn,
+        &format!("{{yellow}}Bank balance: {} gold{{/}}", bank_balance),
+    );
     if on_hand_wallet.platinum == 0 && on_hand_wallet.silver == 0 && on_hand_wallet.copper == 0 {
-        conn.send_line(&format!(
-            "{{yellow}}On hand:      {} gold{{/}}",
-            on_hand_gold
-        ));
+        super::common::send_to_conn(
+            conn,
+            &format!("{{yellow}}On hand:      {} gold{{/}}", on_hand_gold),
+        );
     } else {
-        conn.send_line(&format!(
-            "{{yellow}}On hand:      {} gold ({}p {}g {}s {}c){{/}}",
-            on_hand_gold,
-            on_hand_wallet.platinum,
-            on_hand_wallet.gold,
-            on_hand_wallet.silver,
-            on_hand_wallet.copper
-        ));
+        super::common::send_to_conn(
+            conn,
+            &format!(
+                "{{yellow}}On hand:      {} gold ({}p {}g {}s {}c){{/}}",
+                on_hand_gold,
+                on_hand_wallet.platinum,
+                on_hand_wallet.gold,
+                on_hand_wallet.silver,
+                on_hand_wallet.copper
+            ),
+        );
     }
 }
 
@@ -224,10 +227,13 @@ fn cmd_deposit(
 
     let _ = world.insert(entity, (wallet, bank, core::Dirty));
 
-    conn.send_line(&format!(
-        "You deposit {{yellow}}{deposit} gold{{/}}. Your bank balance is now {{yellow}}{} gold{{/}}.",
-        bank.0
-    ));
+    super::common::send_to_conn(
+        conn,
+        &format!(
+            "You deposit {{yellow}}{deposit} gold{{/}}. Your bank balance is now {{yellow}}{} gold{{/}}.",
+            bank.0
+        ),
+    );
 }
 
 fn cmd_withdraw(
@@ -306,10 +312,13 @@ fn cmd_withdraw(
 
     let _ = world.insert(entity, (wallet, bank, core::Dirty));
 
-    conn.send_line(&format!(
-        "You withdraw {{yellow}}{withdrawal} gold{{/}}. Your bank balance is now {{yellow}}{} gold{{/}}.",
-        bank.0
-    ));
+    super::common::send_to_conn(
+        conn,
+        &format!(
+            "You withdraw {{yellow}}{withdrawal} gold{{/}}. Your bank balance is now {{yellow}}{} gold{{/}}.",
+            bank.0
+        ),
+    );
 }
 
 #[cfg(test)]

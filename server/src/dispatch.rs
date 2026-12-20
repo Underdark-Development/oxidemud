@@ -10,18 +10,28 @@ use crate::registry::ConnectionRegistry;
 /// Handles kill events (quest/faction progress, XP awards, looting) and sends output messages/prompts to involved players.
 pub fn process_combat_pulse_results(
     world: &mut World,
-    registry: &ConnectionRegistry,
+    registry: &mut ConnectionRegistry,
     db: &Option<Arc<Mutex<oxide_data::Database>>>,
     outcomes: Vec<CombatOutcome>,
 ) {
-    // Collect involved players before consuming outcomes
+    // Collect involved controlled entities before consuming outcomes
     let mut involved_players: Vec<Entity> = Vec::new();
     for o in &outcomes {
-        if o.attacker_is_player && !involved_players.contains(&o.attacker) {
+        if o.attacker_is_controlled && !involved_players.contains(&o.attacker) {
             involved_players.push(o.attacker);
         }
-        if o.target_is_player && !involved_players.contains(&o.target) {
-            involved_players.push(o.target);
+        let target_recipient = match &o.kind {
+            CombatOutcomeKind::Killed {
+                switched_original: Some(orig),
+                ..
+            } => Some(*orig),
+            _ if o.target_is_controlled => Some(o.target),
+            _ => None,
+        };
+        if let Some(t) = target_recipient {
+            if !involved_players.contains(&t) {
+                involved_players.push(t);
+            }
         }
     }
 
@@ -103,12 +113,35 @@ pub fn process_combat_pulse_results(
     }
 }
 
+fn format_hit_verbs(attack_verb: Option<&oxide_core::AttackVerb>) -> (&str, &str, String, String) {
+    match attack_verb {
+        Some(v) => {
+            let (self_inst, other_inst) = match &v.instrument {
+                Some(inst) => (
+                    format!(" with your {inst}"),
+                    format!(" with {} {inst}", v.possessive),
+                ),
+                None => (String::new(), String::new()),
+            };
+            (
+                v.verb_first.as_str(),
+                v.verb_third.as_str(),
+                self_inst,
+                other_inst,
+            )
+        }
+        None => ("hit", "hits", String::new(), String::new()),
+    }
+}
+
 pub fn dispatch_combat_outcomes(
-    registry: &ConnectionRegistry,
+    registry: &mut ConnectionRegistry,
     world: &mut World,
     outcomes: Vec<CombatOutcome>,
 ) {
     for outcome in outcomes {
+        let (verb_first, verb_third, self_inst, other_inst) =
+            format_hit_verbs(outcome.attack_verb.as_ref());
         match outcome.kind {
             CombatOutcomeKind::Hit {
                 damage,
@@ -116,30 +149,33 @@ pub fn dispatch_combat_outcomes(
                 is_crit,
                 ..
             } => {
-                if outcome.attacker_is_player {
+                if outcome.attacker_is_controlled {
                     if let Some(tx) = registry.sender(outcome.attacker) {
                         let line = if is_crit {
                             format!(
-                                "CRITICAL HIT! You hit {} for {} damage!\r\n",
-                                outcome.target_name, damage
+                                "CRITICAL HIT! You {verb_first} {}{self_inst} for {damage} damage!\r\n",
+                                outcome.target_name
                             )
                         } else {
-                            format!("You hit {} for {} damage.\r\n", outcome.target_name, damage)
+                            format!(
+                                "You {verb_first} {}{self_inst} for {damage} damage.\r\n",
+                                outcome.target_name
+                            )
                         };
                         let _ = tx.send(line.into_bytes());
                     }
                 }
-                if outcome.target_is_player {
+                if outcome.target_is_controlled {
                     if let Some(tx) = registry.sender(outcome.target) {
                         let line = if is_crit {
                             format!(
-                                "{} critically hits you for {} damage!\r\n",
-                                outcome.attacker_name, damage
+                                "{} critically {verb_third} you{other_inst} for {damage} damage!\r\n",
+                                outcome.attacker_name
                             )
                         } else {
                             format!(
-                                "{} hits you for {} damage.\r\n",
-                                outcome.attacker_name, damage
+                                "{} {verb_third} you{other_inst} for {damage} damage.\r\n",
+                                outcome.attacker_name
                             )
                         };
                         let _ = tx.send(line.into_bytes());
@@ -171,12 +207,12 @@ pub fn dispatch_combat_outcomes(
                 }
                 let bystander_hit = if is_crit {
                     format!(
-                        "{} critically hits {}!\r\n",
+                        "{} critically {verb_third} {}{other_inst}!\r\n",
                         outcome.attacker_name, outcome.target_name
                     )
                 } else {
                     format!(
-                        "{} hits {}.\r\n",
+                        "{} {verb_third} {}{other_inst}.\r\n",
                         outcome.attacker_name, outcome.target_name
                     )
                 };
@@ -188,13 +224,13 @@ pub fn dispatch_combat_outcomes(
                 );
             }
             CombatOutcomeKind::Miss => {
-                if outcome.attacker_is_player {
+                if outcome.attacker_is_controlled {
                     if let Some(tx) = registry.sender(outcome.attacker) {
                         let _ =
                             tx.send(format!("You miss {}.\r\n", outcome.target_name).into_bytes());
                     }
                 }
-                if outcome.target_is_player {
+                if outcome.target_is_controlled {
                     if let Some(tx) = registry.sender(outcome.target) {
                         let _ = tx.send(
                             format!("{} misses you.\r\n", outcome.attacker_name).into_bytes(),
@@ -209,48 +245,66 @@ pub fn dispatch_combat_outcomes(
                 mob_template_id,
                 mob_level,
                 is_crit,
+                switched_original,
                 ..
             } => {
-                if outcome.attacker_is_player {
+                if outcome.attacker_is_controlled {
                     if let Some(tx) = registry.sender(outcome.attacker) {
                         let line = if is_crit {
                             format!(
-                                "CRITICAL HIT! You hit {} for {} damage!\r\n",
-                                outcome.target_name, damage
+                                "CRITICAL HIT! You {verb_first} {}{self_inst} for {damage} damage!\r\n",
+                                outcome.target_name
                             )
                         } else {
-                            format!("You hit {} for {} damage.\r\n", outcome.target_name, damage)
+                            format!(
+                                "You {verb_first} {}{self_inst} for {damage} damage.\r\n",
+                                outcome.target_name
+                            )
                         };
                         let _ = tx.send(line.into_bytes());
-                        let _ = tx.send(
+                        let kill_line = if outcome.attacker_is_player {
                             format!(
                                 "You kill {}! You gain {} experience.\r\n",
                                 outcome.target_name, xp_gained
                             )
-                            .into_bytes(),
-                        );
+                        } else {
+                            format!("You kill {}!\r\n", outcome.target_name)
+                        };
+                        let _ = tx.send(kill_line.into_bytes());
                     }
                 }
-                if outcome.target_is_player {
+                if outcome.target_is_controlled {
                     if let Some(tx) = registry.sender(outcome.target) {
                         let line = if is_crit {
                             format!(
-                                "{} critically hits you for {} damage!\r\n",
-                                outcome.attacker_name, damage
+                                "{} critically {verb_third} you{other_inst} for {damage} damage!\r\n",
+                                outcome.attacker_name
                             )
                         } else {
                             format!(
-                                "{} hits you for {} damage.\r\n",
-                                outcome.attacker_name, damage
+                                "{} {verb_third} you{other_inst} for {damage} damage.\r\n",
+                                outcome.attacker_name
                             )
                         };
                         let _ = tx.send(line.into_bytes());
-                        let _ = tx.send(
-                            format!("You have been slain by {}!\r\n", outcome.attacker_name)
-                                .into_bytes(),
-                        );
-                        let _ = tx.send(b"Alas, you are dead! You are a ghost now...\r\n".to_vec());
+                        if switched_original.is_some() {
+                            let _ = tx.send(
+                                b"Your possessed body has been slain! You return to your original form.\r\n"
+                                    .to_vec(),
+                            );
+                        } else {
+                            let _ = tx.send(
+                                format!("You have been slain by {}!\r\n", outcome.attacker_name)
+                                    .into_bytes(),
+                            );
+                            let _ =
+                                tx.send(b"Alas, you are dead! You are a ghost now...\r\n".to_vec());
+                        }
                     }
+                }
+                if let Some(orig) = switched_original {
+                    registry.transfer_entity(outcome.target, orig);
+                    registry.record_rebind(outcome.target, orig);
                 }
 
                 // Broadcast death to others in the room
@@ -305,7 +359,7 @@ pub fn dispatch_combat_outcomes(
                 moved,
                 direction,
             } => {
-                if outcome.attacker_is_player {
+                if outcome.attacker_is_controlled {
                     if let Some(tx) = registry.sender(outcome.attacker) {
                         if moved {
                             let _ = tx.send("You flee from combat!\r\n".to_string().into_bytes());
@@ -318,7 +372,7 @@ pub fn dispatch_combat_outcomes(
                         }
                     }
                 }
-                if outcome.target_is_player {
+                if outcome.target_is_controlled {
                     if let Some(tx) = registry.sender(outcome.target) {
                         let _ = tx.send(
                             format!("{} flees from combat!\r\n", outcome.attacker_name)
@@ -351,14 +405,14 @@ pub fn dispatch_combat_outcomes(
                 }
             }
             CombatOutcomeKind::FleeFail { attempts } => {
-                if outcome.attacker_is_player {
+                if outcome.attacker_is_controlled {
                     if let Some(tx) = registry.sender(outcome.attacker) {
                         let _ = tx.send(
                             format!("You failed to flee! (Attempt {})\r\n", attempts).into_bytes(),
                         );
                     }
                 }
-                if outcome.target_is_player {
+                if outcome.target_is_controlled {
                     if let Some(tx) = registry.sender(outcome.target) {
                         let _ = tx.send(
                             format!("{} attempts to flee, but fails!\r\n", outcome.attacker_name)
@@ -508,6 +562,9 @@ faction = "bandits"
             target_name: "Bandit".to_string(),
             attacker_is_player: true,
             target_is_player: false,
+            attacker_is_controlled: true,
+            target_is_controlled: false,
+            attack_verb: None,
             kind: CombatOutcomeKind::Killed {
                 damage: 20,
                 damage_type: DamageType::Slash,
@@ -516,10 +573,11 @@ faction = "bandits"
                 mob_template_id: Some("bandit".to_string()),
                 mob_level: 1,
                 is_crit: false,
+                switched_original: None,
             },
         }];
 
-        process_combat_pulse_results(&mut world, &registry, &None, outcomes);
+        process_combat_pulse_results(&mut world, &mut registry, &None, outcomes);
 
         // Both killer and group mate progressed kill quest, lost bandits faction standing, and mate leveled up
         assert!(
@@ -580,7 +638,7 @@ faction = "bandits"
 
         // 1. PvP Hit: reaches attacker, PvP target, and bystander
         dispatch_combat_outcomes(
-            &registry,
+            &mut registry,
             &mut world,
             vec![CombatOutcome {
                 attacker,
@@ -590,6 +648,9 @@ faction = "bandits"
                 target_name: "Target".into(),
                 attacker_is_player: true,
                 target_is_player: true,
+                attacker_is_controlled: true,
+                target_is_controlled: true,
+                attack_verb: None,
                 kind: CombatOutcomeKind::Hit {
                     damage: 12,
                     damage_type: DamageType::Slash,
@@ -604,7 +665,7 @@ faction = "bandits"
 
         // 2. PvP Miss: reaches attacker and target, squelched for bystander
         dispatch_combat_outcomes(
-            &registry,
+            &mut registry,
             &mut world,
             vec![CombatOutcome {
                 attacker,
@@ -614,6 +675,9 @@ faction = "bandits"
                 target_name: "Target".into(),
                 attacker_is_player: true,
                 target_is_player: true,
+                attacker_is_controlled: true,
+                target_is_controlled: true,
+                attack_verb: None,
                 kind: CombatOutcomeKind::Miss,
             }],
         );
@@ -623,7 +687,7 @@ faction = "bandits"
 
         // 3. FleeFail: notifies fleer, target, and origin bystander
         dispatch_combat_outcomes(
-            &registry,
+            &mut registry,
             &mut world,
             vec![CombatOutcome {
                 attacker,
@@ -633,6 +697,9 @@ faction = "bandits"
                 target_name: "Target".into(),
                 attacker_is_player: true,
                 target_is_player: true,
+                attacker_is_controlled: true,
+                target_is_controlled: true,
+                attack_verb: None,
                 kind: CombatOutcomeKind::FleeFail { attempts: 1 },
             }],
         );
@@ -643,7 +710,7 @@ faction = "bandits"
         // 4. FleeSuccess: departure with direction to origin bystander & arrival to dest watcher
         let _ = world.insert(attacker, (Position::new(dest),));
         dispatch_combat_outcomes(
-            &registry,
+            &mut registry,
             &mut world,
             vec![CombatOutcome {
                 attacker,
@@ -653,6 +720,9 @@ faction = "bandits"
                 target_name: "Target".into(),
                 attacker_is_player: true,
                 target_is_player: true,
+                attacker_is_controlled: true,
+                target_is_controlled: true,
+                attack_verb: None,
                 kind: CombatOutcomeKind::FleeSuccess {
                     dest,
                     moved: true,
@@ -667,7 +737,7 @@ faction = "bandits"
 
         // 5. Killed: uses outcome.room even though attacker moved away, and names killer
         dispatch_combat_outcomes(
-            &registry,
+            &mut registry,
             &mut world,
             vec![CombatOutcome {
                 attacker,
@@ -677,6 +747,9 @@ faction = "bandits"
                 target_name: "Target".into(),
                 attacker_is_player: true,
                 target_is_player: true,
+                attacker_is_controlled: true,
+                target_is_controlled: true,
+                attack_verb: None,
                 kind: CombatOutcomeKind::Killed {
                     damage: 25,
                     damage_type: DamageType::Slash,
@@ -685,11 +758,98 @@ faction = "bandits"
                     mob_template_id: None,
                     mob_level: 1,
                     is_crit: true,
+                    switched_original: None,
                 },
             }],
         );
         assert!(drain(&mut rx_a).contains("You kill Target!"));
         assert!(drain(&mut rx_t).contains("You have been slain by Attacker!"));
         assert!(drain(&mut rx_b).contains("Attacker has slain Target! Target is dead! R.I.P."));
+    }
+
+    #[test]
+    fn test_unarmed_attack_verbs_and_switched_death_rebind() {
+        let mut world = World::new();
+        let room = world.spawn(());
+        let staff = world.spawn((Position::new(room), Name::new("Admin"), Player::new(1)));
+        let wolf = world.spawn((Position::new(room), Name::new("Wolf")));
+        let target = world.spawn((Position::new(room), Name::new("Hero"), Player::new(2)));
+
+        let mut registry = ConnectionRegistry::new();
+        let (tx_w, mut rx_w) = tokio::sync::mpsc::unbounded_channel();
+        let (tx_t, mut rx_t) = tokio::sync::mpsc::unbounded_channel();
+        registry.register(staff, tx_w);
+        registry.transfer_entity(staff, wolf);
+        registry.register(target, tx_t);
+
+        let drain = |rx: &mut tokio::sync::mpsc::UnboundedReceiver<Vec<u8>>| -> String {
+            let mut out = String::new();
+            while let Ok(bytes) = rx.try_recv() {
+                out.push_str(&String::from_utf8_lossy(&bytes));
+            }
+            out
+        };
+
+        dispatch_combat_outcomes(
+            &mut registry,
+            &mut world,
+            vec![CombatOutcome {
+                attacker: wolf,
+                target,
+                room,
+                attacker_name: "Wolf".into(),
+                target_name: "Hero".into(),
+                attacker_is_player: false,
+                target_is_player: true,
+                attacker_is_controlled: true,
+                target_is_controlled: true,
+                attack_verb: Some(oxide_core::AttackVerb {
+                    verb_first: "scratch".into(),
+                    verb_third: "scratches".into(),
+                    instrument: Some("claws".into()),
+                    possessive: "its".into(),
+                }),
+                kind: CombatOutcomeKind::Hit {
+                    damage: 6,
+                    damage_type: DamageType::Slash,
+                    unconscious: false,
+                    is_crit: false,
+                },
+            }],
+        );
+        assert!(drain(&mut rx_w).contains("You scratch Hero with your claws for 6 damage."));
+        assert!(drain(&mut rx_t).contains("Wolf scratches you with its claws for 6 damage."));
+
+        // Slaying a possessed mob auto-transfers registry back & queues rebind
+        dispatch_combat_outcomes(
+            &mut registry,
+            &mut world,
+            vec![CombatOutcome {
+                attacker: target,
+                target: wolf,
+                room,
+                attacker_name: "Hero".into(),
+                target_name: "Wolf".into(),
+                attacker_is_player: true,
+                target_is_player: false,
+                attacker_is_controlled: true,
+                target_is_controlled: true,
+                attack_verb: None,
+                kind: CombatOutcomeKind::Killed {
+                    damage: 50,
+                    damage_type: DamageType::Slash,
+                    xp_gained: 0,
+                    corpse: None,
+                    mob_template_id: None,
+                    mob_level: 1,
+                    is_crit: false,
+                    switched_original: Some(staff),
+                },
+            }],
+        );
+        assert!(drain(&mut rx_w).contains("Your possessed body has been slain!"));
+        assert!(registry.is_connected(staff));
+        assert!(!registry.is_connected(wolf));
+        assert_eq!(registry.take_rebind(wolf), Some(staff));
     }
 }

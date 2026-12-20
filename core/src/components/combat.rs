@@ -71,6 +71,77 @@ impl Health {
 #[derive(Debug, Clone)]
 pub struct Damage(pub i32);
 
+/// Configurable unarmed/barehand attack data for a mob or player race.
+/// Used automatically whenever `EquipmentSlot::Weapon` is empty (unarmed or disarmed).
+#[derive(Debug, Clone)]
+pub struct UnarmedAttack {
+    pub damage_dice: DiceRoll,
+    pub damage_type: DamageType,
+    pub verb_first: String,
+    pub verb_third: String,
+    pub instrument: Option<String>,
+    pub speed: f32,
+}
+
+impl Default for UnarmedAttack {
+    fn default() -> Self {
+        Self {
+            damage_dice: DiceRoll::new(1, 4, 0),
+            damage_type: DamageType::Bludgeon,
+            verb_first: "punch".to_string(),
+            verb_third: "punches".to_string(),
+            instrument: None,
+            speed: 2.0,
+        }
+    }
+}
+
+impl UnarmedAttack {
+    /// Construct from a template [`crate::templates::UnarmedAttackDef`], safely falling back to defaults on invalid dice/damage_type strings.
+    pub fn from_def(def: &crate::templates::UnarmedAttackDef) -> Self {
+        let default = Self::default();
+        let damage_dice = def
+            .damage
+            .parse::<DiceRoll>()
+            .unwrap_or(default.damage_dice);
+        let damage_type = DamageType::from_str(&def.damage_type).unwrap_or(default.damage_type);
+        let verb_first = if def.verb_first.trim().is_empty() {
+            default.verb_first
+        } else {
+            def.verb_first.trim().to_string()
+        };
+        let verb_third = if def.verb_third.trim().is_empty() {
+            default.verb_third
+        } else {
+            def.verb_third.trim().to_string()
+        };
+        let instrument = def
+            .instrument
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let speed = def.speed.unwrap_or(default.speed).max(0.5);
+        Self {
+            damage_dice,
+            damage_type,
+            verb_first,
+            verb_third,
+            instrument,
+            speed,
+        }
+    }
+}
+
+/// Verb metadata carried on combat outcomes for custom unarmed/barehand attacks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttackVerb {
+    pub verb_first: String,
+    pub verb_third: String,
+    pub instrument: Option<String>,
+    pub possessive: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct Armor {
     pub base: i32,

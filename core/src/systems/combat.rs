@@ -80,6 +80,12 @@ pub struct CombatOutcome {
     pub target_name: String,
     pub attacker_is_player: bool,
     pub target_is_player: bool,
+    /// True if attacker is a `&Player` OR a staff-possessed (`&Switched`) NPC.
+    pub attacker_is_controlled: bool,
+    /// True if target is a `&Player` OR a staff-possessed (`&Switched`) NPC.
+    pub target_is_controlled: bool,
+    /// Custom unarmed/barehand verb metadata when attacking without a weapon.
+    pub attack_verb: Option<crate::AttackVerb>,
     pub kind: CombatOutcomeKind,
 }
 
@@ -100,6 +106,8 @@ pub enum CombatOutcomeKind {
         mob_template_id: Option<String>,
         mob_level: u8,
         is_crit: bool,
+        /// Original player entity if the slain target was a possessed (`Switched`) NPC.
+        switched_original: Option<Entity>,
     },
     FleeSuccess {
         dest: Entity,
@@ -354,10 +362,18 @@ pub fn calculate_damage(
         let base = dice_damage + str_bonus;
         (base.max(1), wep.damage_type)
     } else {
-        // Unarmed: 1d4 + str mod
-        let dice = DiceRoll::new(1, 4, 0);
-        let base = dice.roll() + str_mod + level.0 as i32 / 5;
-        (base.max(1), DamageType::Bludgeon)
+        // Unarmed: use entity's UnarmedAttack component (default 1d4 bludgeon + str mod).
+        let unarmed = world
+            .query_one::<&crate::UnarmedAttack>(attacker)
+            .ok()
+            .and_then(|mut q| q.get().cloned())
+            .unwrap_or_default();
+        let is_player = world
+            .query_one::<&Player>(attacker)
+            .is_ok_and(|mut q| q.get().is_some());
+        let level_bonus = if is_player { level.0 as i32 / 5 } else { 0 };
+        let base = unarmed.damage_dice.roll() + str_mod + level_bonus;
+        (base.max(1), unarmed.damage_type)
     };
 
     if let Some(bridge) = crate::scripting::get_scripting_bridge() {
@@ -646,6 +662,8 @@ struct SwingContext {
     target_name: String,
     attacker_is_player: bool,
     target_is_player: bool,
+    attacker_is_controlled: bool,
+    target_is_controlled: bool,
 }
 
 /// Execute a single mainhand or offhand swing; returns `true` if the target is now down/dead.
@@ -659,6 +677,31 @@ fn execute_hand_swing(
         EquipmentSlot::Shield
     } else {
         EquipmentSlot::Weapon
+    };
+    let attack_verb = if get_weapon_data(world, ctx.attacker, slot).is_none() {
+        let unarmed = world
+            .query_one::<&crate::UnarmedAttack>(ctx.attacker)
+            .ok()
+            .and_then(|mut q| q.get().cloned())
+            .unwrap_or_default();
+        let default_poss = if ctx.attacker_is_player {
+            "their".to_string()
+        } else {
+            "its".to_string()
+        };
+        let possessive = world
+            .query_one::<&crate::Gender>(ctx.attacker)
+            .ok()
+            .and_then(|mut q| q.get().map(|g| g.pronoun_possessive.clone()))
+            .unwrap_or(default_poss);
+        Some(crate::AttackVerb {
+            verb_first: unarmed.verb_first,
+            verb_third: unarmed.verb_third,
+            instrument: unarmed.instrument,
+            possessive,
+        })
+    } else {
+        None
     };
     let hit_result = calculate_hit(world, ctx.attacker, ctx.target, is_offhand);
     match hit_result {
@@ -679,6 +722,11 @@ fn execute_hand_swing(
                 .and_then(|mut q| q.get().copied())
                 .unwrap_or(crate::Level(1))
                 .0;
+            // Capture before apply_damage potentially despawns a slain NPC.
+            let target_switched_original = world
+                .query_one::<&crate::Switched>(ctx.target)
+                .ok()
+                .and_then(|mut q| q.get().map(|s| s.original_entity));
 
             let (mut final_damage, mut killed, mut unconscious, mut xp_gained, mut corpse) =
                 apply_damage(world, ctx.attacker, ctx.target, damage, damage_type);
@@ -708,6 +756,7 @@ fn execute_hand_swing(
                         mob_template_id,
                         mob_level,
                         is_crit,
+                        switched_original: target_switched_original,
                     }
                 } else {
                     CombatOutcomeKind::Hit {
@@ -725,6 +774,9 @@ fn execute_hand_swing(
                     target_name: ctx.target_name.clone(),
                     attacker_is_player: ctx.attacker_is_player,
                     target_is_player: ctx.target_is_player,
+                    attacker_is_controlled: ctx.attacker_is_controlled,
+                    target_is_controlled: ctx.target_is_controlled,
+                    attack_verb,
                     kind,
                 });
             }
@@ -739,6 +791,9 @@ fn execute_hand_swing(
                 target_name: ctx.target_name.clone(),
                 attacker_is_player: ctx.attacker_is_player,
                 target_is_player: ctx.target_is_player,
+                attacker_is_controlled: ctx.attacker_is_controlled,
+                target_is_controlled: ctx.target_is_controlled,
+                attack_verb,
                 kind: CombatOutcomeKind::Miss,
             });
             false
@@ -906,6 +961,14 @@ pub fn run_combat_pulse(world: &mut World) -> Vec<CombatOutcome> {
                 let target_is_player = world
                     .query_one::<&Player>(target)
                     .is_ok_and(|mut q| q.get().is_some());
+                let attacker_is_controlled = attacker_is_player
+                    || world
+                        .query_one::<&crate::Switched>(attacker)
+                        .is_ok_and(|mut q| q.get().is_some());
+                let target_is_controlled = target_is_player
+                    || world
+                        .query_one::<&crate::Switched>(target)
+                        .is_ok_and(|mut q| q.get().is_some());
 
                 // Interrupt active spellcasting on taking damage
                 let was_casting = world
@@ -952,10 +1015,16 @@ pub fn run_combat_pulse(world: &mut World) -> Vec<CombatOutcome> {
                     }
                 }
 
-                // Weapon::speed attack cadence (2.0s base combat pulse)
+                // Weapon::speed / UnarmedAttack::speed attack cadence (2.0s base combat pulse)
                 const COMBAT_PULSE_SECS: f32 = 2.0;
                 let swing_interval = get_weapon_data(world, attacker, EquipmentSlot::Weapon)
                     .map(|(_, w)| w.effective_speed().max(0.5))
+                    .or_else(|| {
+                        world
+                            .query_one::<&crate::UnarmedAttack>(attacker)
+                            .ok()
+                            .and_then(|mut q| q.get().map(|u| u.speed.max(0.5)))
+                    })
                     .unwrap_or(COMBAT_PULSE_SECS);
                 let mut timer = world
                     .query_one::<&crate::AttackTimer>(attacker)
@@ -976,6 +1045,8 @@ pub fn run_combat_pulse(world: &mut World) -> Vec<CombatOutcome> {
                     target_name,
                     attacker_is_player,
                     target_is_player,
+                    attacker_is_controlled,
+                    target_is_controlled,
                 };
                 let mut swings = 0u8;
                 while timer >= swing_interval && swings < 2 {
@@ -1045,6 +1116,14 @@ pub fn run_combat_pulse(world: &mut World) -> Vec<CombatOutcome> {
                 let target_is_player = world
                     .query_one::<&Player>(target)
                     .is_ok_and(|mut q| q.get().is_some());
+                let attacker_is_controlled = attacker_is_player
+                    || world
+                        .query_one::<&crate::Switched>(attacker)
+                        .is_ok_and(|mut q| q.get().is_some());
+                let target_is_controlled = target_is_player
+                    || world
+                        .query_one::<&crate::Switched>(target)
+                        .is_ok_and(|mut q| q.get().is_some());
 
                 if !is_valid_target {
                     // Target has fled/died/left, so attacker succeeds in ending combat
@@ -1057,6 +1136,9 @@ pub fn run_combat_pulse(world: &mut World) -> Vec<CombatOutcome> {
                         target_name,
                         attacker_is_player,
                         target_is_player,
+                        attacker_is_controlled,
+                        target_is_controlled,
+                        attack_verb: None,
                         kind: CombatOutcomeKind::FleeSuccess {
                             dest: room,
                             moved: false,
@@ -1105,6 +1187,9 @@ pub fn run_combat_pulse(world: &mut World) -> Vec<CombatOutcome> {
                         target_name,
                         attacker_is_player,
                         target_is_player,
+                        attacker_is_controlled,
+                        target_is_controlled,
+                        attack_verb: None,
                         kind: CombatOutcomeKind::FleeSuccess {
                             dest,
                             moved: true,
@@ -1132,6 +1217,9 @@ pub fn run_combat_pulse(world: &mut World) -> Vec<CombatOutcome> {
                         target_name,
                         attacker_is_player,
                         target_is_player,
+                        attacker_is_controlled,
+                        target_is_controlled,
+                        attack_verb: None,
                         kind: CombatOutcomeKind::FleeFail {
                             attempts: attempts + 1,
                         },

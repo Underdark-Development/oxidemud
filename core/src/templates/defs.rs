@@ -145,6 +145,39 @@ impl Default for AppearanceBounds {
     }
 }
 
+/// Configurable unarmed/barehand attack definition for races and mobs.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct UnarmedAttackDef {
+    #[serde(default = "default_unarmed_damage")]
+    pub damage: String,
+    #[serde(default = "default_unarmed_damage_type")]
+    pub damage_type: String,
+    #[serde(default = "default_unarmed_verb_first")]
+    pub verb_first: String,
+    #[serde(default = "default_unarmed_verb_third")]
+    pub verb_third: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instrument: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed: Option<f32>,
+}
+
+fn default_unarmed_damage() -> String {
+    "1d4".to_string()
+}
+
+fn default_unarmed_damage_type() -> String {
+    "bludgeon".to_string()
+}
+
+fn default_unarmed_verb_first() -> String {
+    "punch".to_string()
+}
+
+fn default_unarmed_verb_third() -> String {
+    "punches".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RaceTemplate {
     pub id: String,
@@ -166,6 +199,8 @@ pub struct RaceTemplate {
     pub age_default: u16,
     #[serde(default = "default_age_max")]
     pub age_max: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unarmed_attack: Option<UnarmedAttackDef>,
     #[serde(default)]
     pub params: HashMap<String, String>,
 }
@@ -891,6 +926,8 @@ pub struct MobTemplate {
     pub damage: Option<String>,
     #[serde(default)]
     pub damage_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unarmed_attack: Option<UnarmedAttackDef>,
     #[serde(default)]
     pub race: Option<String>,
     #[serde(default = "default_size")]

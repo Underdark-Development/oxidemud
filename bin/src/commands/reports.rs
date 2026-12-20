@@ -111,10 +111,13 @@ fn submit_report(
         }
     };
 
-    conn.send_line(&format!(
-        "{{green}}{} report #{} filed. Thank you.{{/}}",
-        report_type, report_id
-    ));
+    super::common::send_to_conn(
+        conn,
+        &format!(
+            "{{green}}{} report #{} filed. Thank you.{{/}}",
+            report_type, report_id
+        ),
+    );
 
     let alert = format!(
         "{{yellow}}[Report] New {{/}}{{cyan}}{}{{/}}{{yellow}} report #{} by {{/}}{{green}}{}{{/}}",
@@ -128,13 +131,8 @@ fn submit_report(
         if other == entity {
             continue;
         }
-        let has_staff_access = {
-            let mut q = world.query_one::<&core::AccessLevel>(other).ok();
-            q.as_mut()
-                .and_then(|q| q.get().copied())
-                .unwrap_or(core::AccessLevel::Player)
-                >= core::AccessLevel::Builder
-        };
+        let has_staff_access =
+            core::effective_access_level(world, other) >= core::AccessLevel::Builder;
         if has_staff_access {
             if let Some(tx) = registry.sender(other) {
                 let _ = tx.send(alert_bytes.clone());

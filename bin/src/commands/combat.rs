@@ -106,11 +106,16 @@ pub fn cmd_kill(
         }
     };
 
-    if let Ok(mut q) = world.query_one::<&core::RoomFlags>(room) {
-        if let Some(flags) = q.get() {
-            if flags.is_safe() {
-                conn.send_line("Violence is not permitted here.");
-                return;
+    let is_imm_plus = conn.access_level() >= AccessLevel::Immortal
+        || core::effective_access_level(world, entity) >= AccessLevel::Immortal;
+
+    if !is_imm_plus {
+        if let Ok(mut q) = world.query_one::<&core::RoomFlags>(room) {
+            if let Some(flags) = q.get() {
+                if flags.is_safe() {
+                    conn.send_line("Violence is not permitted here.");
+                    return;
+                }
             }
         }
     }
@@ -149,10 +154,22 @@ pub fn cmd_kill(
         }
     }
 
-    if let Ok(mut q) = world.query_one::<&core::Player>(target) {
-        if q.get().is_some() {
-            conn.send_line("You cannot attack other players yet.");
-            return;
+    if world
+        .query_one::<&core::Switched>(entity)
+        .ok()
+        .and_then(|mut q| q.get().map(|s| s.original_entity))
+        == Some(target)
+    {
+        conn.send_line("You cannot attack your own body.");
+        return;
+    }
+
+    if !is_imm_plus {
+        if let Ok(mut q) = world.query_one::<&core::Player>(target) {
+            if q.get().is_some() {
+                conn.send_line("You cannot attack other players yet.");
+                return;
+            }
         }
     }
 

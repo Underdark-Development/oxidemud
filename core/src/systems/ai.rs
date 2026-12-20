@@ -37,6 +37,14 @@ pub fn run_ai_pulse(world: &mut World) {
     };
 
     for entity in entities {
+        // Possessed NPCs are controlled directly by a staff player; suppress AI.
+        if world
+            .query_one::<&crate::Switched>(entity)
+            .is_ok_and(|mut q| q.get().is_some())
+        {
+            continue;
+        }
+
         // Gating NPC actions based on active PlayerState (resting, sleeping, stunned, casting)
         let mut should_stand = false;
         let mut skip_pulse = false;

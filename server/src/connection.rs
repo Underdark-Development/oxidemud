@@ -67,6 +67,12 @@ pub enum PreviewAction {
     Reload,
 }
 
+/// Requested mob-possession registry transfer triggered by `switch`/`return`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SwitchAction {
+    TransferRegistry { from: Entity, to: Entity },
+}
+
 // ---------------------------------------------------------------------------
 // Connection Trait — pure transport
 // ---------------------------------------------------------------------------
@@ -137,6 +143,12 @@ pub trait Connection: Send {
     fn has_pending_preview_action(&self) -> bool {
         false
     }
+
+    fn request_switch_action(&mut self, _action: SwitchAction) {}
+
+    fn take_switch_action(&mut self) -> Option<SwitchAction> {
+        None
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -155,6 +167,7 @@ pub struct TelnetConnection {
     terminal_type: Option<String>,
     in_preview: bool,
     pending_preview_action: Option<PreviewAction>,
+    pending_switch_action: Option<SwitchAction>,
 }
 
 impl TelnetConnection {
@@ -170,6 +183,7 @@ impl TelnetConnection {
             terminal_type: None,
             in_preview: false,
             pending_preview_action: None,
+            pending_switch_action: None,
         };
         (conn, rx)
     }
@@ -185,6 +199,7 @@ impl TelnetConnection {
             terminal_type: None,
             in_preview: false,
             pending_preview_action: None,
+            pending_switch_action: None,
         }
     }
 }
@@ -289,6 +304,14 @@ impl Connection for TelnetConnection {
     fn has_pending_preview_action(&self) -> bool {
         self.pending_preview_action.is_some()
     }
+
+    fn request_switch_action(&mut self, action: SwitchAction) {
+        self.pending_switch_action = Some(action);
+    }
+
+    fn take_switch_action(&mut self) -> Option<SwitchAction> {
+        self.pending_switch_action.take()
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -305,6 +328,7 @@ pub struct WsConnection {
     terminal_type: Option<String>,
     in_preview: bool,
     pending_preview_action: Option<PreviewAction>,
+    pending_switch_action: Option<SwitchAction>,
 }
 
 impl WsConnection {
@@ -320,6 +344,7 @@ impl WsConnection {
             terminal_type: Some("websocket".to_string()),
             in_preview: false,
             pending_preview_action: None,
+            pending_switch_action: None,
         };
         (conn, rx)
     }
@@ -335,6 +360,7 @@ impl WsConnection {
             terminal_type: Some("websocket".to_string()),
             in_preview: false,
             pending_preview_action: None,
+            pending_switch_action: None,
         }
     }
 }
@@ -438,6 +464,14 @@ impl Connection for WsConnection {
 
     fn has_pending_preview_action(&self) -> bool {
         self.pending_preview_action.is_some()
+    }
+
+    fn request_switch_action(&mut self, action: SwitchAction) {
+        self.pending_switch_action = Some(action);
+    }
+
+    fn take_switch_action(&mut self) -> Option<SwitchAction> {
+        self.pending_switch_action.take()
     }
 }
 

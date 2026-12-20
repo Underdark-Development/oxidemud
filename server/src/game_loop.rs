@@ -107,10 +107,10 @@ pub fn spawn_game_loop(
                 }
                 _ = combat_tick.tick() => {
                     let mut w = world.lock().await;
-                    let reg = registry.lock().await;
+                    let mut reg = registry.lock().await;
                     let outcomes = systems::combat::run_combat_pulse(&mut w);
 
-                    process_combat_pulse_results(&mut w, &reg, &db, outcomes);
+                    process_combat_pulse_results(&mut w, &mut reg, &db, outcomes);
 
                     systems::ai::run_ai_pulse(&mut w);
                     systems::stance::run_stance_pulse(&mut w);

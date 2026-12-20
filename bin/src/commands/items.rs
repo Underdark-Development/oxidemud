@@ -453,22 +453,20 @@ pub fn cmd_equipment(
     }
 }
 
-fn find_item_in_inventory(
-    world: &World,
-    entity: core::Entity,
-    query: &str,
-) -> Option<core::Entity> {
-    let inv = world
+fn find_items_in_inventory(world: &World, entity: core::Entity, query: &str) -> Vec<core::Entity> {
+    let Some(inv) = world
         .query_one::<&core::Inventory>(entity)
-        .ok()?
-        .get()?
-        .0
-        .clone();
+        .ok()
+        .and_then(|mut q| q.get().map(|i| i.0.clone()))
+    else {
+        return Vec::new();
+    };
 
     if let Ok(idx) = query.parse::<usize>() {
         if idx > 0 && idx <= inv.len() {
-            return Some(inv[idx - 1]);
+            return vec![inv[idx - 1]];
         }
+        return Vec::new();
     }
 
     let candidates: Vec<(String, core::Entity)> = inv
@@ -477,10 +475,20 @@ fn find_item_in_inventory(
         .collect();
 
     match core::trie::trie_match(query, candidates) {
-        core::trie::TrieMatch::One(e) => Some(e),
-        core::trie::TrieMatch::Many(items) => items.into_iter().next(),
-        core::trie::TrieMatch::None => None,
+        core::trie::TrieMatch::One(e) => vec![e],
+        core::trie::TrieMatch::Many(es) => es,
+        core::trie::TrieMatch::None => Vec::new(),
     }
+}
+
+fn find_item_in_inventory(
+    world: &World,
+    entity: core::Entity,
+    query: &str,
+) -> Option<core::Entity> {
+    find_items_in_inventory(world, entity, query)
+        .into_iter()
+        .next()
 }
 
 fn evaluate_equipment_sets(world: &mut World, entity: core::Entity) -> Option<String> {
@@ -1124,14 +1132,33 @@ pub fn cmd_get(
         }
     };
 
-    if let Some(pos) = input
+    // Support both "get <item> from <container>" and two-arg "get <item> <container>" (e.g. "get all.sword bag").
+    let container_parsed = if let Some(pos) = input
         .as_bytes()
         .windows(6)
         .position(|w| w.eq_ignore_ascii_case(b" from "))
     {
-        let item_query = input[..pos].trim();
-        let container_query = input[pos + 6..].trim();
+        Some((input[..pos].trim(), input[pos + 6..].trim(), true))
+    } else if let Some((first, rest)) = input.split_once(char::is_whitespace) {
+        let rest_trimmed = rest.trim();
+        let is_container =
+            super::common::find_item_in_inv_or_room(world, entity, room, rest_trimmed).is_some_and(
+                |c| {
+                    world
+                        .query_one::<&core::components::ItemContainer>(c)
+                        .is_ok_and(|mut q| q.get().is_some())
+                },
+            );
+        if is_container {
+            Some((first.trim(), rest_trimmed, false))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
 
+    if let Some((item_query, container_query, _explicit_from)) = container_parsed {
         if item_query.is_empty() || container_query.is_empty() {
             conn.send_line("Get what from what?");
             return;
@@ -1185,28 +1212,34 @@ pub fn cmd_get(
                 .collect();
             match core::trie::trie_match(item_query, candidates) {
                 core::trie::TrieMatch::One(e) => vec![e],
-                core::trie::TrieMatch::Many(es) => es.into_iter().take(1).collect(),
+                core::trie::TrieMatch::Many(es) => es,
                 core::trie::TrieMatch::None => Vec::new(),
             }
         };
 
         if items_to_get.is_empty() {
-            conn.send_line(&format!("You don't find that in the {container_name}."));
+            if item_container.contents.is_empty() && item_query.eq_ignore_ascii_case("all") {
+                conn.send_line(&format!("The {container_name} is empty."));
+            } else {
+                conn.send_line(&format!("You don't find that in the {container_name}."));
+            }
             return;
         }
 
-        {
-            if let Ok(mut q) = world.query_one::<&mut core::Inventory>(entity) {
-                if let Some(inv) = q.get() {
-                    for item_ent in &items_to_get {
-                        item_container.contents.retain(|e| e != item_ent);
-                        inv.0.push(*item_ent);
-                        let iname =
-                            get_entity_name(world, *item_ent).unwrap_or_else(|| "item".to_string());
-                        conn.send_line(&format!("You get {iname} from the {container_name}."));
-                    }
+        let mut lines = Vec::new();
+        if let Ok(mut q) = world.query_one::<&mut core::Inventory>(entity) {
+            if let Some(inv) = q.get() {
+                for item_ent in &items_to_get {
+                    item_container.contents.retain(|e| e != item_ent);
+                    inv.0.push(*item_ent);
+                    let iname =
+                        get_entity_name(world, *item_ent).unwrap_or_else(|| "item".to_string());
+                    lines.push(format!("You get {iname} from the {container_name}."));
                 }
             }
+        }
+        for line in lines {
+            conn.send_line(&line);
         }
 
         let _ = world.insert(container_ent, (item_container,));
@@ -1221,7 +1254,7 @@ pub fn cmd_get(
         .query_one::<&core::Inventory>(entity)
         .is_ok_and(|mut q| q.get().is_some());
 
-    let matched_item = {
+    let (matched_items, is_multi) = {
         let mut q = world.query_one::<&core::FloorItems>(room);
         match q.as_mut().ok().and_then(|q| q.get()) {
             Some(floor) => {
@@ -1231,34 +1264,17 @@ pub fn cmd_get(
                     .filter_map(|&e| get_entity_name(world, e).map(|name| (name, e)))
                     .collect();
                 match core::trie::trie_match(input, candidates) {
-                    core::trie::TrieMatch::One(e) => Some(e),
-                    core::trie::TrieMatch::Many(items) => items.into_iter().next(),
-                    core::trie::TrieMatch::None => None,
+                    core::trie::TrieMatch::One(e) => (vec![e], false),
+                    core::trie::TrieMatch::Many(items) => (items, true),
+                    core::trie::TrieMatch::None => (Vec::new(), false),
                 }
             }
-            None => None,
+            None => (Vec::new(), false),
         }
     };
 
-    let item = match matched_item {
-        Some(i) => i,
-        None => {
-            conn.send_line("You don't see that here.");
-            return;
-        }
-    };
-
-    let is_gettable = if let Ok(mut q) = world.query_one::<&core::components::ItemFlags>(item) {
-        q.get().map(|f| f.is_gettable()).unwrap_or(true)
-    } else {
-        true
-    };
-
-    if !is_gettable {
-        let iname = get_entity_name(world, item).unwrap_or_else(|| "item".to_string());
-        conn.send_line(&format!(
-            "The {iname} is fixed in place and cannot be taken."
-        ));
+    if matched_items.is_empty() {
+        conn.send_line("You don't see that here.");
         return;
     }
 
@@ -1267,32 +1283,63 @@ pub fn cmd_get(
         return;
     }
 
-    let removed = if let Ok(mut q) = world.query_one::<&mut core::FloorItems>(room) {
-        if let Some(floor) = q.get() {
-            if let Some(idx) = floor.0.iter().position(|&e| e == item) {
-                floor.0.remove(idx);
-                true
+    let mut picked_up = 0usize;
+    for item in matched_items {
+        let is_gettable = if let Ok(mut q) = world.query_one::<&core::components::ItemFlags>(item) {
+            q.get().map(|f| f.is_gettable()).unwrap_or(true)
+        } else {
+            true
+        };
+
+        if !is_gettable {
+            if !is_multi {
+                let iname = get_entity_name(world, item).unwrap_or_else(|| "item".to_string());
+                conn.send_line(&format!(
+                    "The {iname} is fixed in place and cannot be taken."
+                ));
+                return;
+            }
+            continue;
+        }
+
+        let removed = if let Ok(mut q) = world.query_one::<&mut core::FloorItems>(room) {
+            if let Some(floor) = q.get() {
+                if let Some(idx) = floor.0.iter().position(|&e| e == item) {
+                    floor.0.remove(idx);
+                    true
+                } else {
+                    false
+                }
             } else {
                 false
             }
         } else {
             false
-        }
-    } else {
-        false
-    };
+        };
 
-    if !removed {
-        conn.send_line("You don't see that here.");
-        return;
+        if !removed {
+            if !is_multi {
+                conn.send_line("You don't see that here.");
+                return;
+            }
+            continue;
+        }
+
+        if let Ok(mut q) = world.query_one::<&mut core::Inventory>(entity) {
+            if let Some(inv) = q.get() {
+                inv.0.push(item);
+                let iname = get_entity_name(world, item).unwrap_or_else(|| "item".to_string());
+                conn.send_line(&format!("You pick up {iname}."));
+                picked_up += 1;
+            }
+        }
     }
 
-    if let Ok(mut q) = world.query_one::<&mut core::Inventory>(entity) {
-        if let Some(inv) = q.get() {
-            inv.0.push(item);
-            let iname = get_entity_name(world, item).unwrap_or_else(|| "item".to_string());
-            conn.send_line(&format!("You pick up {iname}."));
+    if picked_up == 0 {
+        if is_multi {
+            conn.send_line("There is nothing here you can pick up.");
         }
+        return;
     }
 
     if let Some(templates) = oxide_server::get_templates() {
@@ -1331,13 +1378,11 @@ pub fn cmd_drop(
         return;
     }
 
-    let item = match super::common::find_item_in_inventory(world, entity, item_name) {
-        Some(i) => i,
-        None => {
-            conn.send_line("You don't have that item.");
-            return;
-        }
-    };
+    let items = find_items_in_inventory(world, entity, item_name);
+    if items.is_empty() {
+        conn.send_line("You don't have that item.");
+        return;
+    }
 
     let room = match get_pos_room(world, entity) {
         Some(r) => r,
@@ -1355,16 +1400,26 @@ pub fn cmd_drop(
         return;
     }
 
-    if let Ok(mut q) = world.query_one::<&mut core::Inventory>(entity) {
-        if let Some(inv) = q.get() {
-            inv.0.retain(|e| *e != item);
+    let is_multi = items.len() > 1
+        || item_name.eq_ignore_ascii_case("all")
+        || item_name.to_ascii_lowercase().starts_with("all.");
+    for item in items {
+        if let Ok(mut q) = world.query_one::<&mut core::Inventory>(entity) {
+            if let Some(inv) = q.get() {
+                inv.0.retain(|e| *e != item);
+            }
         }
-    }
 
-    if let Ok(mut q) = world.query_one::<&mut core::FloorItems>(room) {
-        if let Some(floor) = q.get() {
-            floor.0.push(item);
-            conn.send_line("You drop it.");
+        if let Ok(mut q) = world.query_one::<&mut core::FloorItems>(room) {
+            if let Some(floor) = q.get() {
+                floor.0.push(item);
+                if is_multi {
+                    let iname = get_entity_name(world, item).unwrap_or_else(|| "item".to_string());
+                    conn.send_line(&format!("You drop {iname}."));
+                } else {
+                    conn.send_line("You drop it.");
+                }
+            }
         }
     }
 
@@ -1481,7 +1536,7 @@ pub fn cmd_put(
 
     let items_to_put: Vec<core::Entity> = match core::trie::trie_match(item_query, candidates) {
         core::trie::TrieMatch::One(e) => vec![e],
-        core::trie::TrieMatch::Many(es) => es.into_iter().take(1).collect(),
+        core::trie::TrieMatch::Many(es) => es,
         core::trie::TrieMatch::None => Vec::new(),
     };
 
@@ -1666,13 +1721,11 @@ pub fn cmd_give(
         return;
     }
 
-    let item_ent = match super::common::find_item_in_inventory(world, entity, item_query) {
-        Some(i) => i,
-        None => {
-            conn.send_line("You don't have that item.");
-            return;
-        }
-    };
+    let items_to_give = find_items_in_inventory(world, entity, item_query);
+    if items_to_give.is_empty() {
+        conn.send_line("You don't have that item.");
+        return;
+    }
 
     let target_has_inv = world
         .query_one::<&core::Inventory>(target_ent)
@@ -1682,18 +1735,6 @@ pub fn cmd_give(
         return;
     }
 
-    if let Ok(mut q) = world.query_one::<&mut core::Inventory>(entity) {
-        if let Some(inv) = q.get() {
-            inv.0.retain(|&e| e != item_ent);
-        }
-    }
-    if let Ok(mut q) = world.query_one::<&mut core::Inventory>(target_ent) {
-        if let Some(inv) = q.get() {
-            inv.0.push(item_ent);
-        }
-    }
-
-    let item_name = get_entity_name(world, item_ent).unwrap_or_else(|| "item".to_string());
     let giver_name = core::get_name(world, entity)
         .map(|n| n.0.clone())
         .unwrap_or_else(|| "Someone".to_string());
@@ -1701,12 +1742,26 @@ pub fn cmd_give(
         .map(|n| n.0.clone())
         .unwrap_or_else(|| "Someone".to_string());
 
-    conn.send_line(&format!("You give {item_name} to {recipient_name}."));
-    super::common::send_to_online_player(
-        registry,
-        target_ent,
-        &format!("{giver_name} gives you {item_name}."),
-    );
+    for item_ent in items_to_give {
+        if let Ok(mut q) = world.query_one::<&mut core::Inventory>(entity) {
+            if let Some(inv) = q.get() {
+                inv.0.retain(|&e| e != item_ent);
+            }
+        }
+        if let Ok(mut q) = world.query_one::<&mut core::Inventory>(target_ent) {
+            if let Some(inv) = q.get() {
+                inv.0.push(item_ent);
+            }
+        }
+
+        let item_name = get_entity_name(world, item_ent).unwrap_or_else(|| "item".to_string());
+        conn.send_line(&format!("You give {item_name} to {recipient_name}."));
+        super::common::send_to_online_player(
+            registry,
+            target_ent,
+            &format!("{giver_name} gives you {item_name}."),
+        );
+    }
 
     if let Some(templates) = oxide_server::get_templates() {
         super::common::reconcile_quests_and_award_xp(world, conn, entity, &templates);

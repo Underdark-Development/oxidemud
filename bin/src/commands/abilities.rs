@@ -303,21 +303,35 @@ pub fn cmd_use(
         Some(core::EffectTemplate::Damage { .. } | core::EffectTemplate::Debuff { .. })
     );
     if is_offensive {
-        if let Some(room) = get_pos_room(world, entity) {
-            if world
-                .query_one::<&core::RoomFlags>(room)
-                .ok()
-                .and_then(|mut q| q.get().map(|f| f.is_safe()))
-                .unwrap_or(false)
-            {
-                conn.send_line("Violence is not permitted here.");
-                return;
+        let is_imm_plus = conn.access_level() >= AccessLevel::Immortal
+            || core::effective_access_level(world, entity) >= AccessLevel::Immortal;
+        if !is_imm_plus {
+            if let Some(room) = get_pos_room(world, entity) {
+                if world
+                    .query_one::<&core::RoomFlags>(room)
+                    .ok()
+                    .and_then(|mut q| q.get().map(|f| f.is_safe()))
+                    .unwrap_or(false)
+                {
+                    conn.send_line("Violence is not permitted here.");
+                    return;
+                }
             }
         }
         if let Some(t) = target_entity {
             if world
-                .query_one::<&core::Player>(t)
-                .is_ok_and(|mut q| q.get().is_some())
+                .query_one::<&core::Switched>(entity)
+                .ok()
+                .and_then(|mut q| q.get().map(|s| s.original_entity))
+                == Some(t)
+            {
+                conn.send_line("You cannot attack your own body.");
+                return;
+            }
+            if !is_imm_plus
+                && world
+                    .query_one::<&core::Player>(t)
+                    .is_ok_and(|mut q| q.get().is_some())
             {
                 conn.send_line("You cannot attack other players yet.");
                 return;

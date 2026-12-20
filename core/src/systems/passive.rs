@@ -193,6 +193,7 @@ mod tests {
                 appearance_bounds: crate::templates::AppearanceBounds::default(),
                 age_default: 20,
                 age_max: 100,
+                unarmed_attack: None,
                 params: std::collections::HashMap::new(),
             },
         );

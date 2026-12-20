@@ -837,6 +837,7 @@ pub fn list_who_for(
     let mut entries: Vec<(String, String)> = Vec::new();
 
     for entity in registry.connected_entities() {
+        let entity = oxide_core::resolve_original_entity(world, entity);
         let wizin = world
             .query_one::<&oxide_core::Wizin>(entity)
             .ok()
