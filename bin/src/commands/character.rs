@@ -21,7 +21,7 @@ pub fn register(server: &mut Server) {
         topic: "Character",
         help: CommandHelp {
             short: "Display active spells, effects, and passives",
-            body: None,
+            body: Some("Usage:\n  affects"),
         },
         handler: cmd_affects,
     });
@@ -32,7 +32,7 @@ pub fn register(server: &mut Server) {
         topic: "Character",
         help: CommandHelp {
             short: "Display your character stats",
-            body: None,
+            body: Some("Usage:\n  score"),
         },
         handler: cmd_score,
     });
@@ -67,7 +67,7 @@ pub fn register(server: &mut Server) {
         topic: "Character",
         help: CommandHelp {
             short: "Display faction standings and ranks",
-            body: None,
+            body: Some("Usage:\n  faction"),
         },
         handler: cmd_faction,
     });
@@ -78,7 +78,7 @@ pub fn register(server: &mut Server) {
         topic: "Character",
         help: CommandHelp {
             short: "Display learned crafting recipes",
-            body: None,
+            body: Some("Usage:\n  recipes"),
         },
         handler: cmd_recipes,
     });
@@ -122,7 +122,7 @@ pub fn register(server: &mut Server) {
         topic: "Character",
         help: CommandHelp {
             short: "Sit down to rest or look around",
-            body: None,
+            body: Some("Usage:\n  sit"),
         },
         handler: cmd_sit,
     });
@@ -133,7 +133,7 @@ pub fn register(server: &mut Server) {
         topic: "Character",
         help: CommandHelp {
             short: "Rest and recover health/mana/stamina faster",
-            body: None,
+            body: Some("Usage:\n  rest"),
         },
         handler: cmd_rest,
     });
@@ -144,7 +144,7 @@ pub fn register(server: &mut Server) {
         topic: "Character",
         help: CommandHelp {
             short: "Go to sleep for maximum recovery rate",
-            body: None,
+            body: Some("Usage:\n  sleep"),
         },
         handler: cmd_sleep,
     });
@@ -155,7 +155,7 @@ pub fn register(server: &mut Server) {
         topic: "Character",
         help: CommandHelp {
             short: "Wake up from sleep",
-            body: None,
+            body: Some("Usage:\n  wake"),
         },
         handler: cmd_wake,
     });
@@ -166,7 +166,7 @@ pub fn register(server: &mut Server) {
         topic: "Character",
         help: CommandHelp {
             short: "Stand up to allow movement and combat",
-            body: None,
+            body: Some("Usage:\n  stand"),
         },
         handler: cmd_stand,
     });
@@ -177,7 +177,7 @@ pub fn register(server: &mut Server) {
         topic: "Character",
         help: CommandHelp {
             short: "Submit to death when unconscious to respawn as a ghost",
-            body: None,
+            body: Some("Usage:\n  die"),
         },
         handler: cmd_die,
     });
@@ -188,7 +188,7 @@ pub fn register(server: &mut Server) {
         topic: "Character",
         help: CommandHelp {
             short: "Reclaim your corpse to return to life with your items",
-            body: None,
+            body: Some("Usage:\n  reclaim"),
         },
         handler: cmd_reclaim,
     });
@@ -199,7 +199,7 @@ pub fn register(server: &mut Server) {
         topic: "Character",
         help: CommandHelp {
             short: "Pray at an altar or reclaim your corpse to revive",
-            body: None,
+            body: Some("Usage:\n  revive"),
         },
         handler: cmd_revive,
     });
@@ -210,7 +210,7 @@ pub fn register(server: &mut Server) {
         topic: "Character",
         help: CommandHelp {
             short: "Toggle player settings",
-            body: None,
+            body: Some("Usage:\n  toggle\n  toggle <setting>"),
         },
         handler: cmd_toggle,
     });
@@ -221,7 +221,7 @@ pub fn register(server: &mut Server) {
         topic: "Progression",
         help: CommandHelp {
             short: "Spend a pending level to advance a class level",
-            body: None,
+            body: Some("Usage:\n  @advance [class_id]"),
         },
         handler: cmd_advance,
     });
@@ -232,7 +232,7 @@ pub fn register(server: &mut Server) {
         topic: "Progression",
         help: CommandHelp {
             short: "Adopt a new base class at level 1",
-            body: None,
+            body: Some("Usage:\n  @multi_class <class_id>\n  @multi_class rogue"),
         },
         handler: cmd_multi_class,
     });
@@ -243,10 +243,130 @@ pub fn register(server: &mut Server) {
         topic: "Progression",
         help: CommandHelp {
             short: "Adopt a prestige class at level 1",
-            body: None,
+            body: Some("Usage:\n  @prestige <class_id>"),
         },
         handler: cmd_prestige,
     });
+}
+
+fn title_case_id(id: &str) -> String {
+    id.split(['_', '-', ' '])
+        .filter(|part| !part.is_empty())
+        .map(|part| {
+            let mut chars = part.chars();
+            match chars.next() {
+                Some(first) => {
+                    let mut out = first.to_uppercase().to_string();
+                    out.push_str(&chars.as_str().to_lowercase());
+                    out
+                }
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn format_player_state(state: Option<&core::PlayerState>) -> &'static str {
+    match state {
+        None | Some(core::PlayerState::Resting(core::RestState::Standing)) => "Standing",
+        Some(core::PlayerState::Resting(core::RestState::Sitting)) => "Sitting",
+        Some(core::PlayerState::Resting(core::RestState::Resting)) => "Resting",
+        Some(core::PlayerState::Resting(core::RestState::Sleeping)) => "Sleeping",
+        Some(core::PlayerState::Resting(core::RestState::Unconscious)) => "Unconscious",
+        Some(core::PlayerState::Resting(core::RestState::Dead)) | Some(core::PlayerState::Dead) => {
+            "Dead (Ghost)"
+        }
+        Some(core::PlayerState::Stunned { .. }) => "Stunned",
+        Some(core::PlayerState::Casting { .. }) => "Casting",
+    }
+}
+
+const SCORE_WIDE_WIDTH: usize = 78;
+const SCORE_LEFT_COL_WIDTH: usize = 40;
+
+fn visible_len(tagged: &str) -> usize {
+    core::format::parse_tags(tagged).plain().chars().count()
+}
+
+fn format_modifier(val: i32) -> String {
+    if val >= 0 {
+        format!("+{val}")
+    } else {
+        val.to_string()
+    }
+}
+
+fn format_attr_cell(label: &str, effective: u8, base: u8) -> String {
+    let mod_val = (effective as i32 - 10) / 2;
+    let mod_str = format_modifier(mod_val);
+    if effective != base {
+        format!("{label}: {effective:>2} ({mod_str}) [{base}]")
+    } else {
+        format!("{label}: {effective:>2} ({mod_str})")
+    }
+}
+
+fn format_attr_line(label: &str, effective: u8, base: u8) -> String {
+    format!("  {}", format_attr_cell(label, effective, base))
+}
+
+fn format_weight_lbs(weight: f32) -> String {
+    let rounded = (weight.max(0.0) * 10.0).round() / 10.0;
+    if (rounded - rounded.trunc()).abs() < 0.05 {
+        format!("{} lbs", rounded as u64)
+    } else {
+        format!("{rounded:.1} lbs")
+    }
+}
+
+fn compute_carried_weight(
+    world: &World,
+    entity: core::Entity,
+    templates: Option<&core::templates::TemplateRegistry>,
+) -> f32 {
+    let mut total = 0.0f32;
+    if let Ok(mut q) = world.query_one::<&core::Inventory>(entity) {
+        if let Some(inv) = q.get() {
+            for &item_ent in &inv.0 {
+                total += super::items::effective_item_weight(world, item_ent, templates);
+            }
+        }
+    }
+    if let Ok(mut q) = world.query_one::<&core::Equipment>(entity) {
+        if let Some(eq) = q.get() {
+            for (_slot, item_ent) in &eq.slots {
+                total += super::items::effective_item_weight(world, *item_ent, templates);
+            }
+        }
+    }
+    total
+}
+
+fn format_centered_header(title: &str, width: usize) -> String {
+    let inner = format!(" {title} ");
+    let inner_len = inner.chars().count();
+    if inner_len >= width {
+        return format!("{{bold}}{{cyan}}{inner}{{/}}");
+    }
+    let remaining = width - inner_len;
+    let left_eq = remaining / 2;
+    let right_eq = remaining - left_eq;
+    format!(
+        "{{cyan}}{}{{/}}{{bold}}{{cyan}}{inner}{{/}}{{cyan}}{}{{/}}",
+        "=".repeat(left_eq),
+        "=".repeat(right_eq)
+    )
+}
+
+fn send_two_col_rows(conn: &mut dyn Connection, left: &[String], right: &[String]) {
+    let rows = left.len().max(right.len());
+    for i in 0..rows {
+        let l = left.get(i).map(|s| s.as_str()).unwrap_or("");
+        let r = right.get(i).map(|s| s.as_str()).unwrap_or("");
+        let pad = SCORE_LEFT_COL_WIDTH.saturating_sub(visible_len(l));
+        send_to_conn(conn, &format!("{l}{}{{cyan}} | {{/}}{r}", " ".repeat(pad)));
+    }
 }
 
 pub fn cmd_score(
@@ -263,6 +383,8 @@ pub fn cmd_score(
             return;
         }
     };
+
+    let templates = oxide_server::get_templates();
 
     let name = world
         .query_one::<&core::Name>(entity)
@@ -282,11 +404,12 @@ pub fn cmd_score(
         .and_then(|mut q| q.get().copied())
         .unwrap_or(core::Experience(0));
 
-    let attrs = world
+    let base_attrs = world
         .query_one::<&core::Attributes>(entity)
         .ok()
         .and_then(|mut q| q.get().cloned())
         .unwrap_or_default();
+    let eff_attrs = core::systems::skill_use::get_modified_attributes(world, entity);
 
     let hp = world
         .query_one::<&core::Health>(entity)
@@ -326,53 +449,110 @@ pub fn cmd_score(
         .ok()
         .and_then(|mut q| q.get().copied());
 
-    let deity = world
+    let deity_id = world
         .query_one::<&core::Deity>(entity)
         .ok()
-        .and_then(|mut q| q.get().cloned())
-        .map(|d| d.0.unwrap_or_else(|| "none".to_string()))
-        .unwrap_or_else(|| "none".to_string());
+        .and_then(|mut q| q.get().and_then(|d| d.0.clone()))
+        .filter(|s| !s.trim().is_empty());
+    let deity_display = match deity_id {
+        Some(ref id) => templates
+            .as_ref()
+            .and_then(|t| t.deities.get(id).map(|d| d.name.clone()))
+            .unwrap_or_else(|| title_case_id(id)),
+        None => "None".to_string(),
+    };
 
-    let race = world
+    let race_display = world
         .query_one::<&core::Race>(entity)
         .ok()
-        .and_then(|mut q| q.get().map(|r| r.0.clone()));
+        .and_then(|mut q| q.get().map(|r| r.0.clone()))
+        .filter(|s| !s.trim().is_empty())
+        .map(|id| {
+            templates
+                .as_ref()
+                .and_then(|t| t.races.get(&id).map(|r| r.name.clone()))
+                .unwrap_or_else(|| title_case_id(&id))
+        });
+
+    let resolve_class_name = |id: &str| {
+        templates
+            .as_ref()
+            .and_then(|t| t.classes.get(id).map(|tpl| tpl.name.clone()))
+            .unwrap_or_else(|| title_case_id(id))
+    };
 
     let primary_class = world
         .query_one::<&core::Class>(entity)
         .ok()
-        .and_then(|mut q| q.get().map(|c| c.0.clone()));
+        .and_then(|mut q| q.get().map(|c| c.0.clone()))
+        .filter(|s| !s.trim().is_empty());
 
     let multiclass = world
         .query_one::<&core::MultiClassInfo>(entity)
         .ok()
         .and_then(|mut q| q.get().cloned());
 
-    let class_display = if let Some(mc) = multiclass.filter(|m| !m.classes.is_empty()) {
-        mc.classes
+    let class_lines: Vec<String> = match multiclass.filter(|m| !m.classes.is_empty()) {
+        Some(mc) if mc.classes.len() >= 2 => mc
+            .classes
             .iter()
-            .map(|c| format!("{} {}", c.id, c.level))
-            .collect::<Vec<_>>()
-            .join(" / ")
-    } else {
-        primary_class.unwrap_or_else(|| "none".to_string())
+            .map(|c| format!("{} (Lv {})", resolve_class_name(&c.id), c.level))
+            .collect(),
+        Some(mc) => vec![resolve_class_name(&mc.classes[0].id)],
+        None => match primary_class {
+            Some(id) => vec![resolve_class_name(&id)],
+            None => vec!["None".to_string()],
+        },
     };
+    let class_summary = class_lines.join(" / ");
 
-    let alignment = world
+    let alignment_display = world
         .query_one::<&core::Alignment>(entity)
         .ok()
-        .and_then(|mut q| q.get().map(|a| a.0.clone()));
+        .and_then(|mut q| q.get().map(|a| a.0.clone()))
+        .filter(|s| !s.trim().is_empty())
+        .map(|a| title_case_id(&a));
 
-    let stance = world
+    let gender_display = world
+        .query_one::<&core::Gender>(entity)
+        .ok()
+        .and_then(|mut q| q.get().cloned())
+        .map(|g| title_case_id(&g.gender));
+
+    let stance_id = world
         .query_one::<&core::ActiveStance>(entity)
         .ok()
         .and_then(|mut q| q.get().and_then(|s| s.0.clone()))
-        .unwrap_or_else(|| "normal".to_string());
+        .filter(|s| !s.trim().is_empty());
+    let stance_display = match stance_id {
+        Some(ref id) => templates
+            .as_ref()
+            .and_then(|t| t.stances.get(id).map(|s| s.name.clone()))
+            .unwrap_or_else(|| title_case_id(id)),
+        None => "Normal".to_string(),
+    };
 
     let wallet = world
         .query_one::<&core::Wallet>(entity)
         .ok()
-        .and_then(|mut q| q.get().cloned());
+        .and_then(|mut q| q.get().cloned())
+        .unwrap_or_default();
+    let bank_gold = world
+        .query_one::<&core::BankAccount>(entity)
+        .ok()
+        .and_then(|mut q| q.get().map(|b| b.0))
+        .unwrap_or(0);
+
+    let inv_count = world
+        .query_one::<&core::Inventory>(entity)
+        .ok()
+        .and_then(|mut q| q.get().map(|inv| inv.0.len()));
+    let eq_count = world
+        .query_one::<&core::Equipment>(entity)
+        .ok()
+        .and_then(|mut q| q.get().map(|eq| eq.slots.len()));
+    let total_weight = compute_carried_weight(world, entity, templates.as_deref());
+    let weight_display = format_weight_lbs(total_weight);
 
     let ac = core::systems::combat::calculate_ac(world, entity);
 
@@ -383,97 +563,343 @@ pub fn cmd_score(
         .map(|a| a.0)
         .unwrap_or(20);
 
+    let state = world
+        .query_one::<&core::PlayerState>(entity)
+        .ok()
+        .and_then(|mut q| q.get().cloned());
+    let status_display = format_player_state(state.as_ref());
+
+    let (temp_affects, perm_affects) = collect_affect_lines(world, entity);
+    let affect_count = temp_affects.len() + perm_affects.len();
+    let affects_summary = if affect_count == 0 {
+        "None".to_string()
+    } else {
+        format!("{affect_count} active")
+    };
+
+    let eff_access = core::effective_access_level(world, entity);
+    let wizin = world
+        .query_one::<&core::Wizin>(entity)
+        .ok()
+        .and_then(|mut q| q.get().map(|w| w.0))
+        .filter(|&lvl| lvl > 0);
+    let has_holylight = world
+        .query_one::<&core::HolyLight>(entity)
+        .ok()
+        .and_then(|mut q| q.get().map(|_| ()))
+        .is_some();
+
     let appearance = world
         .query_one::<&core::Appearance>(entity)
         .ok()
         .and_then(|mut q| q.get().cloned());
 
+    let description = world
+        .query_one::<&core::Description>(entity)
+        .ok()
+        .and_then(|mut q| q.get().map(|d| d.0.trim().to_string()))
+        .filter(|s| !s.is_empty());
+
+    let xp_next = core::Experience::for_next_level(level.0);
     let xp_to_next = xp.to_next_level(level.0);
 
-    conn.send_line("");
-    conn.send_line("--- Character Score ---");
-    conn.send_line(&format!("  Name:            {}", name));
-    if let Some(race) = race {
-        conn.send_line(&format!("  Race:            {}", race));
+    let mut badges = Vec::new();
+    if eff_access >= AccessLevel::Builder {
+        badges.push(format!("[{eff_access:?}]"));
     }
-    conn.send_line(&format!("  Class:           {}", class_display));
-    if let Some(align) = alignment {
-        conn.send_line(&format!("  Alignment:       {}", align));
+    if let Some(lvl) = wizin {
+        badges.push(format!("[Wizin Lv {lvl}]"));
     }
-    conn.send_line(&format!("  Level:           {}", level.0));
-    conn.send_line(&format!(
-        "  Experience:      {} / {} ({} to next level)",
-        xp.0,
-        core::Experience::for_next_level(level.0),
-        xp_to_next
-    ));
-    conn.send_line(&format!("  Practice Points: {}", practice_pts.0));
-    conn.send_line(&format!("  Deity:           {}", deity));
-    conn.send_line(&format!("  Age:             {} years", age));
-    conn.send_line(&format!("  Stance:          {}", stance));
-    if let Some(w) = wallet {
-        conn.send_line(&format!(
-            "  Money:           {}p {}g {}s {}c",
-            w.platinum, w.gold, w.silver, w.copper
-        ));
-    }
-    if let Some(app) = appearance {
-        let feet = app.height / 12;
-        let inches = app.height % 12;
-        conn.send_line(&format!(
-            "  Appearance:      {}'{}\", {} lbs, {} build",
-            feet, inches, app.weight, app.build
-        ));
-        conn.send_line(&format!(
-            "                   Hair: {} {}, Eyes: {}, Skin: {}",
-            app.hair_style, app.hair_color, app.eye_color, app.skin_tone
-        ));
+    if has_holylight {
+        badges.push("[HolyLight]".to_string());
     }
 
-    conn.send_line("");
-    conn.send_line(&format!("  HP:              {} / {}", hp.current, hp.max));
-    if let Some(m) = mana {
-        conn.send_line(&format!("  Mana:            {} / {}", m.current, m.max));
-    }
-    if let Some(s) = stamina {
-        conn.send_line(&format!("  Stamina:         {} / {}", s.current, s.max));
-    }
-    if let Some(e) = energy {
-        conn.send_line(&format!("  Energy:          {} / {}", e.current, e.max));
-    }
-    if let Some(p) = psi {
-        conn.send_line(&format!("  Psi:             {} / {}", p.current, p.max));
-    }
-
-    let format_modifier = |val: i32| -> String {
-        if val >= 0 {
-            format!("+{}", val)
-        } else {
-            val.to_string()
-        }
+    let items_line = match (inv_count, eq_count) {
+        (Some(carried), Some(eq)) => Some(format!("{carried} carried, {eq} equipped")),
+        (Some(carried), None) => Some(format!("{carried} carried")),
+        (None, Some(eq)) => Some(format!("{eq} equipped")),
+        (None, None) => None,
     };
 
-    conn.send_line("");
-    conn.send_line(&format!("  Armor Class:     {}", ac));
-    conn.send_line(&format!(
-        "  BAB:             {}",
-        format_modifier(combat_stats.base_attack_bonus)
-    ));
-    conn.send_line(&format!(
-        "  Saves:           Fort: {}, Ref: {}, Will: {}",
-        format_modifier(combat_stats.fort_save),
-        format_modifier(combat_stats.ref_save),
-        format_modifier(combat_stats.will_save)
-    ));
+    let screen_width = conn.screen_width() as usize;
+    let use_wide = screen_width == 0 || screen_width >= 76;
 
     conn.send_line("");
-    conn.send_line("  Attributes:");
-    conn.send_line(&format!("    Strength:     {}", attrs.strength));
-    conn.send_line(&format!("    Dexterity:    {}", attrs.dexterity));
-    conn.send_line(&format!("    Intelligence: {}", attrs.intelligence));
-    conn.send_line(&format!("    Wisdom:       {}", attrs.wisdom));
-    conn.send_line(&format!("    Constitution: {}", attrs.constitution));
-    conn.send_line(&format!("    Charisma:     {}", attrs.charisma));
+    if use_wide {
+        let rule = format!("{{cyan}}{}{{/}}", "-".repeat(SCORE_WIDE_WIDTH));
+        let bottom = format!("{{cyan}}{}{{/}}", "=".repeat(SCORE_WIDE_WIDTH));
+
+        send_to_conn(conn, &format_centered_header(&name, SCORE_WIDE_WIDTH));
+        if !badges.is_empty() {
+            conn.send_line(&format!("  {}", badges.join(" ")));
+        }
+        send_to_conn(conn, &rule);
+
+        // Band 1: Identity (left) | Progression & State (right)
+        let mut b1_left = Vec::new();
+        if let Some(ref race) = race_display {
+            b1_left.push(format!("  Race:       {race}"));
+        }
+        if let Some((first, rest)) = class_lines.split_first() {
+            b1_left.push(format!("  Class:      {first}"));
+            for extra in rest {
+                b1_left.push(format!("              {extra}"));
+            }
+        }
+        if let Some(ref align) = alignment_display {
+            b1_left.push(format!("  Alignment:  {align}"));
+        }
+        b1_left.push(format!("  Deity:      {deity_display}"));
+        if let Some(ref gender) = gender_display {
+            b1_left.push(format!("  Gender:     {gender}"));
+        }
+        b1_left.push(format!("  Age:        {age} years"));
+
+        let b1_right = vec![
+            format!("  Level:      {}", level.0),
+            format!("  Experience: {} / {xp_next}", xp.0),
+            format!("  To Next:    {xp_to_next}"),
+            format!("  Practice:   {}", practice_pts.0),
+            format!("  Status:     {status_display}"),
+            format!("  Stance:     {stance_display}"),
+        ];
+        send_two_col_rows(conn, &b1_left, &b1_right);
+        send_to_conn(conn, &rule);
+
+        // Band 2: Attributes (left) | Vitals & Status (right)
+        let str_cell = format_attr_cell("STR", eff_attrs.strength, base_attrs.strength);
+        let dex_cell = format_attr_cell("DEX", eff_attrs.dexterity, base_attrs.dexterity);
+        let con_cell = format_attr_cell("CON", eff_attrs.constitution, base_attrs.constitution);
+        let int_cell = format_attr_cell("INT", eff_attrs.intelligence, base_attrs.intelligence);
+        let wis_cell = format_attr_cell("WIS", eff_attrs.wisdom, base_attrs.wisdom);
+        let cha_cell = format_attr_cell("CHA", eff_attrs.charisma, base_attrs.charisma);
+        let b2_left = vec![
+            "  {bold}Attributes{/}".to_string(),
+            format!("    {str_cell:<19}{int_cell}"),
+            format!("    {dex_cell:<19}{wis_cell}"),
+            format!("    {con_cell:<19}{cha_cell}"),
+        ];
+
+        let mut b2_right = vec![
+            "  {bold}Vitals & Status{/}".to_string(),
+            format!("    HP:       {:>3} / {}", hp.current, hp.max),
+        ];
+        if let Some(m) = mana {
+            b2_right.push(format!("    Mana:     {:>3} / {}", m.current, m.max));
+        }
+        if let Some(s) = stamina {
+            b2_right.push(format!("    Stamina:  {:>3} / {}", s.current, s.max));
+        }
+        if let Some(e) = energy {
+            b2_right.push(format!("    Energy:   {:>3} / {}", e.current, e.max));
+        }
+        if let Some(p) = psi {
+            b2_right.push(format!("    Psi:      {:>3} / {}", p.current, p.max));
+        }
+        b2_right.push(format!("    Affects:  {affects_summary}"));
+        send_two_col_rows(conn, &b2_left, &b2_right);
+        send_to_conn(conn, &rule);
+
+        // Band 3: Combat & Defenses (left) | Wealth & Inventory (right)
+        let b3_left = vec![
+            "  {bold}Combat & Defenses{/}".to_string(),
+            format!(
+                "    AC:    {ac:<11} BAB:  {}",
+                format_modifier(combat_stats.base_attack_bonus)
+            ),
+            format!(
+                "    Fort:  {:<11} Ref:  {}",
+                format_modifier(combat_stats.fort_save),
+                format_modifier(combat_stats.ref_save)
+            ),
+            format!("    Will:  {}", format_modifier(combat_stats.will_save)),
+        ];
+
+        let mut b3_right = vec![
+            "  {bold}Wealth & Inventory{/}".to_string(),
+            format!(
+                "    Wallet:   {{yellow}}{}p {}g {}s {}c{{/}}",
+                wallet.platinum, wallet.gold, wallet.silver, wallet.copper
+            ),
+            format!("    Bank:     {{yellow}}{bank_gold} gold{{/}}"),
+        ];
+        if let Some(ref items) = items_line {
+            b3_right.push(format!("    Items:    {items}"));
+        }
+        b3_right.push(format!("    Weight:   {weight_display}"));
+        send_two_col_rows(conn, &b3_left, &b3_right);
+        send_to_conn(conn, &rule);
+
+        // Band 4: Appearance & Description (full width)
+        if let Some(app) = appearance {
+            let feet = app.height / 12;
+            let inches = app.height % 12;
+            conn.send_line(&format!(
+                "  Appearance: {feet}'{inches}\", {} lbs, {} build",
+                app.weight, app.build
+            ));
+            conn.send_line(&format!(
+                "              Hair: {} {}, Eyes: {}, Skin: {}",
+                app.hair_style, app.hair_color, app.eye_color, app.skin_tone
+            ));
+        }
+        match description {
+            Some(desc) => {
+                conn.send_line("  Description:");
+                for line in desc.lines() {
+                    send_to_conn(conn, &format!("    {line}"));
+                }
+            }
+            None => {
+                conn.send_line("  Description: (none set)");
+            }
+        }
+        send_to_conn(conn, &bottom);
+    } else {
+        // Narrow single-column layout ordered by everyday gameplay priority
+        let w = screen_width.clamp(32, 75);
+        let rule = format!("{{cyan}}{}{{/}}", "-".repeat(w));
+        let bottom = format!("{{cyan}}{}{{/}}", "=".repeat(w));
+
+        let header_detail = match &race_display {
+            Some(race) => format!("Level {} {race} {class_summary}", level.0),
+            None => format!("Level {} {class_summary}", level.0),
+        };
+        send_to_conn(
+            conn,
+            &format!("{{bold}}{{cyan}}=== {name} ({header_detail}) ==={{/}}"),
+        );
+        if !badges.is_empty() {
+            conn.send_line(&format!("  {}", badges.join(" ")));
+        }
+        conn.send_line(&format!(
+            "  Status: {status_display}   Stance: {stance_display}"
+        ));
+
+        send_to_conn(conn, &rule);
+        send_to_conn(conn, "{bold}Vitals{/}");
+        conn.send_line(&format!("  HP:       {:>3} / {}", hp.current, hp.max));
+        if let Some(m) = mana {
+            conn.send_line(&format!("  Mana:     {:>3} / {}", m.current, m.max));
+        }
+        if let Some(s) = stamina {
+            conn.send_line(&format!("  Stamina:  {:>3} / {}", s.current, s.max));
+        }
+        if let Some(e) = energy {
+            conn.send_line(&format!("  Energy:   {:>3} / {}", e.current, e.max));
+        }
+        if let Some(p) = psi {
+            conn.send_line(&format!("  Psi:      {:>3} / {}", p.current, p.max));
+        }
+        conn.send_line(&format!("  Affects:  {affects_summary}"));
+
+        send_to_conn(conn, &rule);
+        send_to_conn(conn, "{bold}Progression{/}");
+        conn.send_line(&format!(
+            "  Experience: {} / {xp_next} ({xp_to_next} to next)",
+            xp.0
+        ));
+        conn.send_line(&format!("  Practice:   {}", practice_pts.0));
+
+        send_to_conn(conn, &rule);
+        send_to_conn(conn, "{bold}Wealth & Inventory{/}");
+        send_to_conn(
+            conn,
+            &format!(
+                "  Wallet:   {{yellow}}{}p {}g {}s {}c{{/}}",
+                wallet.platinum, wallet.gold, wallet.silver, wallet.copper
+            ),
+        );
+        send_to_conn(
+            conn,
+            &format!("  Bank:     {{yellow}}{bank_gold} gold{{/}}"),
+        );
+        if let Some(ref items) = items_line {
+            conn.send_line(&format!("  Items:    {items}"));
+        }
+        conn.send_line(&format!("  Weight:   {weight_display}"));
+
+        send_to_conn(conn, &rule);
+        send_to_conn(conn, "{bold}Combat & Defenses{/}");
+        conn.send_line(&format!(
+            "  AC: {ac}   BAB: {}",
+            format_modifier(combat_stats.base_attack_bonus)
+        ));
+        conn.send_line(&format!(
+            "  Saves: Fort {}, Ref {}, Will {}",
+            format_modifier(combat_stats.fort_save),
+            format_modifier(combat_stats.ref_save),
+            format_modifier(combat_stats.will_save)
+        ));
+
+        send_to_conn(conn, &rule);
+        send_to_conn(conn, "{bold}Attributes{/}");
+        conn.send_line(&format_attr_line(
+            "STR",
+            eff_attrs.strength,
+            base_attrs.strength,
+        ));
+        conn.send_line(&format_attr_line(
+            "DEX",
+            eff_attrs.dexterity,
+            base_attrs.dexterity,
+        ));
+        conn.send_line(&format_attr_line(
+            "CON",
+            eff_attrs.constitution,
+            base_attrs.constitution,
+        ));
+        conn.send_line(&format_attr_line(
+            "INT",
+            eff_attrs.intelligence,
+            base_attrs.intelligence,
+        ));
+        conn.send_line(&format_attr_line(
+            "WIS",
+            eff_attrs.wisdom,
+            base_attrs.wisdom,
+        ));
+        conn.send_line(&format_attr_line(
+            "CHA",
+            eff_attrs.charisma,
+            base_attrs.charisma,
+        ));
+
+        send_to_conn(conn, &rule);
+        send_to_conn(conn, "{bold}Character{/}");
+        if let Some(ref align) = alignment_display {
+            conn.send_line(&format!("  Alignment: {align}"));
+        }
+        conn.send_line(&format!("  Deity:     {deity_display}"));
+        if let Some(ref gender) = gender_display {
+            conn.send_line(&format!("  Gender:    {gender}"));
+        }
+        conn.send_line(&format!("  Age:       {age} years"));
+        if let Some(app) = appearance {
+            let feet = app.height / 12;
+            let inches = app.height % 12;
+            conn.send_line(&format!(
+                "  Appearance: {feet}'{inches}\", {} lbs, {} build",
+                app.weight, app.build
+            ));
+            conn.send_line(&format!(
+                "              Hair: {} {}, Eyes: {}, Skin: {}",
+                app.hair_style, app.hair_color, app.eye_color, app.skin_tone
+            ));
+        }
+        match description {
+            Some(desc) => {
+                conn.send_line("  Description:");
+                for line in desc.lines() {
+                    send_to_conn(conn, &format!("    {line}"));
+                }
+            }
+            None => {
+                conn.send_line("  Description: (none set)");
+            }
+        }
+        send_to_conn(conn, &bottom);
+    }
     conn.send_line("");
 }
 
@@ -2617,21 +3043,7 @@ pub fn cmd_prestige(
     }
 }
 
-pub fn cmd_affects(
-    world: &mut World,
-    conn: &mut dyn Connection,
-    _name: &str,
-    _args: &str,
-    _registry: &ConnectionRegistry,
-) {
-    let entity = match conn.entity() {
-        Some(e) => e,
-        None => {
-            conn.send_line("You have no form.");
-            return;
-        }
-    };
-
+fn collect_affect_lines(world: &World, entity: core::Entity) -> (Vec<String>, Vec<String>) {
     let mut temp_lines: Vec<String> = Vec::new();
     if let Ok(mut q) = world.query_one::<&core::ActiveScriptEffects>(entity) {
         if let Some(active) = q.get() {
@@ -2724,6 +3136,26 @@ pub fn cmd_affects(
             }
         }
     }
+
+    (temp_lines, perm_lines)
+}
+
+pub fn cmd_affects(
+    world: &mut World,
+    conn: &mut dyn Connection,
+    _name: &str,
+    _args: &str,
+    _registry: &ConnectionRegistry,
+) {
+    let entity = match conn.entity() {
+        Some(e) => e,
+        None => {
+            conn.send_line("You have no form.");
+            return;
+        }
+    };
+
+    let (temp_lines, perm_lines) = collect_affect_lines(world, entity);
 
     if temp_lines.is_empty() && perm_lines.is_empty() {
         conn.send_line("You are not affected by anything.");
@@ -3075,11 +3507,11 @@ mod tests {
 
         let lines = conn.take_lines();
         assert!(lines.iter().any(|l| l.contains("TestPlayer")));
-        assert!(lines.iter().any(|l| l.contains("Level:           5")));
+        assert!(lines.iter().any(|l| l.contains("Level:      5")));
         assert!(lines.iter().any(|l| l.contains("1200")));
         assert!(lines.iter().any(|l| l.contains("50 / 50")));
-        assert!(lines.iter().any(|l| l.contains("Strength:     14")));
-        assert!(lines.iter().any(|l| l.contains("BAB:             +3")));
+        assert!(lines.iter().any(|l| l.contains("STR: 14 (+2)")));
+        assert!(lines.iter().any(|l| l.contains("BAB:  +3")));
     }
 
     #[test]
@@ -3590,5 +4022,204 @@ description = "Echoes."
         );
         let lines = conn.take_lines();
         assert!(lines.iter().any(|l| l.contains("Hall of Echoes")));
+    }
+
+    #[test]
+    fn test_score_overhaul_displays_complete_sheet() {
+        let _guard = init_test_templates();
+        let (mut world, _void, room_a, _room_b) = test_world();
+        let (player, mut conn, conn_reg) = test_player(&mut world, room_a);
+
+        // Register a weighted item template to verify carry weight display.
+        let mut reg = oxide_server::get_templates().unwrap().as_ref().clone();
+        let iron_bar: core::templates::ItemTemplate = toml::from_str(
+            r#"
+id = "iron_bar"
+name = "iron bar"
+item_type = "misc"
+description = "A heavy iron bar."
+weight = 4.5
+value = 10
+"#,
+        )
+        .unwrap();
+        reg.items.insert("iron_bar".into(), iron_bar);
+        oxide_server::init_templates_for_test(reg);
+
+        let bar = world.spawn((core::Item::new("iron_bar"), core::Name::new("iron bar")));
+        let mut mc = core::MultiClassInfo::new();
+        mc.add_class("ranger".to_string(), 5, true);
+
+        world
+            .insert(
+                player,
+                (
+                    core::Name::new("Aldric"),
+                    core::Gender::male(),
+                    mc,
+                    core::Level(5),
+                    core::Deity(Some("solaris_prime".to_string())),
+                    core::Wallet {
+                        platinum: 1,
+                        gold: 25,
+                        silver: 4,
+                        copper: 9,
+                    },
+                    core::BankAccount::new(150),
+                    core::Attributes::new(14, 12, 16, 10, 8, 11),
+                    core::Description("A weathered ranger in a forest cloak.".to_string()),
+                    core::Inventory(vec![bar]),
+                    vec![core::TemporaryEffect {
+                        effect: core::EffectTemplate::Buff {
+                            stat: "strength".into(),
+                            amount: 2,
+                            duration: 30,
+                        },
+                        remaining_secs: 30,
+                        source: "Bull's Strength".into(),
+                    }],
+                ),
+            )
+            .unwrap();
+
+        cmd_score(&mut world, &mut conn, "score", "", &conn_reg);
+        let lines = conn.take_lines();
+        let joined = lines.join("\n");
+
+        // Wide two-column structure & band pairing
+        assert!(
+            joined.contains(" | "),
+            "expected two-column divider:\n{joined}"
+        );
+        let attr_line = lines
+            .iter()
+            .find(|l| l.contains("Attributes"))
+            .expect("missing Attributes header");
+        assert!(
+            attr_line.contains("Vitals & Status"),
+            "Attributes (left) should pair with Vitals & Status (right): {attr_line}"
+        );
+        let combat_line = lines
+            .iter()
+            .find(|l| l.contains("Combat & Defenses"))
+            .expect("missing Combat & Defenses header");
+        assert!(
+            combat_line.contains("Wealth & Inventory"),
+            "Combat & Defenses (left) should pair with Wealth & Inventory (right): {combat_line}"
+        );
+
+        // Single-class omits redundant level; gender omits pronouns; affects omits hint.
+        assert!(
+            joined.contains("Class:      Ranger"),
+            "single class:\n{joined}"
+        );
+        assert!(
+            !joined.contains("Ranger (Lv 5)"),
+            "single class should not include redundant level:\n{joined}"
+        );
+        assert!(joined.contains("Gender:     Male"), "gender:\n{joined}");
+        assert!(
+            !joined.contains("he/him/his"),
+            "gender must not display pronouns:\n{joined}"
+        );
+        assert!(
+            joined.contains("Affects:  1 active"),
+            "expected compact affects count:\n{joined}"
+        );
+        assert!(
+            !joined.contains("('affects')"),
+            "should not include affects command hint:\n{joined}"
+        );
+
+        assert!(
+            joined.contains("Solaris Prime"),
+            "expected title-cased deity:\n{joined}"
+        );
+        assert!(
+            joined.contains("1p 25g 4s 9c"),
+            "expected wallet:\n{joined}"
+        );
+        assert!(
+            joined.contains("150 gold"),
+            "expected bank balance:\n{joined}"
+        );
+        assert!(
+            joined.contains("Weight:   4.5 lbs"),
+            "expected carry weight:\n{joined}"
+        );
+        assert!(
+            joined.contains("A weathered ranger in a forest cloak."),
+            "expected character description:\n{joined}"
+        );
+        assert!(
+            joined.contains("STR: 16 (+3) [14]"),
+            "expected modified STR with base:\n{joined}"
+        );
+    }
+
+    #[test]
+    fn test_score_multiclass_and_narrow_fallback() {
+        let _guard = init_test_templates();
+        let (mut world, _void, room_a, _room_b) = test_world();
+        let (player, mut conn, conn_reg) = test_player(&mut world, room_a);
+
+        let mut mc = core::MultiClassInfo::new();
+        mc.add_class("fighter".to_string(), 5, true);
+        mc.add_class("rogue".to_string(), 3, false);
+
+        world
+            .insert(
+                player,
+                (
+                    core::Name::new("Vex"),
+                    core::Gender::female(),
+                    mc,
+                    core::Level(8),
+                    core::Attributes::new(14, 16, 12, 10, 10, 12),
+                ),
+            )
+            .unwrap();
+
+        // Wide layout stacks multiclass entries with explicit (Lv N) labels.
+        cmd_score(&mut world, &mut conn, "score", "", &conn_reg);
+        let wide = conn.take_lines().join("\n");
+        assert!(
+            wide.contains("Class:      Fighter (Lv 5)"),
+            "expected stacked Fighter:\n{wide}"
+        );
+        assert!(
+            wide.contains("Rogue (Lv 3)"),
+            "expected stacked Rogue:\n{wide}"
+        );
+        assert!(
+            wide.contains("Gender:     Female"),
+            "expected Gender without pronouns:\n{wide}"
+        );
+        assert!(
+            !wide.contains("she/her"),
+            "must not display pronouns:\n{wide}"
+        );
+
+        // Narrow screen_width (60) uses single-column priority order without center | divider.
+        conn.set_screen_width(60);
+        cmd_score(&mut world, &mut conn, "score", "", &conn_reg);
+        let narrow_lines = conn.take_lines();
+        let narrow = narrow_lines.join("\n");
+        assert!(
+            !narrow.contains(" | "),
+            "narrow layout should not use two-column divider:\n{narrow}"
+        );
+
+        let section_pos = |label: &str| {
+            narrow_lines
+                .iter()
+                .position(|l| l.contains(label) && !l.contains("==="))
+                .unwrap_or_else(|| panic!("missing section '{label}' in:\n{narrow}"))
+        };
+        assert!(section_pos("Vitals") < section_pos("Progression"));
+        assert!(section_pos("Progression") < section_pos("Wealth & Inventory"));
+        assert!(section_pos("Wealth & Inventory") < section_pos("Combat & Defenses"));
+        assert!(section_pos("Combat & Defenses") < section_pos("Attributes"));
+        assert!(section_pos("Attributes") < section_pos("Character"));
     }
 }

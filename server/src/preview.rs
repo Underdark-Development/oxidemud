@@ -372,6 +372,26 @@ pub fn preview_revision() -> Option<u64> {
     guard.as_ref().map(|p| p.revision)
 }
 
+/// Commit a saved [`crate::EditorTarget`] inside the isolated [`PreviewWorld`]
+/// without re-acquiring `preview_lock()`.
+pub fn commit_editor_in_preview(
+    conn: &dyn Connection,
+    target: crate::EditorTarget,
+    text: String,
+) -> Result<String, String> {
+    let mut guard = preview_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let Some(preview) = guard.as_mut() else {
+        return Err("Preview world is not initialized.".to_string());
+    };
+    crate::editor::apply_editor_target(
+        &mut preview.world,
+        Some(&mut preview.templates),
+        conn,
+        target,
+        text,
+    )
+}
+
 /// Runs a player command inside the isolated [`PreviewWorld`], keeping the
 /// connection's preview entity synchronized if another builder reloaded preview.
 pub fn execute_preview_command(

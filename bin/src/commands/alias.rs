@@ -34,7 +34,7 @@ pub fn register(server: &mut Server) {
         topic: "General",
         help: CommandHelp {
             short: "Remove a command shortcut",
-            body: None,
+            body: Some("Usage:\n  unalias <name>\n  unalias gc"),
         },
         handler: cmd_unalias,
     });

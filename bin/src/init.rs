@@ -176,7 +176,8 @@ fn resolve_area_links(
                 continue;
             };
             let mut portal =
-                PortalExit::new(&portal_tpl.keyword, dest_entity, &portal_tpl.description);
+                PortalExit::new(&portal_tpl.keyword, dest_entity, &portal_tpl.description)
+                    .with_room_desc(portal_tpl.room_desc.clone());
             for flag in &portal_tpl.flags {
                 if flag == "hidden" {
                     portal.flags |= PORTAL_HIDDEN;

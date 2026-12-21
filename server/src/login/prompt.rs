@@ -115,6 +115,7 @@ pub async fn go_to_character_select(
                 "P Password".to_string(),
                 "DA Del Account".to_string(),
                 "WHO Online".to_string(),
+                "Q Quit".to_string(),
             ];
             lines.extend(format_menu_line(&menu_items, screen_width));
         } else {
@@ -143,6 +144,7 @@ pub async fn go_to_character_select(
         "P Password".to_string(),
         "DA Del Account".to_string(),
         "WHO Online".to_string(),
+        "Q Quit".to_string(),
     ];
     lines.extend(format_menu_line(&menu_items, screen_width));
 
@@ -833,6 +835,17 @@ pub fn list_who_for(
     registry: &ConnectionRegistry,
     observer_access: oxide_core::AccessLevel,
 ) -> Vec<String> {
+    list_who_for_observer(world, registry, observer_access, false)
+}
+
+/// Return a list of online players visible to an observer, honoring Admin `HolyLight`
+/// (which reveals even other Admins using `wizin 4`).
+pub fn list_who_for_observer(
+    world: &World,
+    registry: &ConnectionRegistry,
+    observer_access: oxide_core::AccessLevel,
+    observer_has_holylight: bool,
+) -> Vec<String> {
     let mut lines = Vec::new();
     let mut entries: Vec<(String, String)> = Vec::new();
 
@@ -843,7 +856,7 @@ pub fn list_who_for(
             .ok()
             .and_then(|mut q| q.get().map(|w| w.0))
             .unwrap_or(0);
-        if wizin > observer_access as u8 {
+        if !oxide_core::can_see_wizin(world, observer_access, observer_has_holylight, entity) {
             continue;
         }
 
@@ -1195,10 +1208,16 @@ mod tests {
         assert!(player_who[alpha_idx].contains("[Lv 3] Alpha [Ghost]"));
         assert!(player_who[zeta_idx].contains("[Lv 5 Elf Mage] Zeta"));
 
-        // Admin observer sees HiddenAdmin tagged [Wizin]
+        // Admin observer without holylight does not see Wizin(4) HiddenAdmin
         let admin_who = list_who_for(&world, &reg, oxide_core::AccessLevel::Admin);
-        assert!(admin_who.iter().any(|l| l == "Players online (3):"));
-        assert!(admin_who
+        assert!(admin_who.iter().any(|l| l == "Players online (2):"));
+        assert!(!admin_who.iter().any(|l| l.contains("HiddenAdmin")));
+
+        // Admin observer with holylight sees HiddenAdmin tagged [Wizin]
+        let admin_hl_who =
+            list_who_for_observer(&world, &reg, oxide_core::AccessLevel::Admin, true);
+        assert!(admin_hl_who.iter().any(|l| l == "Players online (3):"));
+        assert!(admin_hl_who
             .iter()
             .any(|l| l.contains("HiddenAdmin") && l.contains("[Wizin]")));
     }

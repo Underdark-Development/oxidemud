@@ -157,6 +157,35 @@ pub fn effective_access_level(world: &World, entity: Entity) -> crate::AccessLev
         .unwrap_or(crate::AccessLevel::Player)
 }
 
+/// Whether an observer (`observer_access`, optional `observer_has_holylight`) can see `target`
+/// under `Wizin` rules:
+/// - `wizin N` (1–3) hides from ranks strictly below `N`.
+/// - Admin `wizin 4` hides from everyone except Admins with `HolyLight` explicitly enabled.
+/// - An observer always sees themselves.
+pub fn can_see_wizin(
+    world: &World,
+    observer_access: crate::AccessLevel,
+    observer_has_holylight: bool,
+    target: Entity,
+) -> bool {
+    let orig_target = resolve_original_entity(world, target);
+    let wizin = world
+        .query_one::<&crate::Wizin>(orig_target)
+        .ok()
+        .and_then(|mut q| q.get().map(|w| w.0))
+        .unwrap_or(0);
+    if wizin == 0 {
+        return true;
+    }
+    if observer_access == crate::AccessLevel::Admin && observer_has_holylight {
+        return true;
+    }
+    if wizin >= crate::AccessLevel::Admin as u8 {
+        return false;
+    }
+    wizin <= observer_access as u8
+}
+
 /// Whether an entity holds staff rank (access of Immortal or higher).
 ///
 /// Staff characters bypass all Void isolation rules.

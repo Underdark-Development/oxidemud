@@ -312,6 +312,42 @@ impl super::defs::ItemTemplate {
     }
 }
 
+/// Spawn all `starting_items` defined for `class_id` into `target`'s `Inventory`.
+/// Returns the display names of spawned items.
+pub fn spawn_class_starting_items(
+    world: &mut crate::World,
+    target: Entity,
+    class_id: &str,
+    templates: &TemplateRegistry,
+) -> Result<Vec<String>, String> {
+    let Some(class_tpl) = templates.get_class(class_id) else {
+        return Err(format!("Class template '{class_id}' not found."));
+    };
+    let has_inv = world
+        .query_one::<&crate::components::Inventory>(target)
+        .is_ok_and(|mut q| q.get().is_some());
+    if !has_inv {
+        return Err("Target has no inventory component.".to_string());
+    }
+    let mut granted = Vec::new();
+    for item_id in &class_tpl.starting_items {
+        let Some(item_tpl) = templates.get_item(item_id) else {
+            continue;
+        };
+        let item_ent = item_tpl.spawn(world);
+        if let Ok(mut q) = world.query_one::<&mut crate::components::Inventory>(target) {
+            if let Some(inv) = q.get() {
+                inv.0.push(item_ent);
+                granted.push(item_tpl.name.clone());
+            }
+        }
+    }
+    if !granted.is_empty() {
+        let _ = world.insert(target, (crate::components::Dirty,));
+    }
+    Ok(granted)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

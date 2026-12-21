@@ -403,6 +403,7 @@ fn capture_map_view(out_dir: &Path) {
         keyword: "archway".into(),
         dest: "astral_spire:observatory".into(),
         description: "A shimmering rune-carved archway hums quietly.".into(),
+        room_desc: None,
         flags: Vec::new(),
     }];
     town_square.content = RoomContent {

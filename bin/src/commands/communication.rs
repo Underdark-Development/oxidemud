@@ -12,7 +12,7 @@ pub fn register(server: &mut Server) {
         topic: "Communication",
         help: CommandHelp {
             short: "Speak aloud in the room",
-            body: None,
+            body: Some("Usage:\n  say <message>\n  ' Hello, everyone!"),
         },
         handler: cmd_say,
     });
@@ -23,7 +23,7 @@ pub fn register(server: &mut Server) {
         topic: "Communication",
         help: CommandHelp {
             short: "Send a private message to another player",
-            body: None,
+            body: Some("Usage:\n  tell <player> <message>\n  > Alice Meet me at the square."),
         },
         handler: cmd_tell,
     });
@@ -34,7 +34,7 @@ pub fn register(server: &mut Server) {
         topic: "Communication",
         help: CommandHelp {
             short: "Reply to the last player who messaged you",
-            body: None,
+            body: Some("Usage:\n  reply <message>\n  r On my way!"),
         },
         handler: cmd_reply,
     });
@@ -45,7 +45,7 @@ pub fn register(server: &mut Server) {
         topic: "Communication",
         help: CommandHelp {
             short: "Shout a message to the entire zone",
-            body: None,
+            body: Some("Usage:\n  shout <message>\n  shout Watch out for the ogre!"),
         },
         handler: cmd_shout,
     });
@@ -56,7 +56,7 @@ pub fn register(server: &mut Server) {
         topic: "Communication",
         help: CommandHelp {
             short: "Whisper a message to someone in the same room",
-            body: None,
+            body: Some("Usage:\n  whisper <target> <message>\n  whisper Bob Check the north wall."),
         },
         handler: cmd_whisper,
     });
@@ -78,7 +78,7 @@ pub fn register(server: &mut Server) {
         topic: "Communication",
         help: CommandHelp {
             short: "Send a message on the OOC channel",
-            body: None,
+            body: Some("Usage:\n  ooc <message>\n  ooc Anyone running the crypt tonight?"),
         },
         handler: cmd_ooc,
     });
@@ -89,7 +89,7 @@ pub fn register(server: &mut Server) {
         topic: "Communication",
         help: CommandHelp {
             short: "Send a message on the Gossip channel",
-            body: None,
+            body: Some("Usage:\n  gossip <message>\n  . Heard a rumor about the watchtower."),
         },
         handler: cmd_gossip,
     });
@@ -100,7 +100,7 @@ pub fn register(server: &mut Server) {
         topic: "Communication",
         help: CommandHelp {
             short: "Send a message on the Newbie channel (level 1-5)",
-            body: None,
+            body: Some("Usage:\n  newbie <message>\n  newbie Where is the weapon shop?"),
         },
         handler: cmd_newbie,
     });
@@ -111,7 +111,7 @@ pub fn register(server: &mut Server) {
         topic: "Communication",
         help: CommandHelp {
             short: "Send a message on the Auction channel",
-            body: None,
+            body: Some("Usage:\n  auction <message>\n  auc Selling iron sword, 20g."),
         },
         handler: cmd_auction,
     });

@@ -32,21 +32,29 @@ The engine organizes staff into five hierarchical access levels. Commands are ga
 - `@award <xp>` — Grants XP to yourself (for testing). Currently the only implemented staff command.
 - (Planned: `@area`, `@dig`, `@link`, `@set`, `@desc`, `@portal`, `@mob`, `@item`, `@load`, `@validate` — see [Builder Manual](builder_manual.md))
 
-### Immortal Commands (planned)
+### Immortal Commands
 
 - `goto <room_id / player>` — Teleports the immortal instantly to the specified room or player.
 - `at <room_id / player> <command>` — Executes a command at the location of the specified target without moving the immortal.
-- `force <player> <command>` — Forces a player to execute a command.
-- `stat <target / item / room>` — Inspects the raw ECS components, attributes, and variables of an entity.
-- `owhere` / `olocate <item_id>` — Locates all instances of a specific item template in the world.
+- `force <player> <command>` — Forces a player or mob to execute a command.
+- `stat <target / item / room>` — Inspects detailed entity stats and properties.
+- `@locate [item|mob|player|room] <query>` — Locates items (including on floors and inside containers), mobs, players, or rooms across the world (replaces `olocate`).
+- `@load <template_id> [count] [player]` (alias: `@spawn`) — Spawns an item into your inventory (or a target player's inventory) or a mob into the current room.
+- `@starter <player|self> [class_id]` — Grants a player their class starter equipment.
+- `slay <mob_or_player>` — Instantly kills a mob or player in the current room.
+- `purge [target|all|all.<query>]` — Despawns mobs and floor items in the current room.
 - `gecho <text>` — Broadcasts a message to the entire server.
-- `immtalk <text>` — Sends a message on the private Immortal-only chat channel (alias: `imm`).
+- `immtalk <text>` — Sends a message on the private staff chat channel (alias: `imm`).
 - `wizwho` — Lists all online staff and their current access level/visibility status.
-- `wizin` — Toggles Incognito mode (hides your presence from players).
-- `holylight` — Toggles Holy Light mode (lets you see hidden exits, invisible targets, and incognito staff).
+- `wizin [status|off|0-4|rank]` — Sets staff invisibility level (`0`/`off`, `1` Player, `2` Builder, `3` Immortal, `4` Admin).
+- `holylight` — Toggles Holy Light mode (lets you see hidden exits/portals, unlisted scenery items, invisible targets, and—for Admins—all `wizin` staff).
 - `@teleport <entity> <room_id>` — Teleports the specified entity to another room.
-- `switch <mob_id>` — Possesses an NPC, taking control of its actions.
+- `switch <mob>` — Possesses an NPC, taking full control of its movement, inventory, and combat while keeping access to staff commands.
 - `return` — Releases control of a possessed NPC, returning to the immortal character.
+
+> **Multi-character login:** Immortal and higher accounts can log into multiple different characters at the same time. Logging into a character that is already online takes over that character's session.
+>
+> **Exact-match safety:** `quit` and `shutdown` must be typed out in full (prefix abbreviations are rejected). Typing `quit` in-game returns to the character selection menu without disconnecting.
 
 ### God Commands (planned)
 
@@ -69,11 +77,12 @@ The engine organizes staff into five hierarchical access levels. Commands are ga
 
 ### Incognito Mode (`wizin`)
 
-When an immortal toggles `wizin`, they are hidden from standard gameplay systems:
+Staff invisibility uses numeric levels (`0`–`4`) or rank names (`off`, `player`, `builder`, `immortal`, `god`, `admin`):
 
-- They are omitted from the public `who` list.
-- Normal players looking at a room containing an incognito immortal will only see `"You sense a presence here."` rather than the immortal's name and description.
-- Staff members with `God` access or higher who have `holylight` enabled can see through incognito mode.
+- Levels `1`–`3` hide you from characters whose access level is strictly below that level.
+- Level `4` (Admin invisibility) hides you from everyone **except** Admins who have `holylight` explicitly enabled.
+- Hidden staff are omitted from the public `who` list and from room displays for observers who cannot see them.
+- Admins with `holylight` turned on can always see everyone, regardless of `wizin` level.
 
 ### Holy Light (`holylight`)
 

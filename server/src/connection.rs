@@ -84,8 +84,13 @@ pub trait Connection: Send {
     fn id(&self) -> &str;
     fn entity(&self) -> Option<Entity>;
     fn set_entity(&mut self, entity: Entity);
+    fn clear_entity(&mut self) {}
     fn disconnect(&mut self);
     fn is_disconnected(&self) -> bool;
+    fn request_logout(&mut self) {}
+    fn take_logout_requested(&mut self) -> bool {
+        false
+    }
     fn flags(&self) -> ConnectionFlags;
     fn set_flags(&mut self, flags: ConnectionFlags);
     fn access_level(&self) -> AccessLevel {
@@ -149,6 +154,12 @@ pub trait Connection: Send {
     fn take_switch_action(&mut self) -> Option<SwitchAction> {
         None
     }
+
+    fn request_editor(&mut self, _session: crate::LineEditorSession) {}
+
+    fn take_pending_editor(&mut self) -> Option<crate::LineEditorSession> {
+        None
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -168,6 +179,8 @@ pub struct TelnetConnection {
     in_preview: bool,
     pending_preview_action: Option<PreviewAction>,
     pending_switch_action: Option<SwitchAction>,
+    logout_requested: bool,
+    pending_editor: Option<crate::LineEditorSession>,
 }
 
 impl TelnetConnection {
@@ -184,6 +197,8 @@ impl TelnetConnection {
             in_preview: false,
             pending_preview_action: None,
             pending_switch_action: None,
+            logout_requested: false,
+            pending_editor: None,
         };
         (conn, rx)
     }
@@ -200,6 +215,8 @@ impl TelnetConnection {
             in_preview: false,
             pending_preview_action: None,
             pending_switch_action: None,
+            logout_requested: false,
+            pending_editor: None,
         }
     }
 }
@@ -237,12 +254,24 @@ impl Connection for TelnetConnection {
         self.entity = Some(entity);
     }
 
+    fn clear_entity(&mut self) {
+        self.entity = None;
+    }
+
     fn disconnect(&mut self) {
         self.tx.take();
     }
 
     fn is_disconnected(&self) -> bool {
         self.tx.is_none()
+    }
+
+    fn request_logout(&mut self) {
+        self.logout_requested = true;
+    }
+
+    fn take_logout_requested(&mut self) -> bool {
+        std::mem::take(&mut self.logout_requested)
     }
 
     fn flags(&self) -> ConnectionFlags {
@@ -312,6 +341,14 @@ impl Connection for TelnetConnection {
     fn take_switch_action(&mut self) -> Option<SwitchAction> {
         self.pending_switch_action.take()
     }
+
+    fn request_editor(&mut self, session: crate::LineEditorSession) {
+        self.pending_editor = Some(session);
+    }
+
+    fn take_pending_editor(&mut self) -> Option<crate::LineEditorSession> {
+        self.pending_editor.take()
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -329,6 +366,8 @@ pub struct WsConnection {
     in_preview: bool,
     pending_preview_action: Option<PreviewAction>,
     pending_switch_action: Option<SwitchAction>,
+    logout_requested: bool,
+    pending_editor: Option<crate::LineEditorSession>,
 }
 
 impl WsConnection {
@@ -345,6 +384,8 @@ impl WsConnection {
             in_preview: false,
             pending_preview_action: None,
             pending_switch_action: None,
+            logout_requested: false,
+            pending_editor: None,
         };
         (conn, rx)
     }
@@ -361,6 +402,8 @@ impl WsConnection {
             in_preview: false,
             pending_preview_action: None,
             pending_switch_action: None,
+            logout_requested: false,
+            pending_editor: None,
         }
     }
 }
@@ -398,12 +441,24 @@ impl Connection for WsConnection {
         self.entity = Some(entity);
     }
 
+    fn clear_entity(&mut self) {
+        self.entity = None;
+    }
+
     fn disconnect(&mut self) {
         self.tx.take();
     }
 
     fn is_disconnected(&self) -> bool {
         self.tx.is_none()
+    }
+
+    fn request_logout(&mut self) {
+        self.logout_requested = true;
+    }
+
+    fn take_logout_requested(&mut self) -> bool {
+        std::mem::take(&mut self.logout_requested)
     }
 
     fn flags(&self) -> ConnectionFlags {
@@ -472,6 +527,14 @@ impl Connection for WsConnection {
 
     fn take_switch_action(&mut self) -> Option<SwitchAction> {
         self.pending_switch_action.take()
+    }
+
+    fn request_editor(&mut self, session: crate::LineEditorSession) {
+        self.pending_editor = Some(session);
+    }
+
+    fn take_pending_editor(&mut self) -> Option<crate::LineEditorSession> {
+        self.pending_editor.take()
     }
 }
 

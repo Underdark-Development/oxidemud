@@ -242,7 +242,7 @@ pub fn register(server: &mut Server) {
         topic: "Items",
         help: CommandHelp {
             short: "List your carried items",
-            body: None,
+            body: Some("Usage:\n  inventory"),
         },
         handler: cmd_inventory,
     });
@@ -253,7 +253,7 @@ pub fn register(server: &mut Server) {
         topic: "Items",
         help: CommandHelp {
             short: "Show what you are wearing and wielding",
-            body: None,
+            body: Some("Usage:\n  equipment"),
         },
         handler: cmd_equipment,
     });
@@ -264,7 +264,7 @@ pub fn register(server: &mut Server) {
         topic: "Items",
         help: CommandHelp {
             short: "Wear a piece of armor",
-            body: None,
+            body: Some("Usage:\n  wear <item>\n  wear leather vest"),
         },
         handler: cmd_wear,
     });
@@ -275,7 +275,7 @@ pub fn register(server: &mut Server) {
         topic: "Items",
         help: CommandHelp {
             short: "Wield a weapon",
-            body: None,
+            body: Some("Usage:\n  wield <weapon>\n  wield iron sword"),
         },
         handler: cmd_wield,
     });
@@ -297,7 +297,7 @@ pub fn register(server: &mut Server) {
         topic: "Items",
         help: CommandHelp {
             short: "Inspect an item or target",
-            body: None,
+            body: Some("Usage:\n  examine <item_or_target>\n  exa backpack"),
         },
         handler: cmd_examine,
     });
@@ -308,7 +308,7 @@ pub fn register(server: &mut Server) {
         topic: "Items",
         help: CommandHelp {
             short: "Pick up an item",
-            body: None,
+            body: Some("Usage:\n  get <item>\n  get all\n  get all.<item>\n  get <item> <container>\n  get all <container>\n  get all.sword bag"),
         },
         handler: cmd_get,
     });
@@ -319,7 +319,7 @@ pub fn register(server: &mut Server) {
         topic: "Items",
         help: CommandHelp {
             short: "Drop an item",
-            body: None,
+            body: Some("Usage:\n  drop <item>\n  drop all\n  drop all.<item>\n  drop all.apple"),
         },
         handler: cmd_drop,
     });
@@ -330,7 +330,7 @@ pub fn register(server: &mut Server) {
         topic: "Items",
         help: CommandHelp {
             short: "Put an item into a container",
-            body: None,
+            body: Some("Usage:\n  put <item> <container>\n  put all <container>\n  put all.<item> <container>\n  put potion backpack"),
         },
         handler: cmd_put,
     });
@@ -341,7 +341,7 @@ pub fn register(server: &mut Server) {
         topic: "Items",
         help: CommandHelp {
             short: "Give an item to someone",
-            body: None,
+            body: Some("Usage:\n  give <item> <target>\n  give all <target>\n  give all.<item> <target>\n  give bread guard"),
         },
         handler: cmd_give,
     });
@@ -352,7 +352,7 @@ pub fn register(server: &mut Server) {
         topic: "Items",
         help: CommandHelp {
             short: "Take all items from a corpse",
-            body: None,
+            body: Some("Usage:\n  loot\n  loot <corpse>"),
         },
         handler: cmd_loot,
     });
@@ -363,7 +363,7 @@ pub fn register(server: &mut Server) {
         topic: "Items",
         help: CommandHelp {
             short: "Repair damaged equipment at a blacksmith",
-            body: None,
+            body: Some("Usage:\n  repair <item>\n  repair all"),
         },
         handler: cmd_repair,
     });
@@ -1285,11 +1285,18 @@ pub fn cmd_get(
 
     let mut picked_up = 0usize;
     for item in matched_items {
-        let is_gettable = if let Ok(mut q) = world.query_one::<&core::components::ItemFlags>(item) {
-            q.get().map(|f| f.is_gettable()).unwrap_or(true)
-        } else {
-            true
-        };
+        let (is_gettable, is_unlisted) =
+            if let Ok(mut q) = world.query_one::<&core::components::ItemFlags>(item) {
+                q.get()
+                    .map(|f| (f.is_gettable(), f.is_unlisted()))
+                    .unwrap_or((true, false))
+            } else {
+                (true, false)
+            };
+
+        if is_multi && is_unlisted {
+            continue;
+        }
 
         if !is_gettable {
             if !is_multi {

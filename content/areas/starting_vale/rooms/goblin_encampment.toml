@@ -8,7 +8,7 @@ A splintered trapdoor is set into the ground near the tent, half-hidden under a 
 """
 
 flags = ["no_teleport"]
-portals = [{keyword = "crack", dest = "ruined_watchtower", description = "A crack in the tower wall, leading back into the ruined watchtower.", flags = []}]
+portals = [{keyword = "crack", dest = "ruined_watchtower", description = "A crack in the tower wall, leading back into the ruined watchtower.", flags = ["hidden"]}]
 
 [exits]
 down = "starting_vale:hidden_undercroft"

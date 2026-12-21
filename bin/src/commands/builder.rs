@@ -151,7 +151,7 @@ pub fn register(server: &mut Server) {
         topic: "Admin",
         help: CommandHelp {
             short: "Award experience points to yourself",
-            body: None,
+            body: Some("Usage:\n  @award <xp>\n  @award 500"),
         },
         handler: cmd_award,
     });
@@ -162,7 +162,7 @@ pub fn register(server: &mut Server) {
         topic: "Builder",
         help: CommandHelp {
             short: "Manage area templates",
-            body: None,
+            body: Some("Usage:\n  @area list\n  @area show [area_id]\n  @area desc show|raw|edit [area_id]\n  @area create <area_id> <name>\n  @area set <area_id> <field> <value>\n  @area delete <area_id>"),
         },
         handler: cmd_area,
     });
@@ -173,7 +173,7 @@ pub fn register(server: &mut Server) {
         topic: "Builder",
         help: CommandHelp {
             short: "Dig a new room and exit in a specified direction",
-            body: None,
+            body: Some("Usage:\n  @dig <direction> <room_id> [room_name]\n  @dig north crypt_entry Crypt Entrance"),
         },
         handler: cmd_dig,
     });
@@ -184,7 +184,7 @@ pub fn register(server: &mut Server) {
         topic: "Builder",
         help: CommandHelp {
             short: "Link an exit direction to an existing room key",
-            body: None,
+            body: Some("Usage:\n  @link <direction> <area:room_id>\n  @link north starting_vale:town_square"),
         },
         handler: cmd_link,
     });
@@ -195,7 +195,7 @@ pub fn register(server: &mut Server) {
         topic: "Builder",
         help: CommandHelp {
             short: "Remove an exit link in a specified direction",
-            body: None,
+            body: Some("Usage:\n  @unlink <direction>\n  @unlink north"),
         },
         handler: cmd_unlink,
     });
@@ -206,7 +206,7 @@ pub fn register(server: &mut Server) {
         topic: "Builder",
         help: CommandHelp {
             short: "Set entity or room properties",
-            body: None,
+            body: Some("Usage:\n  @set room name <name>\n  @set room desc <text>\n  @set room flags <flag1,flag2>\n  @set <target> <field> <value>"),
         },
         handler: cmd_set,
     });
@@ -216,8 +216,8 @@ pub fn register(server: &mut Server) {
         access: AccessLevel::Builder,
         topic: "Builder",
         help: CommandHelp {
-            short: "Set the description of the current room",
-            body: None,
+            short: "View or edit the description of the current room",
+            body: Some("Usage:\n  @desc show\n  @desc raw\n  @desc edit\n  @desc set <text>\n  @desc <text>"),
         },
         handler: cmd_desc,
     });
@@ -228,7 +228,7 @@ pub fn register(server: &mut Server) {
         topic: "Builder",
         help: CommandHelp {
             short: "Manage room instances",
-            body: None,
+            body: Some("Usage:\n  @room list [area_id]\n  @room show [area:room_id]\n  @room create <room_id> <name>\n  @room delete <area:room_id>"),
         },
         handler: cmd_room,
     });
@@ -239,7 +239,7 @@ pub fn register(server: &mut Server) {
         topic: "Builder",
         help: CommandHelp {
             short: "Manage room portals",
-            body: None,
+            body: Some("Usage:\n  @portal list\n  @portal show <keyword>\n  @portal create <keyword> <area:room_id>\n  @portal room_desc <keyword> show|raw|edit|<text>\n  @portal desc <keyword> show|raw|edit|<text>\n  @portal delete <keyword>"),
         },
         handler: cmd_portal,
     });
@@ -250,7 +250,7 @@ pub fn register(server: &mut Server) {
         topic: "Builder",
         help: CommandHelp {
             short: "Manage mob templates and spawn/despawn",
-            body: None,
+            body: Some("Usage:\n  @mob list\n  @mob show <mob_id>\n  @mob desc <mob_id> show|raw|edit|<text>\n  @mob create <mob_id> <name>\n  @mob set <mob_id> <field> <value>\n  @mob spawn <mob_id>\n  @mob delete <mob_id>"),
         },
         handler: cmd_mob,
     });
@@ -261,7 +261,7 @@ pub fn register(server: &mut Server) {
         topic: "Builder",
         help: CommandHelp {
             short: "Manage item templates",
-            body: None,
+            body: Some("Usage:\n  @item list\n  @item show <item_id>\n  @item desc <item_id> show|raw|edit|<text>\n  @item create <item_id> <name>\n  @item set <item_id> <field> <value>\n  @item delete <item_id>"),
         },
         handler: cmd_item,
     });
@@ -272,7 +272,7 @@ pub fn register(server: &mut Server) {
         topic: "Builder",
         help: CommandHelp {
             short: "Load an item or mob template into the game",
-            body: None,
+            body: Some("Usage:\n  @load <item_or_mob_id> [count] [player]\n  @spawn iron_sword\n  @load healing_potion 3\n  @load healing_potion 1 Alice"),
         },
         handler: cmd_load,
     });
@@ -283,7 +283,7 @@ pub fn register(server: &mut Server) {
         topic: "Builder",
         help: CommandHelp {
             short: "Validate content templates for integrity errors",
-            body: None,
+            body: Some("Usage:\n  @validate"),
         },
         handler: cmd_validate,
     });
@@ -307,7 +307,7 @@ pub fn register(server: &mut Server) {
         topic: "Immortal",
         help: CommandHelp {
             short: "Teleport directly to a room key or player",
-            body: None,
+            body: Some("Usage:\n  goto <area:room_id|player>\n  goto starting_vale:town_square\n  goto Alice"),
         },
         handler: cmd_goto,
     });
@@ -318,7 +318,7 @@ pub fn register(server: &mut Server) {
         topic: "Immortal",
         help: CommandHelp {
             short: "Execute a command at a distant room or player",
-            body: None,
+            body: Some("Usage:\n  at <area:room_id|player> <command>\n  at Alice look\n  at starting_vale:town_square @load goblin"),
         },
         handler: cmd_at,
     });
@@ -329,7 +329,7 @@ pub fn register(server: &mut Server) {
         topic: "Immortal",
         help: CommandHelp {
             short: "Force a target player or mob to execute a command",
-            body: None,
+            body: Some("Usage:\n  force <target> <command>\n  force guard say Halt!"),
         },
         handler: cmd_force,
     });
@@ -340,20 +340,55 @@ pub fn register(server: &mut Server) {
         topic: "Immortal",
         help: CommandHelp {
             short: "Display detailed entity stats and ECS components",
-            body: None,
+            body: Some("Usage:\n  stat <target>\n  stat self\n  stat goblin"),
         },
         handler: cmd_stat,
     });
     server.register_command(Command {
-        name: "olocate",
+        name: "@locate",
         aliases: &[],
         access: AccessLevel::Immortal,
         topic: "Immortal",
         help: CommandHelp {
-            short: "Locate all instances of an item in the world",
-            body: None,
+            short: "Locate items, mobs, players, or rooms in the world",
+            body: Some(
+                "Usage:\n  @locate <query>\n  @locate item <name_or_template_id>\n  @locate mob <name_or_template_id>\n  @locate player <name>\n  @locate room <name_or_key>",
+            ),
         },
-        handler: cmd_olocate,
+        handler: cmd_locate,
+    });
+    server.register_command(Command {
+        name: "@starter",
+        aliases: &[],
+        access: AccessLevel::Immortal,
+        topic: "Immortal",
+        help: CommandHelp {
+            short: "Grant a player their class starter equipment",
+            body: Some("Usage:\n  @starter self\n  @starter <player> [class_id]"),
+        },
+        handler: cmd_starter,
+    });
+    server.register_command(Command {
+        name: "slay",
+        aliases: &[],
+        access: AccessLevel::Immortal,
+        topic: "Immortal",
+        help: CommandHelp {
+            short: "Instantly kill a mob or player in the current room",
+            body: Some("Usage:\n  slay <mob_or_player>"),
+        },
+        handler: cmd_slay,
+    });
+    server.register_command(Command {
+        name: "purge",
+        aliases: &[],
+        access: AccessLevel::Immortal,
+        topic: "Immortal",
+        help: CommandHelp {
+            short: "Despawn mobs and floor items in the current room",
+            body: Some("Usage:\n  purge\n  purge all\n  purge all.goblin\n  purge <mob_or_item>"),
+        },
+        handler: cmd_purge,
     });
     server.register_command(Command {
         name: "gecho",
@@ -362,7 +397,7 @@ pub fn register(server: &mut Server) {
         topic: "Immortal",
         help: CommandHelp {
             short: "Broadcast a message to all connected players",
-            body: None,
+            body: Some("Usage:\n  gecho <message>\n  gecho Server restart in 5 minutes."),
         },
         handler: cmd_gecho,
     });
@@ -373,7 +408,7 @@ pub fn register(server: &mut Server) {
         topic: "Builder",
         help: CommandHelp {
             short: "Send a message to the staff channel",
-            body: None,
+            body: Some("Usage:\n  immtalk <message>\n  imm Checking the ruined watchtower."),
         },
         handler: cmd_immtalk,
     });
@@ -384,7 +419,7 @@ pub fn register(server: &mut Server) {
         topic: "Builder",
         help: CommandHelp {
             short: "List all online staff members and their ranks",
-            body: None,
+            body: Some("Usage:\n  wizwho"),
         },
         handler: cmd_wizwho,
     });
@@ -395,7 +430,9 @@ pub fn register(server: &mut Server) {
         topic: "Builder",
         help: CommandHelp {
             short: "Toggle staff invisibility",
-            body: None,
+            body: Some(
+                "Usage:\n  wizin [status|off|0-4|rank]\n  wizin 2\n  wizin immortal\n  wizin off",
+            ),
         },
         handler: cmd_wizin,
     });
@@ -406,7 +443,7 @@ pub fn register(server: &mut Server) {
         topic: "Builder",
         help: CommandHelp {
             short: "Toggle holy light to see all dark/hidden areas",
-            body: None,
+            body: Some("Usage:\n  holylight"),
         },
         handler: cmd_holylight,
     });
@@ -417,7 +454,7 @@ pub fn register(server: &mut Server) {
         topic: "Immortal",
         help: CommandHelp {
             short: "Teleport another player to a room key or player",
-            body: None,
+            body: Some("Usage:\n  @teleport <player> <area:room_id|target_player>\n  @teleport Alice starting_vale:town_square"),
         },
         handler: cmd_teleport,
     });
@@ -428,7 +465,7 @@ pub fn register(server: &mut Server) {
         topic: "God",
         help: CommandHelp {
             short: "Possess and control an NPC mob body",
-            body: None,
+            body: Some("Usage:\n  switch <mob>\n  switch guard"),
         },
         handler: cmd_switch,
     });
@@ -439,7 +476,7 @@ pub fn register(server: &mut Server) {
         topic: "God",
         help: CommandHelp {
             short: "Return to your original body after possessing a mob",
-            body: None,
+            body: Some("Usage:\n  return"),
         },
         handler: cmd_return,
     });
@@ -817,68 +854,442 @@ pub fn cmd_stat(
     }
 }
 
-pub fn cmd_olocate(
+pub fn cmd_locate(
     world: &mut World,
     conn: &mut dyn Connection,
     _name: &str,
     args: &str,
     _registry: &ConnectionRegistry,
 ) {
-    let query = args.trim().to_lowercase();
-    if query.is_empty() {
-        conn.send_line("Usage: olocate <item_name_or_template_id>");
+    let raw = args.trim();
+    if raw.is_empty() {
+        conn.send_line("Usage: @locate [item|mob|player|room] <query>");
         return;
     }
 
-    conn.send_line(&format!("Locating items matching '{query}':"));
+    let (filter, query) = match raw.split_once(char::is_whitespace) {
+        Some((head, rest)) => match head.to_lowercase().as_str() {
+            "item" | "items" => ("item", rest.trim().to_lowercase()),
+            "mob" | "mobs" | "npc" => ("mob", rest.trim().to_lowercase()),
+            "player" | "players" => ("player", rest.trim().to_lowercase()),
+            "room" | "rooms" => ("room", rest.trim().to_lowercase()),
+            _ => ("all", raw.to_lowercase()),
+        },
+        None => ("all", raw.to_lowercase()),
+    };
+
+    if query.is_empty() {
+        conn.send_line("Usage: @locate [item|mob|player|room] <query>");
+        return;
+    }
+
+    conn.send_line(&format!("Locating ({filter}) matching '{query}':"));
     let mut found = false;
 
-    let mut q = world.query::<(&core::Item, &core::Name)>();
-    for (entity, (item, name)) in q.iter() {
-        if item.template_id.to_lowercase() == query || name.0.to_lowercase().contains(&query) {
-            found = true;
-            let mut holder_info = "Unknown location".to_string();
+    if filter == "all" || filter == "item" {
+        let mut q = world.query::<(&core::Item, &core::Name)>();
+        for (entity, (item, name)) in q.iter() {
+            if item.template_id.to_lowercase() == query || name.0.to_lowercase().contains(&query) {
+                found = true;
+                let mut holder_info = "Unknown location".to_string();
 
-            let mut q_inv = world.query::<(&core::Inventory, &core::Name)>();
-            for (_, (inv, owner_name)) in q_inv.iter() {
-                if inv.0.contains(&entity) {
-                    holder_info = format!("In inventory of {}", owner_name.0);
+                for (_, (inv, owner_name)) in
+                    world.query::<(&core::Inventory, &core::Name)>().iter()
+                {
+                    if inv.0.contains(&entity) {
+                        holder_info = format!("In inventory of {}", owner_name.0);
+                    }
                 }
-            }
-
-            let mut q_eq = world.query::<(&core::Equipment, &core::Name)>();
-            for (_, (eq, owner_name)) in q_eq.iter() {
-                if eq.slots.iter().any(|(_, item_ent)| *item_ent == entity) {
-                    holder_info = format!("Equipped on {}", owner_name.0);
+                for (_, (eq, owner_name)) in world.query::<(&core::Equipment, &core::Name)>().iter()
+                {
+                    if eq.slots.iter().any(|(_, item_ent)| *item_ent == entity) {
+                        holder_info = format!("Equipped on {}", owner_name.0);
+                    }
                 }
-            }
-
-            let mut q_floor = world.query::<(&core::FloorItems, &core::Room, &core::RoomKey)>();
-            for (_, (floor, room, room_key)) in q_floor.iter() {
-                if floor.0.contains(&entity) {
-                    holder_info = format!("On floor of '{}' ({})", room.name, room_key.0);
+                for (_, (floor, room, room_key)) in world
+                    .query::<(&core::FloorItems, &core::Room, &core::RoomKey)>()
+                    .iter()
+                {
+                    if floor.0.contains(&entity) {
+                        holder_info = format!("On floor of '{}' ({})", room.name, room_key.0);
+                    }
                 }
-            }
-
-            let mut q_cont = world.query::<(&core::components::ItemContainer, &core::Name)>();
-            for (_, (cont, cont_name)) in q_cont.iter() {
-                if cont.contents.contains(&entity) {
-                    holder_info = format!("Inside container '{}'", cont_name.0);
+                for (_, (cont, cont_name)) in world
+                    .query::<(&core::components::ItemContainer, &core::Name)>()
+                    .iter()
+                {
+                    if cont.contents.contains(&entity) {
+                        holder_info = format!("Inside container '{}'", cont_name.0);
+                    }
                 }
-            }
 
-            conn.send_line(&format!(
-                "  Item: {} (ID: {}) — {}",
-                name.0,
-                entity.id(),
-                holder_info
-            ));
+                conn.send_line(&format!(
+                    "  [Item] {} ({}, ID: {}) — {}",
+                    name.0,
+                    item.template_id,
+                    entity.id(),
+                    holder_info
+                ));
+            }
+        }
+    }
+
+    if filter == "all" || filter == "mob" {
+        for (entity, (npc, name, pos)) in world
+            .query::<(&core::Npc, &core::Name, &core::Position)>()
+            .iter()
+        {
+            if npc.template_id.to_lowercase() == query || name.0.to_lowercase().contains(&query) {
+                found = true;
+                let room_info = world
+                    .query_one::<(&core::Room, &core::RoomKey)>(pos.room)
+                    .ok()
+                    .and_then(|mut q| q.get().map(|(r, rk)| format!("'{}' ({})", r.name, rk.0)))
+                    .unwrap_or_else(|| "Unknown room".to_string());
+                conn.send_line(&format!(
+                    "  [Mob] {} ({}, ID: {}) — in {room_info}",
+                    name.0,
+                    npc.template_id,
+                    entity.id()
+                ));
+            }
+        }
+    }
+
+    if filter == "all" || filter == "player" {
+        for (entity, (_, name, pos)) in world
+            .query::<(&core::Player, &core::Name, &core::Position)>()
+            .iter()
+        {
+            if name.0.to_lowercase().contains(&query) {
+                found = true;
+                let room_info = world
+                    .query_one::<(&core::Room, &core::RoomKey)>(pos.room)
+                    .ok()
+                    .and_then(|mut q| q.get().map(|(r, rk)| format!("'{}' ({})", r.name, rk.0)))
+                    .unwrap_or_else(|| "Unknown room".to_string());
+                conn.send_line(&format!(
+                    "  [Player] {} (ID: {}) — in {room_info}",
+                    name.0,
+                    entity.id()
+                ));
+            }
+        }
+    }
+
+    if filter == "all" || filter == "room" {
+        for (entity, (room, room_key)) in world.query::<(&core::Room, &core::RoomKey)>().iter() {
+            if room_key.0.to_lowercase().contains(&query)
+                || room.name.to_lowercase().contains(&query)
+            {
+                found = true;
+                conn.send_line(&format!(
+                    "  [Room] {} ({}, ID: {})",
+                    room.name,
+                    room_key.0,
+                    entity.id()
+                ));
+            }
         }
     }
 
     if !found {
-        conn.send_line("  No matching items found.");
+        conn.send_line("  No matches found.");
     }
+}
+
+pub fn cmd_starter(
+    world: &mut World,
+    conn: &mut dyn Connection,
+    _name: &str,
+    args: &str,
+    registry: &ConnectionRegistry,
+) {
+    let parts: Vec<&str> = args.split_whitespace().collect();
+    if parts.is_empty() {
+        conn.send_line("Usage: @starter <player|self> [class_id]");
+        return;
+    }
+    let Some(executor) = conn.entity() else {
+        return;
+    };
+    let target = if parts[0].eq_ignore_ascii_case("self") {
+        executor
+    } else {
+        match find_player_by_name(world, parts[0]) {
+            Some(p) => p,
+            None => {
+                conn.send_line(&format!("Player '{}' not found online.", parts[0]));
+                return;
+            }
+        }
+    };
+    let class_id = match parts.get(1) {
+        Some(c) => (*c).to_string(),
+        None => match world
+            .query_one::<&core::Class>(target)
+            .ok()
+            .and_then(|mut q| q.get().map(|c| c.0.clone()))
+        {
+            Some(c) => c,
+            None => {
+                conn.send_line("Target has no class component. Specify a class_id.");
+                return;
+            }
+        },
+    };
+    let Some(templates) = oxide_server::preview::active_templates(conn) else {
+        conn.send_line("Templates unavailable.");
+        return;
+    };
+    match core::spawn_class_starting_items(world, target, &class_id, &templates) {
+        Ok(items) => {
+            tracing::warn!(
+                target: "audit",
+                executor = ?executor,
+                target = ?target,
+                class_id = %class_id,
+                count = items.len(),
+                "Granted starter equipment"
+            );
+            let target_name = core::get_name(world, target)
+                .map(|n| n.0)
+                .unwrap_or_else(|| "player".to_string());
+            if items.is_empty() {
+                conn.send_line(&format!(
+                    "Class '{class_id}' has no starter items to grant."
+                ));
+            } else {
+                let list = items.join(", ");
+                if target == executor {
+                    conn.send_line(&format!("Granted starter equipment ({class_id}): {list}."));
+                } else {
+                    conn.send_line(&format!(
+                        "Granted starter equipment ({class_id}) to {target_name}: {list}."
+                    ));
+                    super::common::send_to_online_player(
+                        registry,
+                        target,
+                        &format!("You have been granted starter equipment: {list}."),
+                    );
+                }
+            }
+        }
+        Err(e) => conn.send_line(&format!("Error: {e}")),
+    }
+}
+
+pub fn cmd_slay(
+    world: &mut World,
+    conn: &mut dyn Connection,
+    _name: &str,
+    args: &str,
+    registry: &ConnectionRegistry,
+) {
+    let query = args.trim();
+    if query.is_empty() {
+        conn.send_line("Usage: slay <mob_or_player>");
+        return;
+    }
+    let Some(executor) = conn.entity() else {
+        return;
+    };
+    let Some(room) = core::get_pos_room(world, executor) else {
+        conn.send_line("You are nowhere.");
+        return;
+    };
+
+    let candidates: Vec<(String, core::Entity)> = world
+        .query::<(&core::Name, &core::Position, &core::Health)>()
+        .iter()
+        .filter(|(e, (_, pos, _))| pos.room == room && *e != executor)
+        .map(|(e, (n, _, _))| (n.0.to_lowercase(), e))
+        .collect();
+    let target = match core::trie::trie_match(query, candidates) {
+        core::trie::TrieMatch::One(e) => Some(e),
+        core::trie::TrieMatch::Many(es) => es.into_iter().next(),
+        core::trie::TrieMatch::None => None,
+    };
+    let Some(target) = target else {
+        conn.send_line("They aren't here.");
+        return;
+    };
+
+    if world
+        .query_one::<&core::Switched>(target)
+        .is_ok_and(|mut q| q.get().is_some())
+    {
+        conn.send_line("That creature is currently possessed by staff. Use 'return' first.");
+        return;
+    }
+
+    let is_player = world
+        .query_one::<&core::Player>(target)
+        .is_ok_and(|mut q| q.get().is_some());
+    if is_player {
+        let target_access = core::effective_access_level(world, target);
+        if target_access >= conn.access_level() {
+            conn.send_line("You cannot slay staff of equal or higher rank.");
+            return;
+        }
+    }
+
+    let target_name = core::get_name(world, target)
+        .map(|n| n.0)
+        .unwrap_or_else(|| "them".to_string());
+    let cur_hp = world
+        .query_one::<&core::Health>(target)
+        .ok()
+        .and_then(|mut q| q.get().map(|h| h.current))
+        .unwrap_or(1);
+    let lethal = cur_hp.max(1).saturating_add(100);
+    let _ = core::systems::combat::apply_damage(
+        world,
+        executor,
+        target,
+        lethal,
+        core::DamageType::True,
+    );
+    tracing::warn!(
+        target: "audit",
+        executor = ?executor,
+        slain = %target_name,
+        "Immortal slay executed"
+    );
+    conn.send_line(&format!("You slay {target_name} in cold blood!"));
+    if is_player {
+        super::common::send_to_online_player(
+            registry,
+            target,
+            "A bolt of divine wrath strikes you down!",
+        );
+    }
+    registry.broadcast_to_room_except(
+        world,
+        room,
+        &format!("{target_name} collapses, struck down by divine wrath!\r\n"),
+        &[executor, target],
+    );
+}
+
+pub fn cmd_purge(
+    world: &mut World,
+    conn: &mut dyn Connection,
+    _name: &str,
+    args: &str,
+    _registry: &ConnectionRegistry,
+) {
+    let Some(executor) = conn.entity() else {
+        return;
+    };
+    let Some(room) = core::get_pos_room(world, executor) else {
+        conn.send_line("You are nowhere.");
+        return;
+    };
+    let query = args.trim();
+    let purge_all = query.is_empty() || query.eq_ignore_ascii_case("all");
+
+    let mut mob_count = 0usize;
+    let mut item_count = 0usize;
+    let mut skipped_possessed = 0usize;
+
+    if purge_all {
+        let mobs: Vec<core::Entity> = world
+            .query::<(&core::Npc, &core::Position)>()
+            .iter()
+            .filter(|(_, (_, pos))| pos.room == room)
+            .map(|(e, _)| e)
+            .collect();
+        for m in mobs {
+            if world
+                .query_one::<&core::Switched>(m)
+                .is_ok_and(|mut q| q.get().is_some())
+            {
+                skipped_possessed += 1;
+                continue;
+            }
+            if world.despawn(m).is_ok() {
+                mob_count += 1;
+            }
+        }
+        let items: Vec<core::Entity> = world
+            .query_one::<&mut core::FloorItems>(room)
+            .ok()
+            .and_then(|mut q| q.get().map(|f| std::mem::take(&mut f.0)))
+            .unwrap_or_default();
+        for it in items {
+            if world.despawn(it).is_ok() {
+                item_count += 1;
+            }
+        }
+    } else {
+        let mut mob_candidates = Vec::new();
+        for (e, (_, name, pos)) in world
+            .query::<(&core::Npc, &core::Name, &core::Position)>()
+            .iter()
+        {
+            if pos.room == room {
+                mob_candidates.push((name.0.to_lowercase(), e));
+            }
+        }
+        let matched_mobs: Vec<core::Entity> = match core::trie::trie_match(query, mob_candidates) {
+            core::trie::TrieMatch::One(e) => vec![e],
+            core::trie::TrieMatch::Many(es) => es,
+            core::trie::TrieMatch::None => Vec::new(),
+        };
+        for m in matched_mobs {
+            if world
+                .query_one::<&core::Switched>(m)
+                .is_ok_and(|mut q| q.get().is_some())
+            {
+                skipped_possessed += 1;
+                continue;
+            }
+            if world.despawn(m).is_ok() {
+                mob_count += 1;
+            }
+        }
+
+        let item_candidates: Vec<(String, core::Entity)> = world
+            .query_one::<&core::FloorItems>(room)
+            .ok()
+            .and_then(|mut q| {
+                q.get().map(|f| {
+                    f.0.iter()
+                        .filter_map(|&e| core::get_entity_name(world, e).map(|n| (n, e)))
+                        .collect()
+                })
+            })
+            .unwrap_or_default();
+        let matched_items: Vec<core::Entity> = match core::trie::trie_match(query, item_candidates)
+        {
+            core::trie::TrieMatch::One(e) => vec![e],
+            core::trie::TrieMatch::Many(es) => es,
+            core::trie::TrieMatch::None => Vec::new(),
+        };
+        if !matched_items.is_empty() {
+            if let Ok(mut q) = world.query_one::<&mut core::FloorItems>(room) {
+                if let Some(floor) = q.get() {
+                    floor.0.retain(|e| !matched_items.contains(e));
+                }
+            }
+            for it in matched_items {
+                if world.despawn(it).is_ok() {
+                    item_count += 1;
+                }
+            }
+        }
+    }
+
+    if mob_count == 0 && item_count == 0 && skipped_possessed == 0 {
+        conn.send_line("Nothing matched to purge.");
+        return;
+    }
+    let mut msg = format!("Purged {mob_count} mob(s) and {item_count} floor item(s).");
+    if skipped_possessed > 0 {
+        msg.push_str(&format!(" ({skipped_possessed} possessed mob(s) skipped.)"));
+    }
+    conn.send_line(&msg);
 }
 
 pub fn cmd_gecho(
@@ -968,6 +1379,19 @@ pub fn cmd_wizwho(
     }
 }
 
+fn wizin_rank_label(level: u8) -> (&'static str, &'static str) {
+    match level {
+        0 => ("Visible", "visible to everyone"),
+        1 => ("Builder", "hidden from players"),
+        2 => ("Immortal", "hidden from players and Builders"),
+        3 => ("God", "hidden from players and staff below God"),
+        _ => (
+            "Admin",
+            "hidden from everyone except Admins with holylight enabled",
+        ),
+    }
+}
+
 pub fn cmd_wizin(
     world: &mut World,
     conn: &mut dyn Connection,
@@ -976,7 +1400,7 @@ pub fn cmd_wizin(
     _registry: &ConnectionRegistry,
 ) {
     let entity = match conn.entity() {
-        Some(e) => e,
+        Some(e) => core::resolve_original_entity(world, e),
         None => return,
     };
     let self_access = conn.access_level();
@@ -986,26 +1410,43 @@ pub fn cmd_wizin(
         .and_then(|mut q| q.get().map(|w| w.0))
         .unwrap_or(0);
 
-    let target_wizin = if args.trim().is_empty() {
+    let arg = args.trim().to_lowercase();
+    if arg == "status" {
+        let (rank, desc) = wizin_rank_label(current_level);
+        conn.send_line(&format!("Wizin level: {current_level} ({rank}) — {desc}."));
+        conn.send_line(&format!(
+            "Levels: 0=visible, 1=Builder, 2=Immortal, 3=God, 4=Admin (max: {}).",
+            self_access as u8
+        ));
+        return;
+    }
+
+    let target_wizin = if arg.is_empty() {
         if current_level > 0 {
             0
         } else {
             self_access as u8
         }
     } else {
-        match args.trim().parse::<u8>() {
-            Ok(n) => {
-                if n > self_access as u8 {
-                    conn.send_line(&format!(
-                        "You cannot wizin higher than your rank level ({}).",
-                        self_access as u8
-                    ));
-                    return;
-                }
-                n
+        let parsed = match arg.as_str() {
+            "off" | "visible" | "player" | "0" => Some(0u8),
+            "builder" | "1" => Some(1u8),
+            "immortal" | "imm" | "2" => Some(2u8),
+            "god" | "3" => Some(3u8),
+            "admin" | "4" => Some(4u8),
+            _ => arg.parse::<u8>().ok(),
+        };
+        match parsed {
+            Some(n) if n <= self_access as u8 => n,
+            Some(_) => {
+                conn.send_line(&format!(
+                    "You cannot wizin higher than your rank level ({}).",
+                    self_access as u8
+                ));
+                return;
             }
-            Err(_) => {
-                conn.send_line("Usage: wizin [level]");
+            None => {
+                conn.send_line("Usage: wizin [0-4|off|builder|immortal|god|admin|status]");
                 return;
             }
         }
@@ -1016,7 +1457,10 @@ pub fn cmd_wizin(
         conn.send_line("You are now visible to all.");
     } else {
         let _ = world.insert(entity, (core::Wizin(target_wizin),));
-        conn.send_line(&format!("You are now wizin at level {}.", target_wizin));
+        let (rank, desc) = wizin_rank_label(target_wizin);
+        conn.send_line(&format!(
+            "You are now wizin at level {target_wizin} ({rank}) — {desc}."
+        ));
     }
 }
 
@@ -1277,15 +1721,6 @@ pub fn cmd_desc(
         Some(e) => e,
         None => return,
     };
-    let desc = args.trim();
-    if desc.is_empty() {
-        conn.send_line("Usage: @desc <room description>");
-        return;
-    }
-    if !require_preview_for_olc(conn) {
-        return;
-    }
-
     let room_entity = match world
         .query_one::<&core::Position>(entity)
         .ok()
@@ -1297,6 +1732,75 @@ pub fn cmd_desc(
             return;
         }
     };
+
+    let raw_args = args.trim();
+    let (sub, rest) = match raw_args.split_once(char::is_whitespace) {
+        Some((s, r)) => (s.to_lowercase(), r.trim()),
+        None => (raw_args.to_lowercase(), ""),
+    };
+
+    if raw_args.is_empty() || sub == "show" {
+        let current = core::get_room_desc(world, room_entity).unwrap_or_default();
+        if current.trim().is_empty() {
+            conn.send_line("(This room has no description.)");
+        } else {
+            super::common::send_to_conn(conn, &current);
+        }
+        return;
+    }
+
+    if sub == "raw" {
+        let current = core::get_room_desc(world, room_entity).unwrap_or_default();
+        if current.is_empty() {
+            conn.send_line("(This room has no description.)");
+        } else {
+            conn.send_line("--- Raw Room Description ---");
+            for (i, line) in current.lines().enumerate() {
+                conn.send_line(&format!("{:>3}: {line}", i + 1));
+            }
+            conn.send_line("----------------------------");
+        }
+        return;
+    }
+
+    if sub == "edit" {
+        if !require_preview_for_olc(conn) {
+            return;
+        }
+        let current = core::get_room_desc(world, room_entity).unwrap_or_default();
+        let room_key = world
+            .query_one::<&core::RoomKey>(room_entity)
+            .ok()
+            .and_then(|mut q| q.get().map(|k| k.0.clone()));
+        let title = room_key
+            .as_deref()
+            .map(|k| format!("Room description ({k})"))
+            .unwrap_or_else(|| "Room description".to_string());
+        conn.request_editor(oxide_server::LineEditorSession::new(
+            title,
+            &current,
+            oxide_server::EditorTarget::RoomDescription {
+                room_entity,
+                room_key,
+            },
+            conn.is_in_preview(),
+        ));
+        return;
+    }
+
+    let desc = if sub == "set" {
+        if rest.is_empty() {
+            conn.send_line("Usage: @desc set <room description>");
+            return;
+        }
+        rest
+    } else {
+        raw_args
+    };
+
+    if !require_preview_for_olc(conn) {
+        return;
+    }
 
     if let Ok(mut q) = world.query_one::<&mut core::Room>(room_entity) {
         if let Some(room) = q.get() {
@@ -1874,6 +2378,7 @@ pub fn cmd_portal(
                                 keyword: portal_name_str.clone(),
                                 dest: target_key_str.clone(),
                                 description: format!("A shimmering portal to {target_key_str}."),
+                                room_desc: None,
                                 flags: if is_hidden {
                                     vec!["hidden".to_string()]
                                 } else {
@@ -1984,8 +2489,215 @@ pub fn cmd_portal(
 
             conn.send_line(&format!("Portal '{}' is now hidden.", portal_name));
         }
+        "show" => {
+            if parts.len() < 2 {
+                conn.send_line("Usage: @portal show <portal_name>");
+                return;
+            }
+            let portal_name = parts[1];
+            let mut portals = world
+                .query_one::<&mut core::RoomPortals>(current_room)
+                .ok()
+                .and_then(|mut q| q.get().map(|p| p.0.clone()))
+                .unwrap_or_default();
+            let mut updated = false;
+            for p in &mut portals {
+                if p.keyword == portal_name {
+                    p.flags &= !core::PORTAL_HIDDEN;
+                    updated = true;
+                }
+            }
+            if !updated {
+                conn.send_line(&format!("Portal '{}' not found.", portal_name));
+                return;
+            }
+            let _ = world.insert(current_room, (core::RoomPortals(portals),));
+            let current_room_key = world
+                .query_one::<&core::RoomKey>(current_room)
+                .ok()
+                .and_then(|mut q| q.get().map(|k| k.0.clone()))
+                .unwrap_or_default();
+            if !current_room_key.is_empty() {
+                let (current_area_id, current_room_id) = current_room_key
+                    .split_once(':')
+                    .map(|(a, r)| (a.to_string(), r.to_string()))
+                    .unwrap_or_default();
+                let portal_name_str = portal_name.to_string();
+                let _ = oxide_server::preview::update_active_templates(conn, move |reg| {
+                    if let Some(area) = reg.areas.get_mut(&current_area_id) {
+                        if let Some(room) = area.rooms.get_mut(&current_room_id) {
+                            for p in &mut room.portals {
+                                if p.keyword == portal_name_str {
+                                    p.flags.retain(|f| f != "hidden");
+                                }
+                            }
+                        }
+                    }
+                });
+                stage_room_by_key(conn, &current_room_key);
+            }
+            conn.send_line(&format!("Portal '{}' is now visible.", portal_name));
+        }
+        "list" => {
+            let portals = world
+                .query_one::<&core::RoomPortals>(current_room)
+                .ok()
+                .and_then(|mut q| q.get().map(|p| p.0.clone()))
+                .unwrap_or_default();
+            if portals.is_empty() {
+                conn.send_line("No portals in this room.");
+            } else {
+                conn.send_line("Room portals:");
+                for p in portals {
+                    let hidden = if p.is_hidden() { " [hidden]" } else { "" };
+                    let rd = p.room_desc.as_deref().unwrap_or("(none)");
+                    conn.send_line(&format!(
+                        "  {} {hidden} — desc: '{}' | room_desc: '{}'",
+                        p.keyword, p.description, rd
+                    ));
+                }
+            }
+        }
+        "desc" | "room_desc" => {
+            let is_room_desc = parts[0] == "room_desc";
+            if parts.len() < 2 {
+                conn.send_line(&format!(
+                    "Usage: @portal {} <portal_name> [show|raw|edit|<text>]",
+                    parts[0]
+                ));
+                return;
+            }
+            let portal_name = parts[1];
+            let current_val = world
+                .query_one::<&core::RoomPortals>(current_room)
+                .ok()
+                .and_then(|mut q| {
+                    q.get().and_then(|portals| {
+                        portals
+                            .0
+                            .iter()
+                            .find(|p| p.keyword.eq_ignore_ascii_case(portal_name))
+                            .map(|p| {
+                                if is_room_desc {
+                                    p.room_desc.clone().unwrap_or_default()
+                                } else {
+                                    p.description.clone()
+                                }
+                            })
+                    })
+                });
+            let Some(current_text) = current_val else {
+                conn.send_line(&format!("Portal '{}' not found.", portal_name));
+                return;
+            };
+            let mode = parts
+                .get(2)
+                .map(|s| s.to_lowercase())
+                .unwrap_or_else(|| "show".into());
+            match mode.as_str() {
+                "show" => {
+                    if current_text.trim().is_empty() {
+                        conn.send_line("(empty)");
+                    } else {
+                        super::common::send_to_conn(conn, &current_text);
+                    }
+                }
+                "raw" => {
+                    for (i, line) in current_text.lines().enumerate() {
+                        conn.send_line(&format!("{:>3}: {line}", i + 1));
+                    }
+                }
+                "edit" => {
+                    let room_key = world
+                        .query_one::<&core::RoomKey>(current_room)
+                        .ok()
+                        .and_then(|mut q| q.get().map(|k| k.0.clone()));
+                    let label = if is_room_desc {
+                        "room description"
+                    } else {
+                        "description"
+                    };
+                    conn.request_editor(oxide_server::LineEditorSession::new(
+                        format!("Portal '{portal_name}' {label}"),
+                        &current_text,
+                        oxide_server::EditorTarget::PortalDescription {
+                            room_entity: current_room,
+                            room_key,
+                            keyword: portal_name.to_string(),
+                            is_room_desc,
+                        },
+                        conn.is_in_preview(),
+                    ));
+                }
+                _ => {
+                    let new_text = parts[2..].join(" ");
+                    let room_key = world
+                        .query_one::<&core::RoomKey>(current_room)
+                        .ok()
+                        .and_then(|mut q| q.get().map(|k| k.0.clone()));
+                    if let Ok(mut q) = world.query_one::<&mut core::RoomPortals>(current_room) {
+                        if let Some(portals) = q.get() {
+                            if let Some(p) = portals
+                                .0
+                                .iter_mut()
+                                .find(|p| p.keyword.eq_ignore_ascii_case(portal_name))
+                            {
+                                if is_room_desc {
+                                    p.room_desc = if new_text.trim().is_empty() {
+                                        None
+                                    } else {
+                                        Some(new_text.clone())
+                                    };
+                                } else {
+                                    p.description = new_text.clone();
+                                }
+                            }
+                        }
+                    }
+                    if let Some(ref key_str) = room_key {
+                        if let Some((area_id, room_id)) = key_str.split_once(':') {
+                            let area_id = area_id.to_string();
+                            let room_id = room_id.to_string();
+                            let kw = portal_name.to_string();
+                            let txt = new_text.clone();
+                            let _ =
+                                oxide_server::preview::update_active_templates(conn, move |reg| {
+                                    if let Some(area) = reg.areas.get_mut(&area_id) {
+                                        if let Some(room) = area.rooms.get_mut(&room_id) {
+                                            if let Some(p) = room
+                                                .portals
+                                                .iter_mut()
+                                                .find(|p| p.keyword.eq_ignore_ascii_case(&kw))
+                                            {
+                                                if is_room_desc {
+                                                    p.room_desc = if txt.trim().is_empty() {
+                                                        None
+                                                    } else {
+                                                        Some(txt)
+                                                    };
+                                                } else {
+                                                    p.description = txt;
+                                                }
+                                            }
+                                        }
+                                    }
+                                });
+                            stage_room_by_key(conn, key_str);
+                        }
+                    }
+                    let field = if is_room_desc {
+                        "room description"
+                    } else {
+                        "description"
+                    };
+                    conn.send_line(&format!("Portal '{portal_name}' {field} updated."));
+                }
+            }
+        }
         _ => {
-            conn.send_line("Unknown portal subcommand. Use: add, remove, hide");
+            conn.send_line(
+                "Unknown portal subcommand. Use: add, remove, hide, show, list, desc, room_desc",
+            );
         }
     }
 }
@@ -2075,6 +2787,45 @@ pub fn cmd_mob(
 
             let _ = world.despawn(m);
             conn.send_line(&format!("Despawned {} (Entity ID: {}).", mob_name, m.id()));
+        }
+        "desc" => {
+            if parts.len() < 2 {
+                conn.send_line("Usage: @mob desc <template_id> [show|raw|edit]");
+                return;
+            }
+            let template_id = parts[1];
+            let mode = parts
+                .get(2)
+                .map(|s| s.to_lowercase())
+                .unwrap_or_else(|| "show".into());
+            let current = oxide_server::preview::active_templates(conn)
+                .and_then(|t| t.get_mob(template_id).map(|m| m.description.clone()));
+            let Some(current_text) = current else {
+                conn.send_line(&format!("Mob template '{template_id}' not found."));
+                return;
+            };
+            match mode.as_str() {
+                "show" => super::common::send_to_conn(conn, &current_text),
+                "raw" => {
+                    for (i, line) in current_text.lines().enumerate() {
+                        conn.send_line(&format!("{:>3}: {line}", i + 1));
+                    }
+                }
+                "edit" => {
+                    if !require_preview_for_olc(conn) {
+                        return;
+                    }
+                    conn.request_editor(oxide_server::LineEditorSession::new(
+                        format!("Mob '{template_id}' description"),
+                        &current_text,
+                        oxide_server::EditorTarget::MobDescription {
+                            template_id: template_id.to_string(),
+                        },
+                        conn.is_in_preview(),
+                    ));
+                }
+                _ => conn.send_line("Usage: @mob desc <template_id> [show|raw|edit]"),
+            }
         }
         "edit" => {
             if parts.len() < 4 {
@@ -2215,6 +2966,45 @@ pub fn cmd_item(
                 template_id
             ));
             stage_item_tpl(conn, &template_id);
+        }
+        "desc" => {
+            if parts.len() < 2 {
+                conn.send_line("Usage: @item desc <template_id> [show|raw|edit]");
+                return;
+            }
+            let template_id = parts[1];
+            let mode = parts
+                .get(2)
+                .map(|s| s.to_lowercase())
+                .unwrap_or_else(|| "show".into());
+            let current = oxide_server::preview::active_templates(conn)
+                .and_then(|t| t.get_item(template_id).map(|i| i.description.clone()));
+            let Some(current_text) = current else {
+                conn.send_line(&format!("Item template '{template_id}' not found."));
+                return;
+            };
+            match mode.as_str() {
+                "show" => super::common::send_to_conn(conn, &current_text),
+                "raw" => {
+                    for (i, line) in current_text.lines().enumerate() {
+                        conn.send_line(&format!("{:>3}: {line}", i + 1));
+                    }
+                }
+                "edit" => {
+                    if !require_preview_for_olc(conn) {
+                        return;
+                    }
+                    conn.request_editor(oxide_server::LineEditorSession::new(
+                        format!("Item '{template_id}' description"),
+                        &current_text,
+                        oxide_server::EditorTarget::ItemDescription {
+                            template_id: template_id.to_string(),
+                        },
+                        conn.is_in_preview(),
+                    ));
+                }
+                _ => conn.send_line("Usage: @item desc <template_id> [show|raw|edit]"),
+            }
         }
         "edit" => {
             if parts.len() < 4 {
@@ -2630,6 +3420,45 @@ pub fn cmd_area(
                 for (id, area) in &templates.areas {
                     conn.send_line(&format!("  {} — {}", id, area.name));
                 }
+            }
+        }
+        "desc" => {
+            if parts.len() < 2 {
+                conn.send_line("Usage: @area desc <area_id> [show|raw|edit]");
+                return;
+            }
+            let area_id = parts[1];
+            let mode = parts
+                .get(2)
+                .map(|s| s.to_lowercase())
+                .unwrap_or_else(|| "show".into());
+            let current = oxide_server::preview::active_templates(conn)
+                .and_then(|t| t.areas.get(area_id).map(|a| a.description.clone()));
+            let Some(current_text) = current else {
+                conn.send_line(&format!("Area '{area_id}' not found."));
+                return;
+            };
+            match mode.as_str() {
+                "show" => super::common::send_to_conn(conn, &current_text),
+                "raw" => {
+                    for (i, line) in current_text.lines().enumerate() {
+                        conn.send_line(&format!("{:>3}: {line}", i + 1));
+                    }
+                }
+                "edit" => {
+                    if !require_preview_for_olc(conn) {
+                        return;
+                    }
+                    conn.request_editor(oxide_server::LineEditorSession::new(
+                        format!("Area '{area_id}' description"),
+                        &current_text,
+                        oxide_server::EditorTarget::AreaDescription {
+                            area_id: area_id.to_string(),
+                        },
+                        conn.is_in_preview(),
+                    ));
+                }
+                _ => conn.send_line("Usage: @area desc <area_id> [show|raw|edit]"),
             }
         }
         "edit" => {
@@ -3979,5 +4808,128 @@ mod tests {
         conn.set_entity(saved_preview_ent);
         oxide_server::preview::exit_preview(&mut live_world, &mut live_reg, &mut conn, false)
             .unwrap();
+    }
+
+    #[test]
+    fn test_track2_staff_commands_wizin_desc_locate_slay_purge() {
+        let mut world = World::new();
+        let room = world.spawn((
+            core::Room::new("Watchtower", "{red}Flickering{/} shadows."),
+            core::RoomKey("starting_vale:watchtower".to_string()),
+            core::FloorItems(Vec::new()),
+        ));
+        let staff = world.spawn((
+            core::Player::new(1),
+            core::Name::new("Staffer"),
+            core::Position::new(room),
+            AccessLevel::Immortal,
+            core::Health::new(100),
+            core::Inventory::new(),
+        ));
+        let mut conn = MockConnection::new();
+        conn.set_entity(staff);
+        conn.set_access_level(AccessLevel::Immortal);
+        let registry = ConnectionRegistry::new();
+
+        // wizin: set level, check status, turn off.
+        cmd_wizin(&mut world, &mut conn, "wizin", "2", &registry);
+        let out = conn.take_lines().join("\n");
+        assert!(
+            out.contains("2") || out.contains("Builder"),
+            "wizin 2: {out}"
+        );
+
+        cmd_wizin(&mut world, &mut conn, "wizin", "status", &registry);
+        let out = conn.take_lines().join("\n");
+        assert!(
+            out.contains("2") || out.contains("Builder"),
+            "wizin status: {out}"
+        );
+
+        cmd_wizin(&mut world, &mut conn, "wizin", "off", &registry);
+        let wizin_lvl = world
+            .query_one::<&core::Wizin>(staff)
+            .ok()
+            .and_then(|mut q| q.get().map(|w| w.0))
+            .unwrap_or(0);
+        assert_eq!(wizin_lvl, 0);
+        let _ = conn.take_lines();
+
+        // @desc show & raw preserve color tag in raw mode.
+        cmd_desc(&mut world, &mut conn, "@desc", "show", &registry);
+        let show_out = conn.take_lines().join("\n");
+        assert!(show_out.contains("shadows"), "@desc show: {show_out}");
+
+        cmd_desc(&mut world, &mut conn, "@desc", "raw", &registry);
+        let raw_out = conn.take_lines().join("\n");
+        assert!(
+            raw_out.contains("{red}Flickering{/}"),
+            "@desc raw should preserve tags:\n{raw_out}"
+        );
+
+        // @locate finds both floor item and item inside a container.
+        let floor_gem = world.spawn((core::Item::new("ruby_gem"), core::Name::new("ruby gem")));
+        let bag_coin = world.spawn((core::Item::new("gold_coin"), core::Name::new("shiny coin")));
+        let bag = world.spawn((
+            core::Item::new("leather_bag"),
+            core::Name::new("leather bag"),
+            core::components::ItemContainer {
+                contents: vec![bag_coin],
+                capacity_weight: 50.0,
+                max_items: 10,
+                weight_reduction_pct: 0,
+                is_closed: false,
+                is_locked: false,
+                key_template_id: None,
+            },
+        ));
+        world
+            .insert(room, (core::FloorItems(vec![floor_gem, bag]),))
+            .unwrap();
+
+        cmd_locate(&mut world, &mut conn, "@locate", "item ruby_gem", &registry);
+        let loc_floor = conn.take_lines().join("\n");
+        assert!(
+            loc_floor.contains("Watchtower") && loc_floor.contains("starting_vale:watchtower"),
+            "@locate floor item: {loc_floor}"
+        );
+
+        cmd_locate(
+            &mut world,
+            &mut conn,
+            "@locate",
+            "item gold_coin",
+            &registry,
+        );
+        let loc_cont = conn.take_lines().join("\n");
+        assert!(
+            loc_cont.contains("leather bag"),
+            "@locate container item: {loc_cont}"
+        );
+
+        // slay kills a mob in the room, and purge despawns remaining mobs/items without touching staff.
+        let goblin = world.spawn((
+            core::Npc::new("goblin"),
+            core::Name::new("goblin"),
+            core::Position::new(room),
+            core::Health::new(20),
+            core::Attributes::default(),
+            core::CombatStats::default(),
+        ));
+        cmd_slay(&mut world, &mut conn, "slay", "goblin", &registry);
+        let slay_out = conn.take_lines().join("\n");
+        assert!(slay_out.contains("slay"), "slay output: {slay_out}");
+        assert!(!world.contains(goblin), "slain mob should be despawned");
+
+        let rat = world.spawn((
+            core::Npc::new("rat"),
+            core::Name::new("sewer rat"),
+            core::Position::new(room),
+            core::Health::new(5),
+        ));
+        cmd_purge(&mut world, &mut conn, "purge", "all", &registry);
+        let _ = conn.take_lines();
+        assert!(!world.contains(rat), "purge all should remove mob");
+        assert!(world.contains(staff), "purge all must never remove players");
     }
 }

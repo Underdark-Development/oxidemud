@@ -280,17 +280,31 @@ pub fn can_detect_ghost(world: &core::World, observer: core::Entity) -> bool {
 }
 
 /// Returns true if `observer_access` meets or exceeds `target`'s `Wizin` level.
+/// Admin `wizin 4` hides from other Admins unless they have `HolyLight` enabled.
 pub fn can_see_wizin(
     world: &core::World,
     observer_access: core::AccessLevel,
     target: core::Entity,
 ) -> bool {
-    let wizin = world
-        .query_one::<&core::Wizin>(target)
-        .ok()
-        .and_then(|mut q| q.get().map(|w| w.0))
-        .unwrap_or(0);
-    wizin <= observer_access as u8
+    core::can_see_wizin(world, observer_access, false, target)
+}
+
+/// Returns true if `observer` can see `target` under `Wizin` rules (honoring Admin `HolyLight`).
+pub fn can_see_wizin_by(
+    world: &core::World,
+    observer: core::Entity,
+    observer_access: core::AccessLevel,
+    target: core::Entity,
+) -> bool {
+    let orig_obs = core::resolve_original_entity(world, observer);
+    let orig_target = core::resolve_original_entity(world, target);
+    if orig_obs == orig_target {
+        return true;
+    }
+    let has_explicit_holylight = world
+        .query_one::<&core::HolyLight>(orig_obs)
+        .is_ok_and(|mut q| q.get().is_some());
+    core::can_see_wizin(world, observer_access, has_explicit_holylight, orig_target)
 }
 
 /// Returns true if `observer` can perceive `target` when `target` is in ghost form.
@@ -315,7 +329,7 @@ pub fn can_observer_see_entity(
     observer_access: core::AccessLevel,
     target: core::Entity,
 ) -> bool {
-    can_see_wizin(world, observer_access, target)
+    can_see_wizin_by(world, observer, observer_access, target)
         && can_see_ghost(world, observer, observer_access, target)
 }
 

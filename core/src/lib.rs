@@ -90,14 +90,15 @@ pub use systems::weather::{
     ResolutionParams, WeatherState,
 };
 pub use templates::{
-    default_channel_defs, ChannelDef, ChannelScope, ExitTemplate, FactionDef, FactionRank,
-    PrestigeGate, RecipeDef, RecipeMaterial, RecipeResult, RecipeSkillReq, SocialDef,
+    default_channel_defs, spawn_class_starting_items, ChannelDef, ChannelScope, ExitTemplate,
+    FactionDef, FactionRank, PrestigeGate, RecipeDef, RecipeMaterial, RecipeResult, RecipeSkillReq,
+    SocialDef,
 };
 pub use util::{
-    collect_rooms_by_scope, effective_access_level, ensure_void_room, entities_in_room,
-    get_entity_name, get_exits, get_name, get_pos_room, get_room_desc, get_room_name,
-    get_short_desc, is_staff, is_void_isolated, is_void_room, resolve_original_entity, void_room,
-    VOID_ROOM_KEY,
+    can_see_wizin, collect_rooms_by_scope, effective_access_level, ensure_void_room,
+    entities_in_room, get_entity_name, get_exits, get_name, get_pos_room, get_room_desc,
+    get_room_name, get_short_desc, is_staff, is_void_isolated, is_void_room,
+    resolve_original_entity, void_room, VOID_ROOM_KEY,
 };
 
 use hecs as _hecs;

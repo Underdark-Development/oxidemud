@@ -24,7 +24,7 @@ pub fn register(server: &mut Server) {
         topic: "General",
         help: CommandHelp {
             short: "Display the Message of the Day",
-            body: None,
+            body: Some("Usage:\n  motd"),
         },
         handler: cmd_motd,
     });
@@ -46,18 +46,18 @@ pub fn register(server: &mut Server) {
         topic: "General",
         help: CommandHelp {
             short: "List online players",
-            body: None,
+            body: Some("Usage:\n  who"),
         },
         handler: cmd_who,
     });
-    server.register_command(Command {
+    server.register_exact_command(Command {
         name: "quit",
-        aliases: &["exit"],
+        aliases: &[],
         access: AccessLevel::Player,
         topic: "General",
         help: CommandHelp {
-            short: "Disconnect from the game server",
-            body: None,
+            short: "Return to the character selection menu (must be spelled out)",
+            body: Some("Usage:\n  quit"),
         },
         handler: cmd_quit,
     });
@@ -90,7 +90,7 @@ pub fn register(server: &mut Server) {
         topic: "General",
         help: CommandHelp {
             short: "Show current in-game time",
-            body: None,
+            body: Some("Usage:\n  time"),
         },
         handler: cmd_time,
     });
@@ -101,7 +101,7 @@ pub fn register(server: &mut Server) {
         topic: "General",
         help: CommandHelp {
             short: "Show current weather conditions",
-            body: None,
+            body: Some("Usage:\n  weather"),
         },
         handler: cmd_weather,
     });
@@ -366,7 +366,18 @@ pub fn cmd_who(
     _args: &str,
     registry: &ConnectionRegistry,
 ) {
-    let lines = oxide_server::login::list_who_for(world, registry, conn.access_level());
+    let has_holylight = conn.entity().is_some_and(|e| {
+        let orig = core::resolve_original_entity(world, e);
+        world
+            .query_one::<&core::HolyLight>(orig)
+            .is_ok_and(|mut q| q.get().is_some())
+    });
+    let lines = oxide_server::login::list_who_for_observer(
+        world,
+        registry,
+        conn.access_level(),
+        has_holylight,
+    );
     for line in &lines {
         conn.send_line(line);
     }
@@ -382,8 +393,8 @@ pub fn cmd_quit(
     if let Some(entity) = conn.entity() {
         let _ = world.insert(entity, (core::Dirty,));
     }
-    conn.send_line("Goodbye!");
-    conn.disconnect();
+    conn.send_line("Returning to character selection...");
+    conn.request_logout();
 }
 
 pub fn cmd_width(
@@ -581,4 +592,27 @@ pub fn cmd_weather(
     }
 
     conn.send_line("The sky is clear and pleasant.");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_all_registered_commands_have_usage_help() {
+        let world = World::new();
+        let mut server = Server::new("127.0.0.1:0", world);
+        crate::commands::register_all_commands(&mut server);
+        let cmds = server.registered_commands();
+        assert!(!cmds.is_empty(), "expected registered commands");
+        let missing: Vec<&str> = cmds
+            .iter()
+            .filter(|cmd| !cmd.help.body.is_some_and(|b| b.contains("Usage:")))
+            .map(|cmd| cmd.name)
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "commands missing Usage: help body: {missing:?}"
+        );
+    }
 }

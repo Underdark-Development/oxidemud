@@ -8,7 +8,7 @@ The tower's former purpose is long forgotten; now it serves as a den for whateve
 
 The path {cyan}east{/} leads back to the forest crossing.
 """
-portals = [{keyword = "crack", dest = "goblin_encampment", description = "A crack in the wall, wide enough to squeeze through.", flags = []}]
+portals = [{keyword = "crack", dest = "goblin_encampment", description = "A crack in the wall, wide enough to squeeze through.", flags = ["hidden"]}]
 flags = []
 
 [exits]

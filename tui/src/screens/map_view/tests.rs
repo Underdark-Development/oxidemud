@@ -130,6 +130,7 @@ fn make_starting_vale_registry() -> TemplateRegistry {
         keyword: "crack".into(),
         dest: "goblin_encampment".into(),
         description: "A crack in the wall.".into(),
+        room_desc: None,
         flags: Vec::new(),
     });
     rooms.insert("ruined_watchtower".into(), tower);
@@ -139,6 +140,7 @@ fn make_starting_vale_registry() -> TemplateRegistry {
         keyword: "crack".into(),
         dest: "ruined_watchtower".into(),
         description: "A crack leading back.".into(),
+        room_desc: None,
         flags: Vec::new(),
     });
     goblin.exits.insert(

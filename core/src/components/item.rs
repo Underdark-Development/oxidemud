@@ -455,4 +455,12 @@ impl ItemFlags {
     pub fn is_gettable(&self) -> bool {
         !self.fixed && !self.flags.iter().any(|f| f == "fixed" || f == "!gettable")
     }
+
+    /// True when the item is hidden from the room floor list (scenery/clue item).
+    /// Still inspectable with `look <name>` / `examine <name>` and visible to `HolyLight`.
+    pub fn is_unlisted(&self) -> bool {
+        self.flags
+            .iter()
+            .any(|f| f.eq_ignore_ascii_case("unlisted") || f.eq_ignore_ascii_case("scenery"))
+    }
 }

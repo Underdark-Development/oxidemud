@@ -8,7 +8,7 @@ pub const HELP_SHUTDOWN: &str = r#"Usage: shutdown [now|<minutes>|cancel]
 Players are notified as the countdown progresses. Admin access required."#;
 
 pub fn register(server: &mut Server) {
-    server.register_command(Command {
+    server.register_exact_command(Command {
         name: "shutdown",
         aliases: &[],
         access: AccessLevel::Admin,

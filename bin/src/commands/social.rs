@@ -12,7 +12,7 @@ pub fn register(server: &mut Server) {
         topic: "Communication",
         help: CommandHelp {
             short: "List available social emotes",
-            body: None,
+            body: Some("Usage:\n  socials"),
         },
         handler: cmd_socials,
     });
@@ -31,7 +31,7 @@ pub fn register(server: &mut Server) {
             topic: "Socials",
             help: CommandHelp {
                 short: "Perform a social emote",
-                body: None,
+                body: Some("Usage:\n  <social>\n  <social> <target>"),
             },
             handler: cmd_social,
         });

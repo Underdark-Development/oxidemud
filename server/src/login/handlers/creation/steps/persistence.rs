@@ -360,12 +360,8 @@ async fn finalize_character(
         oxide_core::systems::passive::apply_all_passives(world, player, templates);
     }
 
-    if let Some(class) = class {
-        for item_id in &class.starting_items {
-            if let Some(t) = templates {
-                spawn_starting_item(world, player, t, item_id);
-            }
-        }
+    if let (Some(class), Some(t)) = (class, templates) {
+        let _ = oxide_core::spawn_class_starting_items(world, player, &class.id, t);
     }
 
     flow.entity = Some(player);
@@ -375,32 +371,6 @@ async fn finalize_character(
     lines.push(format!("Welcome, {name}! Your adventure begins."));
     flow.state = LoginState::Playing;
     lines
-}
-
-fn spawn_starting_item(
-    world: &mut World,
-    player: oxide_core::Entity,
-    templates: &TemplateRegistry,
-    item_id: &str,
-) {
-    let spawn = oxide_core::systems::loot::ItemSpawn {
-        template_id: item_id.to_string(),
-        count: 1,
-        quality: oxide_core::systems::loot::QualityTier::Common,
-        prefix_ids: vec![],
-        suffix_ids: vec![],
-    };
-
-    let Some(item_entity) = oxide_core::systems::loot::spawn_loot_item(world, &spawn, templates)
-    else {
-        return;
-    };
-
-    if let Ok(mut q) = world.query_one::<&mut Inventory>(player) {
-        if let Some(inv) = q.get() {
-            inv.0.push(item_entity);
-        }
-    }
 }
 
 // ---------------------------------------------------------------------------

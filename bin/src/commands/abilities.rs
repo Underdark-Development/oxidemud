@@ -12,7 +12,7 @@ pub fn register(server: &mut Server) {
         topic: "Abilities",
         help: CommandHelp {
             short: "Craft an item using a known recipe",
-            body: None,
+            body: Some("Usage:\n  craft <recipe>\n  craft iron_dagger"),
         },
         handler: cmd_craft,
     });
@@ -23,7 +23,9 @@ pub fn register(server: &mut Server) {
         topic: "Abilities",
         help: CommandHelp {
             short: "Use a skill, potion, or item",
-            body: None,
+            body: Some(
+                "Usage:\n  use <skill_or_item> [target]\n  use bash goblin\n  use healing_potion",
+            ),
         },
         handler: cmd_use,
     });
@@ -34,7 +36,7 @@ pub fn register(server: &mut Server) {
         topic: "Abilities",
         help: CommandHelp {
             short: "Cast a spell",
-            body: None,
+            body: Some("Usage:\n  cast <spell> [target]\n  cast fireball goblin\n  cast heal self"),
         },
         handler: cmd_cast,
     });
@@ -45,7 +47,7 @@ pub fn register(server: &mut Server) {
         topic: "Abilities",
         help: CommandHelp {
             short: "Drink a potion",
-            body: None,
+            body: Some("Usage:\n  quaff <potion>\n  quaff healing potion"),
         },
         handler: cmd_quaff,
     });
@@ -56,7 +58,7 @@ pub fn register(server: &mut Server) {
         topic: "Abilities",
         help: CommandHelp {
             short: "Recite a magical scroll",
-            body: None,
+            body: Some("Usage:\n  recite <scroll> [target]\n  recite scroll of recall"),
         },
         handler: cmd_recite,
     });
@@ -67,7 +69,7 @@ pub fn register(server: &mut Server) {
         topic: "Abilities",
         help: CommandHelp {
             short: "Zap a magic wand",
-            body: None,
+            body: Some("Usage:\n  zap <wand> [target]\n  zap wand goblin"),
         },
         handler: cmd_zap,
     });
@@ -78,7 +80,7 @@ pub fn register(server: &mut Server) {
         topic: "Abilities",
         help: CommandHelp {
             short: "Eat a food item",
-            body: None,
+            body: Some("Usage:\n  eat <food>\n  eat bread"),
         },
         handler: cmd_eat,
     });
@@ -89,7 +91,9 @@ pub fn register(server: &mut Server) {
         topic: "Abilities",
         help: CommandHelp {
             short: "Drink from a waterskin or fluid source",
-            body: None,
+            body: Some(
+                "Usage:\n  drink <container_or_source>\n  drink waterskin\n  drink fountain",
+            ),
         },
         handler: cmd_drink,
     });
@@ -100,7 +104,7 @@ pub fn register(server: &mut Server) {
         topic: "Abilities",
         help: CommandHelp {
             short: "Fill a waterskin or drink container",
-            body: None,
+            body: Some("Usage:\n  fill <container> [source]\n  fill waterskin fountain"),
         },
         handler: cmd_fill,
     });

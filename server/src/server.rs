@@ -304,6 +304,14 @@ impl Server {
         self.commands.register(command);
     }
 
+    pub fn register_exact_command(&mut self, command: Command) {
+        self.commands.register_exact(command);
+    }
+
+    pub fn registered_commands(&self) -> &[Command] {
+        &self.commands.commands
+    }
+
     pub async fn run(
         self,
         mut shutdown: tokio::sync::watch::Receiver<bool>,
@@ -563,6 +571,7 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
     }
     let _cleanup_guard = CleanupDoneGuard(cleanup_done.clone());
     let mut authenticated_account_id: Option<i64> = None;
+    let mut active_editor: Option<crate::LineEditorSession> = None;
 
     let conn_id_clone = conn_id.clone();
     let output_handle = tokio::spawn(async move {
@@ -801,6 +810,67 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
                     if let Some(tx) = conn.output_sender() {
                         let _ = tx.send(b"\x00\xFFRESET\x00".to_vec());
                     }
+                    if let Some(mut session) = active_editor.take() {
+                        let ansi = conn.flags().has(crate::connection::ConnectionFlag::Ansi);
+                        let allow_blink =
+                            conn.flags().has(crate::connection::ConnectionFlag::Blink);
+                        let (lines, step) = session.handle_line(trimmed, ansi, allow_blink);
+                        for l in lines {
+                            conn.send_line(&l);
+                        }
+                        match step {
+                            crate::EditorStep::Continue => {
+                                let prompt = format!("{}> ", session.lines.len() + 1);
+                                let mut prompt_bytes = b"\x00\xFFPROMPT\x00".to_vec();
+                                prompt_bytes.extend_from_slice(prompt.as_bytes());
+                                conn.send_raw(&prompt_bytes);
+                                active_editor = Some(session);
+                            }
+                            crate::EditorStep::Cancel => {
+                                if !conn.is_in_preview() && !conn.is_disconnected() {
+                                    if let Some(entity) = conn.entity() {
+                                        let world_lock = world.lock().await;
+                                        let reg = registry.lock().await;
+                                        crate::prompt::send_player_prompt(
+                                            &world_lock,
+                                            entity,
+                                            &reg,
+                                        );
+                                    }
+                                }
+                            }
+                            crate::EditorStep::Save {
+                                target,
+                                text,
+                                in_preview,
+                            } => {
+                                let res = if in_preview {
+                                    crate::preview::commit_editor_in_preview(&conn, target, text)
+                                } else {
+                                    let mut w = world.lock().await;
+                                    crate::editor::commit_editor_target(
+                                        &mut w, &mut conn, target, text,
+                                    )
+                                };
+                                match res {
+                                    Ok(msg) => conn.send_line(&msg),
+                                    Err(e) => conn.send_line(&format!("Error: {e}")),
+                                }
+                                if !conn.is_in_preview() && !conn.is_disconnected() {
+                                    if let Some(entity) = conn.entity() {
+                                        let world_lock = world.lock().await;
+                                        let reg = registry.lock().await;
+                                        crate::prompt::send_player_prompt(
+                                            &world_lock,
+                                            entity,
+                                            &reg,
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                        continue;
+                    }
                     let rewritten = apply_channel_shortcuts(trimmed);
                     if conn.is_in_preview() {
                         if let Err(e) = crate::preview::execute_preview_command(
@@ -838,6 +908,30 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
                             break;
                         }
                         drop(world_lock);
+                    }
+
+                    if conn.take_logout_requested() {
+                        teardown_playing_entity(
+                            &conn_id,
+                            &mut conn,
+                            &world,
+                            &registry,
+                            &db,
+                            " has left the realm.",
+                        )
+                        .await;
+                        login_flow.return_to_character_select();
+                        let prompt_msgs = login_flow
+                            .show_state_prompt(
+                                db.as_deref(),
+                                templates.as_deref(),
+                                conn.screen_width(),
+                            )
+                            .await;
+                        for msg in &prompt_msgs {
+                            conn.send_line(msg);
+                        }
+                        continue;
                     }
 
                     // Lock order invariant: preview transitions acquire world -> registry -> PREVIEW;
@@ -908,6 +1002,18 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
                         }
                     }
 
+                    if let Some(session) = conn.take_pending_editor() {
+                        for l in session.entry_banner() {
+                            conn.send_line(&l);
+                        }
+                        let prompt = format!("{}> ", session.lines.len() + 1);
+                        let mut prompt_bytes = b"\x00\xFFPROMPT\x00".to_vec();
+                        prompt_bytes.extend_from_slice(prompt.as_bytes());
+                        conn.send_raw(&prompt_bytes);
+                        active_editor = Some(session);
+                        continue;
+                    }
+
                     if !conn.is_in_preview() && !conn.is_disconnected() {
                         if let Some(entity) = conn.entity() {
                             let world_lock = world.lock().await;
@@ -976,6 +1082,14 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
                             if let Some(tx) = conn.output_sender() {
                                 reg.register(entity, tx);
                                 reg.set_protocol(entity, conn.protocol_name());
+                                reg.replace_character_session(
+                                    player_db_id,
+                                    crate::registry::ActiveAccountSession {
+                                        conn_id: conn_id.clone(),
+                                        tx: output_tx.clone(),
+                                        cleanup_done: cleanup_done.clone(),
+                                    },
+                                );
                                 record_player_login();
                                 record_online_players(reg.player_count());
                             }
@@ -1030,36 +1144,60 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
                         break;
                     }
 
-                    // Enforce single active session per account (new login closes old session).
+                    // Enforce single active session per player account; Imm+ may hold
+                    // multiple concurrent sessions on different characters (with
+                    // character-level takeover handled on character selection).
                     if authenticated_account_id != login_flow.account_id {
                         if let Some(old_aid) = authenticated_account_id.take() {
                             let mut reg = registry.lock().await;
                             reg.remove_account_session(old_aid, &conn_id);
                         }
                         if let Some(new_aid) = login_flow.account_id {
-                            let replaced = {
-                                let mut reg = registry.lock().await;
-                                reg.replace_account_session(
-                                    new_aid,
-                                    crate::registry::ActiveAccountSession {
-                                        conn_id: conn_id.clone(),
-                                        tx: output_tx.clone(),
-                                        cleanup_done: cleanup_done.clone(),
-                                    },
-                                )
+                            let account_access = if let Some(ref db_arc) = db {
+                                let db_guard = db_arc.lock().await;
+                                oxide_data::get_account_by_id(db_guard.conn(), new_aid)
+                                    .ok()
+                                    .flatten()
+                                    .map(|a| match a.access_level.to_lowercase().as_str() {
+                                        "builder" => oxide_core::AccessLevel::Builder,
+                                        "immortal" => oxide_core::AccessLevel::Immortal,
+                                        "god" => oxide_core::AccessLevel::God,
+                                        "admin" => oxide_core::AccessLevel::Admin,
+                                        _ => oxide_core::AccessLevel::Player,
+                                    })
+                                    .unwrap_or(oxide_core::AccessLevel::Player)
+                            } else {
+                                oxide_core::AccessLevel::Player
                             };
-                            authenticated_account_id = Some(new_aid);
-                            if let Some(old) = replaced {
-                                let _ = old.tx.send(
-                                    b"\x00\xFFCLOSE:Your account has been logged in from another location."
-                                        .to_vec(),
-                                );
-                                let _ = tokio::time::timeout(
-                                    Duration::from_secs(3),
-                                    old.cleanup_done.notified(),
-                                )
-                                .await;
-                                conn.send_line("Your previous session was disconnected.");
+                            let session = crate::registry::ActiveAccountSession {
+                                conn_id: conn_id.clone(),
+                                tx: output_tx.clone(),
+                                cleanup_done: cleanup_done.clone(),
+                            };
+                            if account_access >= oxide_core::AccessLevel::Immortal {
+                                let mut reg = registry.lock().await;
+                                reg.add_account_session(new_aid, session);
+                                authenticated_account_id = Some(new_aid);
+                            } else {
+                                let replaced = {
+                                    let mut reg = registry.lock().await;
+                                    reg.replace_account_session(new_aid, session)
+                                };
+                                authenticated_account_id = Some(new_aid);
+                                if !replaced.is_empty() {
+                                    for old in replaced {
+                                        let _ = old.tx.send(
+                                            b"\x00\xFFCLOSE:Your account has been logged in from another location."
+                                                .to_vec(),
+                                        );
+                                        let _ = tokio::time::timeout(
+                                            Duration::from_secs(3),
+                                            old.cleanup_done.notified(),
+                                        )
+                                        .await;
+                                    }
+                                    conn.send_line("Your previous session was disconnected.");
+                                }
                             }
                         }
                     }
@@ -1083,139 +1221,15 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
         }
     }
 
-    // If the player disconnects while inside Builder Preview World, return their
-    // connection back to their parked live entity before saving and despawning.
-    if conn.is_in_preview() {
-        let mut w = world.lock().await;
-        let mut reg = registry.lock().await;
-        let _ = crate::preview::exit_preview(&mut w, &mut reg, &mut conn, false);
-    }
-
-    // Player cleanup: unregister, broadcast departure, save progress, despawn atomically
-    if let Some(entity) = conn.entity() {
-        let mut w = world.lock().await;
-        let mut reg = registry.lock().await;
-
-        // If the connection was possessing a mob (or its possessed mob died), return to the
-        // original player entity first so the mob stays alive and the player is cleanly saved
-        // and despawned with no dangling ConnectionRegistry sender.
-        let entity = if let Some(orig) = reg.take_rebind(entity) {
-            conn.set_entity(orig);
-            orig
-        } else if let Some(orig) = w
-            .query_one::<&oxide_core::Switched>(entity)
-            .ok()
-            .and_then(|mut q| q.get().map(|s| s.original_entity))
-            .or_else(|| reg.original_entity(entity))
-        {
-            let _ = w.remove_one::<oxide_core::Switched>(entity);
-            reg.transfer_entity(entity, orig);
-            reg.unregister(entity);
-            conn.set_entity(orig);
-            orig
-        } else {
-            entity
-        };
-
-        let name = w
-            .query_one::<&Name>(entity)
-            .ok()
-            .and_then(|mut q| q.get().cloned())
-            .unwrap_or(Name::new("Someone"));
-
-        let room = w
-            .query_one::<&Position>(entity)
-            .ok()
-            .and_then(|mut q| q.get().map(|p| p.room));
-
-        reg.unregister(entity);
-
-        if let Some(room) = room {
-            use oxide_core::format::{conventions, RichText, Segment};
-            let mut msg = RichText::new();
-            msg.push(conventions::player_name_segment(name.as_str()));
-            msg.push(Segment::new(" has disconnected."));
-            reg.broadcast_to_room(&w, room, &msg.render(true, true), Some(entity));
-        }
-
-        if let Some(ref db) = db {
-            let db_guard = db.lock().await;
-            if let Err(e) = crate::persistence::save_player_progress(&mut w, entity, &db_guard) {
-                tracing::error!(
-                    "Connection ({conn_id}) disconnect: failed to save player progress: {e}"
-                );
-            }
-            if let (Some(db_id), Some(room_ent)) = (
-                w.query_one::<&DbId>(entity)
-                    .ok()
-                    .and_then(|mut q| q.get().copied()),
-                room,
-            ) {
-                if let Some(room_key) = w
-                    .query_one::<&RoomKey>(room_ent)
-                    .ok()
-                    .and_then(|mut q| q.get().map(|sk| sk.0.clone()))
-                {
-                    let _ = oxide_data::update_character_current_room_key(
-                        db_guard.conn(),
-                        db_id.0,
-                        &room_key,
-                    );
-                    let _ = oxide_data::update_character_last_seen(db_guard.conn(), db_id.0);
-                }
-            }
-        }
-
-        // Recursively collect and despawn inventory, equipment, and nested container items
-        let mut items_to_despawn = Vec::new();
-        let mut visited_items = std::collections::HashSet::new();
-        let mut frontier: Vec<(Entity, usize)> = Vec::new();
-
-        if let Ok(mut q) = w.query_one::<&Inventory>(entity) {
-            if let Some(inv) = q.get() {
-                for &item in &inv.0 {
-                    if visited_items.insert(item) {
-                        items_to_despawn.push(item);
-                        frontier.push((item, 0));
-                    }
-                }
-            }
-        }
-        if let Ok(mut q) = w.query_one::<&Equipment>(entity) {
-            if let Some(eq) = q.get() {
-                for &(_, item) in &eq.slots {
-                    if visited_items.insert(item) {
-                        items_to_despawn.push(item);
-                        frontier.push((item, 0));
-                    }
-                }
-            }
-        }
-        while let Some((cont_ent, depth)) = frontier.pop() {
-            if depth >= 8 {
-                continue;
-            }
-            if let Ok(mut q) = w.query_one::<&oxide_core::ItemContainer>(cont_ent) {
-                if let Some(cont) = q.get() {
-                    for &child in &cont.contents {
-                        if visited_items.insert(child) {
-                            items_to_despawn.push(child);
-                            frontier.push((child, depth + 1));
-                        }
-                    }
-                }
-            }
-        }
-        for item in items_to_despawn {
-            let _ = w.despawn(item);
-        }
-
-        tracing::info!("Player '{}' ({conn_id}) disconnected", name);
-        oxide_core::handle_player_disconnect_group(&mut w, entity);
-        let _ = w.despawn(entity).inspect_err(|e| {
-            tracing::warn!("Connection ({conn_id}) failed to despawn entity {entity:?}: {e}");
-        });
-    }
+    teardown_playing_entity(
+        &conn_id,
+        &mut conn,
+        &world,
+        &registry,
+        &db,
+        " has disconnected.",
+    )
+    .await;
 
     if let Some(aid) = authenticated_account_id {
         let mut reg = registry.lock().await;
@@ -1227,6 +1241,154 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
     drop(output_tx);
     let _ = output_handle.await;
     tracing::info!("Connection ({conn_id}) closed");
+}
+
+async fn teardown_playing_entity(
+    conn_id: &str,
+    conn: &mut TelnetConnection,
+    world: &Arc<Mutex<World>>,
+    registry: &Arc<Mutex<ConnectionRegistry>>,
+    db: &Option<Arc<Mutex<oxide_data::Database>>>,
+    departure_suffix: &str,
+) {
+    // If the player leaves while inside Builder Preview World, return their
+    // connection back to their parked live entity before saving and despawning.
+    if conn.is_in_preview() {
+        let mut w = world.lock().await;
+        let mut reg = registry.lock().await;
+        let _ = crate::preview::exit_preview(&mut w, &mut reg, conn, false);
+    }
+
+    let Some(entity) = conn.entity() else {
+        return;
+    };
+
+    let mut w = world.lock().await;
+    let mut reg = registry.lock().await;
+
+    // If the connection was possessing a mob (or its possessed mob died), return to the
+    // original player entity first so the mob stays alive and the player is cleanly saved
+    // and despawned with no dangling ConnectionRegistry sender.
+    let entity = if let Some(orig) = reg.take_rebind(entity) {
+        conn.set_entity(orig);
+        orig
+    } else if let Some(orig) = w
+        .query_one::<&oxide_core::Switched>(entity)
+        .ok()
+        .and_then(|mut q| q.get().map(|s| s.original_entity))
+        .or_else(|| reg.original_entity(entity))
+    {
+        let _ = w.remove_one::<oxide_core::Switched>(entity);
+        reg.transfer_entity(entity, orig);
+        reg.unregister(entity);
+        conn.set_entity(orig);
+        orig
+    } else {
+        entity
+    };
+
+    let name = w
+        .query_one::<&Name>(entity)
+        .ok()
+        .and_then(|mut q| q.get().cloned())
+        .unwrap_or(Name::new("Someone"));
+
+    let room = w
+        .query_one::<&Position>(entity)
+        .ok()
+        .and_then(|mut q| q.get().map(|p| p.room));
+
+    let db_id_opt = w
+        .query_one::<&DbId>(entity)
+        .ok()
+        .and_then(|mut q| q.get().copied());
+    if let Some(db_id) = db_id_opt {
+        reg.remove_character_session(db_id.0, conn_id);
+    }
+
+    reg.unregister(entity);
+
+    if let Some(room) = room {
+        use oxide_core::format::{conventions, RichText, Segment};
+        let mut msg = RichText::new();
+        msg.push(conventions::player_name_segment(name.as_str()));
+        msg.push(Segment::new(departure_suffix));
+        reg.broadcast_to_room(&w, room, &msg.render(true, true), Some(entity));
+    }
+
+    if let Some(ref db) = db {
+        let db_guard = db.lock().await;
+        if let Err(e) = crate::persistence::save_player_progress(&mut w, entity, &db_guard) {
+            tracing::error!(
+                "Connection ({conn_id}) disconnect: failed to save player progress: {e}"
+            );
+        }
+        if let (Some(db_id), Some(room_ent)) = (db_id_opt, room) {
+            if let Some(room_key) = w
+                .query_one::<&RoomKey>(room_ent)
+                .ok()
+                .and_then(|mut q| q.get().map(|sk| sk.0.clone()))
+            {
+                let _ = oxide_data::update_character_current_room_key(
+                    db_guard.conn(),
+                    db_id.0,
+                    &room_key,
+                );
+                let _ = oxide_data::update_character_last_seen(db_guard.conn(), db_id.0);
+            }
+        }
+    }
+
+    // Recursively collect and despawn inventory, equipment, and nested container items
+    let mut items_to_despawn = Vec::new();
+    let mut visited_items = std::collections::HashSet::new();
+    let mut frontier: Vec<(Entity, usize)> = Vec::new();
+
+    if let Ok(mut q) = w.query_one::<&Inventory>(entity) {
+        if let Some(inv) = q.get() {
+            for &item in &inv.0 {
+                if visited_items.insert(item) {
+                    items_to_despawn.push(item);
+                    frontier.push((item, 0));
+                }
+            }
+        }
+    }
+    if let Ok(mut q) = w.query_one::<&Equipment>(entity) {
+        if let Some(eq) = q.get() {
+            for &(_, item) in &eq.slots {
+                if visited_items.insert(item) {
+                    items_to_despawn.push(item);
+                    frontier.push((item, 0));
+                }
+            }
+        }
+    }
+    while let Some((cont_ent, depth)) = frontier.pop() {
+        if depth >= 8 {
+            continue;
+        }
+        if let Ok(mut q) = w.query_one::<&oxide_core::ItemContainer>(cont_ent) {
+            if let Some(cont) = q.get() {
+                for &child in &cont.contents {
+                    if visited_items.insert(child) {
+                        items_to_despawn.push(child);
+                        frontier.push((child, depth + 1));
+                    }
+                }
+            }
+        }
+    }
+    for item in items_to_despawn {
+        let _ = w.despawn(item);
+    }
+
+    tracing::info!("Player '{}' ({conn_id}) left world", name);
+    oxide_core::handle_player_disconnect_group(&mut w, entity);
+    let _ = w.despawn(entity).inspect_err(|e| {
+        tracing::warn!("Connection ({conn_id}) failed to despawn entity {entity:?}: {e}");
+    });
+    conn.clear_entity();
 }
 
 // ---------------------------------------------------------------------------

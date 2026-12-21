@@ -104,16 +104,24 @@ pub struct Command {
 
 pub struct CommandDispatch {
     pub commands: Vec<Command>,
+    exact_only: std::collections::HashSet<&'static str>,
 }
 
 impl CommandDispatch {
     pub fn new() -> Self {
         CommandDispatch {
             commands: Vec::new(),
+            exact_only: std::collections::HashSet::new(),
         }
     }
 
     pub fn register(&mut self, command: Command) {
+        self.commands.push(command);
+    }
+
+    /// Register a command that requires an exact name/alias match (never prefix-matched).
+    pub fn register_exact(&mut self, command: Command) {
+        self.exact_only.insert(command.name);
         self.commands.push(command);
     }
 
@@ -289,19 +297,19 @@ impl CommandDispatch {
         {
             return Some(cmd);
         }
-        // 3. Prefix name match
-        if let Some(cmd) = self
-            .commands
-            .iter()
-            .find(|cmd| cmd.name.to_ascii_lowercase().starts_with(&name))
-        {
+        // 3. Prefix name match (skipped for exact_only commands)
+        if let Some(cmd) = self.commands.iter().find(|cmd| {
+            !self.exact_only.contains(cmd.name) && cmd.name.to_ascii_lowercase().starts_with(&name)
+        }) {
             return Some(cmd);
         }
-        // 4. Prefix alias match (lowest priority)
+        // 4. Prefix alias match (lowest priority; skipped for exact_only commands)
         self.commands.iter().find(|cmd| {
-            cmd.aliases
-                .iter()
-                .any(|a| a.to_ascii_lowercase().starts_with(&name))
+            !self.exact_only.contains(cmd.name)
+                && cmd
+                    .aliases
+                    .iter()
+                    .any(|a| a.to_ascii_lowercase().starts_with(&name))
         })
     }
 
@@ -335,17 +343,18 @@ impl CommandDispatch {
         {
             return Some(cmd);
         }
-        // 3. Prefix name match
-        if let Some(cmd) = self
-            .commands
-            .iter()
-            .find(|cmd| access >= cmd.access && cmd.name.to_ascii_lowercase().starts_with(&name))
-        {
+        // 3. Prefix name match (skipped for exact_only commands)
+        if let Some(cmd) = self.commands.iter().find(|cmd| {
+            !self.exact_only.contains(cmd.name)
+                && access >= cmd.access
+                && cmd.name.to_ascii_lowercase().starts_with(&name)
+        }) {
             return Some(cmd);
         }
-        // 4. Prefix alias match (lowest priority)
+        // 4. Prefix alias match (lowest priority; skipped for exact_only commands)
         self.commands.iter().find(|cmd| {
-            access >= cmd.access
+            !self.exact_only.contains(cmd.name)
+                && access >= cmd.access
                 && cmd
                     .aliases
                     .iter()
@@ -1173,5 +1182,36 @@ mod tests {
         assert_eq!(apply_command_shortcuts("look"), "look");
         assert_eq!(apply_command_shortcuts("score"), "score");
         assert_eq!(apply_command_shortcuts(""), "");
+    }
+
+    #[test]
+    fn test_register_exact_rejects_prefix_match() {
+        let mut dispatch = CommandDispatch::new();
+        dispatch.register_exact(Command {
+            name: "quit",
+            aliases: &[],
+            access: AccessLevel::Player,
+            topic: "General",
+            help: CommandHelp {
+                short: "Quit to menu",
+                body: Some("Usage:\n  quit"),
+            },
+            handler: test_handler,
+        });
+
+        assert!(dispatch.find("quit").is_some());
+        assert!(dispatch
+            .find_accessible("quit", AccessLevel::Player)
+            .is_some());
+        assert!(dispatch.find("q").is_none());
+        assert!(dispatch.find("qu").is_none());
+        assert!(dispatch.find("qui").is_none());
+        assert!(dispatch.find_accessible("q", AccessLevel::Player).is_none());
+        assert!(dispatch
+            .find_accessible("qu", AccessLevel::Player)
+            .is_none());
+        assert!(dispatch
+            .find_accessible("qui", AccessLevel::Player)
+            .is_none());
     }
 }

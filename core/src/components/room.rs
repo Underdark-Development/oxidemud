@@ -229,6 +229,7 @@ pub struct PortalExit {
     pub keyword: String,
     pub dest: crate::Entity,
     pub description: String,
+    pub room_desc: Option<String>,
     pub flags: PortalFlags,
 }
 
@@ -242,8 +243,14 @@ impl PortalExit {
             keyword: keyword.into(),
             dest,
             description: description.into(),
+            room_desc: None,
             flags: 0,
         }
+    }
+
+    pub fn with_room_desc(mut self, room_desc: Option<String>) -> Self {
+        self.room_desc = room_desc;
+        self
     }
 
     pub fn is_hidden(&self) -> bool {

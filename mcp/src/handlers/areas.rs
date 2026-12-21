@@ -670,6 +670,7 @@ pub async fn add_portal(ctx: &HandlerContext<'_>, params: Parameters<AddPortalPa
         keyword: p.keyword.clone(),
         dest: p.dest.clone(),
         description: p.description.unwrap_or_default(),
+        room_desc: None,
         flags: p.flags.unwrap_or_default(),
     });
     let raw = match toml::to_string_pretty(&room) {

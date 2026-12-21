@@ -12,7 +12,7 @@ pub fn register(server: &mut Server) {
         topic: "Combat",
         help: CommandHelp {
             short: "Attack a target",
-            body: None,
+            body: Some("Usage:\n  kill <target>\n  kill goblin"),
         },
         handler: cmd_kill,
     });
@@ -23,7 +23,7 @@ pub fn register(server: &mut Server) {
         topic: "Combat",
         help: CommandHelp {
             short: "Attempt to flee from combat",
-            body: None,
+            body: Some("Usage:\n  flee"),
         },
         handler: cmd_flee,
     });

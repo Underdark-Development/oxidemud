@@ -3,6 +3,7 @@ mod cmd;
 pub mod config;
 mod connection;
 pub mod dispatch;
+pub mod editor;
 pub mod game_loop;
 pub mod logging;
 pub mod login;
@@ -16,6 +17,7 @@ mod telnet;
 
 pub use cmd::*;
 pub use connection::*;
+pub use editor::*;
 pub use game_loop::*;
 pub use logging::*;
 pub use login::*;

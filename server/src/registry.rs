@@ -17,7 +17,10 @@ pub struct ActiveAccountSession {
 pub struct ConnectionRegistry {
     map: HashMap<Entity, mpsc::UnboundedSender<Vec<u8>>>,
     protocols: HashMap<Entity, &'static str>,
-    active_accounts: HashMap<i64, ActiveAccountSession>,
+    /// Active authenticated sessions per account (players: 1, Imm+: multiple allowed).
+    active_accounts: HashMap<i64, Vec<ActiveAccountSession>>,
+    /// Active in-world character sessions keyed by character `entity_db_id`.
+    active_characters: HashMap<i64, ActiveAccountSession>,
     /// Active possessed mob entity -> parked original player entity.
     switched_originals: HashMap<Entity, Entity>,
     /// Dead/despawned possessed mob entity -> original player entity for async rebind.
@@ -30,31 +33,67 @@ impl ConnectionRegistry {
             map: HashMap::new(),
             protocols: HashMap::new(),
             active_accounts: HashMap::new(),
+            active_characters: HashMap::new(),
             switched_originals: HashMap::new(),
             pending_rebinds: HashMap::new(),
         }
     }
 
-    /// Register or replace the active session for `account_id`, returning any previous session.
+    /// Replace all active sessions for `account_id`, returning any previous sessions to close.
     pub fn replace_account_session(
         &mut self,
         account_id: i64,
         session: ActiveAccountSession,
-    ) -> Option<ActiveAccountSession> {
-        self.active_accounts.insert(account_id, session)
+    ) -> Vec<ActiveAccountSession> {
+        self.active_accounts
+            .insert(account_id, vec![session])
+            .unwrap_or_default()
     }
 
-    /// Remove the active account session only if it still belongs to `conn_id`.
+    /// Add an additional concurrent session for an Imm+ account (deduped by `conn_id`).
+    pub fn add_account_session(&mut self, account_id: i64, session: ActiveAccountSession) {
+        let sessions = self.active_accounts.entry(account_id).or_default();
+        sessions.retain(|s| s.conn_id != session.conn_id);
+        sessions.push(session);
+    }
+
+    /// Remove the active account session matching `conn_id`.
     pub fn remove_account_session(&mut self, account_id: i64, conn_id: &str) {
-        if let Some(existing) = self.active_accounts.get(&account_id) {
-            if existing.conn_id == conn_id {
+        if let Some(sessions) = self.active_accounts.get_mut(&account_id) {
+            sessions.retain(|s| s.conn_id != conn_id);
+            if sessions.is_empty() {
                 self.active_accounts.remove(&account_id);
             }
         }
     }
 
     pub fn is_account_online(&self, account_id: i64) -> bool {
-        self.active_accounts.contains_key(&account_id)
+        self.active_accounts
+            .get(&account_id)
+            .is_some_and(|v| !v.is_empty())
+    }
+
+    /// Register or replace the active in-world session for `char_entity_id`.
+    pub fn replace_character_session(
+        &mut self,
+        char_entity_id: i64,
+        session: ActiveAccountSession,
+    ) -> Option<ActiveAccountSession> {
+        self.active_characters.insert(char_entity_id, session)
+    }
+
+    /// Take the active in-world session for `char_entity_id` (used for character takeover).
+    pub fn take_character_session(&mut self, char_entity_id: i64) -> Option<ActiveAccountSession> {
+        self.active_characters.remove(&char_entity_id)
+    }
+
+    /// Remove the active in-world session for `char_entity_id` only if it matches `conn_id`.
+    pub fn remove_character_session(&mut self, char_entity_id: i64, conn_id: &str) {
+        if let Some(existing) = self.active_characters.get(&char_entity_id) {
+            if existing.conn_id == conn_id {
+                self.active_characters.remove(&char_entity_id);
+            }
+        }
     }
 
     pub fn is_character_online(&self, world: &World, entity_db_id: i64) -> bool {
@@ -69,7 +108,12 @@ impl ConnectionRegistry {
     pub fn close_all_sessions(&self, message: &str) {
         let mut frame = b"\x00\xFFCLOSE:".to_vec();
         frame.extend_from_slice(message.as_bytes());
-        for session in self.active_accounts.values() {
+        for sessions in self.active_accounts.values() {
+            for session in sessions {
+                let _ = session.tx.send(frame.clone());
+            }
+        }
+        for session in self.active_characters.values() {
             let _ = session.tx.send(frame.clone());
         }
         for tx in self.map.values() {
@@ -318,7 +362,7 @@ mod tests {
                 cleanup_done: n1,
             },
         );
-        assert!(old.is_none());
+        assert!(old.is_empty());
         assert!(registry.is_account_online(42));
 
         let prev = registry.replace_account_session(
@@ -329,7 +373,10 @@ mod tests {
                 cleanup_done: n2,
             },
         );
-        assert_eq!(prev.map(|s| s.conn_id), Some("c1".to_string()));
+        assert_eq!(
+            prev.into_iter().map(|s| s.conn_id).collect::<Vec<_>>(),
+            vec!["c1".to_string()]
+        );
 
         // Stale conn_id must not remove the new session
         registry.remove_account_session(42, "c1");
@@ -337,6 +384,51 @@ mod tests {
 
         registry.remove_account_session(42, "c2");
         assert!(!registry.is_account_online(42));
+    }
+
+    #[test]
+    fn test_imm_multi_account_and_character_takeover() {
+        let mut registry = ConnectionRegistry::new();
+        let (tx1, _rx1) = mpsc::unbounded_channel();
+        let (tx2, _rx2) = mpsc::unbounded_channel();
+        let n1 = Arc::new(Notify::new());
+        let n2 = Arc::new(Notify::new());
+
+        registry.add_account_session(
+            7,
+            ActiveAccountSession {
+                conn_id: "a1".to_string(),
+                tx: tx1.clone(),
+                cleanup_done: n1.clone(),
+            },
+        );
+        registry.add_account_session(
+            7,
+            ActiveAccountSession {
+                conn_id: "a2".to_string(),
+                tx: tx2.clone(),
+                cleanup_done: n2.clone(),
+            },
+        );
+        assert!(registry.is_account_online(7));
+        registry.remove_account_session(7, "a1");
+        assert!(registry.is_account_online(7));
+        registry.remove_account_session(7, "a2");
+        assert!(!registry.is_account_online(7));
+
+        assert!(registry
+            .replace_character_session(
+                99,
+                ActiveAccountSession {
+                    conn_id: "a1".to_string(),
+                    tx: tx1,
+                    cleanup_done: n1,
+                },
+            )
+            .is_none());
+        let taken = registry.take_character_session(99);
+        assert_eq!(taken.map(|s| s.conn_id), Some("a1".to_string()));
+        assert!(registry.take_character_session(99).is_none());
     }
 
     #[test]

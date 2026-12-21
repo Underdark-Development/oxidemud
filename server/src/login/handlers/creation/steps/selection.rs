@@ -18,8 +18,8 @@ pub async fn handle_character_select_state(
     flow: &mut LoginFlow,
     input: &str,
     db: Option<&Mutex<oxide_data::Database>>,
-    world: &mut World,
-    registry: &ConnectionRegistry,
+    world: &Mutex<World>,
+    registry: &Mutex<ConnectionRegistry>,
 ) -> Vec<String> {
     let mut lines = Vec::new();
     let input = input.trim();
@@ -60,7 +60,9 @@ pub async fn handle_character_select_state(
                     );
                 }
                 "who" => {
-                    lines.extend(prompt::list_who(world, registry));
+                    let w = world.lock().await;
+                    let reg = registry.lock().await;
+                    lines.extend(prompt::list_who(&w, &reg));
                 }
                 "p" => {
                     flow.echo_on = true;
@@ -76,9 +78,13 @@ pub async fn handle_character_select_state(
                 "d" | "del" | "delete" => {
                     lines.push("You have no characters to delete.".to_string());
                 }
+                "q" | "quit" => {
+                    lines.push("Goodbye!".to_string());
+                    flow.disconnect_requested = true;
+                }
                 _ => {
                     lines.push(
-                        "Type 'c' to create a character, 'p' to change password, 'da' to delete account, or 'who' to see who's online.".to_string(),
+                        "Type 'c' to create a character, 'p' to change password, 'da' to delete account, 'who' to see who's online, or 'q' to quit.".to_string(),
                     );
                 }
             }
@@ -99,7 +105,9 @@ pub async fn handle_character_select_state(
                 flow.create_dismissed = true;
             }
             "who" => {
-                lines.extend(prompt::list_who(world, registry));
+                let w = world.lock().await;
+                let reg = registry.lock().await;
+                lines.extend(prompt::list_who(&w, &reg));
             }
             "p" => {
                 flow.echo_on = true;
@@ -111,6 +119,10 @@ pub async fn handle_character_select_state(
                 flow.echo_on = true;
                 flow.state =
                     LoginState::CharacterSelect(CharacterSelectSubstate::AccountDeleteConfirm);
+            }
+            "q" | "quit" => {
+                lines.push("Goodbye!".to_string());
+                flow.disconnect_requested = true;
             }
             _ => {
                 lines.push("You have no characters yet. Create one now? (y/n)".to_string());
@@ -135,7 +147,9 @@ pub async fn handle_character_select_state(
         }
         "who" => {
             drop(db_guard);
-            lines.extend(prompt::list_who(world, registry));
+            let w = world.lock().await;
+            let reg = registry.lock().await;
+            lines.extend(prompt::list_who(&w, &reg));
         }
         "p" => {
             drop(db_guard);
@@ -148,6 +162,11 @@ pub async fn handle_character_select_state(
             drop(db_guard);
             flow.echo_on = true;
             flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::AccountDeleteConfirm);
+        }
+        "q" | "quit" => {
+            drop(db_guard);
+            lines.push("Goodbye!".to_string());
+            flow.disconnect_requested = true;
         }
         "d" | "del" | "delete" => {
             if parts.len() < 2 {
@@ -184,9 +203,32 @@ pub async fn handle_character_select_state(
                     drop(db_guard);
                     lines.push("Invalid selection. Pick a number from the list, or type 'c' to create a new character.".to_string());
                 } else {
-                    let char_row = &chars[idx - 1];
+                    let char_row = chars[idx - 1].clone();
                     drop(db_guard);
-                    lines.extend(load_character(flow, world, char_row, db).await);
+                    // Character-level session takeover: if this exact character is already
+                    // online (e.g., Imm+ logged in on multiple clients), disconnect the old
+                    // session and await its cleanup before loading & spawning.
+                    let prev_session = {
+                        let mut reg = registry.lock().await;
+                        reg.take_character_session(char_row.entity_id)
+                    };
+                    if let Some(old) = prev_session {
+                        let _ = old.tx.send(
+                            b"\x00\xFFCLOSE:Your character has been logged in from another location."
+                                .to_vec(),
+                        );
+                        let _ = tokio::time::timeout(
+                            std::time::Duration::from_secs(3),
+                            old.cleanup_done.notified(),
+                        )
+                        .await;
+                        lines.push(format!(
+                            "Previous session for {} disconnected.",
+                            char_row.name
+                        ));
+                    }
+                    let mut w = world.lock().await;
+                    lines.extend(load_character(flow, &mut w, &char_row, db).await);
                 }
             } else {
                 drop(db_guard);

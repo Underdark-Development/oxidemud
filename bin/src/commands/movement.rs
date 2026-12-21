@@ -54,7 +54,7 @@ pub fn register(server: &mut Server) {
         topic: "Movement",
         help: CommandHelp {
             short: "Stop following another player",
-            body: None,
+            body: Some("Usage:\n  unfollow"),
         },
         handler: cmd_unfollow,
     });
@@ -65,7 +65,7 @@ pub fn register(server: &mut Server) {
         topic: "Movement",
         help: CommandHelp {
             short: "Open a closed door",
-            body: None,
+            body: Some("Usage:\n  open <direction>\n  open north"),
         },
         handler: cmd_open,
     });
@@ -76,7 +76,7 @@ pub fn register(server: &mut Server) {
         topic: "Movement",
         help: CommandHelp {
             short: "Close an open door",
-            body: None,
+            body: Some("Usage:\n  close <direction>\n  close north"),
         },
         handler: cmd_close,
     });
@@ -87,7 +87,7 @@ pub fn register(server: &mut Server) {
         topic: "Movement",
         help: CommandHelp {
             short: "Lock a door using a key",
-            body: None,
+            body: Some("Usage:\n  lock <direction>\n  lock east"),
         },
         handler: cmd_lock,
     });
@@ -98,7 +98,7 @@ pub fn register(server: &mut Server) {
         topic: "Movement",
         help: CommandHelp {
             short: "Unlock a door using a key",
-            body: None,
+            body: Some("Usage:\n  unlock <direction>\n  unlock east"),
         },
         handler: cmd_unlock,
     });
@@ -109,7 +109,7 @@ pub fn register(server: &mut Server) {
         topic: "Movement",
         help: CommandHelp {
             short: "Move north",
-            body: None,
+            body: Some("Usage:\n  north\n  n"),
         },
         handler: cmd_move,
     });
@@ -120,7 +120,7 @@ pub fn register(server: &mut Server) {
         topic: "Movement",
         help: CommandHelp {
             short: "Move south",
-            body: None,
+            body: Some("Usage:\n  south\n  s"),
         },
         handler: cmd_move,
     });
@@ -131,7 +131,7 @@ pub fn register(server: &mut Server) {
         topic: "Movement",
         help: CommandHelp {
             short: "Move east",
-            body: None,
+            body: Some("Usage:\n  east\n  e"),
         },
         handler: cmd_move,
     });
@@ -142,7 +142,7 @@ pub fn register(server: &mut Server) {
         topic: "Movement",
         help: CommandHelp {
             short: "Move west",
-            body: None,
+            body: Some("Usage:\n  west\n  w"),
         },
         handler: cmd_move,
     });
@@ -153,7 +153,7 @@ pub fn register(server: &mut Server) {
         topic: "Movement",
         help: CommandHelp {
             short: "Move up",
-            body: None,
+            body: Some("Usage:\n  up\n  u"),
         },
         handler: cmd_move,
     });
@@ -164,7 +164,7 @@ pub fn register(server: &mut Server) {
         topic: "Movement",
         help: CommandHelp {
             short: "Move down",
-            body: None,
+            body: Some("Usage:\n  down\n  d"),
         },
         handler: cmd_move,
     });
@@ -175,7 +175,7 @@ pub fn register(server: &mut Server) {
         topic: "Movement",
         help: CommandHelp {
             short: "Move northeast",
-            body: None,
+            body: Some("Usage:\n  northeast\n  ne"),
         },
         handler: cmd_move,
     });
@@ -186,7 +186,7 @@ pub fn register(server: &mut Server) {
         topic: "Movement",
         help: CommandHelp {
             short: "Move northwest",
-            body: None,
+            body: Some("Usage:\n  northwest\n  nw"),
         },
         handler: cmd_move,
     });
@@ -197,7 +197,7 @@ pub fn register(server: &mut Server) {
         topic: "Movement",
         help: CommandHelp {
             short: "Move southeast",
-            body: None,
+            body: Some("Usage:\n  southeast\n  se"),
         },
         handler: cmd_move,
     });
@@ -208,7 +208,7 @@ pub fn register(server: &mut Server) {
         topic: "Movement",
         help: CommandHelp {
             short: "Move southwest",
-            body: None,
+            body: Some("Usage:\n  southwest\n  sw"),
         },
         handler: cmd_move,
     });
@@ -362,33 +362,57 @@ pub fn cmd_look(
         send_formatted(conn, &core::format::conventions::exit_line(&exits));
     }
 
-    // Visible portals
+    // Portals (immersive room descriptions instead of a "Portals:" list)
     if let Ok(mut q) = world.query_one::<&core::RoomPortals>(room) {
         if let Some(portals) = q.get() {
-            let visible: Vec<String> = portals
-                .0
-                .iter()
-                .filter(|p| see_hidden || !p.is_hidden())
-                .map(|p| {
-                    if p.is_hidden() {
-                        format!("{} [Hidden]", p.keyword)
-                    } else {
-                        p.keyword.clone()
-                    }
-                })
-                .collect();
-            if !visible.is_empty() {
-                conn.send_line(&format!("Portals: {}", visible.join(", ")));
+            for p in &portals.0 {
+                if p.is_hidden() && !see_hidden {
+                    continue;
+                }
+                let line = p
+                    .room_desc
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| {
+                        let d = p.description.trim();
+                        (!d.is_empty()).then_some(d)
+                    })
+                    .map(str::to_string)
+                    .unwrap_or_else(|| format!("A {} is here.", p.keyword));
+                if p.is_hidden() {
+                    send_formatted(
+                        conn,
+                        &core::format::parse_tags(&format!(
+                            "{line} [Hidden Portal: {}]",
+                            p.keyword
+                        )),
+                    );
+                } else {
+                    send_formatted(conn, &core::format::parse_tags(&line));
+                }
             }
         }
     }
 
-    // Floor items
+    // Floor items (skip unlisted/scenery items unless observer has HolyLight)
     if let Ok(mut q) = world.query_one::<&FloorItems>(room) {
         if let Some(floor) = q.get() {
             for &item in &floor.0 {
+                let is_unlisted = world
+                    .query_one::<&core::components::ItemFlags>(item)
+                    .ok()
+                    .and_then(|mut q| q.get().map(|f| f.is_unlisted()))
+                    .unwrap_or(false);
+                if is_unlisted && !see_hidden {
+                    continue;
+                }
                 if let Some(name) = get_name(world, item) {
-                    conn.send_line(&format!("{} lies here.", name.0));
+                    if is_unlisted {
+                        conn.send_line(&format!("{} lies here. [Unlisted]", name.0));
+                    } else {
+                        conn.send_line(&format!("{} lies here.", name.0));
+                    }
                 }
             }
         }
@@ -665,6 +689,38 @@ fn look_at_target(
         conn.access_level(),
         target_query,
     ) else {
+        // Fallback: allow inspecting room portals (including hidden portals mentioned in room prose).
+        let q_lower = target_query.to_lowercase();
+        let portal_desc = world
+            .query_one::<&core::RoomPortals>(room)
+            .ok()
+            .and_then(|mut q| {
+                q.get().and_then(|portals| {
+                    portals
+                        .0
+                        .iter()
+                        .find(|p| p.keyword.eq_ignore_ascii_case(&q_lower))
+                        .or_else(|| {
+                            portals
+                                .0
+                                .iter()
+                                .find(|p| p.keyword.to_lowercase().starts_with(&q_lower))
+                        })
+                        .map(|p| {
+                            if !p.description.trim().is_empty() {
+                                p.description.clone()
+                            } else {
+                                format!("You see a {}.", p.keyword)
+                            }
+                        })
+                })
+            });
+        if let Some(desc) = portal_desc {
+            conn.send_line("");
+            send_formatted(conn, &core::format::parse_tags(&desc));
+            conn.send_line("");
+            return;
+        }
         conn.send_line("You don't see that here.");
         return;
     };
@@ -3264,10 +3320,18 @@ mod tests {
         obs_conn.set_access_level(AccessLevel::Admin);
         cmd_look(&mut world, &mut obs_conn, "look", "", &registry);
         let lines = obs_conn.take_lines();
+        assert!(
+            !lines.iter().any(|l| l.contains("SneakyAdmin")),
+            "Admin without holylight should not see Wizin(4) admin"
+        );
+        assert!(lines.iter().any(|l| l.contains("north [Hidden]")));
+
+        world.insert(observer, (core::HolyLight,)).unwrap();
+        cmd_look(&mut world, &mut obs_conn, "look", "", &registry);
+        let lines = obs_conn.take_lines();
         assert!(lines
             .iter()
             .any(|l| l.contains("SneakyAdmin") && l.contains("[Wizin]")));
-        assert!(lines.iter().any(|l| l.contains("north [Hidden]")));
 
         cmd_look(&mut world, &mut obs_conn, "look", "north", &registry);
         let lines = obs_conn.take_lines();
@@ -3312,5 +3376,82 @@ mod tests {
         let bcast = String::from_utf8(rx_v.try_recv().unwrap()).unwrap();
         assert!(bcast.ends_with("\r\n"));
         assert!(bcast.contains("disappears in a flash of light!"));
+    }
+
+    #[test]
+    fn test_unlisted_items_and_immersive_portals() {
+        let (mut world, _void, room_a, room_b) = test_world();
+        let (player, mut conn, registry) = test_player(&mut world, room_a);
+
+        // Spawn an unlisted scenery item on the floor of room_a.
+        let plaque = world.spawn((
+            core::Item::new("plaque"),
+            core::Name::new("brass plaque"),
+            core::Description("It reads: Beware the watchtower.".to_string()),
+            core::components::ItemFlags {
+                fixed: false,
+                flags: vec!["unlisted".to_string()],
+            },
+        ));
+        world
+            .insert(room_a, (core::FloorItems(vec![plaque]),))
+            .unwrap();
+
+        // Add one visible portal with room_desc and one hidden portal.
+        let visible_portal =
+            core::PortalExit::new("archway", room_b, "A glowing archway leads elsewhere.")
+                .with_room_desc(Some("A glowing archway stands open nearby.".to_string()));
+        let mut hidden_portal =
+            core::PortalExit::new("crack", room_b, "A narrow crack splits the stone wall.")
+                .with_room_desc(Some("A hidden crack glimmers faintly.".to_string()));
+        hidden_portal.flags |= core::PORTAL_HIDDEN;
+        world
+            .insert(
+                room_a,
+                (core::RoomPortals(vec![visible_portal, hidden_portal]),),
+            )
+            .unwrap();
+
+        // Normal look omits unlisted item and hidden portal, renders visible room_desc, no "Portals:" header.
+        cmd_look(&mut world, &mut conn, "look", "", &registry);
+        let joined = conn.take_lines().join("\n");
+        assert!(
+            !joined.contains("Portals:"),
+            "should not emit Portals: header:\n{joined}"
+        );
+        assert!(
+            joined.contains("A glowing archway stands open nearby."),
+            "expected visible portal room_desc:\n{joined}"
+        );
+        assert!(
+            !joined.contains("brass plaque"),
+            "unlisted item should be omitted from normal look:\n{joined}"
+        );
+        assert!(
+            !joined.contains("hidden crack"),
+            "hidden portal should be omitted from normal look:\n{joined}"
+        );
+
+        // Looking directly at the unlisted item and hidden portal still works.
+        cmd_look(&mut world, &mut conn, "look", "plaque", &registry);
+        let plaque_out = conn.take_lines().join("\n");
+        assert!(plaque_out.contains("brass plaque"));
+
+        cmd_look(&mut world, &mut conn, "look", "crack", &registry);
+        let crack_out = conn.take_lines().join("\n");
+        assert!(crack_out.contains("A narrow crack splits the stone wall."));
+
+        // HolyLight reveals both unlisted items and hidden portals.
+        world.insert(player, (core::HolyLight,)).unwrap();
+        cmd_look(&mut world, &mut conn, "look", "", &registry);
+        let hl_out = conn.take_lines().join("\n");
+        assert!(
+            hl_out.contains("brass plaque"),
+            "HolyLight should reveal unlisted item:\n{hl_out}"
+        );
+        assert!(
+            hl_out.contains("hidden crack"),
+            "HolyLight should reveal hidden portal:\n{hl_out}"
+        );
     }
 }

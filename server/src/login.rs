@@ -7,7 +7,7 @@ pub use state::{
     LoginSubstate,
 };
 
-pub use prompt::{list_who, list_who_for};
+pub use prompt::{list_who, list_who_for, list_who_for_observer};
 
 use tokio::sync::Mutex;
 
@@ -121,6 +121,13 @@ impl LoginFlow {
         self.entity
     }
 
+    /// Return to the character selection menu while preserving `account_id`.
+    pub fn return_to_character_select(&mut self) {
+        self.entity = None;
+        self.entity_just_spawned = false;
+        self.state = LoginState::CharacterSelect(CharacterSelectSubstate::List);
+    }
+
     /// Returns `true` if a new entity was spawned during the last
     /// [`handle_input`](LoginFlow::handle_input) call, and resets the flag.
     /// The caller should read [`entity()`](LoginFlow::entity),
@@ -173,9 +180,7 @@ impl LoginFlow {
             },
             LoginState::CharacterSelect(sub) => match sub {
                 CharacterSelectSubstate::List => {
-                    let mut w = world.lock().await;
-                    let reg = registry.lock().await;
-                    handlers::handle_character_select_state(self, input, db, &mut w, &reg).await
+                    handlers::handle_character_select_state(self, input, db, world, registry).await
                 }
                 CharacterSelectSubstate::ChangePassword(cp_sub) => match cp_sub {
                     ChangePasswordSubstate::Old => {

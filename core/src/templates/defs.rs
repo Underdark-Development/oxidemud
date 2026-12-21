@@ -1195,6 +1195,8 @@ pub struct RoomPortalTemplate {
     pub keyword: String,
     pub dest: String,
     pub description: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub room_desc: Option<String>,
     #[serde(default)]
     pub flags: Vec<String>,
 }

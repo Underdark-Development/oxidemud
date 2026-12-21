@@ -141,6 +141,7 @@ key_id = "iron_key"
 keyword = "archway"
 dest = "midgaard.temple_altar"
 description = "A shimmering stone archway."
+room_desc = "A shimmering archway beckons along the north wall."
 flags = ["hidden"]
 
 # Room content: mobs, items, and sets that spawn here
@@ -805,12 +806,15 @@ Builders (`AccessLevel::Builder` and above) inspect and edit the world in-game u
 - `@link <direction> <target_room_key>` — Creates an exit link from the current room (requires preview mode; refused in or to the Void).
 - `@unlink <direction>` — Removes an exit in the specified direction (requires preview mode; refused in the Void).
 - `@set <self|room|target> <field> <value>` — Modifies properties; room property edits (`name`, `desc`, `flag`, `tag`) require preview mode and stage the room TOML. The Void cannot be modified.
-- `@desc <room description>` — Sets the current room description (requires preview mode and stages the room TOML).
+- `@desc [show|raw|edit|set <text>|<text>]` — Inspects or updates the current room description. Use `show` to view formatted text, `raw` to inspect raw color tags, `edit` to launch the multi-line editor (`.` to save, `/q` to abort, `/l` list, `/r` replace, `/d [n]` delete line, `/c` clear, `/h` help), or `set <text>` for a quick inline update (edits require preview mode and stage the room TOML).
 - `@room delete [room_key]` — Deletes a room (requires preview mode and stages deletion).
-- `@portal <add|remove|hide> ...` — Manages room portals (requires preview mode; refused in or targeting the Void).
-- `@mob <add|remove|edit> ...` — Spawns/despawns test NPCs (`add`/`remove`) or edits mob templates (`edit`, requires preview mode and stages `mobs/<id>.toml`).
-- `@item <create|edit|delete> ...` — Creates, edits, or deletes item templates in preview mode, staging into `.staging/items/`.
-- `@load <item|mob> <template_id>` — Spawns an item into your inventory or a mob into the current room (uses preview templates when in preview mode).
+- `@portal <list|show|create|desc|room_desc|delete> ...` — Manages room portals (requires preview mode; refused in or targeting the Void). Portals render their `room_desc` inline with room prose rather than a separate `"Portals:"` list; mark a portal with `flags = ["hidden"]` to keep it out of room descriptions while still allowing players to `look <keyword>` and `enter <keyword>`.
+- `@mob <list|show|desc|create|set|spawn|delete> ...` — Manages mob templates and test spawns (`desc` supports `show`/`raw`/`edit` and template edits require preview mode, staging `mobs/<id>.toml`).
+- `@item <list|show|desc|create|set|delete> ...` — Manages item templates in preview mode (`desc` supports `show`/`raw`/`edit`), staging into `.staging/items/`. Use item flags `"unlisted"` or `"scenery"` to hide narrative prop items from the room floor list and `get all` while keeping them inspectable with `look <item>`.
+- `@load <template_id> [count] [player]` (alias: `@spawn`) — Spawns an item into your inventory (or a target player's inventory) or a mob into the current room (uses preview templates when in preview mode).
+
+> **Unarmed Attacks:** Both mobs and races support an optional `[unarmed_attack]` section in their TOML template with `damage`, `damage_type`, `verb_first` (e.g. `"scratch"`), `verb_third` (e.g. `"scratches"`), optional `instrument` (e.g. `"claws"`), and optional `speed`. This replaces synthetic natural-weapon items and is also used whenever a character or mob is disarmed.
+
 - `@validate [area_id]` — Runs full cross-reference validation on the active registry (preview or live), or a single area.
 - `@award <xp_amount>` — Grants XP to yourself (Admin).
 
