@@ -139,7 +139,15 @@ pub fn cmd_group(
 
             let mut target_entity = None;
             for ent in registry.connected_entities() {
-                if !super::common::can_see_wizin(world, conn.access_level(), ent) {
+                if super::common::is_targetable_by(
+                    world,
+                    entity,
+                    conn.access_level(),
+                    ent,
+                    core::TargetAction::Interact,
+                )
+                .is_err()
+                {
                     continue;
                 }
                 if let Ok(mut q) = world.query_one::<(&core::Name, &core::Player)>(ent) {

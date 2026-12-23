@@ -1006,6 +1006,8 @@ mod tests {
                 screen_width: 80,
                 prompt: None,
                 no_resurrect: false,
+                no_follow: false,
+                no_portal: false,
             },
             Level(1),
             DbId(fastrand::i64(1..10000)),

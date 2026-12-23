@@ -524,13 +524,17 @@ fn check_aggro(world: &mut World, entity: Entity, npc: &Npc) -> bool {
                 })
             })
             .unwrap_or(false);
-        let is_immortal_or_wizin = world
+        let is_immortal = world
             .query_one::<&crate::components::Immortal>(target)
-            .is_ok_and(|mut q| q.get().is_some())
-            || world
-                .query_one::<&crate::components::Wizin>(target)
-                .is_ok_and(|mut q| q.get().is_some_and(|w| w.0 > 0));
-        if is_untargetable_state || is_immortal_or_wizin {
+            .is_ok_and(|mut q| q.get().is_some());
+        let vis = crate::targeting::evaluate_visibility(
+            world,
+            Some(entity),
+            crate::components::AccessLevel::Player,
+            false,
+            target,
+        );
+        if is_untargetable_state || is_immortal || !vis.can_see || vis.undetectable {
             continue;
         }
 

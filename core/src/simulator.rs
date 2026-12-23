@@ -1870,6 +1870,8 @@ pub fn simulate_death_penalty(
             prompt: None,
             screen_width: 80,
             no_resurrect: false,
+            no_follow: false,
+            no_portal: false,
         },
         Level(current_level),
         crate::Experience(current_xp),

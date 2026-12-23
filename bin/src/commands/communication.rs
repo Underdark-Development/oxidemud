@@ -203,19 +203,39 @@ pub fn cmd_say(
     let speaker_msg = format!("You say, {speech}");
     send_to_conn(conn, &speaker_msg);
 
-    // Room broadcast
+    // Room broadcast respecting Diku/Merc visibility (Wizin silent, Invisible -> "Someone says, ...")
     let room_msg = format!("{name} says, {speech}");
     let room_parsed = core::format::parse_tags(&room_msg);
     let rendered = room_parsed.render(true, true);
     let bytes = format!("{}\r\n", rendered).into_bytes();
+
+    let someone_msg = format!("Someone says, {speech}");
+    let someone_parsed = core::format::parse_tags(&someone_msg);
+    let someone_bytes = format!("{}\r\n", someone_parsed.render(true, true)).into_bytes();
 
     let occupants = registry.occupants(world, room);
     for &other in &occupants {
         if other == entity {
             continue;
         }
-        if let Some(tx) = registry.sender(other) {
-            let _ = tx.send(bytes.clone());
+        let obs_orig = core::resolve_original_entity(world, other);
+        let obs_access = core::effective_access_level(world, other);
+        let obs_holylight = world
+            .query_one::<&core::HolyLight>(obs_orig)
+            .is_ok_and(|mut q| q.get().is_some());
+        let vis = core::evaluate_visibility(world, Some(other), obs_access, obs_holylight, entity);
+        match vis.action_broadcast {
+            core::BroadcastVisibility::Named => {
+                if let Some(tx) = registry.sender(other) {
+                    let _ = tx.send(bytes.clone());
+                }
+            }
+            core::BroadcastVisibility::AsSomeone => {
+                if let Some(tx) = registry.sender(other) {
+                    let _ = tx.send(someone_bytes.clone());
+                }
+            }
+            core::BroadcastVisibility::Silent => {}
         }
     }
 
@@ -224,9 +244,9 @@ pub fn cmd_say(
         targets.push(room);
         targets.extend(occupants.clone());
 
-        for (item_eid, (pos, _item)) in world.query::<(&core::Position, &core::Item)>().iter() {
-            if pos.room == room {
-                targets.push(item_eid);
+        if let Ok(mut q) = world.query_one::<&core::FloorItems>(room) {
+            if let Some(floor) = q.get() {
+                targets.extend(floor.0.iter().copied());
             }
         }
 
@@ -283,7 +303,14 @@ pub fn cmd_tell(
         }
     };
 
-    let target_entity = match find_online_player(world, registry, target_name) {
+    let target_entity = match find_visible_online_player(
+        world,
+        registry,
+        entity,
+        conn.access_level(),
+        target_name,
+        core::TargetAction::Communicate,
+    ) {
         Some(te) => te,
         None => {
             conn.send_line("No one by that name is here.");
@@ -314,7 +341,9 @@ pub fn cmd_tell(
 
     let speech = format_speech("magenta", message, is_ghost);
 
-    let _ = world.insert(target_entity, (core::LastMessenger(entity), core::Dirty));
+    let orig_sender = core::resolve_original_entity(world, entity);
+    let orig_target = core::resolve_original_entity(world, target_entity);
+    let _ = world.insert(orig_target, (core::LastMessenger(orig_sender), core::Dirty));
 
     send_to_online_player(
         registry,
@@ -383,7 +412,9 @@ pub fn cmd_reply(
 
     let speech = format_speech("magenta", args, is_ghost);
 
-    let _ = world.insert(target_entity, (core::LastMessenger(entity), core::Dirty));
+    let orig_sender = core::resolve_original_entity(world, entity);
+    let orig_target = core::resolve_original_entity(world, target_entity);
+    let _ = world.insert(orig_target, (core::LastMessenger(orig_sender), core::Dirty));
 
     send_to_online_player(
         registry,
@@ -545,6 +576,17 @@ pub fn cmd_whisper(
         let candidates: Vec<core::Entity> = occupants
             .into_iter()
             .filter(|&e| {
+                if is_targetable_by(
+                    world,
+                    entity,
+                    conn.access_level(),
+                    e,
+                    core::TargetAction::Communicate,
+                )
+                .is_err()
+                {
+                    return false;
+                }
                 if let Some(n) = get_name(world, e) {
                     n.0.to_lowercase().starts_with(&lower_target)
                 } else {

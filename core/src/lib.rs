@@ -10,6 +10,7 @@ pub mod script_dispatch;
 pub mod scripting;
 pub mod simulator;
 pub mod systems;
+pub mod targeting;
 pub mod templates;
 pub mod trie;
 pub mod util;
@@ -26,12 +27,12 @@ pub use components::{
     FactionMember, FactionStanding, FloorItems, Following, Formation, Friendly, Gender, Group,
     GroupInvite, GroupManager, GroupMember, GroupMemberInfo, GroupRole, Health, HolyLight,
     Immortal, Inventory, Item, ItemContainer, ItemFlags, ItemSkillRequirement, LastActivity,
-    LastMessenger, LearnedRecipes, LearnedSkills, Level, LootMode, LootRule, MultiClassInfo, Name,
-    Npc, ObjectiveProgress, PatrolRoute, PendingCast, PermanentItemAffects, Player, PlayerState,
-    PortalExit, Position, PracticePoints, PrayerCooldown, QuestLog, QuestProgress, Race,
-    RecallRoom, Resistance, ResourceCost, RestState, Room, RoomAllowRevive, RoomExits,
-    RoomFlagBits, RoomFlags, RoomKey, RoomPortals, RoomTags, ScriptParams, SetMembership,
-    SetTracker, ShortDesc, SkillCooldowns, SkillDef, SkillType, Switched, Targeting,
+    LastMessenger, LearnedRecipes, LearnedSkills, Level, Linkdead, LootMode, LootRule,
+    MultiClassInfo, Name, Npc, ObjectiveProgress, PatrolRoute, PendingCast, PermanentItemAffects,
+    Player, PlayerState, PortalExit, Position, PracticePoints, PrayerCooldown, QuestLog,
+    QuestProgress, Race, RecallRoom, Resistance, ResourceCost, RestState, Room, RoomAllowRevive,
+    RoomExits, RoomFlagBits, RoomFlags, RoomKey, RoomPortals, RoomTags, ScriptParams,
+    SetMembership, SetTracker, ShortDesc, SkillCooldowns, SkillDef, SkillType, Switched, Targeting,
     TemporaryEffect, Trainer, UnarmedAttack, VoidRoom, Wallet, WanderBounds, Weapon, WeaponHands,
     WeaponRange, Wizin, EXIT_HIDDEN, EXIT_IS_CLOSED, EXIT_IS_DOOR, EXIT_IS_LOCKED, PORTAL_HIDDEN,
     ROOM_NO_RECALL, ROOM_NO_TELEPORT_IN, ROOM_NO_TELEPORT_OUT, ROOM_PORTAL_IN, ROOM_PORTAL_OUT,
@@ -88,6 +89,11 @@ pub use systems::trigger::{execute_triggered_effects, ItemTriggers, TriggeredEff
 pub use systems::weather::{
     get_effective_weather_effects, resolve_weather_weights, roll_modifier, roll_weather,
     ResolutionParams, WeatherState,
+};
+pub use targeting::{
+    break_stealth_on_combat, break_stealth_on_move, check_targetable, entity_has_effect_flag,
+    evaluate_visibility, stealth_state, BroadcastVisibility, PerceivedVisibility, StealthState,
+    TargetAction, TargetDenyReason,
 };
 pub use templates::{
     default_channel_defs, spawn_class_starting_items, ChannelDef, ChannelScope, ExitTemplate,

@@ -418,15 +418,27 @@ pub fn cmd_look(
         }
     }
 
-    // Collect entities present in the room (excluding self)
+    // Collect entities present in the room (excluding self), including linkdead players.
     let observer_access = conn.access_level();
-    let players: Vec<_> = registry
+    let mut players: Vec<_> = registry
         .occupants(world, room)
         .into_iter()
         .filter(|&e| {
             e != entity && super::common::can_observer_see_entity(world, entity, observer_access, e)
         })
         .collect();
+    let linkdead_here: Vec<_> = world
+        .query::<(&Position, &core::Player, &core::Linkdead)>()
+        .iter()
+        .filter(|&(e, (pos, _, _))| {
+            pos.room == room
+                && e != entity
+                && !players.contains(&e)
+                && super::common::can_observer_see_entity(world, entity, observer_access, e)
+        })
+        .map(|(e, _)| e)
+        .collect();
+    players.extend(linkdead_here);
 
     let all_npcs: Vec<_> = {
         let mut q = world.query::<(&Position, &Npc)>();
@@ -475,11 +487,15 @@ pub fn cmd_look(
                 .ok()
                 .and_then(|mut q| q.get().map(|w| w.0 > 0))
                 .unwrap_or(false);
+            let is_linkdead = world
+                .query_one::<&core::Linkdead>(*p)
+                .is_ok_and(|mut q| q.get().is_some());
+            let ld_tag = if is_linkdead { " [Linkdead]" } else { "" };
             let wizin_tag = if is_wizin { " [Wizin]" } else { "" };
             let line = if super::common::is_player_ghost(world, *p) {
-                format!("The ghost of {} floats here.{wizin_tag}", name.0)
+                format!("The ghost of {} floats here.{wizin_tag}{ld_tag}", name.0)
             } else {
-                format!("{} is here.{wizin_tag}", name.0)
+                format!("{} is here.{wizin_tag}{ld_tag}", name.0)
             };
             look_entities.push(LookEntity {
                 sort_key: name.0.to_lowercase(),
@@ -884,6 +900,7 @@ fn send_leave_broadcast(
     ));
     normal_msg.push(core::format::Segment::new(format!(" leaves {dir_long}.")));
     let normal_bytes = format!("{}\r\n", normal_msg.render(true, true)).into_bytes();
+    let someone_bytes = format!("Someone leaves {dir_long}.\r\n").into_bytes();
 
     let mut ghost_detector_msg = core::format::RichText::new();
     ghost_detector_msg.push(core::format::Segment::new(format!(
@@ -899,6 +916,15 @@ fn send_leave_broadcast(
         if other == entity {
             continue;
         }
+        let obs_orig = core::resolve_original_entity(world, other);
+        let obs_access = core::effective_access_level(world, other);
+        let obs_holylight = world
+            .query_one::<&core::HolyLight>(obs_orig)
+            .is_ok_and(|mut q| q.get().is_some());
+        let vis = core::evaluate_visibility(world, Some(other), obs_access, obs_holylight, entity);
+        if vis.movement_broadcast == core::BroadcastVisibility::Silent {
+            continue;
+        }
         if let Some(tx) = registry.sender(other) {
             let bytes = if is_ghost {
                 if super::common::can_detect_ghost(world, other) {
@@ -906,6 +932,8 @@ fn send_leave_broadcast(
                 } else {
                     chill_bytes.clone()
                 }
+            } else if vis.movement_broadcast == core::BroadcastVisibility::AsSomeone {
+                someone_bytes.clone()
             } else {
                 normal_bytes.clone()
             };
@@ -936,6 +964,7 @@ fn send_enter_broadcast(
         " arrives from the {dir_long}."
     )));
     let normal_bytes = format!("{}\r\n", normal_msg.render(true, true)).into_bytes();
+    let someone_bytes = format!("Someone arrives from the {dir_long}.\r\n").into_bytes();
 
     let mut ghost_detector_msg = core::format::RichText::new();
     ghost_detector_msg.push(core::format::Segment::new(format!(
@@ -951,6 +980,15 @@ fn send_enter_broadcast(
         if other == entity {
             continue;
         }
+        let obs_orig = core::resolve_original_entity(world, other);
+        let obs_access = core::effective_access_level(world, other);
+        let obs_holylight = world
+            .query_one::<&core::HolyLight>(obs_orig)
+            .is_ok_and(|mut q| q.get().is_some());
+        let vis = core::evaluate_visibility(world, Some(other), obs_access, obs_holylight, entity);
+        if vis.movement_broadcast == core::BroadcastVisibility::Silent {
+            continue;
+        }
         if let Some(tx) = registry.sender(other) {
             let bytes = if is_ghost {
                 if super::common::can_detect_ghost(world, other) {
@@ -958,6 +996,8 @@ fn send_enter_broadcast(
                 } else {
                     chill_bytes.clone()
                 }
+            } else if vis.movement_broadcast == core::BroadcastVisibility::AsSomeone {
+                someone_bytes.clone()
             } else {
                 normal_bytes.clone()
             };
@@ -1111,6 +1151,9 @@ pub fn move_player(
         return;
     }
 
+    if core::break_stealth_on_move(world, entity) {
+        conn.send_line("You step out of the shadows.");
+    }
     let _ = world.insert(entity, (Position::new(dest), core::Dirty));
     let _ = world.remove_one::<core::PendingHaggle>(entity);
 
@@ -1189,6 +1232,9 @@ pub fn cmd_enter(
         return;
     }
 
+    if core::break_stealth_on_move(world, entity) {
+        conn.send_line("You step out of the shadows.");
+    }
     let _ = world.insert(entity, (Position::new(dest), core::Dirty));
     let _ = world.remove_one::<core::PendingHaggle>(entity);
 
@@ -1197,19 +1243,23 @@ pub fn cmd_enter(
     let actor_name = get_name(world, entity)
         .map(|n| n.0)
         .unwrap_or_else(|| "Someone".to_string());
-    broadcast_to_room_except(
+    broadcast_to_room_perceived(
         world,
         registry,
         room,
         entity,
+        true,
         &format!("{actor_name} enters {portal_kw}."),
+        Some(&format!("Someone enters {portal_kw}.")),
     );
-    broadcast_to_room_except(
+    broadcast_to_room_perceived(
         world,
         registry,
         dest,
         entity,
+        true,
         &format!("{actor_name} arrives through {portal_kw}."),
+        Some(&format!("Someone arrives through {portal_kw}.")),
     );
 
     cmd_look(world, conn, "", "", registry);
@@ -1219,6 +1269,34 @@ pub fn cmd_enter(
 struct FollowerConn<'a> {
     entity: core::Entity,
     tx: &'a tokio::sync::mpsc::UnboundedSender<Vec<u8>>,
+    access: AccessLevel,
+    screen_width: u16,
+    flags: oxide_server::ConnectionFlags,
+}
+
+impl<'a> FollowerConn<'a> {
+    fn for_entity(
+        world: &World,
+        entity: core::Entity,
+        tx: &'a tokio::sync::mpsc::UnboundedSender<Vec<u8>>,
+    ) -> Self {
+        let access = core::effective_access_level(world, entity);
+        let orig = core::resolve_original_entity(world, entity);
+        let screen_width = world
+            .query_one::<&core::Player>(orig)
+            .ok()
+            .and_then(|mut q| q.get().map(|p| p.screen_width))
+            .unwrap_or(80);
+        let mut flags = oxide_server::ConnectionFlags::new();
+        flags.set(oxide_server::ConnectionFlag::Ansi, true);
+        Self {
+            entity,
+            tx,
+            access,
+            screen_width,
+            flags,
+        }
+    }
 }
 
 impl<'a> Connection for FollowerConn<'a> {
@@ -1243,9 +1321,17 @@ impl<'a> Connection for FollowerConn<'a> {
         false
     }
     fn flags(&self) -> oxide_server::ConnectionFlags {
-        oxide_server::ConnectionFlags::new()
+        self.flags
     }
-    fn set_flags(&mut self, _flags: oxide_server::ConnectionFlags) {}
+    fn set_flags(&mut self, flags: oxide_server::ConnectionFlags) {
+        self.flags = flags;
+    }
+    fn screen_width(&self) -> u16 {
+        self.screen_width
+    }
+    fn access_level(&self) -> AccessLevel {
+        self.access
+    }
     fn output_sender(&self) -> Option<tokio::sync::mpsc::UnboundedSender<Vec<u8>>> {
         Some(self.tx.clone())
     }
@@ -1308,10 +1394,7 @@ fn trigger_portal_follow(
                 )
                 .into_bytes(),
             );
-            let mut f_conn = FollowerConn {
-                entity: follower,
-                tx,
-            };
+            let mut f_conn = FollowerConn::for_entity(world, follower, tx);
             reconcile_explore_quests_and_xp(world, &mut f_conn, follower, dest);
             cmd_look(world, &mut f_conn, "", "", registry);
         }
@@ -1355,10 +1438,7 @@ fn trigger_follow(
             let _ = tx
                 .send(format!("You follow {} {dir_long}.\r\n", leader_name.as_str()).into_bytes());
 
-            let mut f_conn = FollowerConn {
-                entity: follower,
-                tx,
-            };
+            let mut f_conn = FollowerConn::for_entity(world, follower, tx);
             reconcile_explore_quests_and_xp(world, &mut f_conn, follower, dest);
             cmd_look(world, &mut f_conn, "", "", registry);
         }
@@ -2054,8 +2134,23 @@ pub fn cmd_follow(
         if let Ok(mut q_name) = world.query_one::<&Name>(other) {
             if let Some(name) = q_name.get() {
                 if name.as_str().eq_ignore_ascii_case(target_name) {
-                    found_target = Some(other);
-                    break;
+                    match super::common::is_targetable_by(
+                        world,
+                        entity,
+                        conn.access_level(),
+                        other,
+                        core::TargetAction::Follow,
+                    ) {
+                        Ok(()) => {
+                            found_target = Some(other);
+                            break;
+                        }
+                        Err(core::TargetDenyReason::NoFollow) => {
+                            conn.send_line("They do not wish to be followed.");
+                            return;
+                        }
+                        Err(_) => continue,
+                    }
                 }
             }
         }
@@ -2278,11 +2373,14 @@ pub fn cmd_recall(
     }
 
     let name = get_entity_name(world, entity).unwrap_or_else(|| "Someone".to_string());
-    registry.broadcast_to_room(
+    broadcast_to_room_perceived(
         world,
+        registry,
         current_room,
-        &format!("{name} disappears in a flash of light!\r\n"),
-        Some(entity),
+        entity,
+        false,
+        &format!("{name} disappears in a flash of light!"),
+        Some("Someone disappears in a flash of light!"),
     );
 
     let _ = world.insert(entity, (Position::new(recall_dest), core::Dirty));
@@ -2290,11 +2388,14 @@ pub fn cmd_recall(
 
     conn.send_line("You pray for recall and disappear!");
 
-    registry.broadcast_to_room(
+    broadcast_to_room_perceived(
         world,
+        registry,
         recall_dest,
-        &format!("{name} appears in a flash of light!\r\n"),
-        Some(entity),
+        entity,
+        false,
+        &format!("{name} appears in a flash of light!"),
+        Some("Someone appears in a flash of light!"),
     );
 
     cmd_look(world, conn, "look", "", registry);

@@ -677,7 +677,10 @@ pub fn cmd_at(
                 pos.room = dest_room;
             }
         }
-        let dispatch = oxide_server::get_commands().unwrap();
+        let Some(dispatch) = oxide_server::get_commands() else {
+            conn.send_line("Command dispatch is unavailable.");
+            return;
+        };
         dispatch.execute(world, conn, cmd_to_run, registry);
 
         if let Ok(mut q) = world.query_one::<&mut core::Position>(entity) {
@@ -705,11 +708,6 @@ pub fn cmd_force(
     let executor_entity = conn.entity();
 
     let target_entity = if let Some(player_ent) = find_player_by_name(world, target_name) {
-        let target_access = core::effective_access_level(world, player_ent);
-        if target_access >= self_access {
-            conn.send_line("You cannot force someone of equal or higher rank.");
-            return;
-        }
         Some(player_ent)
     } else {
         let room_entity = executor_entity.and_then(|e| {
@@ -725,6 +723,35 @@ pub fn cmd_force(
         conn.send_line("No such target found.");
         return;
     };
+
+    // Enforce rank check after resolving target (covers both players AND &Switched mobs).
+    if let Err(reason) = executor_entity.map_or_else(
+        || {
+            core::check_targetable(
+                world,
+                None,
+                self_access,
+                false,
+                target,
+                core::TargetAction::StaffAction,
+            )
+        },
+        |exec| {
+            super::common::is_targetable_by(
+                world,
+                exec,
+                self_access,
+                target,
+                core::TargetAction::StaffAction,
+            )
+        },
+    ) {
+        match reason {
+            core::TargetDenyReason::NotVisible => conn.send_line("No such target found."),
+            _ => conn.send_line("You cannot force someone of equal or higher rank."),
+        }
+        return;
+    }
 
     struct MockConnection {
         entity: Option<core::Entity>,
@@ -775,7 +802,10 @@ pub fn cmd_force(
         access: target_access,
     };
 
-    let dispatch = oxide_server::get_commands().unwrap();
+    let Some(dispatch) = oxide_server::get_commands() else {
+        conn.send_line("Command dispatch is unavailable.");
+        return;
+    };
     dispatch.execute(world, &mut mock_conn, cmd_to_run, registry);
 
     conn.send_line(&format!("You force {target_name} to: {cmd_to_run}"));
@@ -792,7 +822,9 @@ pub fn cmd_stat(
     _registry: &ConnectionRegistry,
 ) {
     let arg = args.trim();
-    let entity = if arg.is_empty() || arg.to_lowercase() == "room" {
+    let entity = if arg.eq_ignore_ascii_case("self") || arg.eq_ignore_ascii_case("me") {
+        conn.entity()
+    } else if arg.is_empty() || arg.eq_ignore_ascii_case("room") {
         conn.entity().and_then(|e| {
             world
                 .query_one::<&core::Position>(e)
@@ -817,7 +849,7 @@ pub fn cmd_stat(
         return;
     };
 
-    conn.send_line(&format!("Entity: {} (ID: {})", ent.id(), ent.id()));
+    conn.send_line(&format!("Entity: {}", ent.id()));
 
     if let Ok(mut q) = world.query_one::<&core::Name>(ent) {
         if let Some(n) = q.get() {
@@ -1191,7 +1223,9 @@ pub fn cmd_purge(
 
     let mut mob_count = 0usize;
     let mut item_count = 0usize;
+    let mut corpse_count = 0usize;
     let mut skipped_possessed = 0usize;
+    let mut skipped_scenery = 0usize;
 
     if purge_all {
         let mobs: Vec<core::Entity> = world
@@ -1212,14 +1246,41 @@ pub fn cmd_purge(
                 mob_count += 1;
             }
         }
-        let items: Vec<core::Entity> = world
-            .query_one::<&mut core::FloorItems>(room)
+        let corpses: Vec<core::Entity> = world
+            .query::<(&core::Corpse, &core::Position)>()
+            .iter()
+            .filter(|(_, (_, pos))| pos.room == room)
+            .map(|(e, _)| e)
+            .collect();
+        for c in corpses {
+            if world.despawn(c).is_ok() {
+                corpse_count += 1;
+            }
+        }
+        let floor_items: Vec<core::Entity> = world
+            .query_one::<&core::FloorItems>(room)
             .ok()
-            .and_then(|mut q| q.get().map(|f| std::mem::take(&mut f.0)))
+            .and_then(|mut q| q.get().map(|f| f.0.clone()))
             .unwrap_or_default();
-        for it in items {
+        let mut kept_items = Vec::new();
+        for it in floor_items {
+            let is_scenery = world
+                .query_one::<&core::components::ItemFlags>(it)
+                .ok()
+                .and_then(|mut q| q.get().map(|f| f.fixed || f.is_unlisted()))
+                .unwrap_or(false);
+            if is_scenery {
+                skipped_scenery += 1;
+                kept_items.push(it);
+                continue;
+            }
             if world.despawn(it).is_ok() {
                 item_count += 1;
+            }
+        }
+        if let Ok(mut q) = world.query_one::<&mut core::FloorItems>(room) {
+            if let Some(floor) = q.get() {
+                floor.0 = kept_items;
             }
         }
     } else {
@@ -1247,6 +1308,24 @@ pub fn cmd_purge(
             }
             if world.despawn(m).is_ok() {
                 mob_count += 1;
+            }
+        }
+
+        let corpse_candidates: Vec<(String, core::Entity)> = world
+            .query::<(&core::Corpse, &core::Name, &core::Position)>()
+            .iter()
+            .filter(|(_, (_, _, pos))| pos.room == room)
+            .map(|(e, (_, name, _))| (name.0.to_lowercase(), e))
+            .collect();
+        let matched_corpses: Vec<core::Entity> =
+            match core::trie::trie_match(query, corpse_candidates) {
+                core::trie::TrieMatch::One(e) => vec![e],
+                core::trie::TrieMatch::Many(es) => es,
+                core::trie::TrieMatch::None => Vec::new(),
+            };
+        for c in matched_corpses {
+            if world.despawn(c).is_ok() {
+                corpse_count += 1;
             }
         }
 
@@ -1281,13 +1360,23 @@ pub fn cmd_purge(
         }
     }
 
-    if mob_count == 0 && item_count == 0 && skipped_possessed == 0 {
+    if mob_count == 0
+        && item_count == 0
+        && corpse_count == 0
+        && skipped_possessed == 0
+        && skipped_scenery == 0
+    {
         conn.send_line("Nothing matched to purge.");
         return;
     }
-    let mut msg = format!("Purged {mob_count} mob(s) and {item_count} floor item(s).");
+    let mut msg = format!(
+        "Purged {mob_count} mob(s), {corpse_count} corpse(s), and {item_count} floor item(s)."
+    );
     if skipped_possessed > 0 {
         msg.push_str(&format!(" ({skipped_possessed} possessed mob(s) skipped.)"));
+    }
+    if skipped_scenery > 0 {
+        msg.push_str(&format!(" ({skipped_scenery} scenery item(s) preserved.)"));
     }
     conn.send_line(&msg);
 }
@@ -3792,6 +3881,7 @@ pub fn cmd_set(
                     "no_teleport_out" => Some(core::ROOM_NO_TELEPORT_OUT),
                     "safe" => Some(core::ROOM_SAFE),
                     "no_recall" => Some(core::ROOM_NO_RECALL),
+                    "silent" => Some(core::ROOM_SILENT),
                     _ => None,
                 };
                 if let Some(b) = bit {
@@ -3835,7 +3925,7 @@ pub fn cmd_set(
                         conn.send_line(&format!("Removed room flag '{}'.", flag_name));
                     }
                 } else {
-                    conn.send_line("Invalid room flag. Supported: portal_in, portal_out, no_teleport_in, no_teleport_out");
+                    conn.send_line("Invalid room flag. Supported: portal_in, portal_out, no_teleport_in, no_teleport_out, safe, no_recall, silent");
                 }
             }
             "tag" | "tags" => {
@@ -4931,5 +5021,106 @@ mod tests {
         let _ = conn.take_lines();
         assert!(!world.contains(rat), "purge all should remove mob");
         assert!(world.contains(staff), "purge all must never remove players");
+    }
+
+    #[test]
+    fn test_track3_force_switched_rank_guard_stat_self_and_purge_scenery_corpses() {
+        let mut world = World::new();
+        let room = world.spawn((
+            core::Room::new("Square", "A cobbled square."),
+            core::RoomKey("vale:square".to_string()),
+            core::FloorItems(Vec::new()),
+        ));
+        let imm = world.spawn((
+            core::Player::new(1),
+            core::Name::new("Imm"),
+            core::Position::new(room),
+            AccessLevel::Immortal,
+        ));
+        let admin = world.spawn((
+            core::Player::new(2),
+            core::Name::new("BossAdmin"),
+            core::Position::new(room),
+            AccessLevel::Admin,
+        ));
+        let possessed_mob = world.spawn((
+            core::Npc::new("guard"),
+            core::Name::new("town guard"),
+            core::Position::new(room),
+            core::Switched {
+                original_entity: admin,
+            },
+        ));
+        let mut conn = MockConnection::new();
+        conn.set_entity(imm);
+        conn.set_access_level(AccessLevel::Immortal);
+        let registry = ConnectionRegistry::new();
+
+        // force must check rank through Switched original_entity (no privilege escalation).
+        cmd_force(&mut world, &mut conn, "force", "guard look", &registry);
+        let force_out = conn.take_lines().join("\n");
+        assert!(
+            force_out.contains("equal or higher rank"),
+            "expected rank rejection on possessed admin mob: {force_out}"
+        );
+        assert!(world.contains(possessed_mob));
+
+        // stat self resolves to conn.entity() without duplicate (ID: ...).
+        cmd_stat(&mut world, &mut conn, "stat", "self", &registry);
+        let stat_out = conn.take_lines().join("\n");
+        assert!(
+            stat_out.contains("Imm"),
+            "stat self should show Imm: {stat_out}"
+        );
+        assert!(
+            !stat_out.contains("(ID:"),
+            "stat should not duplicate entity ID: {stat_out}"
+        );
+
+        // purge all removes corpses & regular floor items, preserves fixed/unlisted scenery.
+        let corpse = world.spawn((
+            core::Corpse {
+                owner: None,
+                owner_db_id: None,
+                created_at: std::time::Instant::now(),
+                decay_secs: 300,
+                lootable_by: core::LootRule::Public,
+                faction_id: None,
+            },
+            core::Name::new("corpse of goblin"),
+            core::Position::new(room),
+        ));
+        let junk = world.spawn((core::Item::new("pebble"), core::Name::new("pebble")));
+        let scenery = world.spawn((
+            core::Item::new("plaque"),
+            core::Name::new("brass plaque"),
+            core::components::ItemFlags {
+                fixed: true,
+                flags: vec!["unlisted".to_string()],
+            },
+        ));
+        world
+            .insert(room, (core::FloorItems(vec![junk, scenery]),))
+            .unwrap();
+
+        cmd_purge(&mut world, &mut conn, "purge", "all", &registry);
+        let purge_out = conn.take_lines().join("\n");
+        assert!(!world.contains(corpse), "purge all should remove corpses");
+        assert!(
+            !world.contains(junk),
+            "purge all should remove normal items"
+        );
+        assert!(
+            world.contains(scenery),
+            "purge all must preserve fixed/unlisted scenery items"
+        );
+        assert!(
+            purge_out.contains("scenery item(s) preserved"),
+            "expected preserved scenery notice: {purge_out}"
+        );
+        assert!(
+            world.contains(possessed_mob),
+            "purge must skip possessed mobs"
+        );
     }
 }

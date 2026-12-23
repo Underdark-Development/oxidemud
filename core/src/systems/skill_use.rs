@@ -415,11 +415,26 @@ pub fn resolve_skill_targets(
             let actor_is_player = world
                 .query_one::<&crate::components::Player>(actor)
                 .is_ok_and(|mut q| q.get().is_some());
+            let actor_access = crate::util::effective_access_level(world, actor);
+            let actor_orig = crate::util::resolve_original_entity(world, actor);
+            let actor_has_holylight = world
+                .query_one::<&crate::components::HolyLight>(actor_orig)
+                .is_ok_and(|mut q| q.get().is_some());
 
             let mut targets = Vec::new();
             for room in rooms {
                 for ent in crate::util::entities_in_room(world, room) {
                     if ent == actor {
+                        continue;
+                    }
+                    let vis = crate::targeting::evaluate_visibility(
+                        world,
+                        Some(actor),
+                        actor_access,
+                        actor_has_holylight,
+                        ent,
+                    );
+                    if vis.undetectable {
                         continue;
                     }
                     let is_immortal = world

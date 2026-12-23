@@ -179,6 +179,73 @@ pub fn spawn_game_loop(
                         }
                         oxide_core::run_skill_gate_pulse(&mut w);
                         oxide_core::run_group_cleanup(&mut w, Instant::now());
+
+                        // Linkdead combat persistence expiration:
+                        // - 15s after combat ends (or death)
+                        // - 180s hard cap from disconnect
+                        const LINKDEAD_POST_COMBAT_GRACE_SECS: u64 = 15;
+                        const LINKDEAD_HARD_CAP_SECS: u64 = 180;
+                        let now_ld = Instant::now();
+                        let mut expired_linkdead = Vec::new();
+                        let ld_entries: Vec<(oxide_core::Entity, oxide_core::Linkdead)> = w
+                            .query::<&oxide_core::Linkdead>()
+                            .iter()
+                            .map(|(ent, ld)| (ent, ld.clone()))
+                            .collect();
+                        for (ent, mut ld) in ld_entries {
+                            let is_dead = w
+                                .query_one::<&oxide_core::PlayerState>(ent)
+                                .ok()
+                                .and_then(|mut q| {
+                                    q.get().map(|s| {
+                                        matches!(
+                                            s,
+                                            oxide_core::PlayerState::Dead
+                                                | oxide_core::PlayerState::Resting(
+                                                    oxide_core::RestState::Dead
+                                                )
+                                        )
+                                    })
+                                })
+                                .unwrap_or(false);
+                            let in_combat = !is_dead
+                                && w.query_one::<&oxide_core::CombatState>(ent)
+                                    .ok()
+                                    .and_then(|mut q| q.get().map(|cs| cs.is_in_combat()))
+                                    .unwrap_or(false);
+                            if in_combat {
+                                if ld.combat_ended_at.is_some() {
+                                    ld.combat_ended_at = None;
+                                    let _ = w.insert(ent, (ld.clone(),));
+                                }
+                            } else if ld.combat_ended_at.is_none() {
+                                ld.combat_ended_at = Some(now_ld);
+                                let _ = w.insert(ent, (ld.clone(),));
+                            }
+                            let hard_expired = now_ld.duration_since(ld.disconnected_at)
+                                >= Duration::from_secs(LINKDEAD_HARD_CAP_SECS);
+                            let grace_expired = ld.combat_ended_at.is_some_and(|t| {
+                                now_ld.duration_since(t)
+                                    >= Duration::from_secs(LINKDEAD_POST_COMBAT_GRACE_SECS)
+                            });
+                            if hard_expired || grace_expired {
+                                expired_linkdead.push(ent);
+                            }
+                        }
+                        if !expired_linkdead.is_empty() {
+                            let mut reg = registry.lock().await;
+                            for ent in expired_linkdead {
+                                crate::server::despawn_saved_player_entity(
+                                    &mut w,
+                                    &mut reg,
+                                    db.as_deref(),
+                                    ent,
+                                    "linkdead-expired",
+                                    " fades from the realm.",
+                                )
+                                .await;
+                            }
+                        }
                         if let Some(templates) = crate::get_templates() {
                             oxide_core::restock_shops(&mut w, &templates);
                             oxide_core::run_area_reset_pulse(

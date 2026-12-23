@@ -57,30 +57,46 @@ pub fn void_blocks_delivery(
     core::is_void_isolated(world, recipient) && !core::is_staff(world, sender)
 }
 
-pub fn find_online_player(
+/// Find an online player visible/targetable to `observer` under `action` rules.
+/// Resolves `Switched` staff by their original player name.
+/// For `TargetAction::Communicate`, Void-isolated targets are still returned so
+/// callers can reply with `"They cannot be reached."` rather than leaking Wizin.
+pub fn find_visible_online_player(
     world: &core::World,
     registry: &ConnectionRegistry,
+    observer: core::Entity,
+    observer_access: core::AccessLevel,
     name: &str,
+    action: core::TargetAction,
 ) -> Option<core::Entity> {
     let lower_name = name.to_lowercase();
     let candidates: Vec<core::Entity> = registry
         .connected_entities()
         .into_iter()
+        .filter(
+            |&e| match is_targetable_by(world, observer, observer_access, e, action) {
+                Ok(()) => true,
+                Err(core::TargetDenyReason::VoidIsolated)
+                    if action == core::TargetAction::Communicate =>
+                {
+                    true
+                }
+                Err(_) => false,
+            },
+        )
         .filter(|&e| {
-            if let Some(n) = core::get_name(world, e) {
-                n.0.to_lowercase().starts_with(&lower_name)
-            } else {
-                false
-            }
+            let orig = core::resolve_original_entity(world, e);
+            core::get_name(world, orig)
+                .or_else(|| core::get_name(world, e))
+                .is_some_and(|n| n.0.to_lowercase().starts_with(&lower_name))
         })
         .collect();
 
     if let Some(&exact) = candidates.iter().find(|&&e| {
-        if let Some(n) = core::get_name(world, e) {
-            n.0.to_lowercase() == lower_name
-        } else {
-            false
-        }
+        let orig = core::resolve_original_entity(world, e);
+        core::get_name(world, orig)
+            .or_else(|| core::get_name(world, e))
+            .is_some_and(|n| n.0.to_lowercase() == lower_name)
     }) {
         return Some(exact);
     }
@@ -90,6 +106,59 @@ pub fn find_online_player(
     } else {
         None
     }
+}
+
+pub fn broadcast_to_room_perceived(
+    world: &core::World,
+    registry: &ConnectionRegistry,
+    room: core::Entity,
+    actor: core::Entity,
+    is_movement: bool,
+    named_msg: &str,
+    someone_msg: Option<&str>,
+) {
+    let named = if named_msg.ends_with("\r\n") {
+        named_msg.to_string()
+    } else {
+        format!("{named_msg}\r\n")
+    };
+    let someone_owned = someone_msg.map(|m| {
+        if m.ends_with("\r\n") {
+            m.to_string()
+        } else {
+            format!("{m}\r\n")
+        }
+    });
+    registry.broadcast_to_room_perceived(
+        world,
+        room,
+        actor,
+        is_movement,
+        &named,
+        someone_owned.as_deref(),
+    );
+}
+
+pub fn is_targetable_by(
+    world: &core::World,
+    observer: core::Entity,
+    observer_access: core::AccessLevel,
+    target: core::Entity,
+    action: core::TargetAction,
+) -> Result<(), core::TargetDenyReason> {
+    let orig_obs = core::resolve_original_entity(world, observer);
+    let eff_access = observer_access.max(core::effective_access_level(world, observer));
+    let has_explicit_holylight = world
+        .query_one::<&core::HolyLight>(orig_obs)
+        .is_ok_and(|mut q| q.get().is_some());
+    core::check_targetable(
+        world,
+        Some(observer),
+        eff_access,
+        has_explicit_holylight,
+        target,
+        action,
+    )
 }
 
 pub fn format_ghost_text(text: &str) -> String {
@@ -279,58 +348,25 @@ pub fn can_detect_ghost(world: &core::World, observer: core::Entity) -> bool {
     false
 }
 
-/// Returns true if `observer_access` meets or exceeds `target`'s `Wizin` level.
-/// Admin `wizin 4` hides from other Admins unless they have `HolyLight` enabled.
-pub fn can_see_wizin(
-    world: &core::World,
-    observer_access: core::AccessLevel,
-    target: core::Entity,
-) -> bool {
-    core::can_see_wizin(world, observer_access, false, target)
-}
-
-/// Returns true if `observer` can see `target` under `Wizin` rules (honoring Admin `HolyLight`).
-pub fn can_see_wizin_by(
-    world: &core::World,
-    observer: core::Entity,
-    observer_access: core::AccessLevel,
-    target: core::Entity,
-) -> bool {
-    let orig_obs = core::resolve_original_entity(world, observer);
-    let orig_target = core::resolve_original_entity(world, target);
-    if orig_obs == orig_target {
-        return true;
-    }
-    let has_explicit_holylight = world
-        .query_one::<&core::HolyLight>(orig_obs)
-        .is_ok_and(|mut q| q.get().is_some());
-    core::can_see_wizin(world, observer_access, has_explicit_holylight, orig_target)
-}
-
-/// Returns true if `observer` can perceive `target` when `target` is in ghost form.
-pub fn can_see_ghost(
-    world: &core::World,
-    observer: core::Entity,
-    observer_access: core::AccessLevel,
-    target: core::Entity,
-) -> bool {
-    if !is_player_ghost(world, target) {
-        return true;
-    }
-    observer_access >= core::AccessLevel::Immortal
-        || is_player_ghost(world, observer)
-        || can_detect_ghost(world, observer)
-}
-
-/// Combined visibility check (`Wizin` + ghost) for `observer` perceiving `target`.
+/// Combined visibility check (`Wizin` + stealth + ghost + blindness) for `observer` perceiving `target`.
 pub fn can_observer_see_entity(
     world: &core::World,
     observer: core::Entity,
     observer_access: core::AccessLevel,
     target: core::Entity,
 ) -> bool {
-    can_see_wizin_by(world, observer, observer_access, target)
-        && can_see_ghost(world, observer, observer_access, target)
+    let orig_obs = core::resolve_original_entity(world, observer);
+    let has_explicit_holylight = world
+        .query_one::<&core::HolyLight>(orig_obs)
+        .is_ok_and(|mut q| q.get().is_some());
+    core::evaluate_visibility(
+        world,
+        Some(observer),
+        observer_access,
+        has_explicit_holylight,
+        target,
+    )
+    .can_see
 }
 
 /// Returns true if `observer` is staff (`Immortal+`) or has `HolyLight`.

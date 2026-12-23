@@ -1469,17 +1469,21 @@ pub fn cmd_put(
         .as_bytes()
         .windows(6)
         .position(|w| w.eq_ignore_ascii_case(b" into "));
-    let (pos, sep_len) = match (in_pos, into_pos) {
-        (Some(p1), Some(p2)) if p2 < p1 => (p2, 6),
-        (Some(p1), _) => (p1, 4),
-        (None, Some(p2)) => (p2, 6),
+    let (item_query, container_query) = match (in_pos, into_pos) {
+        (Some(p1), Some(p2)) if p2 < p1 => (input[..p2].trim(), input[p2 + 6..].trim()),
+        (Some(p1), _) => (input[..p1].trim(), input[p1 + 4..].trim()),
+        (None, Some(p2)) => (input[..p2].trim(), input[p2 + 6..].trim()),
         (None, None) => {
-            conn.send_line("Put what into what? (Syntax: put <item> in <container>)");
-            return;
+            let mut parts = input.split_whitespace();
+            match (parts.next(), parts.next()) {
+                (Some(item_q), Some(cont_q)) => (item_q, cont_q),
+                _ => {
+                    conn.send_line("Put what into what? (Syntax: put <item> [in] <container>)");
+                    return;
+                }
+            }
         }
     };
-    let item_query = input[..pos].trim();
-    let container_query = input[pos + sep_len..].trim();
 
     if item_query.is_empty() || container_query.is_empty() {
         conn.send_line("Put what into what?");
@@ -1621,16 +1625,19 @@ pub fn cmd_give(
         .as_bytes()
         .windows(4)
         .position(|w| w.eq_ignore_ascii_case(b" to "));
-    let pos = match pos {
-        Some(p) => p,
+    let (item_query, target_query) = match pos {
+        Some(p) => (input[..p].trim(), input[p + 4..].trim()),
         None => {
-            conn.send_line("Give what to whom? (Syntax: give <item> to <player>)");
-            return;
+            let mut parts = input.split_whitespace();
+            match (parts.next(), parts.next()) {
+                (Some(item_q), Some(tgt_q)) => (item_q, tgt_q),
+                _ => {
+                    conn.send_line("Give what to whom? (Syntax: give <item> [to] <player>)");
+                    return;
+                }
+            }
         }
     };
-
-    let item_query = input[..pos].trim();
-    let target_query = input[pos + 4..].trim();
 
     if item_query.is_empty() || target_query.is_empty() {
         conn.send_line("Give what to whom?");
@@ -1638,8 +1645,15 @@ pub fn cmd_give(
     }
 
     let giver_room = get_pos_room(world, entity);
-    let target_ent = match super::common::find_online_player(world, registry, target_query)
-        .filter(|&p| giver_room.is_some() && get_pos_room(world, p) == giver_room)
+    let target_ent = match super::common::find_visible_online_player(
+        world,
+        registry,
+        entity,
+        conn.access_level(),
+        target_query,
+        core::TargetAction::Interact,
+    )
+    .filter(|&p| giver_room.is_some() && get_pos_room(world, p) == giver_room)
     {
         Some(p) => p,
         None => {
@@ -2840,5 +2854,50 @@ mod tests {
         cmd_drop(&mut world, &mut conn, "drop", "quiver", &conn_reg);
         let lines = conn.take_lines();
         assert!(lines.iter().any(|l| l.contains("while sleeping")));
+    }
+
+    #[test]
+    fn test_put_and_give_two_arg_syntax() {
+        let (mut world, _void, room_a, _room_b) = test_world();
+        let (alice, mut alice_conn, mut registry) = test_player(&mut world, room_a);
+        let (bob, _bob_conn, _reg2) = test_player(&mut world, room_a);
+        let (tx_bob, _rx_bob) = tokio::sync::mpsc::unbounded_channel();
+        world
+            .insert(bob, (core::Name::new("Bob"), core::Inventory::new()))
+            .unwrap();
+        registry.register(bob, tx_bob);
+
+        let apple = world.spawn((core::Item::new("apple"), core::Name::new("red apple")));
+        let bag = world.spawn((
+            core::Item::new("bag"),
+            core::Name::new("leather bag"),
+            core::components::ItemContainer {
+                contents: Vec::new(),
+                capacity_weight: 50.0,
+                max_items: 10,
+                weight_reduction_pct: 0,
+                is_closed: false,
+                is_locked: false,
+                key_template_id: None,
+            },
+        ));
+        world
+            .insert(alice, (core::Inventory(vec![apple, bag]),))
+            .unwrap();
+
+        // Two-arg put (no "in")
+        cmd_put(&mut world, &mut alice_conn, "put", "apple bag", &registry);
+        let put_out = alice_conn.take_lines().join("\n");
+        assert!(put_out.contains("You put red apple"), "put out: {put_out}");
+
+        // Get it back out and test two-arg give (no "to")
+        cmd_get(&mut world, &mut alice_conn, "get", "apple bag", &registry);
+        let _ = alice_conn.take_lines();
+        cmd_give(&mut world, &mut alice_conn, "give", "apple Bob", &registry);
+        let give_out = alice_conn.take_lines().join("\n");
+        assert!(
+            give_out.contains("You give") && give_out.contains("Bob"),
+            "give out: {give_out}"
+        );
     }
 }

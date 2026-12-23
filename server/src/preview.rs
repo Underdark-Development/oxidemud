@@ -501,11 +501,13 @@ pub fn enter_preview(
     }
     if let Some(old_room) = live_room {
         if old_room != void_room {
-            live_registry.broadcast_to_room(
+            live_registry.broadcast_to_room_perceived(
                 live_world,
                 old_room,
+                live_entity,
+                false,
                 &format!("{player_name} steps into the Builder Preview realm.\r\n"),
-                Some(live_entity),
+                None,
             );
         }
     }
@@ -572,14 +574,16 @@ pub fn exit_preview(
             live_registry.register(session.live_entity, tx);
             live_registry.set_protocol(session.live_entity, conn.protocol_name());
         }
-        live_registry.broadcast_to_room(
+        live_registry.broadcast_to_room_perceived(
             live_world,
             dest_room,
+            session.live_entity,
+            false,
             &format!(
                 "{} returns from the Builder Preview realm.\r\n",
                 session.player_name
             ),
-            Some(session.live_entity),
+            None,
         );
     }
 

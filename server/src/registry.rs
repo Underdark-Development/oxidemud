@@ -170,13 +170,26 @@ impl ConnectionRegistry {
         self.pending_rebinds.remove(&entity)
     }
 
-    pub fn is_connected(&self, entity: Entity) -> bool {
-        self.map.contains_key(&entity)
+    /// Resolve a parked original staff entity to its active possessed mob if switched.
+    pub fn active_entity(&self, entity: Entity) -> Entity {
+        if self.map.contains_key(&entity) {
+            return entity;
+        }
+        self.switched_originals
+            .iter()
+            .find_map(|(&mob, &orig)| if orig == entity { Some(mob) } else { None })
+            .unwrap_or(entity)
     }
 
-    /// Get the sender for a specific entity, if registered.
+    pub fn is_connected(&self, entity: Entity) -> bool {
+        let active = self.active_entity(entity);
+        self.map.contains_key(&active)
+    }
+
+    /// Get the sender for a specific entity (or its active possessed mob if parked).
     pub fn sender(&self, entity: Entity) -> Option<&mpsc::UnboundedSender<Vec<u8>>> {
-        self.map.get(&entity)
+        let active = self.active_entity(entity);
+        self.map.get(&active)
     }
 
     /// Broadcast a message to all connected player entities across all rooms.
@@ -184,6 +197,58 @@ impl ConnectionRegistry {
         let bytes = message.as_bytes().to_vec();
         for tx in self.map.values() {
             let _ = tx.send(bytes.clone());
+        }
+    }
+
+    /// Broadcast a room event respecting Diku/Merc visibility (`Wizin` silent,
+    /// `Sneaking` silent on movement, `Invisible`/`Hidden` rendered as `someone_msg`).
+    pub fn broadcast_to_room_perceived(
+        &self,
+        world: &World,
+        room: Entity,
+        actor: Entity,
+        is_movement: bool,
+        named_msg: &str,
+        someone_msg: Option<&str>,
+    ) {
+        let actor_orig = oxide_core::resolve_original_entity(world, actor);
+        let named_bytes = named_msg.as_bytes().to_vec();
+        let someone_bytes = someone_msg.map(|m| m.as_bytes().to_vec());
+
+        for occupant in self.occupants(world, room) {
+            let occ_orig = oxide_core::resolve_original_entity(world, occupant);
+            if occupant == actor || occ_orig == actor_orig {
+                continue;
+            }
+            let obs_access = oxide_core::effective_access_level(world, occupant);
+            let obs_holylight = world
+                .query_one::<&oxide_core::HolyLight>(occ_orig)
+                .is_ok_and(|mut q| q.get().is_some());
+            let vis = oxide_core::evaluate_visibility(
+                world,
+                Some(occupant),
+                obs_access,
+                obs_holylight,
+                actor,
+            );
+            let bcast = if is_movement {
+                vis.movement_broadcast
+            } else {
+                vis.action_broadcast
+            };
+            match bcast {
+                oxide_core::BroadcastVisibility::Named => {
+                    if let Some(tx) = self.map.get(&occupant) {
+                        let _ = tx.send(named_bytes.clone());
+                    }
+                }
+                oxide_core::BroadcastVisibility::AsSomeone => {
+                    if let (Some(bytes), Some(tx)) = (&someone_bytes, self.map.get(&occupant)) {
+                        let _ = tx.send(bytes.clone());
+                    }
+                }
+                oxide_core::BroadcastVisibility::Silent => {}
+            }
         }
     }
 
@@ -443,14 +508,18 @@ mod tests {
         registry.set_protocol(player, "WebSocket");
 
         registry.transfer_entity(player, mob);
-        assert!(!registry.is_connected(player));
+        // Parked original entity resolves seamlessly to the possessed mob for DMs/alerts.
+        assert!(registry.is_connected(player));
         assert!(registry.is_connected(mob));
+        assert_eq!(registry.active_entity(player), mob);
         assert_eq!(registry.protocol(mob), "WebSocket");
         assert_eq!(registry.original_entity(mob), Some(player));
-        assert!(registry.sender(player).is_none());
+        assert!(registry.sender(player).is_some());
 
         let _ = registry.sender(mob).unwrap().send(b"hi".to_vec());
         assert_eq!(rx.try_recv().unwrap(), b"hi".to_vec());
+        let _ = registry.sender(player).unwrap().send(b"dm".to_vec());
+        assert_eq!(rx.try_recv().unwrap(), b"dm".to_vec());
 
         // Return back to player clears switched_originals
         registry.transfer_entity(mob, player);

@@ -42,7 +42,7 @@ The engine organizes staff into five hierarchical access levels. Commands are ga
 - `@load <template_id> [count] [player]` (alias: `@spawn`) — Spawns an item into your inventory (or a target player's inventory) or a mob into the current room.
 - `@starter <player|self> [class_id]` — Grants a player their class starter equipment.
 - `slay <mob_or_player>` — Instantly kills a mob or player in the current room.
-- `purge [target|all|all.<query>]` — Despawns mobs and floor items in the current room.
+- `purge [target|all|all.<query>]` — Despawns mobs, corpses, and non-scenery floor items in the current room (`purge all` preserves `fixed`/`unlisted` scenery items; name them explicitly to remove).
 - `gecho <text>` — Broadcasts a message to the entire server.
 - `immtalk <text>` — Sends a message on the private staff chat channel (alias: `imm`).
 - `wizwho` — Lists all online staff and their current access level/visibility status.
@@ -81,8 +81,10 @@ Staff invisibility uses numeric levels (`0`–`4`) or rank names (`off`, `player
 
 - Levels `1`–`3` hide you from characters whose access level is strictly below that level.
 - Level `4` (Admin invisibility) hides you from everyone **except** Admins who have `holylight` explicitly enabled.
-- Hidden staff are omitted from the public `who` list and from room displays for observers who cannot see them.
+- Hidden staff are omitted from `who`, room displays, room broadcasts (movement, `say`, `recall`, posture, preview, login/disconnect), target lookups, mob aggro, and area-of-effect skills/spells for anyone who cannot see them.
 - Admins with `holylight` turned on can always see everyone, regardless of `wizin` level.
+- Players can also configure personal targeting preferences with `toggle resurrect`, `toggle follow`, and `toggle portal` (Immortal+ staff bypass these toggles).
+- Regular players cannot `quit` during active combat; if their connection drops mid-fight, their character remains live (`[Linkdead]`) until combat ends (15-second grace period) or 3 minutes pass, and reconnecting reattaches to their live body. Immortal+ staff can always `quit`.
 
 ### Holy Light (`holylight`)
 

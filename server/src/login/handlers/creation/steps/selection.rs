@@ -228,7 +228,25 @@ pub async fn handle_character_select_state(
                         ));
                     }
                     let mut w = world.lock().await;
-                    lines.extend(load_character(flow, &mut w, &char_row, db).await);
+                    let linkdead_ent = w
+                        .query::<(&oxide_core::DbId, &oxide_core::Linkdead)>()
+                        .iter()
+                        .find_map(|(ent, (db_id, _))| {
+                            if db_id.0 == char_row.entity_id {
+                                Some(ent)
+                            } else {
+                                None
+                            }
+                        });
+                    if let Some(existing_ent) = linkdead_ent {
+                        let _ = w.remove_one::<oxide_core::Linkdead>(existing_ent);
+                        flow.entity = Some(existing_ent);
+                        flow.entity_just_spawned = true;
+                        flow.state = LoginState::Playing;
+                        lines.push(format!("Reconnecting to your body as {}...", char_row.name));
+                    } else {
+                        lines.extend(load_character(flow, &mut w, &char_row, db).await);
+                    }
                 }
             } else {
                 drop(db_guard);

@@ -487,7 +487,33 @@ impl Server {
         if drain_res.is_err() {
             tracing::warn!("Timed out draining active connections/game loop on shutdown");
             conn_tasks.abort_all();
-        } else {
+        }
+        // Cleanly save and despawn any remaining linkdead combat entities on shutdown.
+        let linkdead_entities: Vec<Entity> = {
+            let w = world.lock().await;
+            let ents = w
+                .query::<&oxide_core::Linkdead>()
+                .iter()
+                .map(|(ent, _)| ent)
+                .collect();
+            ents
+        };
+        if !linkdead_entities.is_empty() {
+            let mut w = world.lock().await;
+            let mut reg = registry.lock().await;
+            for ent in linkdead_entities {
+                despawn_saved_player_entity(
+                    &mut w,
+                    &mut reg,
+                    db.as_deref(),
+                    ent,
+                    "shutdown",
+                    " has disconnected.",
+                )
+                .await;
+            }
+        }
+        if drain_res.is_ok() {
             tracing::info!("All connections closed");
         }
 
@@ -918,6 +944,7 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
                             &registry,
                             &db,
                             " has left the realm.",
+                            false,
                         )
                         .await;
                         login_flow.return_to_character_select();
@@ -1132,6 +1159,16 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
                                 .map(|n| n.0.clone())
                                 .unwrap_or_else(|| "Unknown".to_string());
                             tracing::info!("Player '{player_name}' ({conn_id}) connected");
+                            if let Some(room) = oxide_core::get_pos_room(&w, entity) {
+                                reg.broadcast_to_room_perceived(
+                                    &w,
+                                    room,
+                                    entity,
+                                    false,
+                                    &format!("{player_name} has entered the realm.\r\n"),
+                                    None,
+                                );
+                            }
                             crate::prompt::send_player_prompt(&w, entity, &reg);
                         }
                     }
@@ -1228,6 +1265,7 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
         &registry,
         &db,
         " has disconnected.",
+        true,
     )
     .await;
 
@@ -1243,50 +1281,14 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
     tracing::info!("Connection ({conn_id}) closed");
 }
 
-async fn teardown_playing_entity(
-    conn_id: &str,
-    conn: &mut TelnetConnection,
-    world: &Arc<Mutex<World>>,
-    registry: &Arc<Mutex<ConnectionRegistry>>,
-    db: &Option<Arc<Mutex<oxide_data::Database>>>,
+pub(crate) async fn despawn_saved_player_entity(
+    w: &mut World,
+    reg: &mut ConnectionRegistry,
+    db: Option<&Mutex<oxide_data::Database>>,
+    entity: Entity,
+    reason_tag: &str,
     departure_suffix: &str,
 ) {
-    // If the player leaves while inside Builder Preview World, return their
-    // connection back to their parked live entity before saving and despawning.
-    if conn.is_in_preview() {
-        let mut w = world.lock().await;
-        let mut reg = registry.lock().await;
-        let _ = crate::preview::exit_preview(&mut w, &mut reg, conn, false);
-    }
-
-    let Some(entity) = conn.entity() else {
-        return;
-    };
-
-    let mut w = world.lock().await;
-    let mut reg = registry.lock().await;
-
-    // If the connection was possessing a mob (or its possessed mob died), return to the
-    // original player entity first so the mob stays alive and the player is cleanly saved
-    // and despawned with no dangling ConnectionRegistry sender.
-    let entity = if let Some(orig) = reg.take_rebind(entity) {
-        conn.set_entity(orig);
-        orig
-    } else if let Some(orig) = w
-        .query_one::<&oxide_core::Switched>(entity)
-        .ok()
-        .and_then(|mut q| q.get().map(|s| s.original_entity))
-        .or_else(|| reg.original_entity(entity))
-    {
-        let _ = w.remove_one::<oxide_core::Switched>(entity);
-        reg.transfer_entity(entity, orig);
-        reg.unregister(entity);
-        conn.set_entity(orig);
-        orig
-    } else {
-        entity
-    };
-
     let name = w
         .query_one::<&Name>(entity)
         .ok()
@@ -1302,9 +1304,6 @@ async fn teardown_playing_entity(
         .query_one::<&DbId>(entity)
         .ok()
         .and_then(|mut q| q.get().copied());
-    if let Some(db_id) = db_id_opt {
-        reg.remove_character_session(db_id.0, conn_id);
-    }
 
     reg.unregister(entity);
 
@@ -1313,14 +1312,22 @@ async fn teardown_playing_entity(
         let mut msg = RichText::new();
         msg.push(conventions::player_name_segment(name.as_str()));
         msg.push(Segment::new(departure_suffix));
-        reg.broadcast_to_room(&w, room, &msg.render(true, true), Some(entity));
+        let someone_msg = format!("Someone{departure_suffix}\r\n");
+        reg.broadcast_to_room_perceived(
+            w,
+            room,
+            entity,
+            false,
+            &format!("{}\r\n", msg.render(true, true)),
+            Some(&someone_msg),
+        );
     }
 
-    if let Some(ref db) = db {
+    if let Some(db) = db {
         let db_guard = db.lock().await;
-        if let Err(e) = crate::persistence::save_player_progress(&mut w, entity, &db_guard) {
+        if let Err(e) = crate::persistence::save_player_progress(w, entity, &db_guard) {
             tracing::error!(
-                "Connection ({conn_id}) disconnect: failed to save player progress: {e}"
+                "Connection ({reason_tag}) disconnect: failed to save player progress: {e}"
             );
         }
         if let (Some(db_id), Some(room_ent)) = (db_id_opt, room) {
@@ -1383,11 +1390,123 @@ async fn teardown_playing_entity(
         let _ = w.despawn(item);
     }
 
-    tracing::info!("Player '{}' ({conn_id}) left world", name);
-    oxide_core::handle_player_disconnect_group(&mut w, entity);
+    tracing::info!("Player '{}' ({reason_tag}) left world", name);
+    oxide_core::handle_player_disconnect_group(w, entity);
     let _ = w.despawn(entity).inspect_err(|e| {
-        tracing::warn!("Connection ({conn_id}) failed to despawn entity {entity:?}: {e}");
+        tracing::warn!("Connection ({reason_tag}) failed to despawn entity {entity:?}: {e}");
     });
+}
+
+async fn teardown_playing_entity(
+    conn_id: &str,
+    conn: &mut TelnetConnection,
+    world: &Arc<Mutex<World>>,
+    registry: &Arc<Mutex<ConnectionRegistry>>,
+    db: &Option<Arc<Mutex<oxide_data::Database>>>,
+    departure_suffix: &str,
+    allow_linkdead: bool,
+) {
+    // If the player leaves while inside Builder Preview World, return their
+    // connection back to their parked live entity before saving and despawning.
+    if conn.is_in_preview() {
+        let mut w = world.lock().await;
+        let mut reg = registry.lock().await;
+        let _ = crate::preview::exit_preview(&mut w, &mut reg, conn, false);
+    }
+
+    let Some(entity) = conn.entity() else {
+        return;
+    };
+
+    let mut w = world.lock().await;
+    let mut reg = registry.lock().await;
+
+    // If the connection was possessing a mob (or its possessed mob died), return to the
+    // original player entity first so the mob stays alive and the player is cleanly saved
+    // and despawned with no dangling ConnectionRegistry sender.
+    let entity = if let Some(orig) = reg.take_rebind(entity) {
+        conn.set_entity(orig);
+        orig
+    } else if let Some(orig) = w
+        .query_one::<&oxide_core::Switched>(entity)
+        .ok()
+        .and_then(|mut q| q.get().map(|s| s.original_entity))
+        .or_else(|| reg.original_entity(entity))
+    {
+        let _ = w.remove_one::<oxide_core::Switched>(entity);
+        reg.transfer_entity(entity, orig);
+        reg.unregister(entity);
+        conn.set_entity(orig);
+        orig
+    } else {
+        entity
+    };
+
+    let db_id_opt = w
+        .query_one::<&DbId>(entity)
+        .ok()
+        .and_then(|mut q| q.get().copied());
+    if let Some(db_id) = db_id_opt {
+        reg.remove_character_session(db_id.0, conn_id);
+    }
+
+    // Diku/Merc-style linkdead combat persistence: if a non-Imm+ player drops TCP
+    // mid-combat, leave their entity live in the world so combat continues.
+    if allow_linkdead
+        && oxide_core::effective_access_level(&w, entity) < oxide_core::AccessLevel::Immortal
+    {
+        let in_combat = w
+            .query_one::<&oxide_core::CombatState>(entity)
+            .ok()
+            .and_then(|mut q| q.get().cloned())
+            .is_some_and(|cs| cs.is_in_combat());
+        if in_combat {
+            if let Some(db_id) = db_id_opt {
+                let account_id = w
+                    .query_one::<&Player>(entity)
+                    .ok()
+                    .and_then(|mut q| q.get().map(|p| p.account_id))
+                    .unwrap_or(0);
+                let name = oxide_core::get_name(&w, entity)
+                    .map(|n| n.0)
+                    .unwrap_or_else(|| "Someone".to_string());
+                let room = oxide_core::get_pos_room(&w, entity);
+                reg.unregister(entity);
+                let _ = w.insert(
+                    entity,
+                    (oxide_core::Linkdead {
+                        db_id: db_id.0,
+                        account_id,
+                        disconnected_at: Instant::now(),
+                        combat_ended_at: None,
+                    },),
+                );
+                if let Some(room) = room {
+                    reg.broadcast_to_room_perceived(
+                        &w,
+                        room,
+                        entity,
+                        false,
+                        &format!("{name} has lost their link.\r\n"),
+                        Some("Someone has lost their link.\r\n"),
+                    );
+                }
+                tracing::info!("Player '{name}' ({conn_id}) went linkdead in combat");
+                conn.clear_entity();
+                return;
+            }
+        }
+    }
+
+    despawn_saved_player_entity(
+        &mut w,
+        &mut reg,
+        db.as_deref(),
+        entity,
+        conn_id,
+        departure_suffix,
+    )
+    .await;
     conn.clear_entity();
 }
 

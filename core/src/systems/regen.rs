@@ -293,6 +293,8 @@ mod tests {
                 prompt: None,
                 screen_width: 80,
                 no_resurrect: false,
+                no_follow: false,
+                no_portal: false,
             },
             RecallRoom(room),
         ));
@@ -325,6 +327,8 @@ mod tests {
                 prompt: None,
                 screen_width: 80,
                 no_resurrect: false,
+                no_follow: false,
+                no_portal: false,
             },
             RecallRoom(room),
             Inventory(vec![]),

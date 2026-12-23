@@ -81,6 +81,18 @@ pub struct Player {
     pub prompt: Option<String>,
     pub screen_width: u16,
     pub no_resurrect: bool,
+    pub no_follow: bool,
+    pub no_portal: bool,
+}
+
+/// Attached to a player entity that dropped its connection during combat so it
+/// remains live in the world until combat finishes (grace period) or a hard cap elapses.
+#[derive(Debug, Clone)]
+pub struct Linkdead {
+    pub db_id: i64,
+    pub account_id: i64,
+    pub disconnected_at: std::time::Instant,
+    pub combat_ended_at: Option<std::time::Instant>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -270,6 +282,8 @@ impl Player {
             prompt: None,
             screen_width: 80,
             no_resurrect: false,
+            no_follow: false,
+            no_portal: false,
         }
     }
 

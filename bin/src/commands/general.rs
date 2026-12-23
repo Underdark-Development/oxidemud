@@ -391,6 +391,19 @@ pub fn cmd_quit(
     _registry: &ConnectionRegistry,
 ) {
     if let Some(entity) = conn.entity() {
+        let is_imm_plus = conn.access_level() >= AccessLevel::Immortal
+            || core::effective_access_level(world, entity) >= AccessLevel::Immortal;
+        if !is_imm_plus {
+            let in_combat = world
+                .query_one::<&core::CombatState>(entity)
+                .ok()
+                .and_then(|mut q| q.get().cloned())
+                .is_some_and(|cs| cs.is_in_combat());
+            if in_combat {
+                conn.send_line("No way! You are fighting for your life!");
+                return;
+            }
+        }
         let _ = world.insert(entity, (core::Dirty,));
     }
     conn.send_line("Returning to character selection...");
@@ -613,6 +626,42 @@ mod tests {
         assert!(
             missing.is_empty(),
             "commands missing Usage: help body: {missing:?}"
+        );
+    }
+
+    #[test]
+    fn test_quit_blocked_in_combat_for_mortals_allowed_for_imms() {
+        let (mut world, _void, room_a, _room_b) = crate::commands::test_helpers::test_world();
+        let (player, mut conn, registry) =
+            crate::commands::test_helpers::test_player(&mut world, room_a);
+        let mob = world.spawn((core::Npc::new("goblin"), core::Position::new(room_a)));
+        world
+            .insert(
+                player,
+                (core::CombatState::Engaged {
+                    target: mob,
+                    round_started: std::time::Instant::now(),
+                    stance: None,
+                },),
+            )
+            .unwrap();
+
+        // Mortal cannot quit in combat.
+        cmd_quit(&mut world, &mut conn, "quit", "", &registry);
+        let out = conn.take_lines().join("\n");
+        assert!(
+            out.contains("fighting for your life"),
+            "expected combat quit block: {out}"
+        );
+        assert!(!conn.take_logout_requested());
+
+        // Immortal can always quit even in combat.
+        conn.set_access_level(AccessLevel::Immortal);
+        cmd_quit(&mut world, &mut conn, "quit", "", &registry);
+        let imm_out = conn.take_lines().join("\n");
+        assert!(
+            imm_out.contains("Returning to character selection"),
+            "expected imm quit to succeed in combat: {imm_out}"
         );
     }
 }

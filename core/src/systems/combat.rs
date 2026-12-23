@@ -589,6 +589,10 @@ pub fn transition_combat_state(world: &mut World, entity: Entity, new_state: Com
     if old_state != new_state {
         let _ = world.insert(entity, (new_state.clone(),));
 
+        if matches!(new_state, CombatState::Engaged { .. }) {
+            crate::targeting::break_stealth_on_combat(world, entity);
+        }
+
         if new_state == CombatState::NotInCombat {
             let _ = world.remove_one::<crate::AttackTimer>(entity);
             // Automatically expire any active script effects configured to expire on ExitCombat

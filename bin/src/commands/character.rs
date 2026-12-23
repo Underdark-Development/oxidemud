@@ -210,7 +210,7 @@ pub fn register(server: &mut Server) {
         topic: "Character",
         help: CommandHelp {
             short: "Toggle player settings",
-            body: Some("Usage:\n  toggle\n  toggle <setting>"),
+            body: Some("Usage:\n  toggle\n  toggle resurrect\n  toggle follow\n  toggle portal"),
         },
         handler: cmd_toggle,
     });
@@ -1686,12 +1686,14 @@ pub fn cmd_sit(
             if let Ok(mut name_q) = world.query_one::<&core::Name>(entity) {
                 if let Some(name) = name_q.get() {
                     if let Some(room) = get_pos_room(world, entity) {
-                        broadcast_to_room_except(
+                        broadcast_to_room_perceived(
                             world,
                             registry,
                             room,
                             entity,
+                            false,
                             &format!("{} sits down.", name.0),
+                            Some("Someone sits down."),
                         );
                     }
                 }
@@ -1730,12 +1732,14 @@ pub fn cmd_rest(
             if let Ok(mut name_q) = world.query_one::<&core::Name>(entity) {
                 if let Some(name) = name_q.get() {
                     if let Some(room) = get_pos_room(world, entity) {
-                        broadcast_to_room_except(
+                        broadcast_to_room_perceived(
                             world,
                             registry,
                             room,
                             entity,
+                            false,
                             &format!("{} rests.", name.0),
+                            Some("Someone rests."),
                         );
                     }
                 }
@@ -1774,12 +1778,14 @@ pub fn cmd_sleep(
             if let Ok(mut name_q) = world.query_one::<&core::Name>(entity) {
                 if let Some(name) = name_q.get() {
                     if let Some(room) = get_pos_room(world, entity) {
-                        broadcast_to_room_except(
+                        broadcast_to_room_perceived(
                             world,
                             registry,
                             room,
                             entity,
+                            false,
                             &format!("{} goes to sleep.", name.0),
+                            Some("Someone goes to sleep."),
                         );
                     }
                 }
@@ -1818,12 +1824,14 @@ pub fn cmd_wake(
             if let Ok(mut name_q) = world.query_one::<&core::Name>(entity) {
                 if let Some(name) = name_q.get() {
                     if let Some(room) = get_pos_room(world, entity) {
-                        broadcast_to_room_except(
+                        broadcast_to_room_perceived(
                             world,
                             registry,
                             room,
                             entity,
+                            false,
                             &format!("{} wakes up.", name.0),
+                            Some("Someone wakes up."),
                         );
                     }
                 }
@@ -1860,12 +1868,14 @@ pub fn cmd_stand(
             if let Ok(mut name_q) = world.query_one::<&core::Name>(entity) {
                 if let Some(name) = name_q.get() {
                     if let Some(room) = get_pos_room(world, entity) {
-                        broadcast_to_room_except(
+                        broadcast_to_room_perceived(
                             world,
                             registry,
                             room,
                             entity,
+                            false,
                             &format!("{} stands up.", name.0),
+                            Some("Someone stands up."),
                         );
                     }
                 }
@@ -2197,6 +2207,40 @@ pub fn cmd_toggle(
     };
 
     let arg = args.trim().to_lowercase();
+    if arg.is_empty() {
+        if let Ok(mut q) = world.query_one::<&core::Player>(entity) {
+            if let Some(p) = q.get() {
+                conn.send_line("Toggle settings:");
+                conn.send_line(&format!(
+                    "  resurrect: {}",
+                    if p.no_resurrect {
+                        "OFF (blocked)"
+                    } else {
+                        "ON (allowed)"
+                    }
+                ));
+                conn.send_line(&format!(
+                    "  follow:    {}",
+                    if p.no_follow {
+                        "OFF (blocked)"
+                    } else {
+                        "ON (allowed)"
+                    }
+                ));
+                conn.send_line(&format!(
+                    "  portal:    {}",
+                    if p.no_portal {
+                        "OFF (blocked)"
+                    } else {
+                        "ON (allowed)"
+                    }
+                ));
+                return;
+            }
+        }
+        conn.send_line("Toggle options: resurrect, follow, portal");
+        return;
+    }
     if arg == "resurrect" || arg == "res" {
         let mut current_val = false;
         if let Ok(mut q) = world.query_one::<&mut core::Player>(entity) {
@@ -2211,8 +2255,38 @@ pub fn cmd_toggle(
         } else {
             conn.send_line("You now allow resurrections (no_resurrect is OFF).");
         }
+    } else if arg == "follow" {
+        let mut current_val = false;
+        if let Ok(mut q) = world.query_one::<&mut core::Player>(entity) {
+            if let Some(player) = q.get() {
+                player.no_follow = !player.no_follow;
+                current_val = player.no_follow;
+            }
+        }
+        let _ = world.insert(entity, (core::Dirty,));
+        if current_val {
+            conn.send_line("You will now prevent others from following you (no_follow is ON).");
+        } else {
+            conn.send_line("You now allow others to follow you (no_follow is OFF).");
+        }
+    } else if arg == "portal" || arg == "teleport" {
+        let mut current_val = false;
+        if let Ok(mut q) = world.query_one::<&mut core::Player>(entity) {
+            if let Some(player) = q.get() {
+                player.no_portal = !player.no_portal;
+                current_val = player.no_portal;
+            }
+        }
+        let _ = world.insert(entity, (core::Dirty,));
+        if current_val {
+            conn.send_line(
+                "You will now prevent others from teleporting/portaling you (no_portal is ON).",
+            );
+        } else {
+            conn.send_line("You now allow others to teleport/portal you (no_portal is OFF).");
+        }
     } else {
-        conn.send_line("Toggle options: resurrect");
+        conn.send_line("Toggle options: resurrect, follow, portal");
     }
 }
 
