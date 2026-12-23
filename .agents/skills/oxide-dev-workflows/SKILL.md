@@ -20,6 +20,8 @@ description: >-
    - Extra `--all-targets` lint (clean crates): `cd oxidemud && cargo clippy -p oxide-mcp -p oxide-data --all-targets --offline -- -D warnings`
    - Note: `--tests` / `--all-targets` clippy currently hits pre-existing lints in untouched test modules across `oxide-core` (`useless_conversion`, `field_reassign_with_default`, `manual_range_contains`), `oxide-scripting` (`module_inception`), and `oxide-server` (`await_holding_lock`). Run clippy without `--tests` to match `just lint`.
 4. **Pre-commit & Commit-msg Hooks (`lefthook`):** Commits run `just fmt` (`cargo fmt --all` + `dprint fmt`), `just lint`, `just test-staged {staged_files}`, and `cog verify` (requiring `type(scope): summary`). Check `git status` and stage only task-relevant files so `dprint`/`test-staged` stay scoped and unrelated working-tree edits are never swept in.
+5. The Cargo package name for `tui/` is **`spade`** (not `oxide-tui`). Run `cargo test` commands sequentially rather than in parallel to avoid Cargo `target/` lock contention.
+6. Avoid calling `.trim().split_whitespace()` — `cargo clippy -- -D warnings` flags `clippy::trim_split_whitespace`; call `.split_whitespace()` directly.
 
 ## `oxide-mcp` Development Rules
 
@@ -46,3 +48,9 @@ description: >-
 - `TimePeriod` lives at `oxide_core::systems::time::TimePeriod` (not re-exported at the `oxide_core` root).
 - Social templates interpolate `$n` / `$N` / `$m` / `$M` / `$s` / `$S` / `$o` / `$O` tokens (not `{actor}` / `{target}`).
 - `ConnectionRegistry::broadcast_to_room*` sends raw bytes verbatim without appending `\r\n`; callers must include `\r\n` (unlike `commands::common::broadcast_to_room_except` and `ServerMessageBridge`, which append/normalize `\r\n`).
+- Floor items are stored in `FloorItems(Vec<Entity>)` on room entities — **never** query `(&Position, &Item)` or `(&FloorItems, &Name)` (rooms use `(&FloorItems, &Room, &RoomKey)`).
+- While staff possess a mob (`&Switched`), `conn.entity()` is the mob, not the player. Resolve staff rank checks, `Wizin`/`HolyLight`, `LastMessenger`, and player identity through `oxide_core::{resolve_original_entity, effective_access_level}`. `ConnectionRegistry::sender`/`is_connected` resolve parked original entities via `active_entity`.
+- Internal protocol control frames (`b"\x00\xFFPROMPT\x00"`, `b"\x00\xFFCLOSE:"`, etc.) MUST use byte literals (`b"..."`), never `format!("\x00\xFF...")` (UTF-8 string literals reject `\xFF`).
+- Measure visible character width of `{color}`-tagged strings with `oxide_core::format::parse_tags(s).plain().chars().count()` (e.g., for aligned multi-column output like `score`).
+- Classic Diku/Merc immortal commands keep plain names (`goto`, `at`, `force`, `stat`, `gecho`, `immtalk`/`imm`, `wizwho`, `wizin`, `holylight`, `switch`, `return`, `slay`, `purge`, `shutdown`); world/content OLC commands use `@` (`@load`/`@spawn`, `@locate`, `@starter`, `@desc`, `@portal`, etc.).
+- `Teleportable` lives at `oxide_core::components::room::Teleportable` (not re-exported at `oxide_core` root); `ItemFlags` is `{ fixed: bool, flags: Vec<String> }`; `RoomPortals(Vec<PortalExit>)` is a tuple struct.
