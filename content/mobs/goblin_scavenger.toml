@@ -3,11 +3,9 @@ name = "goblin scavenger"
 description = "A wiry green-skinned goblin clad in ragged cloth, clutching a crude cudgel."
 short_desc = "a goblin scavenger"
 level = 2
-armor = 2
-damage = "1d4+1"
-damage_type = "bludgeon"
+armor = 0
 size = "small"
-xp_value = 45
+xp_value = 50
 ai_mode = "wander"
 wander_rooms = ["ruined_watchtower", "forest_crossing"]
 aggro_range = 6
@@ -17,23 +15,40 @@ faction_standing = 0
 trainer_types = []
 languages = ["goblin"]
 skills = []
+friendly = false
 scripts = []
 
+[unarmed_attack]
+damage = "1d3"
+damage_type = "bludgeon"
+verb_first = "scratch"
+verb_third = "scratches"
+instrument = "grimy claws"
+speed = 2.0
+
 [attributes]
-strength = 10
-dexterity = 10
-intelligence = 9
-wisdom = 10
+strength = 9
+dexterity = 13
+intelligence = 8
+wisdom = 9
 constitution = 10
 charisma = 5
 
 [health]
-current = 30
-max = 30
+current = 28
+max = 28
 
 [[equipment]]
 template_id = "wooden_cudgel"
 slot = "weapon"
+
+[[equipment]]
+template_id = "tattered_cloth_tunic"
+slot = "torso"
+
+[[equipment]]
+template_id = "tattered_footwraps"
+slot = "feet"
 
 [[loot.entries]]
 item = "copper_coin"

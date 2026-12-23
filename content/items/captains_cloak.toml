@@ -1,0 +1,21 @@
+id = "captains_cloak"
+name = "Captain's Cloak"
+description = "A heavy slate-blue wool cloak clasped at the shoulder with a tarnished bronze pin."
+item_type = "armor"
+subtype = "cloak"
+rarity = "common"
+quality = "fine"
+level_requirement = 15
+weight = 1.5
+value = 55
+flags = []
+allowed_classes = []
+allowed_races = []
+allowed_alignments = []
+triggers = []
+
+[equipment]
+slot = "back"
+
+[armor]
+base = 1

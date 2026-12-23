@@ -1,0 +1,21 @@
+id = "cloth_sandals"
+name = "Cloth Sandals"
+description = "Simple woven sandals with soft linen straps, worn indoors in quiet halls."
+item_type = "armor"
+subtype = "sandals"
+rarity = "common"
+quality = "standard"
+level_requirement = 1
+weight = 0.4
+value = 3
+flags = []
+allowed_classes = []
+allowed_races = []
+allowed_alignments = []
+triggers = []
+
+[equipment]
+slot = "feet"
+
+[armor]
+base = 0

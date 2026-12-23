@@ -3,9 +3,7 @@ name = "Town Guard"
 description = "A stern watchman in a leather vest, spear never far from reach. A silver badge glints on his chest."
 short_desc = "a town guard"
 level = 20
-armor = 20
-damage = "2d8+4"
-damage_type = "pierce"
+armor = 5
 race = "human"
 size = "medium"
 xp_value = 0
@@ -15,24 +13,73 @@ ai_mode = "idle"
 aggro_range = 1
 aggro_players = false
 aggro_race = []
+faction = "town_guard"
 faction_standing = 0
 trainer_types = ["combat"]
 languages = ["common"]
-skills = []
+friendly = false
 scripts = []
 
+[unarmed_attack]
+damage = "1d6"
+damage_type = "bludgeon"
+verb_first = "strike"
+verb_third = "strikes"
+instrument = "armored fist"
+speed = 2.0
+
 [attributes]
-strength = 10
-dexterity = 10
+strength = 18
+dexterity = 14
 intelligence = 10
-wisdom = 10
-constitution = 10
-charisma = 10
+wisdom = 12
+constitution = 16
+charisma = 11
 
 [health]
-current = 200
-max = 200
+current = 240
+max = 240
+
+[[equipment]]
+template_id = "guard_spear"
+slot = "weapon"
+
+[[equipment]]
+template_id = "town_guard_shield"
+slot = "shield"
 
 [[equipment]]
 template_id = "leather_vest"
 slot = "torso"
+
+[[equipment]]
+template_id = "iron_helm"
+slot = "head"
+
+[[equipment]]
+template_id = "leather_greaves"
+slot = "legs"
+
+[[equipment]]
+template_id = "leather_boots"
+slot = "feet"
+
+[[equipment]]
+template_id = "heavy_leather_belt"
+slot = "waist"
+
+[[skills]]
+id = "tactics"
+level = 80
+
+[[skills]]
+id = "parry"
+level = 75
+
+[[skills]]
+id = "power_attack"
+level = 75
+
+[[skills]]
+id = "shield_bash"
+level = 75

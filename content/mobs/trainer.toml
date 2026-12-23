@@ -2,11 +2,46 @@ id = "trainer"
 name = "Trainer"
 description = "A seasoned mentor who can help train your primary and secondary attributes."
 short_desc = "a training instructor"
-health = { current = 100, max = 100 }
 level = 10
-armor = 5
+armor = 2
 ai_mode = "idle"
 race = "human"
+size = "medium"
+xp_value = 0
+faction = "town_guard"
+faction_standing = 0
 languages = ["common"]
 trainer_types = ["attributes"]
 friendly = true
+
+[attributes]
+strength = 15
+dexterity = 15
+intelligence = 14
+wisdom = 16
+constitution = 15
+charisma = 14
+
+[health]
+current = 140
+max = 140
+
+[[equipment]]
+template_id = "blunted_training_sword"
+slot = "weapon"
+
+[[equipment]]
+template_id = "padded_training_tunic"
+slot = "torso"
+
+[[equipment]]
+template_id = "leather_gloves"
+slot = "hands"
+
+[[equipment]]
+template_id = "heavy_leather_belt"
+slot = "waist"
+
+[[equipment]]
+template_id = "leather_boots"
+slot = "feet"

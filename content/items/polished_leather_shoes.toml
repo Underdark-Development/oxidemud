@@ -1,0 +1,21 @@
+id = "polished_leather_shoes"
+name = "Polished Leather Shoes"
+description = "Low-cut black leather shoes buffed to a quiet sheen and fitted with neat brass buckles."
+item_type = "armor"
+subtype = "shoes"
+rarity = "common"
+quality = "fine"
+level_requirement = 1
+weight = 1.0
+value = 20
+flags = []
+allowed_classes = []
+allowed_races = []
+allowed_alignments = []
+triggers = []
+
+[equipment]
+slot = "feet"
+
+[armor]
+base = 1

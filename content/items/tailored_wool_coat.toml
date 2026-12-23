@@ -1,0 +1,21 @@
+id = "tailored_wool_coat"
+name = "Tailored Wool Coat"
+description = "A crisp, dark-dyed wool coat with polished brass buttons, pressed free of a single crease."
+item_type = "armor"
+subtype = "coat"
+rarity = "common"
+quality = "fine"
+level_requirement = 1
+weight = 2.0
+value = 40
+flags = []
+allowed_classes = []
+allowed_races = []
+allowed_alignments = []
+triggers = []
+
+[equipment]
+slot = "torso"
+
+[armor]
+base = 1

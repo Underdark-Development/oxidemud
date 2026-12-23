@@ -295,26 +295,29 @@ mod tests {
             .expect("goblin should exist");
         assert_eq!(
             attrs.get().expect("goblin should have attributes").strength,
-            10
+            9
         );
 
         let mut armor = world
             .query_one::<&Armor>(goblin)
             .expect("goblin should exist");
-        assert_eq!(armor.get().expect("goblin should have armor").base, 2);
+        assert_eq!(armor.get().expect("goblin should have armor").base, 0);
 
-        let weapon = {
+        let (weapon, torso) = {
             let mut equipment = world
                 .query_one::<&Equipment>(goblin)
                 .expect("goblin should exist");
-            *equipment
-                .get()
-                .expect("goblin should have equipment")
-                .equipped(&EquipmentSlot::Weapon)
-                .expect("goblin should have a weapon")
+            let eq = equipment.get().expect("goblin should have equipment");
+            (
+                *eq.equipped(&EquipmentSlot::Weapon)
+                    .expect("goblin should have a weapon"),
+                *eq.equipped(&EquipmentSlot::Torso)
+                    .expect("goblin should have torso armor"),
+            )
         };
 
         assert!(world.query_one::<&Weapon>(weapon).is_ok());
+        assert!(world.query_one::<&Armor>(torso).is_ok());
     }
 
     #[test]

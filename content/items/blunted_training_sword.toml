@@ -1,0 +1,25 @@
+id = "blunted_training_sword"
+name = "Blunted Training Sword"
+description = "A well-balanced iron practice blade with a dulled edge and rounded tip, worn smooth by countless drills."
+item_type = "weapon"
+subtype = "sword"
+rarity = "common"
+quality = "standard"
+level_requirement = 1
+weight = 2.5
+value = 20
+flags = []
+allowed_classes = []
+allowed_races = []
+allowed_alignments = []
+triggers = []
+
+[weapon]
+damage = "1d6+1"
+damage_type = "bludgeon"
+speed = 2.0
+range = "melee"
+hands = "one_hand"
+
+[equipment]
+slot = "weapon"

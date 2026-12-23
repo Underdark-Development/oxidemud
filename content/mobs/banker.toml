@@ -2,13 +2,47 @@ id = "banker"
 name = "Teller"
 description = "A crisp-suited teller with a neat ledger and a watchful eye, seated behind a polished counter."
 short_desc = "a bank teller"
-health = { current = 100, max = 100 }
 level = 10
-armor = 5
+armor = 2
 ai_mode = "idle"
 race = "human"
 size = "medium"
+xp_value = 0
+faction = "town_guard"
+faction_standing = 0
 languages = ["common"]
 trainer_types = []
 friendly = true
 banker = true
+
+[unarmed_attack]
+damage = "1d4"
+damage_type = "bludgeon"
+verb_first = "swat"
+verb_third = "swats"
+instrument = "heavy ledger"
+speed = 2.2
+
+[attributes]
+strength = 9
+dexterity = 12
+intelligence = 16
+wisdom = 15
+constitution = 11
+charisma = 14
+
+[health]
+current = 100
+max = 100
+
+[[equipment]]
+template_id = "tailored_wool_coat"
+slot = "torso"
+
+[[equipment]]
+template_id = "brass_signet_ring"
+slot = "finger"
+
+[[equipment]]
+template_id = "polished_leather_shoes"
+slot = "feet"

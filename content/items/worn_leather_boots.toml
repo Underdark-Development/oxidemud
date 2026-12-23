@@ -1,0 +1,21 @@
+id = "worn_leather_boots"
+name = "Worn Leather Boots"
+description = "Scuffed hide boots with frayed laces and mud-caked heels."
+item_type = "armor"
+subtype = "boots"
+rarity = "common"
+quality = "poor"
+level_requirement = 1
+weight = 1.2
+value = 4
+flags = []
+allowed_classes = []
+allowed_races = []
+allowed_alignments = []
+triggers = []
+
+[equipment]
+slot = "feet"
+
+[armor]
+base = 1

@@ -1,0 +1,21 @@
+id = "sunburst_amulet"
+name = "Sunburst Amulet"
+description = "A small gilded pendant shaped like a radiant sun, hung from a fine silver chain."
+item_type = "armor"
+subtype = "amulet"
+rarity = "common"
+quality = "standard"
+level_requirement = 1
+weight = 0.2
+value = 30
+flags = []
+allowed_classes = []
+allowed_races = []
+allowed_alignments = []
+triggers = []
+
+[equipment]
+slot = "neck"
+
+[armor]
+base = 1

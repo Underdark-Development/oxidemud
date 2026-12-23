@@ -3,26 +3,64 @@ name = "Temple Acolyte"
 description = "A serene young cleric in cream-colored robes, hands clasped in quiet contemplation."
 short_desc = "a temple acolyte"
 level = 5
-armor = 2
-damage = "1d4+1"
-damage_type = "pierce"
+armor = 0
 ai_mode = "idle"
 race = "human"
+size = "medium"
+xp_value = 0
+faction = "town_guard"
+faction_standing = 0
 languages = ["common"]
 trainer_types = ["magic"]
+friendly = true
+
+[unarmed_attack]
+damage = "1d4"
+damage_type = "bludgeon"
+verb_first = "strike"
+verb_third = "strikes"
+speed = 2.2
+
+[attributes]
+strength = 9
+dexterity = 11
+intelligence = 15
+wisdom = 16
+constitution = 12
+charisma = 14
 
 [health]
-current = 40
-max = 40
+current = 50
+max = 50
+
+[[equipment]]
+template_id = "ashwood_staff"
+slot = "weapon"
+
+[[equipment]]
+template_id = "acolyte_robe"
+slot = "torso"
+
+[[equipment]]
+template_id = "sunburst_amulet"
+slot = "neck"
+
+[[equipment]]
+template_id = "cloth_sandals"
+slot = "feet"
 
 [[skills]]
 id = "meditation"
+level = 30
 
 [[skills]]
 id = "magic_missile"
+level = 30
 
 [[skills]]
 id = "identify"
+level = 30
 
 [[skills]]
 id = "enchant"
+level = 30

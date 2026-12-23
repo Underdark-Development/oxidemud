@@ -1,0 +1,21 @@
+id = "steel_gauntlets"
+name = "Steel Gauntlets"
+description = "Articulated steel gauntlets lined with oiled deerskin, dented faintly from years of sparring and watch duty."
+item_type = "armor"
+subtype = "gauntlets"
+rarity = "common"
+quality = "fine"
+level_requirement = 15
+weight = 2.5
+value = 75
+flags = []
+allowed_classes = []
+allowed_races = []
+allowed_alignments = []
+triggers = []
+
+[equipment]
+slot = "hands"
+
+[armor]
+base = 2

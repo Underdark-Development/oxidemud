@@ -1,0 +1,21 @@
+id = "leather_gloves"
+name = "Leather Gloves"
+description = "Supple brown leather gloves stitched tightly across the knuckles for a firm grip."
+item_type = "armor"
+subtype = "gloves"
+rarity = "common"
+quality = "standard"
+level_requirement = 1
+weight = 0.5
+value = 10
+flags = []
+allowed_classes = []
+allowed_races = []
+allowed_alignments = []
+triggers = []
+
+[equipment]
+slot = "hands"
+
+[armor]
+base = 1

@@ -1,0 +1,25 @@
+id = "ashwood_staff"
+name = "Ashwood Staff"
+description = "A smooth, straight staff carved from seasoned ash and lightly polished from years of quiet use."
+item_type = "weapon"
+subtype = "staff"
+rarity = "common"
+quality = "standard"
+level_requirement = 1
+weight = 3.0
+value = 12
+flags = []
+allowed_classes = []
+allowed_races = []
+allowed_alignments = []
+triggers = []
+
+[weapon]
+damage = "1d6"
+damage_type = "bludgeon"
+speed = 2.4
+range = "melee"
+hands = "two_hand"
+
+[equipment]
+slot = "weapon"

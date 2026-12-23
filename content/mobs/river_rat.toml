@@ -4,11 +4,9 @@ description = "A mangy rat the size of a cat, with yellowed teeth and beady red 
 short_desc = "a river rat"
 level = 1
 armor = 0
-damage = "1d2"
-damage_type = "pierce"
 size = "small"
 equipment = []
-xp_value = 10
+xp_value = 25
 # Set wander_rooms or wander_area to limit roaming bounds:
 # wander_rooms = ["entrance", "tunnel_a", "tunnel_b", "den"]
 # wander_area = true
@@ -20,19 +18,28 @@ faction_standing = 0
 trainer_types = []
 languages = []
 skills = []
+friendly = false
 scripts = []
 
+[unarmed_attack]
+damage = "1d3+1"
+damage_type = "pierce"
+verb_first = "bite"
+verb_third = "bites"
+instrument = "yellowed teeth"
+speed = 1.8
+
 [attributes]
-strength = 10
-dexterity = 10
-intelligence = 10
+strength = 8
+dexterity = 14
+intelligence = 2
 wisdom = 10
-constitution = 10
-charisma = 1
+constitution = 8
+charisma = 2
 
 [health]
-current = 15
-max = 15
+current = 14
+max = 14
 
 [[loot.entries]]
 item = "copper_coin"

@@ -1,0 +1,21 @@
+id = "padded_training_tunic"
+name = "Padded Training Tunic"
+description = "A thick quilted linen tunic reinforced at the shoulders to absorb blows from wooden and blunted weapons."
+item_type = "armor"
+subtype = "tunic"
+rarity = "common"
+quality = "standard"
+level_requirement = 1
+weight = 2.5
+value = 25
+flags = []
+allowed_classes = []
+allowed_races = []
+allowed_alignments = []
+triggers = []
+
+[equipment]
+slot = "torso"
+
+[armor]
+base = 2

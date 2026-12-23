@@ -1,0 +1,21 @@
+id = "tattered_footwraps"
+name = "Tattered Footwraps"
+description = "Grimy strips of cloth and cracked hide knotted crudely around the ankles."
+item_type = "armor"
+subtype = "boots"
+rarity = "common"
+quality = "poor"
+level_requirement = 1
+weight = 0.4
+value = 1
+flags = []
+allowed_classes = []
+allowed_races = []
+allowed_alignments = []
+triggers = []
+
+[equipment]
+slot = "feet"
+
+[armor]
+base = 1

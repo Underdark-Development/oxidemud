@@ -3,9 +3,7 @@ name = "Captain Aric"
 description = "A broad-shouldered man in his fifties with a steel-grey beard and a healed scar across his nose. A frayed captain's badge is pinned to his leather jerkin. He moves with the deliberate economy of a career soldier — no motion wasted."
 short_desc = "Captain Aric"
 level = 25
-armor = 25
-damage = "2d10+4"
-damage_type = "pierce"
+armor = 8
 race = "human"
 size = "medium"
 xp_value = 0
@@ -17,32 +15,80 @@ aggro_range = 1
 aggro_players = false
 aggro_mobs = false
 aggro_race = []
+faction = "town_guard"
 faction_standing = 0
 trainer_types = []
 languages = ["common"]
-skills = []
-friendly = true
+friendly = false
 scripts = []
 
+[unarmed_attack]
+damage = "1d8"
+damage_type = "bludgeon"
+verb_first = "strike"
+verb_third = "strikes"
+instrument = "steel-clad fist"
+speed = 2.0
+
 [attributes]
-strength = 14
-dexterity = 12
-intelligence = 12
-wisdom = 14
-constitution = 14
-charisma = 13
+strength = 22
+dexterity = 15
+intelligence = 13
+wisdom = 16
+constitution = 20
+charisma = 16
 
 [health]
-current = 300
-max = 300
-
-[[equipment]]
-template_id = "leather_vest"
-slot = "torso"
+current = 350
+max = 350
 
 [[equipment]]
 template_id = "captains_spear"
 slot = "weapon"
+
+[[equipment]]
+template_id = "captains_kite_shield"
+slot = "shield"
+
+[[equipment]]
+template_id = "reinforced_leather_jerkin"
+slot = "torso"
+
+[[equipment]]
+template_id = "steel_gauntlets"
+slot = "hands"
+
+[[equipment]]
+template_id = "leather_greaves"
+slot = "legs"
+
+[[equipment]]
+template_id = "iron_shod_boots"
+slot = "feet"
+
+[[equipment]]
+template_id = "captains_cloak"
+slot = "back"
+
+[[equipment]]
+template_id = "heavy_leather_belt"
+slot = "waist"
+
+[[skills]]
+id = "tactics"
+level = 100
+
+[[skills]]
+id = "parry"
+level = 95
+
+[[skills]]
+id = "power_attack"
+level = 95
+
+[[skills]]
+id = "shield_bash"
+level = 95
 
 [loot]
 entries = []

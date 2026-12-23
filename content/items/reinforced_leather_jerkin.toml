@@ -1,0 +1,21 @@
+id = "reinforced_leather_jerkin"
+name = "Reinforced Leather Jerkin"
+description = "A heavy boiled-leather jerkin studded with steel rivets and bearing a frayed captain's badge on the chest."
+item_type = "armor"
+subtype = "jerkin"
+rarity = "uncommon"
+quality = "fine"
+level_requirement = 15
+weight = 5.0
+value = 120
+flags = []
+allowed_classes = []
+allowed_races = []
+allowed_alignments = []
+triggers = []
+
+[equipment]
+slot = "torso"
+
+[armor]
+base = 4

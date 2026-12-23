@@ -1,0 +1,21 @@
+id = "captains_kite_shield"
+name = "Captain's Kite Shield"
+description = "A tall, battle-scarred kite shield banded in steel and bearing the faded insignia of a guard captain."
+item_type = "armor"
+subtype = "shield"
+rarity = "uncommon"
+quality = "fine"
+level_requirement = 15
+weight = 7.5
+value = 140
+flags = []
+allowed_classes = []
+allowed_races = []
+allowed_alignments = []
+triggers = []
+
+[equipment]
+slot = "shield"
+
+[armor]
+base = 4

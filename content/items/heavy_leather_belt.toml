@@ -1,0 +1,21 @@
+id = "heavy_leather_belt"
+name = "Heavy Leather Belt"
+description = "A broad belt of thick saddle leather with a forged iron buckle and sturdy loops for pouches."
+item_type = "armor"
+subtype = "belt"
+rarity = "common"
+quality = "standard"
+level_requirement = 1
+weight = 0.8
+value = 12
+flags = []
+allowed_classes = []
+allowed_races = []
+allowed_alignments = []
+triggers = []
+
+[equipment]
+slot = "waist"
+
+[armor]
+base = 1

@@ -1,0 +1,25 @@
+id = "guard_spear"
+name = "Town Guard Spear"
+description = "A sturdy ash-shafted spear tipped with a sharp leaf-shaped steel head, standard issue for the Riverside watch."
+item_type = "weapon"
+subtype = "spear"
+rarity = "common"
+quality = "standard"
+level_requirement = 10
+weight = 3.5
+value = 85
+flags = []
+allowed_classes = []
+allowed_races = []
+allowed_alignments = []
+triggers = []
+
+[weapon]
+damage = "2d6+3"
+damage_type = "pierce"
+speed = 2.4
+range = "reach"
+hands = "one_hand"
+
+[equipment]
+slot = "weapon"

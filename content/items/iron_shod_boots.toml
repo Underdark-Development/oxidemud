@@ -1,0 +1,21 @@
+id = "iron_shod_boots"
+name = "Iron-Shod Boots"
+description = "Heavy marching boots reinforced with iron toe caps and hobnailed heels."
+item_type = "armor"
+subtype = "boots"
+rarity = "common"
+quality = "fine"
+level_requirement = 15
+weight = 3.0
+value = 65
+flags = []
+allowed_classes = []
+allowed_races = []
+allowed_alignments = []
+triggers = []
+
+[equipment]
+slot = "feet"
+
+[armor]
+base = 2

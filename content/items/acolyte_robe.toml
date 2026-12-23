@@ -1,0 +1,21 @@
+id = "acolyte_robe"
+name = "Cream Acolyte Robe"
+description = "A neatly tailored cream-colored wool robe trimmed with modest gold piping along the sleeves."
+item_type = "armor"
+subtype = "robe"
+rarity = "common"
+quality = "standard"
+level_requirement = 1
+weight = 1.5
+value = 18
+flags = []
+allowed_classes = []
+allowed_races = []
+allowed_alignments = []
+triggers = []
+
+[equipment]
+slot = "torso"
+
+[armor]
+base = 2

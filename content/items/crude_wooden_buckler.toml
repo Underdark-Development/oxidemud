@@ -1,0 +1,21 @@
+id = "crude_wooden_buckler"
+name = "Crude Wooden Buckler"
+description = "A rough round shield lashed together from splintered planks and rusty iron bands."
+item_type = "armor"
+subtype = "shield"
+rarity = "common"
+quality = "poor"
+level_requirement = 1
+weight = 3.0
+value = 4
+flags = []
+allowed_classes = []
+allowed_races = []
+allowed_alignments = []
+triggers = []
+
+[equipment]
+slot = "shield"
+
+[armor]
+base = 1

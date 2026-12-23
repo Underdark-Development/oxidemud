@@ -1,0 +1,21 @@
+id = "canvas_merchant_apron"
+name = "Canvas Merchant Apron"
+description = "A sturdy, well-worn canvas apron lined with deep pockets for coins, twine, and tally sticks."
+item_type = "armor"
+subtype = "apron"
+rarity = "common"
+quality = "standard"
+level_requirement = 1
+weight = 1.2
+value = 10
+flags = []
+allowed_classes = []
+allowed_races = []
+allowed_alignments = []
+triggers = []
+
+[equipment]
+slot = "torso"
+
+[armor]
+base = 1

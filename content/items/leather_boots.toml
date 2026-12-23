@@ -1,0 +1,21 @@
+id = "leather_boots"
+name = "Leather Boots"
+description = "Dependable calf-high leather boots with thick stitched soles."
+item_type = "armor"
+subtype = "boots"
+rarity = "common"
+quality = "standard"
+level_requirement = 1
+weight = 1.5
+value = 15
+flags = []
+allowed_classes = []
+allowed_races = []
+allowed_alignments = []
+triggers = []
+
+[equipment]
+slot = "feet"
+
+[armor]
+base = 1

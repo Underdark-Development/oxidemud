@@ -1,0 +1,21 @@
+id = "iron_helm"
+name = "Iron Helm"
+description = "A simple open-faced iron kettle helm padded inside with boiled wool."
+item_type = "armor"
+subtype = "helm"
+rarity = "common"
+quality = "standard"
+level_requirement = 10
+weight = 3.0
+value = 35
+flags = []
+allowed_classes = []
+allowed_races = []
+allowed_alignments = []
+triggers = []
+
+[equipment]
+slot = "head"
+
+[armor]
+base = 2

@@ -1,0 +1,21 @@
+id = "leather_greaves"
+name = "Leather Greaves"
+description = "Laced panels of hardened leather shaped to protect the shins and thighs on long patrols."
+item_type = "armor"
+subtype = "greaves"
+rarity = "common"
+quality = "standard"
+level_requirement = 10
+weight = 2.5
+value = 30
+flags = []
+allowed_classes = []
+allowed_races = []
+allowed_alignments = []
+triggers = []
+
+[equipment]
+slot = "legs"
+
+[armor]
+base = 2

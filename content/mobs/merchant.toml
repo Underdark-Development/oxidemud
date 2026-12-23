@@ -3,10 +3,9 @@ name = "Elias the Merchant"
 description = "A portly man with a warm smile and keen eyes, dressed in a well-worn canvas apron."
 short_desc = "Elias the Merchant"
 level = 10
-armor = 10
+armor = 4
 race = "human"
 size = "medium"
-equipment = []
 xp_value = 0
 ai_mode = "idle"
 aggro_range = 0
@@ -17,19 +16,36 @@ faction_standing = 0
 languages = ["common"]
 skills = []
 shop = "elias_wares"
+friendly = true
 scripts = []
 
 [attributes]
-strength = 10
-dexterity = 10
-intelligence = 10
-wisdom = 10
-constitution = 16
-charisma = 10
+strength = 11
+dexterity = 11
+intelligence = 14
+wisdom = 15
+constitution = 14
+charisma = 17
 
 [health]
 current = 200
 max = 200
+
+[[equipment]]
+template_id = "wooden_cudgel"
+slot = "weapon"
+
+[[equipment]]
+template_id = "canvas_merchant_apron"
+slot = "torso"
+
+[[equipment]]
+template_id = "heavy_leather_belt"
+slot = "waist"
+
+[[equipment]]
+template_id = "leather_boots"
+slot = "feet"
 
 [loot]
 entries = []

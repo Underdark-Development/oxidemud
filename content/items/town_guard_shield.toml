@@ -1,0 +1,21 @@
+id = "town_guard_shield"
+name = "Town Guard Shield"
+description = "A solid oak shield rimmed in iron and painted with the crest of the Riverside watch."
+item_type = "armor"
+subtype = "shield"
+rarity = "common"
+quality = "standard"
+level_requirement = 10
+weight = 6.0
+value = 45
+flags = []
+allowed_classes = []
+allowed_races = []
+allowed_alignments = []
+triggers = []
+
+[equipment]
+slot = "shield"
+
+[armor]
+base = 3

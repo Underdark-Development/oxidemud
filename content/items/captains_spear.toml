@@ -1,12 +1,13 @@
 id = "captains_spear"
 name = "Captain's Spear"
-description = "A bronze-tipped spear with a worn leather grip."
+description = "A finely balanced bronze-tipped spear with a worn leather grip, carried by the captain of the Riverside watch."
 item_type = "weapon"
 subtype = "spear"
-rarity = "common"
-level_requirement = 1
-weight = 3.0
-value = 25
+rarity = "uncommon"
+quality = "fine"
+level_requirement = 15
+weight = 3.5
+value = 250
 flags = []
 allowed_classes = []
 allowed_races = []
@@ -14,10 +15,11 @@ allowed_alignments = []
 triggers = []
 
 [weapon]
-damage = "1d8+3"
+damage = "2d8+4"
 damage_type = "pierce"
-speed = 2.5
-range = "melee"
+speed = 2.4
+range = "reach"
+hands = "one_hand"
 
 [equipment]
 slot = "weapon"

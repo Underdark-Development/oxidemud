@@ -1,0 +1,21 @@
+id = "brass_signet_ring"
+name = "Brass Signet Ring"
+description = "A heavy brass ring stamped with the neat monogram of the Riverside ledger house."
+item_type = "armor"
+subtype = "ring"
+rarity = "common"
+quality = "fine"
+level_requirement = 1
+weight = 0.1
+value = 25
+flags = []
+allowed_classes = []
+allowed_races = []
+allowed_alignments = []
+triggers = []
+
+[equipment]
+slot = "finger"
+
+[armor]
+base = 0
