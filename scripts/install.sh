@@ -42,6 +42,9 @@ INSTALL_MCP_SERVICE=false   # OPT-IN
 INSTALL_SPADE=true          # Default to install spade
 NON_INTERACTIVE=false
 ASSUME_YES=false
+OPT_MERGE=false
+OPT_OVERWRITE=false
+CONTENT_MODE="preserve"
 API_URL="${OXIDE_API_URL:-http://127.0.0.1:8080}"
 API_KEY="${OXIDE_API_KEY:-}"
 
@@ -97,6 +100,14 @@ while [[ $# -gt 0 ]]; do
             INSTALL_SPADE=false
             shift
             ;;
+        --merge)
+            OPT_MERGE=true
+            shift
+            ;;
+        --overwrite)
+            OPT_OVERWRITE=true
+            shift
+            ;;
         -y|--yes)
             ASSUME_YES=true
             shift
@@ -122,6 +133,8 @@ while [[ $# -gt 0 ]]; do
             echo "  --install-service          Opt-in: Install game server systemd service"
             echo "  --install-mcp              Opt-in: Install MCP server on-demand systemd socket service"
             echo "  --no-spade                 Skip installing 'spade' TUI editor"
+            echo "  --merge                    Upgrade: copy new non-conflicting files into content/ (preserve existing)"
+            echo "  --overwrite                Upgrade: back up and replace content/ with package content (mutually exclusive with --merge)"
             echo "  -y, --yes                  Automatic yes to prompts (skip confirmation)"
             echo "  --non-interactive          Do not prompt for interactive inputs"
             exit 0
@@ -133,6 +146,17 @@ while [[ $# -gt 0 ]]; do
             ;;
     esac
 done
+
+# Validate mutually exclusive content upgrade flags
+if [ "$OPT_MERGE" = "true" ] && [ "$OPT_OVERWRITE" = "true" ]; then
+    echo -e "${RED}Error: --merge and --overwrite cannot be used together.${NC}"
+    exit 1
+fi
+if [ "$OPT_MERGE" = "true" ]; then
+    CONTENT_MODE="merge"
+elif [ "$OPT_OVERWRITE" = "true" ]; then
+    CONTENT_MODE="overwrite"
+fi
 
 # If BIN_DIR was not explicitly passed via --bin-dir, set default based on finalized INSTALL_DIR
 if [ -z "$BIN_DIR" ]; then
@@ -221,6 +245,22 @@ if [ "$NON_INTERACTIVE" = "false" ]; then
         IS_UPGRADE=true
     fi
 
+    if [ "$IS_UPGRADE" = "true" ] && [ "$OPT_MERGE" = "false" ] && [ "$OPT_OVERWRITE" = "false" ]; then
+        echo -n "Content upgrade mode (preserve/merge/overwrite) [preserve]: "
+        read -r user_content_mode
+        if [ -n "$user_content_mode" ]; then
+            case "$user_content_mode" in
+                preserve|merge|overwrite)
+                    CONTENT_MODE="$user_content_mode"
+                    ;;
+                *)
+                    echo -e "${RED}Error: Invalid content mode '$user_content_mode'. Expected preserve, merge, or overwrite.${NC}"
+                    exit 1
+                    ;;
+            esac
+        fi
+    fi
+
     echo -n "Enter MCP server listen port [$MCP_PORT]: "
     read -r user_mcp_port
     if [ -n "$user_mcp_port" ] && [[ "$user_mcp_port" =~ ^[0-9]+$ ]]; then
@@ -298,6 +338,9 @@ if [ "$CREATE_SYMLINKS" = "true" ]; then
 fi
 echo -e "Run as User:                 ${YELLOW}$RUN_AS_USER${NC}"
 echo -e "Install Type:                ${YELLOW}${IS_UPGRADE:+upgrade}${IS_UPGRADE:-fresh install}${NC}"
+if [ "$IS_UPGRADE" = "true" ]; then
+    echo -e "Content Upgrade Mode:        ${YELLOW}$CONTENT_MODE${NC}"
+fi
 echo -e "MCP Server Port:             ${YELLOW}$MCP_PORT${NC}"
 if [ "$IS_ROOT" = "true" ]; then
     echo -e "Install Game Service:        ${YELLOW}$INSTALL_GAME_SERVICE${NC}"
@@ -320,6 +363,19 @@ if [ "$CREATE_SYMLINKS" = "true" ]; then
     if [ "$INSTALL_SPADE" = "true" ]; then
         echo -e "  [Symlink]          ${GREEN}$SYMLINK_DIR/spade${NC}        -> $BIN_DIR/spade"
     fi
+fi
+if [ "$IS_UPGRADE" = "true" ]; then
+    case "$CONTENT_MODE" in
+        preserve)
+            echo -e "  [Preserve Content] Keep existing ${GREEN}$INSTALL_DIR/content/${NC}; refresh ${GREEN}content.default/${NC}"
+            ;;
+        merge)
+            echo -e "  [Merge Content]    Copy new non-conflicting files into ${GREEN}$INSTALL_DIR/content/${NC}; refresh ${GREEN}content.default/${NC}"
+            ;;
+        overwrite)
+            echo -e "  [Overwrite Content] Back up and replace ${GREEN}$INSTALL_DIR/content/${NC}; refresh ${GREEN}content.default/${NC}"
+            ;;
+    esac
 fi
 echo ""
 
@@ -393,12 +449,12 @@ fi
 # 5. Handle Content Upgrades
 if [ -d "$INSTALL_DIR/content" ]; then
     # Upgrade scenario
-    echo -e "Upgrade detected. Preserving existing content folder."
+    BACKUP_TIME=$(date +%Y%m%d_%H%M%S)
+    BACKUP_DIR="$INSTALL_DIR/data/backups"
+    echo -e "Upgrade detected. Content mode: ${YELLOW}$CONTENT_MODE${NC}."
 
     # Backup active SQLite database before upgrade schema migrations trigger
     if [ -f "$INSTALL_DIR/data/mud.db" ]; then
-        BACKUP_TIME=$(date +%Y%m%d_%H%M%S)
-        BACKUP_DIR="$INSTALL_DIR/data/backups"
         mkdir -p "$BACKUP_DIR"
         cp "$INSTALL_DIR/data/mud.db" "$BACKUP_DIR/mud.db.pre-upgrade-$BACKUP_TIME"
         chmod 600 "$BACKUP_DIR/mud.db.pre-upgrade-$BACKUP_TIME"
@@ -416,6 +472,37 @@ if [ -d "$INSTALL_DIR/content" ]; then
     rm -rf "$INSTALL_DIR/content.default"
     cp -r content "$INSTALL_DIR/content.default"
     echo -e "  Placed new default templates in ${GREEN}$INSTALL_DIR/content.default/${NC} for reference."
+
+    case "$CONTENT_MODE" in
+        preserve)
+            echo -e "  Preserved existing ${GREEN}$INSTALL_DIR/content/${NC} unchanged."
+            ;;
+        merge)
+            MERGED_COUNT=0
+            SKIPPED_COUNT=0
+            while IFS= read -r src; do
+                rel="${src#content/}"
+                dst="$INSTALL_DIR/content/$rel"
+                if [ ! -e "$dst" ]; then
+                    mkdir -p "$(dirname "$dst")"
+                    cp "$src" "$dst"
+                    MERGED_COUNT=$((MERGED_COUNT + 1))
+                else
+                    SKIPPED_COUNT=$((SKIPPED_COUNT + 1))
+                fi
+            done < <(find content -type f | sort)
+            echo -e "  Merged content: ${GREEN}$MERGED_COUNT new file(s) copied${NC}, ${YELLOW}$SKIPPED_COUNT existing file(s) preserved${NC}."
+            ;;
+        overwrite)
+            mkdir -p "$BACKUP_DIR"
+            CONTENT_BACKUP="$BACKUP_DIR/content.pre-upgrade-$BACKUP_TIME"
+            cp -r "$INSTALL_DIR/content" "$CONTENT_BACKUP"
+            echo -e "  Backed up previous content to: ${GREEN}$CONTENT_BACKUP${NC}"
+            rm -rf "$INSTALL_DIR/content"
+            cp -r content "$INSTALL_DIR/content"
+            echo -e "  Replaced ${GREEN}$INSTALL_DIR/content/${NC} with new package content."
+            ;;
+    esac
 
     if [ -f "server.toml" ] && [ ! -f "$INSTALL_DIR/server.toml" ]; then
         cp server.toml "$INSTALL_DIR/server.toml"

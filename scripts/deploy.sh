@@ -17,6 +17,8 @@ usage() {
     echo "Options:"
     echo "  --native                       Compile natively on the VPS instead of local cross-build"
     echo "  -t, --target <target-triple>   Specify the target architecture (default: x86_64-unknown-linux-musl)"
+    echo "  --merge                        Upgrade: copy new non-conflicting files into content/ (preserve existing)"
+    echo "  --overwrite                    Upgrade: back up and replace content/ with package content (mutually exclusive with --merge)"
     echo "  -h, --help                     Show this help message"
     exit 0
 }
@@ -37,6 +39,8 @@ fi
 
 NATIVE_BUILD=false
 TARGET="x86_64-unknown-linux-musl"
+OPT_MERGE=false
+OPT_OVERWRITE=false
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -48,6 +52,14 @@ while [[ $# -gt 0 ]]; do
             TARGET="$2"
             shift 2
             ;;
+        --merge)
+            OPT_MERGE=true
+            shift
+            ;;
+        --overwrite)
+            OPT_OVERWRITE=true
+            shift
+            ;;
         -h|--help)
             usage
             ;;
@@ -57,6 +69,18 @@ while [[ $# -gt 0 ]]; do
             ;;
     esac
 done
+
+if [ "$OPT_MERGE" = "true" ] && [ "$OPT_OVERWRITE" = "true" ]; then
+    echo -e "${RED}Error: --merge and --overwrite cannot be used together.${NC}"
+    exit 1
+fi
+
+INSTALL_CONTENT_FLAG=""
+if [ "$OPT_MERGE" = "true" ]; then
+    INSTALL_CONTENT_FLAG="--merge"
+elif [ "$OPT_OVERWRITE" = "true" ]; then
+    INSTALL_CONTENT_FLAG="--overwrite"
+fi
 
 cd "$(dirname "$0")/.."
 
@@ -70,6 +94,9 @@ if [ -z "$VERSION" ]; then
 fi
 
 echo -e "${BLUE}=== Deploying OxideMUD v$VERSION to $REMOTE_HOST (Port: $SSH_PORT) ===${NC}"
+if [ -n "$INSTALL_CONTENT_FLAG" ]; then
+    echo -e "${YELLOW}Content upgrade mode: ${INSTALL_CONTENT_FLAG#--}${NC}"
+fi
 
 # If building natively on the remote host
 if [ "$NATIVE_BUILD" = "true" ]; then
@@ -110,7 +137,7 @@ if [ "$NATIVE_BUILD" = "true" ]; then
         # Execute installer
         cd release-pkg
         echo -e \"=== Running Installer ===\"
-        sudo ./install.sh -y --create-symlinks --non-interactive
+        sudo ./install.sh -y --create-symlinks --non-interactive $INSTALL_CONTENT_FLAG
         
         # Cleanup
         cd /tmp
@@ -151,7 +178,7 @@ else
         cd oxide-pkg-extract
         
         # Run the installer with sudo in non-interactive mode
-        sudo ./install.sh -y --create-symlinks --non-interactive
+        sudo ./install.sh -y --create-symlinks --non-interactive $INSTALL_CONTENT_FLAG
         
         # Cleanup
         cd /tmp
