@@ -1,0 +1,18 @@
+id = "sewer_brood_lair"
+area = "starting_vale.sewers"
+name = "Sewer Brood Lair"
+description = """
+A cavernous brick chamber sunken deep beneath Riverside's foundations. At its center rises a mound of matted straw, snapped swords, and pale bones — the throne of whatever monstrous vermin rules these depths. The heavy air resists magical recall.
+
+The only way out lies {cyan}north{/} back to the brood anteroom.
+"""
+z = -2
+flags = ["no_recall", "no_teleport"]
+
+[exits]
+north = "brood_anteroom"
+
+[content]
+[[content.mobs]]
+template_id = "rat_king"
+count = 1

@@ -1,0 +1,23 @@
+id = "forgotten_reliquary"
+area = "ashen_barrows"
+name = "Forgotten Reliquary"
+description = """
+Dust motes hang motionless in this hush-quiet reliquary hidden behind the word-sealed slab. A stone-inlaid coffer rests on a low dais, and beside its base gleams a long, frost-cold iron key stamped with an ashen crown.
+
+The stone slab opens {cyan}east{/} back to the sealed antechamber.
+"""
+z = -1
+no_weather = true
+flags = ["silent", "no_teleport"]
+
+[exits]
+east = { dest = "sealed_antechamber", door = true, closed = true }
+
+[content]
+[[content.items]]
+template_id = "reliquary_chest"
+count = 1
+
+[[content.items]]
+template_id = "barrow_crypt_key"
+count = 1

@@ -158,6 +158,8 @@ description = "The sanctuary spawns holy acolytes."
 
 Rooms with a `[spawn]` section are the possible starting locations offered during character creation. The server automatically falls back to the Void (`system:void`) when no room in the content library has a valid spawn configuration, so a fresh or content-lite server still lets new characters log in — they appear in the Void until content defines a usable spawn. When content later supplies spawns, new characters use those instead. The Void itself cannot be built on: digging, linking, and portal commands targeting or standing in it are refused.
 
+> **Intentional Non-Euclidean / Maze Geometry:** Content validation warns on mismatched exit distances, non-opposite return exits, and overlapping same-area 3D map coordinates. When a twisting corridor or confusing maze is intentional, add `"non_euclidean"` to the area's `flags` (suppressing all spatial geometry warnings in that area) or to an individual room's `flags` (suppressing warnings involving that room). Fatal validation errors (missing destinations, unknown keys, invalid stat names, etc.) are never suppressed.
+
 #### Room Weather Fields
 
 Rooms can override, extend, or suppress the area's weather conditions.
@@ -516,13 +518,13 @@ name = "Leather Armor Set"
 # Tier 1 Bonus
 [[bonuses]]
 min_pieces = 2
-effects = [{ effect_type = "stat", stat = "armor", amount = 1 }]
+effects = [{ effect_type = "stat", stat = "ac", amount = 1 }]
 
 # Tier 2 Bonus
 [[bonuses]]
 min_pieces = 4
 effects = [
-    { effect_type = "stat", stat = "armor", amount = 3 },
+    { effect_type = "stat", stat = "ac", amount = 3 },
     { effect_type = "stat", stat = "dexterity", amount = 1 }
 ]
 ```
@@ -534,7 +536,7 @@ effects = [
   - `conditions`: Optional array of piece conditions (e.g. `{ piece_type = "gloves", min = 1 }`).
   - `effects`: Array of effects containing:
     - `effect_type`: Typically `stat` or `aura`.
-    - `stat`: The affected attribute/stat (e.g. `strength`, `armor`).
+    - `stat`: The affected attribute or combat stat (`strength`, `dexterity`, `intelligence`, `wisdom`, `constitution`, `charisma`, `ac`, `armor_class`, `damage`, `attack`, `hit`, `to_hit`, `dodge`). Use `ac` (not `armor`) for Armor Class bonuses.
     - `amount`: Numeric modifier (e.g. `1`, `-2`).
     - `aura_id` / `radius`: Aura parameters if `effect_type = "aura"`.
 

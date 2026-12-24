@@ -1,0 +1,8 @@
+id = "herb_parcel"
+name = "Bound Herb Parcel"
+description = "A neat linen bundle of dried feverfew, comfrey, and starleaf tied with twine for the Temple of Light."
+item_type = "quest"
+rarity = "common"
+weight = 0.5
+value = 0
+flags = ["quest"]

@@ -1,0 +1,48 @@
+id = "rat_king"
+name = "the Rat King"
+description = "A monstrous, scarred brute of a rat larger than a boar, coiled atop a heap of rusted iron and gnawed bones."
+short_desc = "the Rat King"
+level = 6
+armor = 4
+size = "large"
+xp_value = 260
+ai_mode = "idle"
+aggro_range = 3
+aggro_players = true
+friendly = false
+
+[unarmed_attack]
+damage = "1d8+2"
+damage_type = "pierce"
+verb_first = "rend"
+verb_third = "rends"
+instrument = "jagged tusks"
+speed = 1.9
+
+[attributes]
+strength = 16
+dexterity = 14
+intelligence = 5
+wisdom = 11
+constitution = 16
+charisma = 4
+
+[health]
+current = 115
+max = 115
+
+[[loot.entries]]
+item = "copper_coin"
+chance = 100
+
+[loot.entries.count]
+min = 12
+max = 24
+
+[[loot.entries]]
+item = "iron_key"
+chance = 100
+
+[[loot.entries]]
+item = "healing_potion"
+chance = 50

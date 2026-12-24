@@ -4,9 +4,17 @@ name = "Market Stall"
 description = """
 A wide canvas awning stretches between wooden poles, shading crates of vegetables, coils of rope, and clay jugs of oil. The air smells of dried herbs, fresh bread, and woodsmoke. A heavy scale sits on a barrel-top counter.
 
+The {cyan}north{/} lane descends toward the old creek and sewer grate.
+To the {cyan}east{/}, herbal bundles hang outside the apothecary.
+To the {cyan}southwest{/} rings the steady clang of the village smithy.
 The {cyan}south{/} path leads back to the village square.
 """
-exits = { south = "town_square" }
+
+[exits]
+south = { dest = "town_square", distance = 2 }
+east = "apothecary"
+southwest = "village_smithy"
+north = "north_lane"
 
 [content]
 [[content.mobs]]

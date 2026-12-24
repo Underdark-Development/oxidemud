@@ -1,0 +1,18 @@
+id = "smugglers_vault"
+area = "starting_vale.sewers"
+name = "Smuggler's Vault"
+description = """
+Thick stone walls deaden every sound inside the Syndicate's hidden strongroom. Ledgers, sealed lockboxes, and contraband bundles rest atop a low iron-banded table under a single brass lantern.
+
+The locked oak door opens {cyan}south{/} back to the den.
+"""
+z = -1
+flags = ["silent", "no_teleport"]
+
+[exits]
+south = { dest = "smugglers_den", door = true, closed = true, locked = true, key_id = "smugglers_vault_key" }
+
+[content]
+[[content.mobs]]
+template_id = "smuggler_boss"
+count = 1

@@ -1,0 +1,18 @@
+id = "sunken_road"
+area = "ashen_barrows"
+name = "Sunken Road"
+description = """
+Wagon ruts worn deep into ancient stone wind between knee-high boundary markers half-swallowed by peat. Old battle standards, rotted to threads, shiver in the damp breeze.
+
+The waystone circle lies {cyan}west{/}, mist hollow rests {cyan}north{/}, and flickering orange light glows {cyan}east{/}.
+"""
+
+[exits]
+west = "waystone_circle"
+north = "mist_hollow"
+east = "ancient_watchfire"
+
+[content]
+[[content.mobs]]
+template_id = "skeletal_warrior"
+count = 2

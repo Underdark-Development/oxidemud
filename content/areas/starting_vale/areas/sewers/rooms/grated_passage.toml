@@ -1,0 +1,18 @@
+id = "grated_passage"
+area = "starting_vale.sewers"
+name = "Grated Passage"
+description = """
+Rusty iron bars have been bent aside along this low brick corridor, opening onto a sturdy iron ladder bolted down into the lower drains. Squeaking and skittering echo up from the darkness below.
+
+The central cistern is {cyan}north{/}, and the iron ladder descends {cyan}down{/} to the lower level.
+"""
+z = -1
+
+[exits]
+north = "central_cistern"
+down = "brood_anteroom"
+
+[content]
+[[content.mobs]]
+template_id = "sewer_rat"
+count = 3

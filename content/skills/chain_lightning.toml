@@ -4,8 +4,11 @@ description = "Unleash a bolt of electric energy that arcs to multiple targets."
 skill_type = "magic"
 max_rank = 100
 level_requirement = 3
+cooldown_secs = 10
+cost = { type = "mana", value = 30 }
 script = "spells/chain_lightning.rhai"
 allowed_classes = ["mage"]
+allowed_races = ["human", "elf"]
 use_while_fighting = true
 use_while_sitting = false
 must_train = true

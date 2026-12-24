@@ -1,0 +1,14 @@
+id = "north_lane"
+area = "starting_vale"
+name = "North Lane"
+description = """
+A cobbled lane slopes behind the market awnings, bordered by low stone walls and drainage channels. In the center of the street sits a heavy iron sewer grate hinged over a dark shaft leading beneath Riverside.
+
+The lane turns {cyan}east{/} toward the creek bank, and returns {cyan}south{/} to the market stall.
+The hinged iron grate opens {cyan}down{/} into the sewers.
+"""
+
+[exits]
+south = "market_stall"
+east = "creek_bank"
+down = { dest = "starting_vale.sewers:sewer_entrance", door = true, closed = true }

@@ -19,3 +19,7 @@ slot = "legs"
 
 [armor]
 base = 2
+
+[set]
+id = "leather_set"
+piece_type = "greaves"

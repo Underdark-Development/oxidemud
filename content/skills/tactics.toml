@@ -8,7 +8,7 @@ cooldown_secs = 0
 cost = { type = "stamina", value = 5 }
 script = "skills/tactics.rhai"
 allowed_classes = ["warrior"]
-allowed_races = ["human", "orc"]
+allowed_races = ["human", "orc", "dwarf"]
 must_train = false
 trainer_types = ["combat"]
 use_while_fighting = true

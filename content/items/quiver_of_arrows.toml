@@ -1,0 +1,16 @@
+id = "quiver_of_arrows"
+name = "Quiver of Arrows"
+description = "A stitched leather hip quiver fletched with two dozen ash-shafted broadhead arrows."
+item_type = "armor"
+subtype = "quiver"
+rarity = "common"
+quality = "standard"
+level_requirement = 1
+weight = 1.5
+value = 25
+
+[equipment]
+slot = "ammo"
+
+[armor]
+base = 0

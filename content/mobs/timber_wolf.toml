@@ -1,0 +1,40 @@
+id = "timber_wolf"
+name = "timber wolf"
+description = "A gaunt grey wolf with pale amber eyes and matted fur, prowling silently between the mossy trees."
+short_desc = "a timber wolf"
+level = 3
+armor = 2
+size = "medium"
+xp_value = 75
+ai_mode = "idle"
+aggro_range = 4
+aggro_players = true
+friendly = false
+
+[unarmed_attack]
+damage = "1d6+1"
+damage_type = "pierce"
+verb_first = "bite"
+verb_third = "bites"
+instrument = "sharp fangs"
+speed = 1.9
+
+[attributes]
+strength = 13
+dexterity = 15
+intelligence = 3
+wisdom = 12
+constitution = 12
+charisma = 5
+
+[health]
+current = 38
+max = 38
+
+[[loot.entries]]
+item = "copper_coin"
+chance = 50
+
+[loot.entries.count]
+min = 1
+max = 4

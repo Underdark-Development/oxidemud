@@ -6,7 +6,14 @@ The path opens into a small clearing where four moss-covered stones mark an anci
 
 To the {cyan}east{/}, the land slopes into a dark, tangled thicket.
 To the {cyan}west{/}, crumbling stonework peeks through the trees.
+To the {cyan}northwest{/}, mossy boulders frame a shadowed hollow.
+The {cyan}south{/} track descends toward an old stone bridge.
 The {cyan}north{/} path leads back toward Riverside.
 """
 
-exits = { north = "forest_path", east = "dark_thicket", west = "ruined_watchtower" }
+[exits]
+north = { dest = "forest_path", distance = 2 }
+east = "dark_thicket"
+west = "ruined_watchtower"
+south = "old_stone_bridge"
+northwest = "mossy_hollow"

@@ -1,0 +1,44 @@
+id = "giant_spider"
+name = "giant spider"
+description = "A bristling black spider the size of a hound, its glistening fangs dripping clear venom amid tangled brambles."
+short_desc = "a giant spider"
+level = 3
+armor = 2
+size = "medium"
+xp_value = 80
+ai_mode = "idle"
+aggro_range = 3
+aggro_players = true
+friendly = false
+
+[unarmed_attack]
+damage = "1d5+1"
+damage_type = "poison"
+verb_first = "bite"
+verb_third = "bites"
+instrument = "venomous fangs"
+speed = 2.0
+
+[attributes]
+strength = 11
+dexterity = 15
+intelligence = 2
+wisdom = 10
+constitution = 11
+charisma = 2
+
+[health]
+current = 34
+max = 34
+
+[[loot.entries]]
+item = "copper_coin"
+chance = 45
+
+[loot.entries.count]
+min = 2
+max = 5
+
+[[loot.entries]]
+item = "healing_salve"
+chance = 20

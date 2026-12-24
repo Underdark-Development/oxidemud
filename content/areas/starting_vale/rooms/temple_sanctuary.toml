@@ -1,0 +1,19 @@
+id = "temple_sanctuary"
+area = "starting_vale"
+name = "Inner Sanctuary"
+description = """
+Tall alabaster pillars enclose a hush-quiet alcove behind the main altar. Thick tapestries dampen every sound from outside, leaving only the steady drip of holy water and the warm glow of golden braziers.
+
+An archway leads {cyan}west{/} back to the Temple of Light.
+"""
+allow_revive = true
+no_weather = true
+flags = ["safe", "silent"]
+
+[exits]
+west = "temple_of_light"
+
+[content]
+[[content.mobs]]
+template_id = "high_priestess"
+count = 1

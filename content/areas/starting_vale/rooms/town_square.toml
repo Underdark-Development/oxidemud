@@ -2,18 +2,23 @@ id = "town_square"
 area = "starting_vale"
 name = "Village Square"
 description = """
-The cobblestone square of {yellow bold}Riverside Village{/} opens around you. An old stone fountain bubbles at the center, its basin carved with dancing nymphs. Flowering linden trees shade wooden benches along the edges. A weathered notice board stands near the fountain, and the distant clang of a smith's hammer mingles with birdsong.
+The cobblestone square of {yellow bold}Riverside Village{/} opens around you. An old marble fountain bubbles at the center, its basin carved with dancing nymphs. Flowering linden trees shade wooden benches along the edges. A weathered notice board stands near the fountain, and the distant clang of a smith's hammer mingles with birdsong.
 
 {cyan}North{/} of here, canvas awnings shade a bustling market stall.
 The {cyan}east{/} leads along a stone path toward a small temple.
 The {cyan}south{/} road winds toward the village gate.
+To the {cyan}west{/} stands the timber guard post.
+A warm glow spills from the tavern {cyan}northeast{/}, and forge-smoke drifts from the {cyan}northwest{/}.
 """
+flags = ["safe"]
 
 [exits]
-south = "town_gate"
+north = { dest = "market_stall", distance = 2 }
 east = "temple_of_light"
-north = "market_stall"
-west = "starting_vale:guard_post"
+south = "town_gate"
+west = "guard_post"
+northeast = "riverside_inn"
+northwest = "village_smithy"
 
 [content]
 [[content.mobs]]
@@ -21,5 +26,13 @@ template_id = "town_guard"
 count = 2
 
 [[content.mobs]]
+template_id = "town_watchman"
+count = 1
+
+[[content.mobs]]
 template_id = "trainer"
+count = 1
+
+[[content.items]]
+template_id = "marble_fountain"
 count = 1

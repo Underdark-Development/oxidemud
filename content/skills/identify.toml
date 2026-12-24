@@ -8,7 +8,7 @@ cooldown_secs = 10
 cost = { type = "mana", value = 20 }
 script = "skills/identify.rhai"
 allowed_classes = ["mage"]
-allowed_races = ["human"]
+allowed_races = ["human", "elf"]
 must_train = true
 trainer_types = ["magic"]
 use_while_fighting = false

@@ -1,0 +1,53 @@
+id = "mira_apothecary"
+name = "Mira's Apothecary"
+buy_rate = 0.5
+sell_rate = 1.45
+restock_secs = 300
+buy_types = ["potion", "scroll", "wand"]
+
+[price_mods]
+Adored = 0.85
+Friendly = 0.95
+Neutral = 1.0
+Hostile = 1.5
+
+[params]
+haggle_floor = "0.78"
+haggle_rounds = "4"
+insult_floor = "0.60"
+haggle_cooldown_secs = "300"
+
+[[inventory]]
+item = "healing_salve"
+count = { min = 3, max = 6 }
+price = 30
+
+[[inventory]]
+item = "healing_potion"
+count = { min = 2, max = 5 }
+price = 65
+
+[[inventory]]
+item = "mana_draught"
+count = { min = 2, max = 5 }
+price = 70
+
+[[inventory]]
+item = "scroll_fireball"
+count = { min = 1, max = 3 }
+price = 105
+
+[[inventory]]
+item = "wand_magic_missile"
+count = { min = 1, max = 2 }
+price = 210
+
+[[inventory]]
+item = "cloth_robe"
+count = { min = 2, max = 4 }
+price = 12
+
+[[inventory]]
+item = "apprentice_boots"
+count = { min = 1, max = 3 }
+price = 55

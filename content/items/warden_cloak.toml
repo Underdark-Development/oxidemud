@@ -1,0 +1,20 @@
+id = "warden_cloak"
+name = "Warden Cloak"
+description = "A heavy pine-green ranger cloak woven to shed rain and blend into misty moorland."
+item_type = "armor"
+subtype = "cloak"
+rarity = "rare"
+quality = "fine"
+level_requirement = 6
+weight = 1.5
+value = 240
+
+[equipment]
+slot = "back"
+
+[armor]
+base = 2
+
+[set]
+id = "warden_set"
+piece_type = "cloak"

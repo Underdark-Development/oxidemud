@@ -9,7 +9,7 @@ targeting = { type = "selftarget" }
 cost = { type = "mana", value = 5 }
 script = "skills/meditation.rhai"
 allowed_classes = ["mage"]
-allowed_races = ["human"]
+allowed_races = ["human", "elf"]
 must_train = false
 trainer_types = ["magic"]
 use_while_fighting = false

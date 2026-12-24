@@ -1,0 +1,17 @@
+id = "iron_cap"
+name = "Iron Cap"
+description = "A riveted skullcap of hammered iron lined with soft felt."
+item_type = "armor"
+subtype = "helm"
+rarity = "common"
+quality = "standard"
+level_requirement = 3
+weight = 2.0
+value = 70
+flags = ["metal"]
+
+[equipment]
+slot = "head"
+
+[armor]
+base = 2

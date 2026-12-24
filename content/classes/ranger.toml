@@ -1,0 +1,24 @@
+id = "ranger"
+name = "Ranger"
+description = "A keen-eyed tracker and skirmisher equally at home with bow, blade, and woodland trail."
+hit_die = 10
+starting_skill_slots = 3
+allowed_races = ["human", "orc", "elf", "dwarf", "halfling"]
+allowed_alignments = []
+deity_policy = "any"
+auto_skills = ["aimed_shot"]
+skill_pool = ["sneak", "hide", "ambidexterity", "detect_hidden"]
+starting_items = ["leather_vest", "shortbow", "quiver_of_arrows"]
+
+bab = "full"
+fort_save = "good"
+ref_save = "good"
+will_save = "poor"
+
+[attribute_mods]
+dexterity = 2
+wisdom = 1
+
+[starting_gold]
+gold = 3
+silver = 10

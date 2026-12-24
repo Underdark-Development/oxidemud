@@ -1,0 +1,20 @@
+id = "oak_buckler"
+name = "Oak Buckler"
+description = "A compact iron-bossed oak buckler, quick to angle against incoming blows."
+item_type = "armor"
+subtype = "shield"
+rarity = "common"
+quality = "standard"
+level_requirement = 2
+weight = 3.5
+value = 55
+
+[equipment]
+slot = "shield"
+
+[armor]
+base = 2
+
+[durability]
+max = 35
+decay_rate = 0.12

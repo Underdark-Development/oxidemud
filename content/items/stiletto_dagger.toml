@@ -1,0 +1,21 @@
+id = "stiletto_dagger"
+name = "Stiletto Dagger"
+description = "A needle-thin steel stiletto forged to slip cleanly between plates of armor."
+item_type = "weapon"
+subtype = "dagger"
+rarity = "common"
+quality = "fine"
+level_requirement = 4
+weight = 1.0
+value = 175
+flags = ["metal"]
+
+[weapon]
+damage = "1d6+1"
+damage_type = "pierce"
+speed = 1.4
+range = "melee"
+hands = "one_hand"
+
+[equipment]
+slot = "weapon"

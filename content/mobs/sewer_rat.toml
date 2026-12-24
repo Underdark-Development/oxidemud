@@ -1,0 +1,41 @@
+id = "sewer_rat"
+name = "sewer rat"
+description = "A bloated, grease-slick rat with scarred ears and fierce red eyes, bolder and meaner than its surface kin."
+short_desc = "a sewer rat"
+level = 3
+armor = 1
+size = "small"
+xp_value = 65
+ai_mode = "wander"
+wander_area = true
+aggro_range = 4
+aggro_players = true
+friendly = false
+
+[unarmed_attack]
+damage = "1d4+1"
+damage_type = "pierce"
+verb_first = "gnaw"
+verb_third = "gnaws"
+instrument = "jagged teeth"
+speed = 1.8
+
+[attributes]
+strength = 10
+dexterity = 15
+intelligence = 2
+wisdom = 10
+constitution = 10
+charisma = 2
+
+[health]
+current = 30
+max = 30
+
+[[loot.entries]]
+item = "copper_coin"
+chance = 60
+
+[loot.entries.count]
+min = 1
+max = 4

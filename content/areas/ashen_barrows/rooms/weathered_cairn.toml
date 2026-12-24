@@ -1,0 +1,18 @@
+id = "weathered_cairn"
+area = "ashen_barrows"
+name = "Weathered Cairn"
+description = """
+A towering pile of lichen-covered boulders marks an ancient warrior's grave atop the northern slope. Bones stripped clean by scavengers lie half-buried in the dry heather around the cairn's base.
+
+The moorland trail lies {cyan}west{/}, the mist hollow drops {cyan}south{/}, and Ash Ridge rises {cyan}east{/}.
+"""
+
+[exits]
+west = "moorland_trail"
+south = "mist_hollow"
+east = "ash_ridge"
+
+[content]
+[[content.mobs]]
+template_id = "dire_wolf"
+count = 2

@@ -1,0 +1,24 @@
+id = "rogue"
+name = "Rogue"
+description = "A cunning opportunist who thrives in shadows, striking unseen before vanishing again."
+hit_die = 8
+starting_skill_slots = 4
+allowed_races = ["human", "orc", "elf", "halfling"]
+allowed_alignments = []
+deity_policy = "any"
+auto_skills = ["sneak"]
+skill_pool = ["hide", "backstab", "ambidexterity", "poison_strike", "detect_hidden"]
+starting_items = ["ragged_leather_vest", "rusted_dagger", "torch"]
+
+bab = "medium"
+fort_save = "poor"
+ref_save = "good"
+will_save = "poor"
+
+[attribute_mods]
+dexterity = 2
+charisma = 1
+
+[starting_gold]
+gold = 4
+silver = 10

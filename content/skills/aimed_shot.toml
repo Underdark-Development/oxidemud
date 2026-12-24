@@ -1,0 +1,16 @@
+id = "aimed_shot"
+name = "Aimed Shot"
+description = "Take a steadying breath and loose a precise shot at a vulnerable point."
+skill_type = "combat"
+max_rank = 100
+level_requirement = 1
+cooldown_secs = 4
+cast_time_ms = 1000
+targeting = { type = "single", value = { range = 1 } }
+cost = { type = "stamina", value = 12 }
+script = "skills/aimed_shot.rhai"
+allowed_classes = ["ranger"]
+must_train = false
+trainer_types = ["combat", "physical"]
+use_while_fighting = true
+use_while_sitting = false

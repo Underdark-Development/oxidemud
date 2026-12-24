@@ -1,0 +1,44 @@
+id = "blacksmith_torin"
+name = "Torin the Smith"
+description = "A broad-shouldered dwarf with soot-smudged cheeks and braided copper beard, tending a gleaming rack of steel."
+short_desc = "Torin the Smith"
+level = 12
+armor = 4
+race = "dwarf"
+size = "medium"
+xp_value = 0
+ai_mode = "idle"
+faction = "town_guard"
+faction_standing = 0
+trainer_types = ["combat"]
+languages = ["common"]
+shop = "torin_smithy"
+friendly = true
+
+[attributes]
+strength = 18
+dexterity = 10
+intelligence = 12
+wisdom = 13
+constitution = 17
+charisma = 11
+
+[health]
+current = 190
+max = 190
+
+[[equipment]]
+template_id = "iron_mace"
+slot = "weapon"
+
+[[equipment]]
+template_id = "canvas_merchant_apron"
+slot = "torso"
+
+[[equipment]]
+template_id = "leather_gloves"
+slot = "hands"
+
+[[equipment]]
+template_id = "leather_boots"
+slot = "feet"

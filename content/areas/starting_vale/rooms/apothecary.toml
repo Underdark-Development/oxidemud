@@ -1,0 +1,23 @@
+id = "apothecary"
+area = "starting_vale"
+name = "Mira's Apothecary"
+description = """
+Bundles of dried feverfew, sage, and lavender hang from low rafters, scenting the sunlit cottage with sharp, soothing herbs. Shelves of labeled glass vials, stoppered draughts, and neatly rolled parchment scrolls line the whitewashed walls.
+
+The market stall is just {cyan}west{/}, and a flagged path leads {cyan}south{/} to the inn.
+"""
+no_weather = true
+flags = ["safe"]
+
+[exits]
+west = "market_stall"
+south = "riverside_inn"
+
+[content]
+[[content.mobs]]
+template_id = "herbalist_mira"
+count = 1
+
+[[content.items]]
+template_id = "herb_parcel"
+count = 1

@@ -1,0 +1,20 @@
+id = "warden_boots"
+name = "Warden Boots"
+description = "Weatherproof oiled-leather boots worn by the Blackwood Wardens on moorland patrols."
+item_type = "armor"
+subtype = "boots"
+rarity = "uncommon"
+quality = "standard"
+level_requirement = 5
+weight = 2.0
+value = 160
+
+[equipment]
+slot = "feet"
+
+[armor]
+base = 2
+
+[set]
+id = "warden_set"
+piece_type = "boots"

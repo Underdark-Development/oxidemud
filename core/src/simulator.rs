@@ -564,7 +564,7 @@ pub fn simulate_gear_loadout(
                 "wisdom" | "wis" => final_wis += amount,
                 "constitution" | "con" => final_con += amount,
                 "charisma" | "cha" => final_cha += amount,
-                "armor" | "ac" => bonus_ac += amount,
+                "ac" | "armor_class" => bonus_ac += amount,
                 _ => {}
             }
         }

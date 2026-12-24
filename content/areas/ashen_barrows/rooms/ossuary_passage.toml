@@ -1,0 +1,22 @@
+id = "ossuary_passage"
+area = "ashen_barrows"
+name = "Ossuary Passage"
+description = """
+Thousands of neatly stacked skulls stare blankly from recessed niches along this unnervingly silent hall. In the center of the floor, a locked iron grate seals the stair {cyan}down{/} to the sunken catacomb; etched into its rim is a warning: {italic}"Two keys remain: one held by the pale priest in the sanctum east, one sealed beyond the vow west."{/}
+
+Archways lead {cyan}north{/} to the crypt vestibule, {cyan}west{/} to the sealed antechamber, and {cyan}east{/} to the ritual sanctum.
+"""
+z = -1
+no_weather = true
+flags = ["silent"]
+
+[exits]
+north = "crypt_vestibule"
+west = "sealed_antechamber"
+east = "ritual_sanctum"
+down = { dest = "sunken_catacomb", door = true, closed = true, locked = true, key_id = "barrow_crypt_key" }
+
+[content]
+[[content.mobs]]
+template_id = "crypt_wraith"
+count = 2

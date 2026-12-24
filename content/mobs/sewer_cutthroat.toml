@@ -1,0 +1,63 @@
+id = "sewer_cutthroat"
+name = "Syndicate Cutthroat"
+description = "A hooded rogue reeking of damp wool and cheap oil, watching the cistern walkways with a drawn dagger."
+short_desc = "a Syndicate cutthroat"
+level = 4
+armor = 1
+race = "human"
+size = "medium"
+xp_value = 110
+ai_mode = "idle"
+aggro_range = 4
+aggro_players = true
+faction = "sewer_syndicate"
+faction_standing = 0
+languages = ["common"]
+friendly = false
+
+[unarmed_attack]
+damage = "1d4"
+damage_type = "bludgeon"
+verb_first = "strike"
+verb_third = "strikes"
+speed = 2.0
+
+[attributes]
+strength = 13
+dexterity = 16
+intelligence = 10
+wisdom = 10
+constitution = 12
+charisma = 9
+
+[health]
+current = 54
+max = 54
+
+[[equipment]]
+template_id = "iron_dagger"
+slot = "weapon"
+
+[[equipment]]
+template_id = "ragged_leather_vest"
+slot = "torso"
+
+[[equipment]]
+template_id = "worn_leather_boots"
+slot = "feet"
+
+[[loot.entries]]
+item = "copper_coin"
+chance = 90
+
+[loot.entries.count]
+min = 4
+max = 10
+
+[[loot.entries]]
+item = "leather_greaves"
+chance = 18
+
+[[loot.entries]]
+item = "silver_watch_badge"
+chance = 35

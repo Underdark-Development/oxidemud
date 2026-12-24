@@ -1,0 +1,16 @@
+id = "holy_smite"
+name = "Holy Smite"
+description = "Call down a searing column of radiant light to punish an enemy."
+skill_type = "magic"
+max_rank = 100
+level_requirement = 2
+cooldown_secs = 4
+cast_time_ms = 1000
+targeting = { type = "single", value = { range = 1 } }
+cost = { type = "mana", value = 18 }
+script = "skills/holy_smite.rhai"
+allowed_classes = ["cleric", "paladin"]
+must_train = true
+trainer_types = ["magic"]
+use_while_fighting = true
+use_while_sitting = false

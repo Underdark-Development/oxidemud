@@ -1,0 +1,15 @@
+id = "hide"
+name = "Hide"
+description = "Blend into nearby shadows and cover, concealing yourself from passing eyes."
+skill_type = "physical"
+max_rank = 100
+level_requirement = 1
+cooldown_secs = 5
+targeting = { type = "selftarget" }
+cost = { type = "stamina", value = 5 }
+script = "skills/hide.rhai"
+allowed_classes = ["rogue", "ranger"]
+must_train = false
+trainer_types = ["physical"]
+use_while_fighting = false
+use_while_sitting = false

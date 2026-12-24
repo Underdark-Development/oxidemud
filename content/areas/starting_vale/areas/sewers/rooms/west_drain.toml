@@ -1,0 +1,18 @@
+id = "west_drain"
+area = "starting_vale.sewers"
+name = "West Drain"
+description = """
+Low-hanging iron pipes weep green-tinted condensation into stagnant puddles along the floor. A sharp, sour scent burns the back of your throat where stone mortar has been eaten smooth.
+
+The main culvert lies {cyan}east{/}, and the drain slopes {cyan}south{/} toward a rushing sluice.
+"""
+z = -1
+
+[exits]
+east = "main_culvert"
+south = "flooded_sluice"
+
+[content]
+[[content.mobs]]
+template_id = "slime_ooze"
+count = 2

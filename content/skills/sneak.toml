@@ -1,0 +1,15 @@
+id = "sneak"
+name = "Sneak"
+description = "Move softly through the room, muffling footsteps to slip past casual notice."
+skill_type = "physical"
+max_rank = 100
+level_requirement = 1
+cooldown_secs = 5
+targeting = { type = "selftarget" }
+cost = { type = "stamina", value = 5 }
+script = "skills/sneak.rhai"
+allowed_classes = ["rogue", "ranger"]
+must_train = false
+trainer_types = ["physical"]
+use_while_fighting = false
+use_while_sitting = false

@@ -1,0 +1,15 @@
+id = "travel_rations"
+name = "Travel Rations"
+description = "A waxed-cloth packet of dried beef, hardtack, and salted nuts made for long roads."
+item_type = "food"
+rarity = "common"
+weight = 1.0
+value = 15
+flags = ["consumable"]
+
+[consumable]
+kind = "food"
+charges = 2
+max_charges = 2
+restore_health = 20
+restore_stamina = 20

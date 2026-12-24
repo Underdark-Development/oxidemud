@@ -1,0 +1,55 @@
+id = "warden_elara"
+name = "Warden Elara"
+description = "A stern veteran commander of the Blackwood Wardens, scarred by barrow skirmishes and draped in a rain-darkened cloak."
+short_desc = "Warden Elara"
+level = 18
+armor = 5
+race = "human"
+size = "medium"
+xp_value = 0
+ai_mode = "idle"
+faction = "blackwood_wardens"
+faction_standing = 0
+trainer_types = ["combat", "physical"]
+languages = ["common"]
+friendly = false
+
+[attributes]
+strength = 16
+dexterity = 19
+intelligence = 13
+wisdom = 17
+constitution = 16
+charisma = 15
+
+[health]
+current = 240
+max = 240
+
+[[equipment]]
+template_id = "longbow"
+slot = "weapon"
+
+[[equipment]]
+template_id = "quiver_of_arrows"
+slot = "ammo"
+
+[[equipment]]
+template_id = "warden_jerkin"
+slot = "torso"
+
+[[equipment]]
+template_id = "warden_boots"
+slot = "feet"
+
+[[equipment]]
+template_id = "warden_cloak"
+slot = "back"
+
+[[skills]]
+id = "aimed_shot"
+level = 90
+
+[[skills]]
+id = "detect_hidden"
+level = 80

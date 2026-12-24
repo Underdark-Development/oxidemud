@@ -1,0 +1,55 @@
+id = "ranger_scout"
+name = "Scout Talan"
+description = "A weathered elf ranger in a pine-green cloak, eyes constantly sweeping the treeline and the creek below."
+short_desc = "Scout Talan"
+level = 12
+armor = 3
+race = "elf"
+size = "medium"
+xp_value = 0
+ai_mode = "idle"
+faction = "blackwood_wardens"
+faction_standing = 0
+trainer_types = ["physical"]
+languages = ["common"]
+friendly = true
+
+[attributes]
+strength = 13
+dexterity = 18
+intelligence = 12
+wisdom = 16
+constitution = 13
+charisma = 11
+
+[health]
+current = 155
+max = 155
+
+[[equipment]]
+template_id = "shortbow"
+slot = "weapon"
+
+[[equipment]]
+template_id = "quiver_of_arrows"
+slot = "ammo"
+
+[[equipment]]
+template_id = "warden_jerkin"
+slot = "torso"
+
+[[equipment]]
+template_id = "warden_boots"
+slot = "feet"
+
+[[equipment]]
+template_id = "warden_cloak"
+slot = "back"
+
+[[skills]]
+id = "aimed_shot"
+level = 60
+
+[[skills]]
+id = "detect_hidden"
+level = 60

@@ -380,6 +380,12 @@ impl EntityInspectorScreen {
                 "room".to_string(),
                 "attacker".to_string(),
             ]),
+            "stat" => Some(
+                oxide_core::templates::VALID_STAT_NAMES
+                    .iter()
+                    .map(|s| s.to_string())
+                    .collect(),
+            ),
             "condition" => Some(vec![
                 "none".to_string(),
                 "equipped".to_string(),

@@ -1,0 +1,20 @@
+id = "mist_hollow"
+area = "ashen_barrows"
+name = "Mist Hollow"
+description = """
+Dense grey fog pools thickly in this sunken basin, muffling footsteps and turning standing stones into pale silhouettes. Cold drafts drift out from the barrow gate to the east.
+
+Paths lead {cyan}west{/} to the warden outpost, {cyan}north{/} to the weathered cairn, {cyan}south{/} to the sunken road, and {cyan}east{/} to the barrow gate.
+"""
+additional_weather = { fog = 35 }
+
+[exits]
+west = "warden_outpost"
+north = "weathered_cairn"
+south = "sunken_road"
+east = "barrow_gate"
+
+[content]
+[[content.mobs]]
+template_id = "skeletal_warrior"
+count = 2

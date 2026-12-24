@@ -1,0 +1,21 @@
+id = "ashen_greatsword"
+name = "Ashen Greatsword"
+description = "A massive soot-darkened greatsword pulled from the tomb of Lord Vaelor, humming faintly with cold fury."
+item_type = "weapon"
+subtype = "sword"
+rarity = "rare"
+quality = "masterwork"
+level_requirement = 8
+weight = 7.0
+value = 450
+flags = ["metal", "magic"]
+
+[weapon]
+damage = "2d6+2"
+damage_type = "slash"
+speed = 2.8
+range = "melee"
+hands = "two_hand"
+
+[equipment]
+slot = "weapon"

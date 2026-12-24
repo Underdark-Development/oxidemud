@@ -1,0 +1,88 @@
+id = "torin_smithy"
+name = "Torin's Smithy & Armory"
+buy_rate = 0.5
+sell_rate = 1.4
+restock_secs = 300
+buy_types = ["weapon", "armor"]
+
+[price_mods]
+Adored = 0.85
+Friendly = 0.95
+Neutral = 1.0
+Hostile = 1.5
+
+[params]
+haggle_floor = "0.80"
+haggle_rounds = "4"
+insult_floor = "0.65"
+haggle_cooldown_secs = "300"
+
+[[inventory]]
+item = "iron_shortsword"
+count = { min = 2, max = 4 }
+price = 85
+
+[[inventory]]
+item = "steel_shortsword"
+count = { min = 1, max = 2 }
+price = 230
+
+[[inventory]]
+item = "iron_mace"
+count = { min = 2, max = 4 }
+price = 60
+
+[[inventory]]
+item = "iron_dagger"
+count = { min = 2, max = 5 }
+price = 70
+
+[[inventory]]
+item = "shortbow"
+count = { min = 2, max = 4 }
+price = 80
+
+[[inventory]]
+item = "longbow"
+count = { min = 1, max = 2 }
+price = 240
+
+[[inventory]]
+item = "quiver_of_arrows"
+count = { min = 3, max = 6 }
+price = 32
+
+[[inventory]]
+item = "oak_buckler"
+count = { min = 2, max = 4 }
+price = 75
+
+[[inventory]]
+item = "studded_leather_vest"
+count = { min = 1, max = 3 }
+price = 160
+
+[[inventory]]
+item = "iron_cap"
+count = { min = 1, max = 3 }
+price = 95
+
+[[inventory]]
+item = "leather_vest"
+count = { min = 2, max = 4 }
+price = 25
+
+[[inventory]]
+item = "leather_boots"
+count = { min = 2, max = 4 }
+price = 22
+
+[[inventory]]
+item = "leather_gloves"
+count = { min = 2, max = 4 }
+price = 15
+
+[[inventory]]
+item = "warden_boots"
+count = { min = 1, max = 2 }
+price = 210

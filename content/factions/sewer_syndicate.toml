@@ -1,0 +1,27 @@
+id = "sewer_syndicate"
+name = "Sewer Syndicate"
+description = "A shadowy ring of smugglers, fences, and cutthroats operating beneath Riverside."
+starting_standing = 0
+min_standing = -2000
+max_standing = 2000
+aggro_below = -500
+
+[relationships]
+town_guard = -0.5
+order_of_light = -0.25
+
+[[ranks]]
+name = "Hostile"
+threshold = -500
+
+[[ranks]]
+name = "Neutral"
+threshold = 0
+
+[[ranks]]
+name = "Friendly"
+threshold = 250
+
+[[ranks]]
+name = "Adored"
+threshold = 750

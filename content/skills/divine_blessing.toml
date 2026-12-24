@@ -1,0 +1,20 @@
+id = "divine_blessing"
+name = "Divine Blessing"
+description = "Invoke sacred protection that hardens your armor class for a time."
+skill_type = "magic"
+max_rank = 100
+level_requirement = 2
+cooldown_secs = 10
+targeting = { type = "selftarget" }
+cost = { type = "mana", value = 15 }
+allowed_classes = ["cleric", "paladin"]
+must_train = false
+trainer_types = ["magic"]
+use_while_fighting = true
+use_while_sitting = true
+
+[effect]
+type = "buff"
+stat = "ac"
+amount = 3
+duration = 120

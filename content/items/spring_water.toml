@@ -1,0 +1,14 @@
+id = "spring_water"
+name = "Clear Spring Water"
+description = "A stoppered flask of cool spring water drawn from the creek above Riverside."
+item_type = "drink"
+rarity = "common"
+weight = 0.8
+value = 10
+flags = ["consumable"]
+
+[consumable]
+kind = "drink"
+charges = 2
+max_charges = 2
+restore_mana = 15

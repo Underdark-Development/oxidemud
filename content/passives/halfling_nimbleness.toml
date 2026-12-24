@@ -1,0 +1,8 @@
+id = "halfling_nimbleness"
+name = "Halfling Nimbleness"
+description = "Halflings are small and quick on their feet, gaining +2 dodge."
+
+[[effects]]
+effect_type = "stat"
+target = "dodge"
+amount = 2

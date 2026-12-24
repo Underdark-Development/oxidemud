@@ -1,0 +1,15 @@
+id = "detect_invis"
+name = "Detect Invisibility"
+description = "Attune your sight to shimmer lines left by magically concealed creatures."
+skill_type = "magic"
+max_rank = 100
+level_requirement = 3
+cooldown_secs = 10
+targeting = { type = "selftarget" }
+cost = { type = "mana", value = 15 }
+script = "skills/detect_invis.rhai"
+allowed_classes = ["mage", "cleric"]
+must_train = true
+trainer_types = ["magic"]
+use_while_fighting = true
+use_while_sitting = true

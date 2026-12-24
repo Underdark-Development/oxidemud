@@ -1,0 +1,16 @@
+id = "cultist_robe"
+name = "Ashen Cultist Robe"
+description = "A soot-stained hooded robe hemmed with faded funerary runes."
+item_type = "armor"
+subtype = "robe"
+rarity = "common"
+quality = "standard"
+level_requirement = 5
+weight = 2.0
+value = 45
+
+[equipment]
+slot = "torso"
+
+[armor]
+base = 2

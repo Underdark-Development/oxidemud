@@ -1,0 +1,17 @@
+id = "tarnished_plate"
+name = "Tarnished Plate"
+description = "Heavy burial breastplate darkened by centuries of ash and damp, fitted with engraved pauldrons."
+item_type = "armor"
+subtype = "plate"
+rarity = "common"
+quality = "standard"
+level_requirement = 7
+weight = 20.0
+value = 180
+flags = ["metal"]
+
+[equipment]
+slot = "torso"
+
+[armor]
+base = 5

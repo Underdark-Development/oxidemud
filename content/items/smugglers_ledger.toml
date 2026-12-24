@@ -1,0 +1,8 @@
+id = "smugglers_ledger"
+name = "Smuggler's Ledger"
+description = "A salt-stained leather account book listing payoffs, secret drop dates, and stolen Riverside cargo."
+item_type = "quest"
+rarity = "common"
+weight = 1.0
+value = 0
+flags = ["quest"]

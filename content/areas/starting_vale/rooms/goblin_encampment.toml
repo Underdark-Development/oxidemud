@@ -6,15 +6,13 @@ A crude camp sprawls in a clearing behind the watchtower. A dead fire pit ringed
 
 A splintered trapdoor is set into the ground near the tent, half-hidden under a moldy tarp. The crack in the tower wall is still visible to the east.
 """
-
 flags = ["no_teleport"]
-portals = [{keyword = "crack", dest = "ruined_watchtower", description = "A crack in the tower wall, leading back into the ruined watchtower.", flags = ["hidden"]}]
+portals = [{ keyword = "crack", dest = "ruined_watchtower", description = "A crack in the tower wall, leading back into the ruined watchtower.", flags = ["hidden"] }]
 
 [exits]
-down = "starting_vale:hidden_undercroft"
+down = "hidden_undercroft"
 
 [content]
-
 [[content.mobs]]
 template_id = "goblin_raider"
 count = 1

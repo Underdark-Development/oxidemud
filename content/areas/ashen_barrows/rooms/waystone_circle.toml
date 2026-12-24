@@ -1,0 +1,16 @@
+id = "waystone_circle"
+area = "ashen_barrows"
+name = "Waystone Circle"
+description = """
+Cracked granite slabs form an ancient ring overlooking the southern barrow road. At the center stands a spiral-carved waystone humming softly in answer to its twin beyond Riverside Creek.
+
+The warden outpost lies {cyan}north{/}, and the sunken road runs {cyan}east{/}.
+"""
+flags = ["portal_in", "portal_out"]
+portals = [
+    { keyword = "waystone", dest = "starting_vale:standing_stones", description = "A humming spiral-carved waystone linked back to Riverside's Standing Stones.", room_desc = "A spiral-carved {cyan}waystone{/} stands at the center of the circle, humming faintly." },
+]
+
+[exits]
+north = "warden_outpost"
+east = "sunken_road"

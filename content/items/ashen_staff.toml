@@ -1,0 +1,21 @@
+id = "ashen_staff"
+name = "Ashen Staff"
+description = "A charred ironwood staff capped with pale funerary glass that radiates a bitter grave-chill."
+item_type = "weapon"
+subtype = "staff"
+rarity = "rare"
+quality = "fine"
+level_requirement = 7
+weight = 3.5
+value = 280
+flags = ["magic"]
+
+[weapon]
+damage = "2d6+2"
+damage_type = "cold"
+speed = 2.4
+range = "melee"
+hands = "two_hand"
+
+[equipment]
+slot = "weapon"

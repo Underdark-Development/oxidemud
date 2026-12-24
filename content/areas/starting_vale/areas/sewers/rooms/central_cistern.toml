@@ -1,0 +1,20 @@
+id = "central_cistern"
+area = "starting_vale.sewers"
+name = "Central Cistern"
+description = """
+Four vaulted arches meet over a wide octagonal basin crossed by narrow stone walkways. Faint echoes carry from every tunnel converging on this damp junction.
+
+Tunnels lead {cyan}north{/} to the main culvert, {cyan}west{/} to the flooded sluice, {cyan}east{/} to the smuggler's landing, and {cyan}south{/} through a grated passage.
+"""
+z = -1
+
+[exits]
+north = "main_culvert"
+west = "flooded_sluice"
+east = "smugglers_landing"
+south = "grated_passage"
+
+[content]
+[[content.mobs]]
+template_id = "sewer_cutthroat"
+count = 2

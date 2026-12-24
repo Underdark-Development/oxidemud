@@ -1,0 +1,20 @@
+id = "brood_anteroom"
+area = "starting_vale.sewers"
+name = "Brood Anteroom"
+description = """
+Gnawed timbers, rusted buckles, and shredded linen litter the floor beside an iron ladder bolted to the north wall. A foul, musky heat wafts from the wide dark archway to the south.
+
+The ladder climbs {cyan}up{/} to the grated passage.
+The deep sump lies {cyan}northwest{/}, and the brood lair gapes {cyan}south{/}.
+"""
+z = -2
+
+[exits]
+up = "grated_passage"
+northwest = "deep_sump"
+south = "sewer_brood_lair"
+
+[content]
+[[content.mobs]]
+template_id = "sewer_rat"
+count = 2

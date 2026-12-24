@@ -8,7 +8,7 @@ cooldown_secs = 3
 cost = { type = "stamina", value = 10 }
 script = "skills/power_attack.rhai"
 allowed_classes = ["warrior"]
-allowed_races = ["human", "orc"]
+allowed_races = ["human", "orc", "dwarf"]
 requires_skill = "tactics"
 must_train = true
 trainer_types = ["combat"]

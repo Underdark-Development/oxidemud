@@ -1,0 +1,69 @@
+id = "goblin_archer"
+name = "goblin archer"
+description = "A scrawny goblin perched with a bent yew shortbow, squinting down from the ruined watchtower."
+short_desc = "a goblin archer"
+level = 3
+armor = 1
+size = "small"
+xp_value = 85
+ai_mode = "idle"
+aggro_range = 5
+aggro_players = true
+languages = ["goblin"]
+friendly = false
+
+[[scripts]]
+event = "ai"
+script = "mobs/goblin.rhai"
+
+[unarmed_attack]
+damage = "1d3"
+damage_type = "bludgeon"
+verb_first = "scratch"
+verb_third = "scratches"
+instrument = "grimy claws"
+speed = 2.0
+
+[attributes]
+strength = 10
+dexterity = 15
+intelligence = 9
+wisdom = 10
+constitution = 11
+charisma = 5
+
+[health]
+current = 38
+max = 38
+
+[[equipment]]
+template_id = "shortbow"
+slot = "weapon"
+
+[[equipment]]
+template_id = "quiver_of_arrows"
+slot = "ammo"
+
+[[equipment]]
+template_id = "tattered_cloth_tunic"
+slot = "torso"
+
+[[equipment]]
+template_id = "worn_leather_boots"
+slot = "feet"
+
+[[loot.entries]]
+item = "copper_coin"
+chance = 85
+
+[loot.entries.count]
+min = 3
+max = 7
+
+[[loot.entries]]
+item = "smugglers_vault_key"
+chance = 45
+
+[[loot.entries]]
+item = "goblin_skull"
+chance = 40

@@ -1,0 +1,19 @@
+id = "main_culvert"
+area = "starting_vale.sewers"
+name = "Main Culvert"
+description = """
+A vaulted brick tunnel carries a sluggish ribbon of grey runoff between raised stone ledges. Rusty sconces line the damp walls, stained dark with moss.
+
+The entrance rungs stand {cyan}north{/}, the central cistern opens {cyan}south{/}, and a narrower drain branches {cyan}west{/}.
+"""
+z = -1
+
+[exits]
+north = "sewer_entrance"
+south = "central_cistern"
+west = "west_drain"
+
+[content]
+[[content.mobs]]
+template_id = "sewer_rat"
+count = 3

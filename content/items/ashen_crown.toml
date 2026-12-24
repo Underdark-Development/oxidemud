@@ -1,0 +1,17 @@
+id = "ashen_crown"
+name = "Ashen Crown"
+description = "A jagged iron crown blackened by ancient pyres, once worn by Lord Vaelor of the Barrows."
+item_type = "armor"
+subtype = "crown"
+rarity = "rare"
+quality = "masterwork"
+level_requirement = 8
+weight = 2.0
+value = 400
+flags = ["metal", "magic"]
+
+[equipment]
+slot = "head"
+
+[armor]
+base = 2

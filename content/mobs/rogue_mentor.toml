@@ -1,0 +1,55 @@
+id = "rogue_mentor"
+name = "Vex the Whisper"
+description = "A lean halfling perched half in shadow, flipping a gleaming stiletto across his knuckles with effortless calm."
+short_desc = "Vex the Whisper"
+level = 14
+armor = 3
+race = "halfling"
+size = "small"
+xp_value = 0
+ai_mode = "idle"
+faction = "sewer_syndicate"
+faction_standing = 0
+trainer_types = ["physical", "social"]
+languages = ["common"]
+friendly = true
+
+[attributes]
+strength = 11
+dexterity = 20
+intelligence = 15
+wisdom = 13
+constitution = 13
+charisma = 16
+
+[health]
+current = 150
+max = 150
+
+[[equipment]]
+template_id = "stiletto_dagger"
+slot = "weapon"
+
+[[equipment]]
+template_id = "ragged_leather_vest"
+slot = "torso"
+
+[[equipment]]
+template_id = "shadow_cloak"
+slot = "back"
+
+[[equipment]]
+template_id = "leather_boots"
+slot = "feet"
+
+[[skills]]
+id = "sneak"
+level = 70
+
+[[skills]]
+id = "hide"
+level = 70
+
+[[skills]]
+id = "backstab"
+level = 65

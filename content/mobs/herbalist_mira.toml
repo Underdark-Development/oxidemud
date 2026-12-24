@@ -1,0 +1,40 @@
+id = "herbalist_mira"
+name = "Mira the Herbalist"
+description = "A bright-eyed elf woman with silver-streaked hair tied back beneath a sprig of dried lavender."
+short_desc = "Mira the Herbalist"
+level = 10
+armor = 2
+race = "elf"
+size = "medium"
+xp_value = 0
+ai_mode = "idle"
+faction = "order_of_light"
+faction_standing = 0
+trainer_types = ["lore"]
+languages = ["common"]
+shop = "mira_apothecary"
+friendly = true
+
+[attributes]
+strength = 9
+dexterity = 13
+intelligence = 16
+wisdom = 16
+constitution = 11
+charisma = 14
+
+[health]
+current = 110
+max = 110
+
+[[equipment]]
+template_id = "ashwood_staff"
+slot = "weapon"
+
+[[equipment]]
+template_id = "acolyte_robe"
+slot = "torso"
+
+[[equipment]]
+template_id = "cloth_sandals"
+slot = "feet"

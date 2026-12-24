@@ -1,0 +1,43 @@
+id = "rat_market"
+name = "The Rat Market"
+buy_rate = 0.55
+sell_rate = 1.35
+restock_secs = 300
+buy_types = ["weapon", "armor", "treasure", "misc"]
+
+[price_mods]
+Adored = 0.80
+Friendly = 0.90
+Neutral = 1.0
+Hostile = 1.6
+
+[params]
+haggle_floor = "0.75"
+haggle_rounds = "4"
+insult_floor = "0.60"
+haggle_cooldown_secs = "300"
+
+[[inventory]]
+item = "iron_dagger"
+count = { min = 2, max = 4 }
+price = 68
+
+[[inventory]]
+item = "stiletto_dagger"
+count = { min = 1, max = 2 }
+price = 215
+
+[[inventory]]
+item = "poison_dagger"
+count = { min = 1, max = 1 }
+price = 900
+
+[[inventory]]
+item = "shadow_cloak"
+count = { min = 1, max = 2 }
+price = 180
+
+[[inventory]]
+item = "leather_boots"
+count = { min = 2, max = 4 }
+price = 20

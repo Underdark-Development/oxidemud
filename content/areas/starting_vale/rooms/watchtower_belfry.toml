@@ -1,0 +1,21 @@
+id = "watchtower_belfry"
+area = "starting_vale"
+name = "Watchtower Belfry"
+description = """
+Wind whistles through the cracked stonework of the watchtower's upper landing. From here you can see the crooked eaves of Riverside to the north and the dark eastern woods below. A heavy oak chest sits bolted near the parapet; scratched into the dust beside its lock are the words: {italic}"Key lost in the eastern brambles."{/}
+
+A rickety ladder leads {cyan}down{/} to the ground floor.
+"""
+z = 1
+
+[exits]
+down = "ruined_watchtower"
+
+[content]
+[[content.mobs]]
+template_id = "goblin_archer"
+count = 1
+
+[[content.items]]
+template_id = "sturdy_chest"
+count = 1

@@ -1,0 +1,40 @@
+id = "innkeeper_bren"
+name = "Bren the Innkeeper"
+description = "A cheerful, thick-armed innkeeper wiping a stoneware mug as he swaps tales with travelers."
+short_desc = "Bren the Innkeeper"
+level = 8
+armor = 2
+race = "human"
+size = "medium"
+xp_value = 0
+ai_mode = "idle"
+faction = "town_guard"
+faction_standing = 0
+trainer_types = []
+languages = ["common"]
+shop = "hearth_tavern"
+friendly = true
+
+[attributes]
+strength = 13
+dexterity = 11
+intelligence = 11
+wisdom = 13
+constitution = 14
+charisma = 16
+
+[health]
+current = 130
+max = 130
+
+[[equipment]]
+template_id = "wooden_cudgel"
+slot = "weapon"
+
+[[equipment]]
+template_id = "canvas_merchant_apron"
+slot = "torso"
+
+[[equipment]]
+template_id = "leather_boots"
+slot = "feet"

@@ -1,0 +1,26 @@
+id = "blackwood_wardens"
+name = "Blackwood Wardens"
+description = "Frontier rangers and scouts keeping vigil over the Ashen Barrows beyond Riverside."
+starting_standing = 0
+min_standing = -2000
+max_standing = 2000
+aggro_below = -500
+
+[relationships]
+town_guard = 0.5
+
+[[ranks]]
+name = "Hostile"
+threshold = -500
+
+[[ranks]]
+name = "Neutral"
+threshold = 0
+
+[[ranks]]
+name = "Friendly"
+threshold = 250
+
+[[ranks]]
+name = "Adored"
+threshold = 750

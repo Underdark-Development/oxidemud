@@ -1,0 +1,8 @@
+id = "elven_keen_sight"
+name = "Elven Keen Sight"
+description = "Elves possess sharp senses and natural poise, granting +1 to hit."
+
+[[effects]]
+effect_type = "stat"
+target = "to_hit"
+amount = 1

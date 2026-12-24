@@ -1,0 +1,38 @@
+id = "hearth_tavern"
+name = "The Linden Hearth Bar"
+buy_rate = 0.4
+sell_rate = 1.25
+restock_secs = 240
+buy_types = ["food", "drink"]
+
+[price_mods]
+Adored = 0.85
+Friendly = 0.95
+Neutral = 1.0
+Hostile = 1.5
+
+[params]
+haggle_floor = "0.80"
+haggle_rounds = "3"
+insult_floor = "0.60"
+haggle_cooldown_secs = "240"
+
+[[inventory]]
+item = "hearth_bread"
+count = { min = 4, max = 10 }
+price = 10
+
+[[inventory]]
+item = "travel_rations"
+count = { min = 3, max = 8 }
+price = 18
+
+[[inventory]]
+item = "spiced_ale"
+count = { min = 4, max = 10 }
+price = 12
+
+[[inventory]]
+item = "spring_water"
+count = { min = 4, max = 10 }
+price = 12

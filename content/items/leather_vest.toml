@@ -21,3 +21,7 @@ base = 3
 [set]
 id = "leather_set"
 piece_type = "torso"
+
+[durability]
+max = 30
+decay_rate = 0.15

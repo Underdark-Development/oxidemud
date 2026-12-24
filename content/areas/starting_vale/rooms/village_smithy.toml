@@ -1,0 +1,19 @@
+id = "village_smithy"
+area = "starting_vale"
+name = "Village Smithy"
+description = """
+Heat radiates from a glowing stone forge along the north wall, filling the timber shed with the metallic tang of hot iron and coal smoke. Racks of fresh spears, shortswords, bows, and studded leather hang cleanly along the beams beside a scarred oak anvil block.
+
+The market awning lies {cyan}northeast{/}, and the village square opens to the {cyan}southeast{/}.
+"""
+no_weather = true
+flags = ["safe", "smithy"]
+
+[exits]
+southeast = "town_square"
+northeast = "market_stall"
+
+[content]
+[[content.mobs]]
+template_id = "blacksmith_torin"
+count = 1

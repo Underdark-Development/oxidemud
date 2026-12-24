@@ -1,0 +1,8 @@
+id = "barrow_crypt_key"
+name = "Barrow Crypt Key"
+description = "A long, frost-cold iron key stamped with an ashen crown, sized for the locked descent to the Sunken Catacomb."
+item_type = "key"
+rarity = "uncommon"
+weight = 0.3
+value = 0
+flags = ["key"]

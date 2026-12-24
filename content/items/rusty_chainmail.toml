@@ -1,0 +1,17 @@
+id = "rusty_chainmail"
+name = "Rusty Chainmail"
+description = "Corroded iron mail dug up from old barrow graves, still sturdy enough to turn a glancing cut."
+item_type = "armor"
+subtype = "chainmail"
+rarity = "common"
+quality = "poor"
+level_requirement = 5
+weight = 14.0
+value = 50
+flags = ["metal"]
+
+[equipment]
+slot = "torso"
+
+[armor]
+base = 4

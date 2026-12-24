@@ -1,0 +1,12 @@
+id = "hunters_glade"
+area = "starting_vale"
+name = "Hunter's Glade"
+description = """
+A quiet pocket of knee-high clover and birch saplings rests just off the forest road. Old bootprints and notched arrow marks on a fallen elm show where hunters check their gear before heading deeper south.
+
+The main forest path lies {cyan}east{/}, and a shadowed hollow opens {cyan}south{/}.
+"""
+
+[exits]
+east = "forest_path"
+south = "mossy_hollow"

@@ -8,7 +8,7 @@ cooldown_secs = 60
 cost = { type = "mana", value = 40 }
 script = "skills/enchant.rhai"
 allowed_classes = ["mage"]
-allowed_races = ["human"]
+allowed_races = ["human", "elf"]
 requires_skill = "identify"
 must_train = true
 trainer_types = ["magic"]

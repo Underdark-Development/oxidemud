@@ -1,0 +1,60 @@
+id = "skeletal_warrior"
+name = "skeletal warrior"
+description = "A rattling frame of yellowed bone clad in corroded burial mail, gripping a notched iron shortsword."
+short_desc = "a skeletal warrior"
+level = 6
+armor = 0
+size = "medium"
+xp_value = 180
+ai_mode = "idle"
+aggro_range = 4
+aggro_players = true
+friendly = false
+
+[unarmed_attack]
+damage = "1d4+1"
+damage_type = "bludgeon"
+verb_first = "claw"
+verb_third = "claws"
+instrument = "bony fingers"
+speed = 2.1
+
+[attributes]
+strength = 15
+dexterity = 10
+intelligence = 4
+wisdom = 8
+constitution = 14
+charisma = 3
+
+[health]
+current = 86
+max = 86
+
+[[equipment]]
+template_id = "iron_shortsword"
+slot = "weapon"
+
+[[equipment]]
+template_id = "crude_wooden_buckler"
+slot = "shield"
+
+[[equipment]]
+template_id = "rusty_chainmail"
+slot = "torso"
+
+[[equipment]]
+template_id = "worn_leather_boots"
+slot = "feet"
+
+[[loot.entries]]
+item = "copper_coin"
+chance = 80
+
+[loot.entries.count]
+min = 6
+max = 14
+
+[[loot.entries]]
+item = "warden_boots"
+chance = 12

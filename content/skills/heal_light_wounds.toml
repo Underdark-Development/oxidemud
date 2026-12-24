@@ -1,0 +1,19 @@
+id = "heal_light_wounds"
+name = "Heal Light Wounds"
+description = "Channel restorative grace to mend minor wounds on yourself or an ally."
+skill_type = "magic"
+max_rank = 100
+level_requirement = 1
+cooldown_secs = 3
+cast_time_ms = 1000
+targeting = { type = "single", value = { range = 1 } }
+cost = { type = "mana", value = 12 }
+allowed_classes = ["cleric", "paladin"]
+must_train = false
+trainer_types = ["magic"]
+use_while_fighting = true
+use_while_sitting = true
+
+[effect]
+type = "heal"
+dice = "2d6+4"

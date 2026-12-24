@@ -17,3 +17,7 @@ slot = "torso"
 
 [armor]
 base = 1
+
+[set]
+id = "apprentice_set"
+piece_type = "robe"

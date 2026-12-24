@@ -1,0 +1,19 @@
+id = "smugglers_den"
+area = "starting_vale.sewers"
+name = "Smuggler's Den"
+description = """
+Warm tallow lanterns illuminate a tucked-away brick chamber stacked with stolen bolts of cloth, waxed crates, and tarnished silver. On the north wall stands a stout oak vault door fitted with a brass crescent lock; scratched beside the latch is a terse note: {italic}"Spare key left with the tower lookouts."{/}
+
+The braced door leads {cyan}west{/} back to the landing.
+"""
+z = -1
+flags = ["no_teleport"]
+
+[exits]
+west = { dest = "smugglers_landing", door = true, closed = true }
+north = { dest = "smugglers_vault", door = true, closed = true, locked = true, key_id = "smugglers_vault_key" }
+
+[content]
+[[content.mobs]]
+template_id = "sewer_fence"
+count = 1

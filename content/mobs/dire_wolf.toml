@@ -1,0 +1,40 @@
+id = "dire_wolf"
+name = "dire wolf"
+description = "A hulking hound of ash-grey fur and yellowed fangs, stalking the windswept barrow cairns."
+short_desc = "a dire wolf"
+level = 5
+armor = 3
+size = "large"
+xp_value = 140
+ai_mode = "idle"
+aggro_range = 4
+aggro_players = true
+friendly = false
+
+[unarmed_attack]
+damage = "1d8+2"
+damage_type = "pierce"
+verb_first = "tear"
+verb_third = "tears"
+instrument = "massive fangs"
+speed = 2.0
+
+[attributes]
+strength = 16
+dexterity = 15
+intelligence = 3
+wisdom = 12
+constitution = 15
+charisma = 5
+
+[health]
+current = 78
+max = 78
+
+[[loot.entries]]
+item = "copper_coin"
+chance = 60
+
+[loot.entries.count]
+min = 4
+max = 10

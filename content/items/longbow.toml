@@ -1,0 +1,20 @@
+id = "longbow"
+name = "Longbow"
+description = "A tall ash longbow requiring a strong draw and rewarding steady hands with deep reach."
+item_type = "weapon"
+subtype = "bow"
+rarity = "common"
+quality = "fine"
+level_requirement = 4
+weight = 3.0
+value = 190
+
+[weapon]
+damage = "1d8+2"
+damage_type = "pierce"
+speed = 2.5
+range = "ranged"
+hands = "two_hand"
+
+[equipment]
+slot = "weapon"

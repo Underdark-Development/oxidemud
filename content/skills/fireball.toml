@@ -1,0 +1,17 @@
+id = "fireball"
+name = "Fireball"
+description = "Conjure a roaring sphere of flame that engulfs every foe in the room."
+skill_type = "magic"
+max_rank = 100
+level_requirement = 3
+cooldown_secs = 6
+cast_time_ms = 1500
+targeting = { type = "room" }
+cost = { type = "mana", value = 25 }
+script = "skills/fireball_spell.rhai"
+allowed_classes = ["mage"]
+allowed_races = ["human", "elf"]
+must_train = true
+trainer_types = ["magic"]
+use_while_fighting = true
+use_while_sitting = false

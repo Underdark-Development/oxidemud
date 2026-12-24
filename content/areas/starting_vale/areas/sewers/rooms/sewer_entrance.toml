@@ -1,6 +1,15 @@
 id = "sewer_entrance"
 area = "starting_vale.sewers"
 name = "Sewer Entrance"
-description = "The entrance to the sewers, a dark and damp passage leading into the depths below the Starting Vale."
+description = """
+Iron rungs descend from the street grate into a brick-lined landing slick with condensation. The air smells sharply of wet mortar and river silt.
+
+The hinged street grate leads {cyan}up{/} to North Lane.
+A damp culvert runs {cyan}south{/}, and a collapsed mortar wall opens {cyan}east{/}.
+"""
+z = -1
 
 [exits]
+up = { dest = "starting_vale:north_lane", door = true, closed = true }
+south = "main_culvert"
+east = "cellar_breach"

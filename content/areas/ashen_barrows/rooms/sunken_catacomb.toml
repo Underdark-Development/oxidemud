@@ -1,0 +1,20 @@
+id = "sunken_catacomb"
+area = "ashen_barrows"
+name = "Sunken Catacomb"
+description = """
+Steep iron-edged steps lead down into the oldest tier of the barrow. The granite blocks here are slick with rime, and ancient burial alcoves stand pried open from within.
+
+The locked grate climbs {cyan}up{/} to the ossuary passage.
+A soot-blackened colonnade extends {cyan}south{/} into the hall of ash.
+"""
+z = -2
+no_weather = true
+
+[exits]
+up = { dest = "ossuary_passage", door = true, closed = true, locked = true, key_id = "barrow_crypt_key" }
+south = "hall_of_ash"
+
+[content]
+[[content.mobs]]
+template_id = "skeletal_knight"
+count = 2

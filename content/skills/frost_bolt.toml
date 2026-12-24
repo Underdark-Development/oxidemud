@@ -1,0 +1,17 @@
+id = "frost_bolt"
+name = "Frost Bolt"
+description = "Hurl a jagged lance of ice that deals cold damage and chills the target's attacks."
+skill_type = "magic"
+max_rank = 100
+level_requirement = 1
+cooldown_secs = 3
+cast_time_ms = 1000
+targeting = { type = "single", value = { range = 1 } }
+cost = { type = "mana", value = 12 }
+script = "skills/frost_bolt.rhai"
+allowed_classes = ["mage"]
+allowed_races = ["human", "elf"]
+must_train = false
+trainer_types = ["magic"]
+use_while_fighting = true
+use_while_sitting = false

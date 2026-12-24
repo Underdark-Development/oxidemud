@@ -1,0 +1,14 @@
+id = "ruined_chapel"
+area = "ashen_barrows"
+name = "Ruined Chapel"
+description = """
+Only the arched apse and three thick granite walls remain of this old roadside chapel, yet the wind dies completely at the threshold. A worn stone altar carries the carved sunburst of Solaris, untouched by frost or moss.
+
+The warden outpost stands just {cyan}east{/}.
+"""
+flags = ["safe", "silent"]
+allow_revive = true
+no_weather = true
+
+[exits]
+east = "warden_outpost"

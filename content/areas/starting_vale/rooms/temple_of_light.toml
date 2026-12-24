@@ -7,11 +7,16 @@ Sunlight streams through a stained-glass rose window, casting {brightBlue}shimme
 An engraved plaque beside the door reads:
  {italic}"All who enter find rest."{/}
 
+A quiet archway leads {cyan}east{/} into the inner sanctuary.
 The path to the {cyan}west{/} leads back to the village square.
 """
-
 allow_revive = true
-exits = { west = "town_square" }
+no_weather = true
+flags = ["safe"]
+
+[exits]
+west = "town_square"
+east = "temple_sanctuary"
 
 [content]
 [[content.mobs]]

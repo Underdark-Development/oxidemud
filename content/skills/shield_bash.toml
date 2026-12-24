@@ -7,8 +7,8 @@ level_requirement = 2
 cooldown_secs = 6
 cost = { type = "stamina", value = 15 }
 script = "skills/shield_bash.rhai"
-allowed_classes = ["warrior"]
-allowed_races = ["human", "orc"]
+allowed_classes = ["warrior", "paladin"]
+allowed_races = ["human", "orc", "dwarf", "elf"]
 requires_skill = "tactics"
 must_train = true
 trainer_types = ["combat"]

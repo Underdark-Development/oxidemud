@@ -19,3 +19,7 @@ slot = "hands"
 
 [armor]
 base = 1
+
+[set]
+id = "leather_set"
+piece_type = "gloves"

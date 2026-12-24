@@ -1,0 +1,68 @@
+id = "town_watchman"
+name = "Town Watchman"
+description = "A vigilant Riverside watchman in boiled leather and iron helm, making steady rounds through the village."
+short_desc = "a town watchman"
+level = 15
+armor = 4
+race = "human"
+size = "medium"
+xp_value = 0
+ai_mode = "patrol"
+patrol_route = [
+    "guard_post",
+    "town_square",
+    "market_stall",
+    "village_smithy",
+    "town_square",
+    "town_gate",
+    "town_square",
+    "guard_post",
+]
+aggro_range = 1
+aggro_players = false
+aggro_mobs = false
+faction = "town_guard"
+faction_standing = 0
+trainer_types = []
+languages = ["common"]
+friendly = false
+
+[unarmed_attack]
+damage = "1d6"
+damage_type = "bludgeon"
+verb_first = "strike"
+verb_third = "strikes"
+instrument = "gloved fist"
+speed = 2.0
+
+[attributes]
+strength = 16
+dexterity = 13
+intelligence = 10
+wisdom = 12
+constitution = 15
+charisma = 10
+
+[health]
+current = 190
+max = 190
+
+[[equipment]]
+template_id = "guard_spear"
+slot = "weapon"
+
+[[equipment]]
+template_id = "town_guard_shield"
+slot = "shield"
+
+[[equipment]]
+template_id = "leather_vest"
+slot = "torso"
+
+[[equipment]]
+template_id = "iron_helm"
+slot = "head"
+
+[[equipment]]
+template_id = "leather_boots"
+slot = "feet"

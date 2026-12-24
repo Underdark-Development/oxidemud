@@ -1,0 +1,17 @@
+id = "ancient_watchfire"
+area = "ashen_barrows"
+name = "Ancient Watchfire"
+description = """
+A black iron beacon basket stands atop a stepped plinth, fed with foul-smelling tallow and dry peat by lingering cultists. Sparks drift skyward into the mist.
+
+The sunken road runs {cyan}west{/}, and the massive barrow gate looms {cyan}north{/}.
+"""
+
+[exits]
+west = "sunken_road"
+north = "barrow_gate"
+
+[content]
+[[content.mobs]]
+template_id = "barrow_cultist"
+count = 2

@@ -1,0 +1,21 @@
+id = "apprentice_boots"
+name = "Apprentice Boots"
+description = "Soft blue-trimmed ankle boots worn by students of the arcane arts."
+item_type = "armor"
+subtype = "boots"
+rarity = "common"
+quality = "standard"
+level_requirement = 1
+weight = 1.0
+value = 40
+allowed_classes = ["mage"]
+
+[equipment]
+slot = "feet"
+
+[armor]
+base = 1
+
+[set]
+id = "apprentice_set"
+piece_type = "boots"

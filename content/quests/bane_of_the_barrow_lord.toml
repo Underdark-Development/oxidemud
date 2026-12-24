@@ -1,0 +1,38 @@
+id = "bane_of_the_barrow_lord"
+name = "Bane of the Barrow Lord"
+description = "Descend into the deepest vault of the Ashen Barrows, defeat Lord Vaelor the Ashen King, and return his jagged crown to Warden Elara."
+level_requirement = 7
+repeatable = false
+auto_complete = false
+giver_npc = "warden_elara"
+turn_in_npc = "warden_elara"
+prerequisites = ["whispering_barrows"]
+
+[[objectives]]
+type = "Kill"
+mob = "barrow_lord"
+count = 1
+
+[[objectives]]
+type = "Gather"
+item = "ashen_crown"
+count = 1
+
+[rewards]
+xp = 1200
+gold = 100
+
+[[rewards.items]]
+item_template_id = "warden_cloak"
+count = 1
+
+[[rewards.faction]]
+faction_id = "blackwood_wardens"
+amount = 250
+
+[[rewards.faction]]
+faction_id = "order_of_light"
+amount = 150
+
+[scripts]
+on_complete = "quests/barrow_victory.rhai"

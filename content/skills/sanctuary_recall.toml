@@ -1,0 +1,19 @@
+id = "sanctuary_recall"
+name = "Sanctuary Recall"
+description = "Weave a brief tether of sacred light that returns you to the Temple of Light."
+skill_type = "magic"
+max_rank = 100
+level_requirement = 5
+cooldown_secs = 60
+cast_time_ms = 2000
+targeting = { type = "selftarget" }
+cost = { type = "mana", value = 30 }
+allowed_classes = ["cleric", "mage", "paladin"]
+must_train = true
+trainer_types = ["magic"]
+use_while_fighting = false
+use_while_sitting = true
+
+[effect]
+type = "teleport"
+room = "starting_vale:temple_of_light"

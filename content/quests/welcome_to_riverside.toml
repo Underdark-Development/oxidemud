@@ -1,0 +1,33 @@
+id = "welcome_to_riverside"
+name = "Welcome to Riverside"
+description = "Get your bearings in Riverside by visiting the Market Stall and the Temple of Light, then report to Captain Aric at the Guard Post."
+level_requirement = 1
+repeatable = false
+auto_complete = false
+giver_npc = "trainer"
+turn_in_npc = "town_guard_captain"
+prerequisites = []
+
+[[objectives]]
+type = "Explore"
+room = "starting_vale:market_stall"
+
+[[objectives]]
+type = "Explore"
+room = "starting_vale:temple_of_light"
+
+[[objectives]]
+type = "Talk"
+npc = "town_guard_captain"
+
+[rewards]
+xp = 75
+gold = 5
+
+[[rewards.items]]
+item_template_id = "hearth_bread"
+count = 1
+
+[[rewards.faction]]
+faction_id = "town_guard"
+amount = 50

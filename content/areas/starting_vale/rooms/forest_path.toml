@@ -4,8 +4,12 @@ name = "Forest Path"
 description = """
 The dirt road narrows to a winding path as the forest closes in. Ancient oaks and elms interlace their branches overhead, dappling the ground with {yellow}patches of sunlight{/}. Ferns and wild garlic carpet the undergrowth, and the air is thick with the scent of damp earth and leaf mold.
 
+A faint game trail bends {cyan}west{/} toward a sunlit glade.
 The {cyan}north{/} road leads back to the village gate.
 The path continues {cyan}south{/} into deeper woods.
 """
 
-exits = { north = "town_gate", south = "forest_crossing" }
+[exits]
+north = "town_gate"
+south = { dest = "forest_crossing", distance = 2 }
+west = "hunters_glade"

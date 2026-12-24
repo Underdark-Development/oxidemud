@@ -1,0 +1,13 @@
+id = "warden_set"
+name = "Warden's Regalia"
+
+[[bonuses]]
+min_pieces = 2
+effects = [{ effect_type = "stat", stat = "dexterity", amount = 1 }]
+
+[[bonuses]]
+min_pieces = 3
+effects = [
+    { effect_type = "stat", stat = "ac", amount = 2 },
+    { effect_type = "stat", stat = "to_hit", amount = 1 },
+]

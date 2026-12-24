@@ -1,0 +1,69 @@
+id = "barrow_lord"
+name = "Lord Vaelor the Ashen King"
+description = "A towering sovereign of blackened plate and ember-lit bone, crowned in jagged iron and gripping a massive soot-darkened greatsword."
+short_desc = "Lord Vaelor the Ashen King"
+level = 10
+armor = 0
+size = "large"
+xp_value = 800
+ai_mode = "idle"
+aggro_range = 4
+aggro_players = true
+languages = ["common"]
+friendly = false
+
+[unarmed_attack]
+damage = "1d8+2"
+damage_type = "bludgeon"
+verb_first = "crush"
+verb_third = "crushes"
+instrument = "iron gauntlet"
+speed = 2.2
+
+[attributes]
+strength = 18
+dexterity = 10
+intelligence = 15
+wisdom = 14
+constitution = 20
+charisma = 18
+
+[health]
+current = 220
+max = 220
+
+[[equipment]]
+template_id = "ashen_greatsword"
+slot = "weapon"
+
+[[equipment]]
+template_id = "tarnished_plate"
+slot = "torso"
+
+[[equipment]]
+template_id = "ashen_crown"
+slot = "head"
+
+[[equipment]]
+template_id = "captains_cloak"
+slot = "back"
+
+[[loot.entries]]
+item = "copper_coin"
+chance = 100
+
+[loot.entries.count]
+min = 30
+max = 60
+
+[[loot.entries]]
+item = "ashen_crown"
+chance = 100
+
+[[loot.entries]]
+item = "ashen_greatsword"
+chance = 35
+
+[[loot.entries]]
+item = "healing_potion"
+chance = 100

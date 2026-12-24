@@ -1,0 +1,19 @@
+id = "inn_loft"
+area = "starting_vale"
+name = "The Linden Hearth Loft"
+description = """
+Thick rafters frame a hushed garret above the common room, softened with thick rugs and curtained alcoves that swallow every whisper. Through a narrow dormer window, you can watch the whole square below without being seen.
+
+A wooden stair descends {cyan}down{/} to the inn.
+"""
+z = 1
+no_weather = true
+flags = ["safe", "silent"]
+
+[exits]
+down = "riverside_inn"
+
+[content]
+[[content.mobs]]
+template_id = "rogue_mentor"
+count = 1

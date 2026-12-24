@@ -1,0 +1,20 @@
+id = "shortbow"
+name = "Shortbow"
+description = "A supple yew shortbow strung with waxed hemp cord, well-suited for forest hunting."
+item_type = "weapon"
+subtype = "bow"
+rarity = "common"
+quality = "standard"
+level_requirement = 1
+weight = 2.0
+value = 60
+
+[weapon]
+damage = "1d6+1"
+damage_type = "pierce"
+speed = 2.2
+range = "ranged"
+hands = "two_hand"
+
+[equipment]
+slot = "weapon"

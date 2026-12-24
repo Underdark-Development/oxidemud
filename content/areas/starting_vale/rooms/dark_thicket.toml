@@ -4,9 +4,14 @@ name = "Dark Thicket"
 description = """
 The forest grows dense and {red}menacing{/} here. Brambles claw at your clothes, and the thick canopy blocks all but a murky twilight. The ground is slick with mud and scattered with gnawed bones. Furtive rustling sounds echo in the underbrush — rats, and perhaps worse.
 
-The only clear path leads {cyan}west{/} back toward the forest crossing.
+A narrow crawlspace pushes deeper {cyan}east{/} into a choking bramble den.
+The clearer path leads {cyan}west{/} back toward the forest crossing.
 """
-exits = { west = "forest_crossing" }
+exclude_weather = ["strong_wind"]
+
+[exits]
+west = "forest_crossing"
+east = "bramble_den"
 
 [content]
 [[content.mobs]]

@@ -2,5 +2,12 @@ id = "leather_set"
 name = "Leather"
 
 [[bonuses]]
-min_pieces = 1
-effects = [{ effect_type = "stat", stat = "armor", amount = 1 }]
+min_pieces = 2
+effects = [{ effect_type = "stat", stat = "ac", amount = 1 }]
+
+[[bonuses]]
+min_pieces = 4
+effects = [
+    { effect_type = "stat", stat = "ac", amount = 3 },
+    { effect_type = "stat", stat = "dexterity", amount = 1 },
+]

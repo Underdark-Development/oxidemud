@@ -1,0 +1,14 @@
+id = "old_stone_bridge"
+area = "starting_vale"
+name = "Old Stone Bridge"
+description = """
+A hump-backed stone arch spans a rushing gorge between Riverside's woods and the windswept moors to the south. Thick fog often pools between the low mossy parapets.
+
+The long road {cyan}south{/} climbs onto the Moorland Trail of the Ashen Barrows.
+{cyan}North{/} returns to the forest crossing.
+"""
+additional_weather = { fog = 20 }
+
+[exits]
+north = "forest_crossing"
+south = { dest = "ashen_barrows:moorland_trail", distance = 2 }

@@ -1,0 +1,8 @@
+id = "silver_watch_badge"
+name = "Silver Watch Badge"
+description = "A tarnished silver badge stamped with the Riverside watch emblem, prized by the Sewer Syndicate as proof of leverage."
+item_type = "quest"
+rarity = "common"
+weight = 0.2
+value = 0
+flags = ["quest"]

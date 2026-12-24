@@ -1,0 +1,73 @@
+id = "barrow_necromancer"
+name = "Malakor the Pale"
+description = "A gaunt, ash-robed necromancer chanting beside the ritual brazier, his bony fingers crackling with cold light."
+short_desc = "Malakor the Pale"
+level = 8
+armor = 0
+race = "human"
+size = "medium"
+xp_value = 380
+ai_mode = "idle"
+aggro_range = 4
+aggro_players = true
+languages = ["common"]
+friendly = false
+
+[unarmed_attack]
+damage = "1d6"
+damage_type = "cold"
+verb_first = "strike"
+verb_third = "strikes"
+speed = 2.1
+
+[attributes]
+strength = 11
+dexterity = 14
+intelligence = 19
+wisdom = 16
+constitution = 15
+charisma = 14
+
+[health]
+current = 135
+max = 135
+
+[[equipment]]
+template_id = "ashen_staff"
+slot = "weapon"
+
+[[equipment]]
+template_id = "cultist_robe"
+slot = "torso"
+
+[[equipment]]
+template_id = "sunburst_amulet"
+slot = "neck"
+
+[[equipment]]
+template_id = "cloth_sandals"
+slot = "feet"
+
+[[loot.entries]]
+item = "copper_coin"
+chance = 100
+
+[loot.entries.count]
+min = 15
+max = 30
+
+[[loot.entries]]
+item = "barrow_crypt_key"
+chance = 100
+
+[[loot.entries]]
+item = "warden_jerkin"
+chance = 50
+
+[[loot.entries]]
+item = "wand_magic_missile"
+chance = 25
+
+[[loot.entries]]
+item = "ashen_staff"
+chance = 35

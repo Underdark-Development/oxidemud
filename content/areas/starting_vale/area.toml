@@ -1,6 +1,12 @@
 id = "starting_vale"
 name = "The Starting Vale"
 description = "A peaceful valley cradled between forested hills, home to the hamlet of Riverside."
+level_range = [1, 5]
+weather_zone = "temperate"
+credits = "OxideMUD Showcase World"
+
+[reset_interval]
+secs = 600
 
 [[spawns]]
 room = "town_square"
@@ -11,4 +17,22 @@ description = "Begin your journey in the heart of Riverside, surrounded by linde
 room = "temple_of_light"
 label = "Temple of Light"
 description = "A serene temple bathed in the glow of stained glass, tended by the gentle clergy."
-allowed_classes = ["mage"]
+allowed_classes = ["mage", "cleric"]
+
+[[spawns]]
+room = "guard_post"
+label = "Guard Post"
+description = "Report for duty inside the timber watchhouse of Riverside."
+allowed_classes = ["warrior", "ranger"]
+
+[[spawns]]
+room = "inn_loft"
+label = "The Linden Hearth Loft"
+description = "Wake above the tavern's quiet rafters, where shadows and secrets linger."
+allowed_classes = ["rogue"]
+
+[[spawns]]
+room = "hunters_glade"
+label = "Hunter's Glade"
+description = "Step onto the mossy forest fringe outside Riverside's walls."
+allowed_races = ["orc", "elf"]

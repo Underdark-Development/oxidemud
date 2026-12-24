@@ -1,0 +1,14 @@
+id = "inn_cellar"
+area = "starting_vale"
+name = "Inn Cellar"
+description = """
+Rows of oak ale casks and salted pork barrels crowd this cool stone cellar. Dampness darkens the southern masonry, where a few loose stones shift slightly whenever a draft rises from below the village streets.
+
+A heavy trapdoor leads {cyan}up{/} to the inn's common room.
+"""
+z = -1
+no_weather = true
+
+[exits]
+up = { dest = "riverside_inn", door = true, closed = true }
+south = { dest = "starting_vale.sewers:cellar_breach", hidden = true }

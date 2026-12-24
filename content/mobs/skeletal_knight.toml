@@ -1,0 +1,64 @@
+id = "skeletal_knight"
+name = "skeletal knight"
+description = "An imposing undead sentinel encased in tarnished burial plate, moving with grim martial discipline."
+short_desc = "a skeletal knight"
+level = 8
+armor = 0
+size = "medium"
+xp_value = 300
+ai_mode = "idle"
+aggro_range = 4
+aggro_players = true
+friendly = false
+
+[unarmed_attack]
+damage = "1d6"
+damage_type = "bludgeon"
+verb_first = "strike"
+verb_third = "strikes"
+instrument = "gauntleted fist"
+speed = 2.1
+
+[attributes]
+strength = 18
+dexterity = 8
+intelligence = 8
+wisdom = 10
+constitution = 16
+charisma = 8
+
+[health]
+current = 135
+max = 135
+
+[[equipment]]
+template_id = "steel_shortsword"
+slot = "weapon"
+
+[[equipment]]
+template_id = "oak_buckler"
+slot = "shield"
+
+[[equipment]]
+template_id = "tarnished_plate"
+slot = "torso"
+
+[[equipment]]
+template_id = "worn_leather_boots"
+slot = "feet"
+
+[[loot.entries]]
+item = "copper_coin"
+chance = 90
+
+[loot.entries.count]
+min = 10
+max = 22
+
+[[loot.entries]]
+item = "warden_jerkin"
+chance = 25
+
+[[loot.entries]]
+item = "healing_potion"
+chance = 30

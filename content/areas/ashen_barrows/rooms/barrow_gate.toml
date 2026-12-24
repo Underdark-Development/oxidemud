@@ -1,0 +1,23 @@
+id = "barrow_gate"
+area = "ashen_barrows"
+name = "Barrow Gate"
+description = """
+A monumental arch of blackened granite crowns the central mound, carved with weeping kings and broken crowns. Beneath the lintel, a heavy bronze door seals the descent {cyan}down{/} into the buried crypts.
+
+Paths fan out {cyan}west{/} to mist hollow, {cyan}north{/} up Ash Ridge, and {cyan}south{/} to the ancient watchfire.
+"""
+
+[exits]
+west = "mist_hollow"
+north = "ash_ridge"
+south = "ancient_watchfire"
+down = { dest = "crypt_vestibule", door = true, closed = true }
+
+[content]
+[[content.mobs]]
+template_id = "skeletal_warrior"
+count = 1
+
+[[content.mobs]]
+template_id = "barrow_cultist"
+count = 1

@@ -1,0 +1,20 @@
+id = "weaken"
+name = "Weaken"
+description = "Cloud a foe's strength with hexed lethargy, lowering their attack accuracy."
+skill_type = "magic"
+max_rank = 100
+level_requirement = 3
+cooldown_secs = 8
+targeting = { type = "single", value = { range = 1 } }
+cost = { type = "mana", value = 15 }
+allowed_classes = ["cleric", "mage"]
+must_train = true
+trainer_types = ["magic"]
+use_while_fighting = true
+use_while_sitting = false
+
+[effect]
+type = "debuff"
+stat = "attack"
+amount = 2
+duration = 30

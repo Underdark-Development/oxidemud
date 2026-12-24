@@ -1094,6 +1094,10 @@ fn select_options_for_field(
             .into_iter()
             .map(String::from)
             .collect(),
+        "stat" => oxide_core::templates::VALID_STAT_NAMES
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
         "slot" => oxide_core::components::item::EquipmentSlot::all()
             .iter()
             .map(|s| s.as_str().to_string())

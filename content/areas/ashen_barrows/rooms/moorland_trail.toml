@@ -1,0 +1,15 @@
+id = "moorland_trail"
+area = "ashen_barrows"
+name = "Moorland Trail"
+description = """
+Beyond the old stone bridge, the lush oaks of Riverside give way to stunted heather, grey slate, and drifting ribbons of mist. Cold gusts sweep across the narrow dirt track toward the barrow mounds ahead.
+
+The road {cyan}north{/} descends back to the old stone bridge.
+A lantern-lit outpost stands {cyan}south{/}, and a weathered cairn rises {cyan}east{/}.
+"""
+additional_weather = { fog = 20 }
+
+[exits]
+north = { dest = "starting_vale:old_stone_bridge", distance = 2 }
+south = "warden_outpost"
+east = "weathered_cairn"

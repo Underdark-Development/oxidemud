@@ -1,0 +1,13 @@
+id = "dwarven_resilience"
+name = "Dwarven Resilience"
+description = "Dwarves are stout and hard to fell, gaining +1 AC and +1 Constitution."
+
+[[effects]]
+effect_type = "stat"
+target = "ac"
+amount = 1
+
+[[effects]]
+effect_type = "stat"
+target = "constitution"
+amount = 1

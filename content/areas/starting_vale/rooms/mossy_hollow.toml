@@ -1,0 +1,18 @@
+id = "mossy_hollow"
+area = "starting_vale"
+name = "Mossy Hollow"
+description = """
+Steep earthen banks and thick emerald moss shelter this damp hollow from the wind. Fallen logs crisscross the floor, and tufts of grey fur snag on the low hawthorn branches.
+
+A narrow trail climbs {cyan}north{/} to Hunter's Glade, while another winds {cyan}southeast{/} toward the forest crossing.
+"""
+exclude_weather = ["strong_wind"]
+
+[exits]
+north = "hunters_glade"
+southeast = "forest_crossing"
+
+[content]
+[[content.mobs]]
+template_id = "timber_wolf"
+count = 2

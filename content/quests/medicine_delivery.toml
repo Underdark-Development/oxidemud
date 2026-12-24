@@ -1,0 +1,26 @@
+id = "medicine_delivery"
+name = "Temple Herb Delivery"
+description = "Mira the Herbalist has prepared a bound parcel of healing herbs. Deliver it safely to the Temple Acolyte east of the square."
+level_requirement = 2
+repeatable = false
+auto_complete = false
+giver_npc = "herbalist_mira"
+turn_in_npc = "temple_acolyte"
+prerequisites = []
+
+[[objectives]]
+type = "Deliver"
+item = "herb_parcel"
+npc = "temple_acolyte"
+
+[rewards]
+xp = 120
+gold = 8
+
+[[rewards.items]]
+item_template_id = "apprentice_hat"
+count = 1
+
+[[rewards.faction]]
+faction_id = "order_of_light"
+amount = 100

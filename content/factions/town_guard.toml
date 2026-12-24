@@ -6,6 +6,11 @@ min_standing = -2000
 max_standing = 2000
 aggro_below = -500
 
+[relationships]
+order_of_light = 0.5
+blackwood_wardens = 0.5
+sewer_syndicate = -0.5
+
 [[ranks]]
 name = "Hostile"
 threshold = -500

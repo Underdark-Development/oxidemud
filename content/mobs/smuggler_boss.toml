@@ -1,0 +1,67 @@
+id = "smuggler_boss"
+name = "Marek the Ledger"
+description = "The cold-eyed quartermaster of the Sewer Syndicate, draped in a dark cloak and clutching a gleaming stiletto."
+short_desc = "Marek the Ledger"
+level = 5
+armor = 0
+race = "human"
+size = "medium"
+xp_value = 180
+ai_mode = "idle"
+aggro_range = 3
+aggro_players = true
+faction = "sewer_syndicate"
+faction_standing = 0
+languages = ["common"]
+friendly = false
+
+[unarmed_attack]
+damage = "1d4+1"
+damage_type = "bludgeon"
+verb_first = "strike"
+verb_third = "strikes"
+speed = 2.0
+
+[attributes]
+strength = 14
+dexterity = 14
+intelligence = 13
+wisdom = 12
+constitution = 14
+charisma = 13
+
+[health]
+current = 88
+max = 88
+
+[[equipment]]
+template_id = "stiletto_dagger"
+slot = "weapon"
+
+[[equipment]]
+template_id = "ragged_leather_vest"
+slot = "torso"
+
+[[equipment]]
+template_id = "shadow_cloak"
+slot = "back"
+
+[[equipment]]
+template_id = "leather_boots"
+slot = "feet"
+
+[[loot.entries]]
+item = "copper_coin"
+chance = 100
+
+[loot.entries.count]
+min = 10
+max = 20
+
+[[loot.entries]]
+item = "smugglers_ledger"
+chance = 100
+
+[[loot.entries]]
+item = "poison_dagger"
+chance = 20

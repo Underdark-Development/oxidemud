@@ -1,0 +1,21 @@
+id = "iron_dagger"
+name = "Iron Dagger"
+description = "A narrow iron dagger with a leather-wrapped grip, easy to conceal and quick to draw."
+item_type = "weapon"
+subtype = "dagger"
+rarity = "common"
+quality = "standard"
+level_requirement = 2
+weight = 1.0
+value = 55
+flags = ["metal"]
+
+[weapon]
+damage = "1d4+2"
+damage_type = "pierce"
+speed = 1.5
+range = "melee"
+hands = "one_hand"
+
+[equipment]
+slot = "weapon"

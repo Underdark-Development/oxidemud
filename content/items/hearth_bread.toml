@@ -1,0 +1,15 @@
+id = "hearth_bread"
+name = "Warm Hearth Bread"
+description = "A crusty round loaf of rye bread fresh from the Linden Hearth Inn's brick oven."
+item_type = "food"
+rarity = "common"
+weight = 0.5
+value = 8
+flags = ["consumable"]
+
+[consumable]
+kind = "food"
+charges = 1
+max_charges = 1
+restore_health = 15
+restore_stamina = 10

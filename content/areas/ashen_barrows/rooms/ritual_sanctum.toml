@@ -1,0 +1,23 @@
+id = "ritual_sanctum"
+area = "ashen_barrows"
+name = "Ritual Sanctum"
+description = """
+Chalk sigils spiral outward from a sunken brazier burning with cold blue-white tallow. Blackened censers swing faintly in the still air, casting long dancing shadows across the cultists gathered here.
+
+Archways lead {cyan}north{/} to the hall of banners and {cyan}west{/} to the ossuary passage.
+"""
+z = -1
+no_weather = true
+
+[exits]
+north = "hall_of_banners"
+west = "ossuary_passage"
+
+[content]
+[[content.mobs]]
+template_id = "barrow_cultist"
+count = 2
+
+[[content.mobs]]
+template_id = "barrow_necromancer"
+count = 1

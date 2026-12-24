@@ -1,0 +1,21 @@
+id = "bramble_den"
+area = "starting_vale"
+name = "Bramble Den"
+description = """
+Thorny vines arch overhead like a cage, draped thickly with dusty white webbing. Littered among dry leaves and picked-clean boots lies a glint of cold iron — something dropped by an unlucky traveler who fled too fast.
+
+The only way out is {cyan}west{/} back into the dark thicket.
+"""
+exclude_weather = ["strong_wind"]
+
+[exits]
+west = "dark_thicket"
+
+[content]
+[[content.mobs]]
+template_id = "giant_spider"
+count = 2
+
+[[content.items]]
+template_id = "iron_key"
+count = 1

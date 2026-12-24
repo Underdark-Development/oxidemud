@@ -3,7 +3,7 @@ name = "Elias's Wares"
 buy_rate = 0.5
 sell_rate = 1.5
 restock_secs = 300
-buy_types = ["potion"]
+buy_types = ["potion", "misc"]
 
 [price_mods]
 Adored = 0.85
@@ -26,3 +26,18 @@ price = 30
 item = "torch"
 count = { min = 3, max = 10 }
 price = 3
+
+[[inventory]]
+item = "leather_backpack"
+count = { min = 1, max = 3 }
+price = 55
+
+[[inventory]]
+item = "leather_waterskin"
+count = { min = 2, max = 5 }
+price = 22
+
+[[inventory]]
+item = "travel_rations"
+count = { min = 3, max = 8 }
+price = 20

@@ -1,0 +1,55 @@
+id = "high_priestess"
+name = "High Priestess Lyra"
+description = "A composed elder cleric in radiant cream vestments, bearing the golden sunburst of Solaris."
+short_desc = "High Priestess Lyra"
+level = 18
+armor = 4
+race = "human"
+size = "medium"
+xp_value = 0
+ai_mode = "idle"
+faction = "order_of_light"
+faction_standing = 0
+trainer_types = ["magic", "lore"]
+languages = ["common"]
+friendly = true
+
+[attributes]
+strength = 10
+dexterity = 12
+intelligence = 17
+wisdom = 20
+constitution = 14
+charisma = 18
+
+[health]
+current = 200
+max = 200
+
+[[equipment]]
+template_id = "ashwood_staff"
+slot = "weapon"
+
+[[equipment]]
+template_id = "acolyte_robe"
+slot = "torso"
+
+[[equipment]]
+template_id = "sunburst_amulet"
+slot = "neck"
+
+[[equipment]]
+template_id = "cloth_sandals"
+slot = "feet"
+
+[[skills]]
+id = "heal_light_wounds"
+level = 85
+
+[[skills]]
+id = "holy_smite"
+level = 80
+
+[[skills]]
+id = "divine_blessing"
+level = 85

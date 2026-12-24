@@ -1,0 +1,20 @@
+id = "smugglers_landing"
+area = "starting_vale.sewers"
+name = "Smuggler's Landing"
+description = """
+A dry flagstone quay rises well above the waterline, cluttered with lashed crates and oil-soaked tarps. A heavy plank door braced with iron sits set into the eastern brick wall.
+
+The cistern lies {cyan}west{/}, and the breach tunnel climbs {cyan}north{/}.
+The braced door leads {cyan}east{/}.
+"""
+z = -1
+
+[exits]
+west = "central_cistern"
+north = { dest = "cellar_breach", distance = 2 }
+east = { dest = "smugglers_den", door = true, closed = true }
+
+[content]
+[[content.mobs]]
+template_id = "sewer_cutthroat"
+count = 1

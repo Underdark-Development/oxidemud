@@ -1,0 +1,22 @@
+id = "riverside_inn"
+area = "starting_vale"
+name = "The Linden Hearth Inn"
+description = """
+A crackling fieldstone hearth warms this cozy common room, where sturdy pine tables gleam from years of scrubbing. Steam rises from a kettle beside loaves of fresh rye bread and spiced ale flagons.
+
+Narrow stairs lead {cyan}up{/} to a quiet loft, and a heavy trapdoor opens {cyan}down{/} into the cellar.
+The apothecary sits {cyan}north{/}, and the village square lies {cyan}southwest{/}.
+"""
+no_weather = true
+flags = ["safe"]
+
+[exits]
+southwest = "town_square"
+north = "apothecary"
+up = "inn_loft"
+down = { dest = "inn_cellar", door = true, closed = true }
+
+[content]
+[[content.mobs]]
+template_id = "innkeeper_bren"
+count = 1

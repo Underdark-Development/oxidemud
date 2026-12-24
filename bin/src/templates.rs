@@ -22,12 +22,32 @@ mod tests {
         let content_path = project_root().join("content");
         let registry = load_templates(&content_path);
 
-        let orc_classes = registry.available_classes_for_race("orc");
-        assert_eq!(orc_classes.len(), 1);
-        assert_eq!(orc_classes[0].id, "warrior");
+        let mut orc_classes: Vec<&str> = registry
+            .available_classes_for_race("orc")
+            .into_iter()
+            .map(|c| c.id.as_str())
+            .collect();
+        orc_classes.sort();
+        assert_eq!(orc_classes, vec!["ranger", "rogue", "warrior"]);
+        assert!(!orc_classes.contains(&"mage"));
+        assert!(!orc_classes.contains(&"cleric"));
 
-        let mage_races = registry.available_races_for_class("mage");
-        assert_eq!(mage_races.len(), 1);
-        assert_eq!(mage_races[0].id, "human");
+        let mut dwarf_classes: Vec<&str> = registry
+            .available_classes_for_race("dwarf")
+            .into_iter()
+            .map(|c| c.id.as_str())
+            .collect();
+        dwarf_classes.sort();
+        assert_eq!(dwarf_classes, vec!["cleric", "ranger", "warrior"]);
+        assert!(!dwarf_classes.contains(&"mage"));
+        assert!(!dwarf_classes.contains(&"rogue"));
+
+        let mut mage_races: Vec<&str> = registry
+            .available_races_for_class("mage")
+            .into_iter()
+            .map(|r| r.id.as_str())
+            .collect();
+        mage_races.sort();
+        assert_eq!(mage_races, vec!["elf", "human"]);
     }
 }

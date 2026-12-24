@@ -1,0 +1,15 @@
+id = "detect_hidden"
+name = "Detect Hidden"
+description = "Sharpen your instincts to spot creatures lurking in shadows or moving silently."
+skill_type = "lore"
+max_rank = 100
+level_requirement = 2
+cooldown_secs = 10
+targeting = { type = "selftarget" }
+cost = { type = "mana", value = 10 }
+script = "skills/detect_hidden.rhai"
+allowed_classes = ["ranger", "cleric", "rogue"]
+must_train = true
+trainer_types = ["lore", "physical"]
+use_while_fighting = true
+use_while_sitting = true

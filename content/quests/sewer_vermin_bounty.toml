@@ -1,0 +1,27 @@
+id = "sewer_vermin_bounty"
+name = "Sewer Vermin Bounty"
+description = "Captain Aric offers a standing bounty for anyone willing to descend beneath North Lane and cull the rats and oozes."
+level_requirement = 3
+repeatable = true
+auto_complete = false
+giver_npc = "town_guard_captain"
+turn_in_npc = "town_guard_captain"
+prerequisites = []
+
+[[objectives]]
+type = "Kill"
+mob = "sewer_rat"
+count = 4
+
+[[objectives]]
+type = "Kill"
+mob = "slime_ooze"
+count = 2
+
+[rewards]
+xp = 200
+gold = 15
+
+[[rewards.faction]]
+faction_id = "town_guard"
+amount = 75

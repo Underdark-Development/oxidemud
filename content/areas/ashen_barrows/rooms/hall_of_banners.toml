@@ -1,0 +1,19 @@
+id = "hall_of_banners"
+area = "ashen_barrows"
+name = "Hall of Banners"
+description = """
+Tattered crimson and ash-grey banners hang limply from iron spears thrust high into the masonry. The flagstones ring hollow beneath armored footsteps echoing from the chamber south.
+
+The crypt vestibule lies {cyan}west{/}, and a glowing red haze flickers {cyan}south{/} in the ritual sanctum.
+"""
+z = -1
+no_weather = true
+
+[exits]
+west = "crypt_vestibule"
+south = "ritual_sanctum"
+
+[content]
+[[content.mobs]]
+template_id = "skeletal_knight"
+count = 2

@@ -6,9 +6,10 @@ A modest timber guardhouse built against the inside of the palisade. Narrow wind
 
 Back through the door to the {cyan}east{/} is the village square.
 """
+no_weather = true
 
 [exits]
-east = "starting_vale:town_square"
+east = "town_square"
 
 [content]
 [[content.mobs]]

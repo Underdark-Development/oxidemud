@@ -327,12 +327,21 @@ mod tests {
         assert!(registry.get_mob("temple_acolyte").is_some());
         assert!(registry.get_mob("trainer").is_some());
         assert!(registry.get_mob("banker").is_some());
-        assert_eq!(registry.mobs.len(), 9);
+        assert_eq!(registry.mobs.len(), 33);
+        assert_eq!(registry.areas.len(), 3);
+        assert_eq!(registry.races.len(), 5);
+        assert_eq!(registry.classes.len(), 6);
+        assert_eq!(registry.quests.len(), 9);
         let errs = registry.validate();
         if !errs.is_empty() {
             println!("VALIDATION ERRORS: {:#?}", errs);
         }
         assert!(errs.is_empty());
+        let warnings = registry.validate_warnings();
+        if !warnings.is_empty() {
+            println!("VALIDATION WARNINGS: {:#?}", warnings);
+        }
+        assert!(warnings.is_empty());
     }
 
     #[test]

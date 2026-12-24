@@ -1,0 +1,31 @@
+id = "smugglers_ledger"
+name = "The Smuggler's Ledger"
+description = "Drive back the Syndicate cutthroats beneath Riverside and recover Marek's ledger from the locked Smuggler's Vault."
+level_requirement = 4
+repeatable = false
+auto_complete = false
+giver_npc = "town_guard_captain"
+turn_in_npc = "town_guard_captain"
+prerequisites = ["goblin_menace"]
+
+[[objectives]]
+type = "Kill"
+mob = "sewer_cutthroat"
+count = 3
+
+[[objectives]]
+type = "Gather"
+item = "smugglers_ledger"
+count = 1
+
+[rewards]
+xp = 350
+gold = 25
+
+[[rewards.items]]
+item_template_id = "leather_greaves"
+count = 1
+
+[[rewards.faction]]
+faction_id = "town_guard"
+amount = 150

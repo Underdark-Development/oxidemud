@@ -1,0 +1,21 @@
+id = "warden_outpost"
+area = "ashen_barrows"
+name = "Warden Outpost"
+description = """
+A low stone palisade and canvas command tent mark the Blackwood Wardens' frontier camp. Iron braziers burn steadily against the moorland chill, offering a rare sanctuary before the haunted hills.
+
+The moorland trail lies {cyan}north{/}, a ruined chapel rests {cyan}west{/}, a ring of waystones glows {cyan}south{/}, and mist-choked hollows stretch {cyan}east{/}.
+"""
+flags = ["safe"]
+allow_revive = true
+
+[exits]
+north = "moorland_trail"
+east = "mist_hollow"
+south = "waystone_circle"
+west = "ruined_chapel"
+
+[content]
+[[content.mobs]]
+template_id = "warden_elara"
+count = 1

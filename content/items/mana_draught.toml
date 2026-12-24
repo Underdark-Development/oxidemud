@@ -1,0 +1,15 @@
+id = "mana_draught"
+name = "Mana Draught"
+description = "A slender vial of luminous azure liquid that tingles faintly with distilled arcane energy."
+item_type = "potion"
+rarity = "common"
+weight = 0.5
+value = 55
+flags = ["consumable"]
+
+[consumable]
+kind = "potion"
+charges = 1
+max_charges = 1
+restore_mana = 30
+depleted_template = "empty_vial"

@@ -1,0 +1,18 @@
+id = "ash_ridge"
+area = "ashen_barrows"
+name = "Ash Ridge"
+description = """
+Wind-scoured shale and pale ash cover this bleak ridge overlooking the barrow mound. Near the edge, a collapsed sinkhole plunges {cyan}down{/} into the crypt vestibule below. {yellow}The crumbling sheer drop is strictly one-way{/} — you will not be able to climb back up the sinkhole.
+
+The weathered cairn stands {cyan}west{/}, and a steep track drops {cyan}south{/} to the barrow gate.
+"""
+
+[exits]
+west = "weathered_cairn"
+south = "barrow_gate"
+down = "crypt_vestibule"
+
+[content]
+[[content.mobs]]
+template_id = "barrow_cultist"
+count = 2

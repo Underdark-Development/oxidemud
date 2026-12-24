@@ -1,0 +1,19 @@
+id = "cellar_breach"
+area = "starting_vale.sewers"
+name = "Cellar Breach"
+description = """
+Chunks of broken brickwork lie scattered beneath a low tunnel where smugglers pried through the foundation of the inn above. Scuff marks and spilled tallow wax show heavy foot traffic heading east.
+
+The sewer entrance lies {cyan}west{/}, and the passage continues {cyan}south{/} toward the landing.
+"""
+z = -1
+
+[exits]
+west = "sewer_entrance"
+north = { dest = "starting_vale:inn_cellar", hidden = true }
+south = { dest = "smugglers_landing", distance = 2 }
+
+[content]
+[[content.mobs]]
+template_id = "sewer_rat"
+count = 2

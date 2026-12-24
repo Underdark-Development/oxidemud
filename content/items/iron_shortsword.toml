@@ -1,0 +1,25 @@
+id = "iron_shortsword"
+name = "Iron Shortsword"
+description = "A dependable double-edged iron blade favored by caravan guards and novice adventurers."
+item_type = "weapon"
+subtype = "sword"
+rarity = "common"
+quality = "standard"
+level_requirement = 2
+weight = 3.0
+value = 65
+flags = ["metal"]
+
+[weapon]
+damage = "1d6+1"
+damage_type = "slash"
+speed = 2.1
+range = "melee"
+hands = "one_hand"
+
+[equipment]
+slot = "weapon"
+
+[durability]
+max = 35
+decay_rate = 0.1

@@ -1,0 +1,23 @@
+id = "paladin_longsword"
+name = "Consecrated Longsword"
+description = "A silver-etched steel longsword blessed in the Temple of Light, its crossguard shaped like a sunburst."
+item_type = "weapon"
+subtype = "sword"
+rarity = "uncommon"
+quality = "fine"
+level_requirement = 5
+weight = 4.0
+value = 240
+flags = ["metal", "magic"]
+allowed_classes = ["paladin"]
+requires_skill = { id = "tactics", level = 1 }
+
+[weapon]
+damage = "1d10+3"
+damage_type = "slash"
+speed = 2.2
+range = "melee"
+hands = "one_hand"
+
+[equipment]
+slot = "weapon"

@@ -1,0 +1,28 @@
+id = "paladin"
+name = "Paladin"
+description = "A sworn champion of light who unites martial mastery with sacred resolve."
+prestige = true
+hit_die = 10
+starting_skill_slots = 3
+allowed_races = ["human", "dwarf", "elf"]
+allowed_alignments = ["lawful_good"]
+deity_policy = { subset = ["solaris", "astra"] }
+auto_skills = ["divine_blessing"]
+skill_pool = ["heal_light_wounds", "holy_smite", "sanctuary_recall", "parry", "shield_bash"]
+starting_items = ["paladin_longsword"]
+
+bab = "full"
+fort_save = "good"
+ref_save = "poor"
+will_save = "good"
+
+[attribute_mods]
+strength = 2
+charisma = 2
+
+[prestige_gate]
+requires_level = 5
+requires_class = { warrior = 5 }
+requires_alignment = "lawful_good"
+requires_quest = "goblin_menace"
+requires_faction = "town_guard:250"

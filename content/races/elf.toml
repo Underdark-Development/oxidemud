@@ -1,0 +1,30 @@
+id = "elf"
+name = "Elf"
+description = "Graceful and long-lived, elves prize keen senses, arcane study, and harmony with the wilds."
+allowed_classes = ["mage", "ranger", "rogue", "cleric"]
+racial_abilities = ["elven_keen_sight"]
+age_default = 120
+age_max = 750
+
+[attributes]
+strength = 9
+dexterity = 12
+intelligence = 12
+wisdom = 11
+constitution = 8
+charisma = 11
+
+[allowed_genders.male]
+subject = "he"
+object = "him"
+possessive = "his"
+
+[allowed_genders.female]
+subject = "she"
+object = "her"
+possessive = "hers"
+
+[allowed_genders.neutral]
+subject = "they"
+object = "them"
+possessive = "their"

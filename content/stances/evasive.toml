@@ -1,0 +1,5 @@
+id = "evasive"
+name = "Evasive Stance"
+ac_bonus = 3
+attack_penalty = -1
+min_level = 3

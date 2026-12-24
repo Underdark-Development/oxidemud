@@ -1,0 +1,15 @@
+id = "standing_stones"
+area = "starting_vale"
+name = "Standing Stones"
+description = """
+Seven weathered monoliths rise from a low grassy knoll overlooking the creek. At the center stands a pale waystone carved with faded spirals that hum faintly when touched.
+
+The muddy track returns {cyan}southwest{/} to the creek bank.
+"""
+flags = ["portal_in", "portal_out"]
+portals = [
+    { keyword = "waystone", dest = "ashen_barrows:waystone_circle", description = "A humming spiral-carved waystone linked to the Ashen Barrows.", room_desc = "A spiral-carved {cyan}waystone{/} stands at the center of the circle, humming faintly." },
+]
+
+[exits]
+southwest = "creek_bank"

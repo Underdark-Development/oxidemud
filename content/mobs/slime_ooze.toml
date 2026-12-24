@@ -1,0 +1,45 @@
+id = "slime_ooze"
+name = "slime ooze"
+description = "A quivering mass of translucent greenish jelly that creeps along the sewer stone, dissolving anything it touches."
+short_desc = "a slime ooze"
+level = 4
+armor = 2
+size = "medium"
+xp_value = 95
+ai_mode = "idle"
+aggro_range = 3
+aggro_players = true
+aggro_mobs = true
+friendly = false
+
+[unarmed_attack]
+damage = "1d6+1"
+damage_type = "acid"
+verb_first = "splash"
+verb_third = "splashes"
+instrument = "caustic pseudopod"
+speed = 2.3
+
+[attributes]
+strength = 12
+dexterity = 7
+intelligence = 1
+wisdom = 4
+constitution = 15
+charisma = 1
+
+[health]
+current = 52
+max = 52
+
+[[loot.entries]]
+item = "copper_coin"
+chance = 50
+
+[loot.entries.count]
+min = 2
+max = 6
+
+[[loot.entries]]
+item = "empty_vial"
+chance = 25

@@ -1,0 +1,26 @@
+id = "shadow_contract"
+name = "The Shadow Contract"
+description = "Sly Garret wants proof that you can slip inside the Riverside Guard Post and bring him a watch badge from the sewers."
+level_requirement = 4
+repeatable = false
+auto_complete = false
+giver_npc = "sewer_fence"
+turn_in_npc = "sewer_fence"
+prerequisites = []
+
+[[objectives]]
+type = "Explore"
+room = "starting_vale:guard_post"
+
+[[objectives]]
+type = "Deliver"
+item = "silver_watch_badge"
+npc = "sewer_fence"
+
+[rewards]
+xp = 320
+gold = 35
+
+[[rewards.faction]]
+faction_id = "sewer_syndicate"
+amount = 150

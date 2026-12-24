@@ -1,0 +1,14 @@
+id = "spiced_ale"
+name = "Spiced Ale"
+description = "A corked stoneware flagon of amber ale warmed with clove and ginger."
+item_type = "drink"
+rarity = "common"
+weight = 1.0
+value = 10
+flags = ["consumable"]
+
+[consumable]
+kind = "drink"
+charges = 2
+max_charges = 2
+restore_stamina = 15

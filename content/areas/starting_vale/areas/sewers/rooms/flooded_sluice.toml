@@ -1,0 +1,19 @@
+id = "flooded_sluice"
+area = "starting_vale.sewers"
+name = "Flooded Sluice"
+description = """
+Runoff churns loudly over a broken stone lip, pouring {cyan}down{/} a steep, algae-slick spillway into a dark sump below. {yellow}The wet drop is far too slick to climb back up{/} — once you go down, you will have to find another stair out.
+
+The west drain lies {cyan}north{/}, and a stone catwalk crosses {cyan}east{/} to the central cistern.
+"""
+z = -1
+
+[exits]
+north = "west_drain"
+east = "central_cistern"
+down = "deep_sump"
+
+[content]
+[[content.mobs]]
+template_id = "slime_ooze"
+count = 2

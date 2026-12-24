@@ -1,3 +1,9 @@
 id = "sewers"
 name = "The Sewers"
-description = "A dark and foul-smelling network of tunnels beneath the Starting Vale, home to vermin and unsavory characters."
+description = "A dark and foul-smelling network of brick tunnels and cisterns beneath Riverside, home to vermin, oozes, and the Sewer Syndicate."
+level_range = [3, 6]
+no_weather = true
+credits = "OxideMUD Showcase World"
+
+[reset_interval]
+secs = 600

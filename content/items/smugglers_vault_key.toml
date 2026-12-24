@@ -1,0 +1,8 @@
+id = "smugglers_vault_key"
+name = "Smuggler's Vault Key"
+description = "A stubby brass key notched with a tiny crescent mark, cut to open the locked door beneath the Smuggler's Den."
+item_type = "key"
+rarity = "common"
+weight = 0.2
+value = 0
+flags = ["key"]

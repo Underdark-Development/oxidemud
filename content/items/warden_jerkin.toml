@@ -1,0 +1,20 @@
+id = "warden_jerkin"
+name = "Warden Jerkin"
+description = "A dark green brigandine jerkin stitched with ash-grey leaf patterns over hardened hide."
+item_type = "armor"
+subtype = "jerkin"
+rarity = "uncommon"
+quality = "fine"
+level_requirement = 6
+weight = 5.0
+value = 220
+
+[equipment]
+slot = "torso"
+
+[armor]
+base = 5
+
+[set]
+id = "warden_set"
+piece_type = "jerkin"

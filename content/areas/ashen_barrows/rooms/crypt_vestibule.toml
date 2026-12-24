@@ -1,0 +1,22 @@
+id = "crypt_vestibule"
+area = "ashen_barrows"
+name = "Crypt Vestibule"
+description = """
+Cold stone stairs descend from the bronze barrow gate into a soaring, ash-dusted vestibule supported by square funerary pillars. High overhead, a jagged sinkhole breaks the ceiling — daylight drifts down, far out of reach.
+
+The bronze door leads {cyan}up{/} to the barrow gate.
+Corridors branch {cyan}east{/} to the hall of banners, {cyan}west{/} to the funerary alcove, and {cyan}south{/} into the ossuary passage.
+"""
+z = -1
+no_weather = true
+
+[exits]
+up = { dest = "barrow_gate", door = true, closed = true }
+east = "hall_of_banners"
+west = "funerary_alcove"
+south = "ossuary_passage"
+
+[content]
+[[content.mobs]]
+template_id = "skeletal_warrior"
+count = 2

@@ -1,7 +1,71 @@
 use super::defs::*;
 use super::weather::WeatherConfig;
-use crate::components::SkillDef;
-use std::collections::HashMap;
+use crate::components::{EffectTemplate, EquipmentSlot, SkillDef};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::str::FromStr;
+
+/// Canonical stat names recognized by `resolve_attr_idx` and `get_stat_bonus`.
+pub const VALID_STAT_NAMES: &[&str] = &[
+    "strength",
+    "dexterity",
+    "intelligence",
+    "wisdom",
+    "constitution",
+    "charisma",
+    "ac",
+    "armor_class",
+    "damage",
+    "attack",
+    "hit",
+    "to_hit",
+    "dodge",
+];
+
+/// Returns `true` if `stat` matches a canonical runtime stat identifier (case-insensitive).
+pub fn is_valid_stat_name(stat: &str) -> bool {
+    VALID_STAT_NAMES
+        .iter()
+        .any(|valid| valid.eq_ignore_ascii_case(stat))
+}
+
+fn format_invalid_stat_msg(stat: &str) -> String {
+    if stat.eq_ignore_ascii_case("armor") {
+        "unknown stat 'armor' (did you mean 'ac'?)".to_string()
+    } else {
+        format!(
+            "unknown stat '{stat}'; valid stats: {}",
+            VALID_STAT_NAMES.join(", ")
+        )
+    }
+}
+
+fn is_non_euclidean_area(area: &AreaTemplate) -> bool {
+    area.flags
+        .iter()
+        .any(|f| f.eq_ignore_ascii_case("non_euclidean"))
+}
+
+fn is_non_euclidean_room(room: &RoomTemplate) -> bool {
+    room.flags
+        .iter()
+        .any(|f| f.eq_ignore_ascii_case("non_euclidean"))
+}
+
+fn exit_dir_offset(dir: &str) -> Option<(i32, i32, i32)> {
+    match normalize_exit_dir(dir).as_str() {
+        "north" => Some((0, -1, 0)),
+        "south" => Some((0, 1, 0)),
+        "east" => Some((1, 0, 0)),
+        "west" => Some((-1, 0, 0)),
+        "northeast" => Some((1, -1, 0)),
+        "northwest" => Some((-1, -1, 0)),
+        "southeast" => Some((1, 1, 0)),
+        "southwest" => Some((-1, 1, 0)),
+        "up" => Some((0, 0, 1)),
+        "down" => Some((0, 0, -1)),
+        _ => None,
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Derived indices — pre-computed lookup tables
@@ -85,6 +149,73 @@ impl TemplateRegistry {
                             message: format!("subset references unknown deity: {deity_id}"),
                         });
                     }
+                }
+            }
+
+            // Class ↔ skill references & allowed_classes consistency
+            for (field, skill_list) in [
+                ("auto_skills", &class.auto_skills),
+                ("skill_pool", &class.skill_pool),
+            ] {
+                for skill_id in skill_list {
+                    let Some(skill) = self.skills.get(skill_id) else {
+                        errors.push(ValidationError {
+                            template_type: "class",
+                            template_id: id.clone(),
+                            field: field.into(),
+                            message: format!("references unknown skill: {skill_id}"),
+                        });
+                        continue;
+                    };
+                    if !skill.allowed_classes.is_empty()
+                        && !skill.allowed_classes.iter().any(|c| c == id)
+                    {
+                        errors.push(ValidationError {
+                            template_type: "class",
+                            template_id: id.clone(),
+                            field: field.into(),
+                            message: format!(
+                                "includes skill '{skill_id}', whose allowed_classes {:?} excludes '{id}'",
+                                skill.allowed_classes
+                            ),
+                        });
+                    }
+                }
+            }
+
+            // Class starting_items existence, level requirement, and allowed_classes consistency
+            for item_id in &class.starting_items {
+                let Some(item) = self.items.get(item_id) else {
+                    errors.push(ValidationError {
+                        template_type: "class",
+                        template_id: id.clone(),
+                        field: "starting_items".into(),
+                        message: format!("references unknown item: {item_id}"),
+                    });
+                    continue;
+                };
+                if !class.prestige && item.level_requirement > 1 {
+                    errors.push(ValidationError {
+                        template_type: "class",
+                        template_id: id.clone(),
+                        field: "starting_items".into(),
+                        message: format!(
+                            "starting item '{item_id}' has level_requirement {} (> 1) for non-prestige class '{id}'",
+                            item.level_requirement
+                        ),
+                    });
+                }
+                if !item.allowed_classes.is_empty() && !item.allowed_classes.iter().any(|c| c == id)
+                {
+                    errors.push(ValidationError {
+                        template_type: "class",
+                        template_id: id.clone(),
+                        field: "starting_items".into(),
+                        message: format!(
+                            "starting item '{item_id}' restricts allowed_classes to {:?}, excluding '{id}'",
+                            item.allowed_classes
+                        ),
+                    });
                 }
             }
         }
@@ -254,6 +385,18 @@ impl TemplateRegistry {
                     }
                 }
             }
+
+            // Item triggers cast skill reference
+            for (idx, tr) in item.triggers.iter().enumerate() {
+                if !tr.cast.is_empty() && !self.skills.contains_key(&tr.cast) {
+                    errors.push(ValidationError {
+                        template_type: "item",
+                        template_id: id.clone(),
+                        field: format!("triggers[{idx}].cast"),
+                        message: format!("references unknown skill: {}", tr.cast),
+                    });
+                }
+            }
         }
 
         // Validate skills
@@ -268,22 +411,154 @@ impl TemplateRegistry {
                     });
                 }
             }
+            if let Some(ref req_id) = skill.requires_skill {
+                if !req_id.is_empty() && !self.skills.contains_key(req_id) {
+                    errors.push(ValidationError {
+                        template_type: "skill",
+                        template_id: id.clone(),
+                        field: "requires_skill".into(),
+                        message: format!("references unknown skill: {req_id}"),
+                    });
+                }
+            }
+            if let Some(EffectTemplate::Buff { stat, .. } | EffectTemplate::Debuff { stat, .. }) =
+                &skill.effect
+            {
+                if !is_valid_stat_name(stat) {
+                    errors.push(ValidationError {
+                        template_type: "skill",
+                        template_id: id.clone(),
+                        field: "effect.stat".into(),
+                        message: format_invalid_stat_msg(stat),
+                    });
+                }
+            }
+        }
+
+        // Validate stat names in sets, affixes, and passives
+        for (id, set) in &self.sets {
+            for (b_idx, bonus) in set.bonuses.iter().enumerate() {
+                for (e_idx, eff) in bonus.effects.iter().enumerate() {
+                    if eff.effect_type.eq_ignore_ascii_case("stat") {
+                        match eff.stat.as_deref() {
+                            Some(s) if !s.is_empty() && is_valid_stat_name(s) => {}
+                            Some(s) if !s.is_empty() => {
+                                errors.push(ValidationError {
+                                    template_type: "set",
+                                    template_id: id.clone(),
+                                    field: format!("bonuses[{b_idx}].effects[{e_idx}].stat"),
+                                    message: format_invalid_stat_msg(s),
+                                });
+                            }
+                            _ => {
+                                errors.push(ValidationError {
+                                    template_type: "set",
+                                    template_id: id.clone(),
+                                    field: format!("bonuses[{b_idx}].effects[{e_idx}].stat"),
+                                    message: "stat effect is missing a valid 'stat' name".into(),
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        for (id, affix) in &self.affixes {
+            if affix.element.is_none() {
+                if let Some(ref s) = affix.stat {
+                    if !s.is_empty() && !is_valid_stat_name(s) {
+                        errors.push(ValidationError {
+                            template_type: "affix",
+                            template_id: id.clone(),
+                            field: "stat".into(),
+                            message: format_invalid_stat_msg(s),
+                        });
+                    }
+                }
+            }
+        }
+
+        for (id, passive) in &self.passives {
+            for (e_idx, eff) in passive.effects.iter().enumerate() {
+                if (eff.effect_type.eq_ignore_ascii_case("stat")
+                    || eff.effect_type.eq_ignore_ascii_case("stat_bonus"))
+                    && !is_valid_stat_name(&eff.target)
+                {
+                    errors.push(ValidationError {
+                        template_type: "passive",
+                        template_id: id.clone(),
+                        field: format!("effects[{e_idx}].target"),
+                        message: format_invalid_stat_msg(&eff.target),
+                    });
+                }
+            }
         }
 
         // Validate mobs
         for (id, mob) in &self.mobs {
+            let mut has_two_hand_weapon = false;
+            let mut has_shield = false;
+
             for eq_entry in &mob.equipment {
-                if !self.items.contains_key(&eq_entry.template_id) {
+                if EquipmentSlot::from_str(&eq_entry.slot).is_err() {
                     errors.push(ValidationError {
                         template_type: "mob",
                         template_id: id.clone(),
                         field: "equipment".into(),
-                        message: format!(
-                            "references unknown item template: {}",
-                            eq_entry.template_id
-                        ),
+                        message: format!("invalid equipment slot '{}'", eq_entry.slot),
                     });
                 }
+                if eq_entry.slot.eq_ignore_ascii_case("shield") {
+                    has_shield = true;
+                }
+                match self.items.get(&eq_entry.template_id) {
+                    None => {
+                        errors.push(ValidationError {
+                            template_type: "mob",
+                            template_id: id.clone(),
+                            field: "equipment".into(),
+                            message: format!(
+                                "references unknown item template: {}",
+                                eq_entry.template_id
+                            ),
+                        });
+                    }
+                    Some(item) => {
+                        if let Some(ref item_eq) = item.equipment {
+                            if !item_eq.slot.eq_ignore_ascii_case(&eq_entry.slot) {
+                                errors.push(ValidationError {
+                                    template_type: "mob",
+                                    template_id: id.clone(),
+                                    field: "equipment".into(),
+                                    message: format!(
+                                        "item '{}' is equipped in slot '{}', but item slot is '{}'",
+                                        eq_entry.template_id, eq_entry.slot, item_eq.slot
+                                    ),
+                                });
+                            }
+                        }
+                        if eq_entry.slot.eq_ignore_ascii_case("weapon")
+                            && item.weapon.as_ref().is_some_and(|w| {
+                                matches!(
+                                    w.hands.to_lowercase().as_str(),
+                                    "two_hand" | "twohand" | "two_handed" | "twohanded"
+                                )
+                            })
+                        {
+                            has_two_hand_weapon = true;
+                        }
+                    }
+                }
+            }
+
+            if has_two_hand_weapon && has_shield {
+                errors.push(ValidationError {
+                    template_type: "mob",
+                    template_id: id.clone(),
+                    field: "equipment".into(),
+                    message: "cannot equip both a two-handed weapon and a shield".into(),
+                });
             }
 
             for entry in &mob.loot.entries {
@@ -315,6 +590,28 @@ impl TemplateRegistry {
                         template_id: id.clone(),
                         field: "shop".into(),
                         message: format!("references unknown shop: {shop_id}"),
+                    });
+                }
+            }
+
+            for (idx, sk) in mob.skills.iter().enumerate() {
+                if !self.skills.contains_key(&sk.id) {
+                    errors.push(ValidationError {
+                        template_type: "mob",
+                        template_id: id.clone(),
+                        field: format!("skills[{idx}].id"),
+                        message: format!("references unknown skill: {}", sk.id),
+                    });
+                }
+            }
+
+            if let Some(ref fac_id) = mob.faction {
+                if !self.factions.contains_key(fac_id) {
+                    errors.push(ValidationError {
+                        template_type: "mob",
+                        template_id: id.clone(),
+                        field: "faction".into(),
+                        message: format!("references unknown faction: {fac_id}"),
                     });
                 }
             }
@@ -440,6 +737,69 @@ impl TemplateRegistry {
                     }
                 }
             }
+
+            // Validate patrol_route & wander_rooms for mobs spawned in this area
+            let mut area_mob_ids: HashSet<&str> = HashSet::new();
+            for room in area.rooms.values() {
+                for entry in &room.content.mobs {
+                    area_mob_ids.insert(entry.template_id.as_str());
+                }
+            }
+            for mob_id in area_mob_ids {
+                let Some(mob) = self.mobs.get(mob_id) else {
+                    continue;
+                };
+                for wr in &mob.wander_rooms {
+                    if !area.rooms.contains_key(wr) {
+                        errors.push(ValidationError {
+                            template_type: "mob",
+                            template_id: mob.id.clone(),
+                            field: "wander_rooms".into(),
+                            message: format!("references unknown room '{wr}' in area '{area_id}'"),
+                        });
+                    }
+                }
+                for pr in &mob.patrol_route {
+                    if !area.rooms.contains_key(pr) {
+                        errors.push(ValidationError {
+                            template_type: "mob",
+                            template_id: mob.id.clone(),
+                            field: "patrol_route".into(),
+                            message: format!("references unknown room '{pr}' in area '{area_id}'"),
+                        });
+                    }
+                }
+                for pair in mob.patrol_route.windows(2) {
+                    let (a, b) = (&pair[0], &pair[1]);
+                    if a == b {
+                        continue;
+                    }
+                    let Some(room_a) = area.rooms.get(a) else {
+                        continue;
+                    };
+                    if !area.rooms.contains_key(b) {
+                        continue;
+                    }
+                    let adjacent = room_a.exits.values().any(|ex| {
+                        let (ta, tr) = ex
+                            .dest()
+                            .split_once(':')
+                            .unwrap_or((area_id.as_str(), ex.dest()));
+                        ta == area_id.as_str() && tr == b.as_str()
+                    });
+                    if !adjacent {
+                        errors.push(ValidationError {
+                            template_type: "mob",
+                            template_id: mob.id.clone(),
+                            field: "patrol_route".into(),
+                            message: format!(
+                                "non-adjacent patrol step '{a}' -> '{b}' in area '{area_id}'"
+                            ),
+                        });
+                    }
+                }
+            }
+
             // Validate spawn entries
             for (i, spawn) in area.spawns.iter().enumerate() {
                 if !area.rooms.contains_key(&spawn.room) {
@@ -619,6 +979,30 @@ impl TemplateRegistry {
                     });
                 }
             }
+            for (idx, fac_reward) in quest.rewards.faction.iter().enumerate() {
+                if !self.factions.contains_key(&fac_reward.faction_id) {
+                    errors.push(ValidationError {
+                        template_type: "quest",
+                        template_id: id.clone(),
+                        field: format!("rewards.faction[{idx}].faction_id"),
+                        message: format!("references unknown faction: {}", fac_reward.faction_id),
+                    });
+                }
+            }
+        }
+
+        // Validate faction relationships
+        for (id, fac) in &self.factions {
+            for target_fac in fac.relationships.keys() {
+                if !self.factions.contains_key(target_fac) {
+                    errors.push(ValidationError {
+                        template_type: "faction",
+                        template_id: id.clone(),
+                        field: "relationships".into(),
+                        message: format!("references unknown faction: {target_fac}"),
+                    });
+                }
+            }
         }
 
         errors
@@ -687,8 +1071,42 @@ impl TemplateRegistry {
             }
         }
 
+        // Skill race coverage warnings (class allows a race that a pool skill excludes)
+        for (cid, class) in &self.classes {
+            for (field, skill_list) in [
+                ("auto_skills", &class.auto_skills),
+                ("skill_pool", &class.skill_pool),
+            ] {
+                for skill_id in skill_list {
+                    let Some(skill) = self.skills.get(skill_id) else {
+                        continue;
+                    };
+                    if skill.allowed_races.is_empty() {
+                        continue;
+                    }
+                    for race_id in &class.allowed_races {
+                        if !skill.allowed_races.iter().any(|r| r == race_id) {
+                            warnings.push(ValidationWarning {
+                                template_type: "class",
+                                template_id: cid.clone(),
+                                field: field.into(),
+                                message: format!(
+                                    "skill '{skill_id}' restricts allowed_races to {:?}, excluding race '{race_id}' allowed by class '{cid}'",
+                                    skill.allowed_races
+                                ),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
         for (area_id, area) in &self.areas {
+            let area_non_euclidean = is_non_euclidean_area(area);
+
+            // Exit distance and reverse-direction mismatch warnings
             for (room_id, room) in &area.rooms {
+                let room_non_euclidean = is_non_euclidean_room(room);
                 for (dir, exit_tpl) in &room.exits {
                     let Some((target_area, target_room, rev_key, rev_tpl)) =
                         self.find_connecting_return_exit(area_id, room_id, dir, exit_tpl)
@@ -699,6 +1117,23 @@ impl TemplateRegistry {
                     // Deduplicate unordered exit pairs so each mismatch is reported once.
                     if (area_id.as_str(), room_id.as_str(), dir.as_str())
                         >= (target_area, target_room, rev_key)
+                    {
+                        continue;
+                    }
+
+                    let target_area_non_euclidean = self
+                        .areas
+                        .get(target_area)
+                        .is_some_and(is_non_euclidean_area);
+                    let target_room_non_euclidean = self
+                        .areas
+                        .get(target_area)
+                        .and_then(|a| a.rooms.get(target_room))
+                        .is_some_and(is_non_euclidean_room);
+                    if area_non_euclidean
+                        || target_area_non_euclidean
+                        || room_non_euclidean
+                        || target_room_non_euclidean
                     {
                         continue;
                     }
@@ -717,6 +1152,114 @@ impl TemplateRegistry {
                             field: format!("rooms.{room_id}.exits.{dir}.distance"),
                             message: format!(
                                 "exit '{dir}' to '{target_display}' has distance {d1}, but return exit '{rev_key}' has distance {d2}"
+                            ),
+                        });
+                    }
+
+                    if target_area == area_id {
+                        let expected_rev = reverse_exit_dir(dir);
+                        if normalize_exit_dir(rev_key) != expected_rev {
+                            warnings.push(ValidationWarning {
+                                template_type: "area",
+                                template_id: area_id.clone(),
+                                field: format!("rooms.{room_id}.exits.{dir}"),
+                                message: format!(
+                                    "exit '{dir}' to '{target_room}' returns via '{rev_key}' instead of '{expected_rev}' (add 'non_euclidean' flag to suppress intentional twists)"
+                                ),
+                            });
+                        }
+                    }
+                }
+            }
+
+            // Same-area 3D map coordinate overlap warnings
+            if !area_non_euclidean {
+                let mut sorted_room_ids: Vec<&str> =
+                    area.rooms.keys().map(String::as_str).collect();
+                sorted_room_ids.sort();
+
+                let spawn_roots: Vec<&str> = area
+                    .spawns
+                    .iter()
+                    .map(|s| s.room.as_str())
+                    .filter(|rid| area.rooms.contains_key(*rid))
+                    .collect();
+
+                let mut visited: HashSet<&str> = HashSet::new();
+                for root in spawn_roots.into_iter().chain(sorted_room_ids) {
+                    if visited.contains(root) {
+                        continue;
+                    }
+                    let Some(root_room) = area.rooms.get(root) else {
+                        continue;
+                    };
+                    if is_non_euclidean_room(root_room) {
+                        visited.insert(root);
+                        continue;
+                    }
+
+                    let mut coords: HashMap<&str, (i32, i32, i32)> = HashMap::new();
+                    let mut queue: VecDeque<&str> = VecDeque::new();
+                    coords.insert(root, (0, 0, root_room.z.unwrap_or(0)));
+                    visited.insert(root);
+                    queue.push_back(root);
+
+                    while let Some(u) = queue.pop_front() {
+                        let (ux, uy, uz) = coords[u];
+                        let Some(u_room) = area.rooms.get(u) else {
+                            continue;
+                        };
+                        let mut exits: Vec<(&str, &ExitTemplate)> =
+                            u_room.exits.iter().map(|(k, v)| (k.as_str(), v)).collect();
+                        exits.sort_by(|a, b| a.0.cmp(b.0));
+
+                        for (dir, exit_tpl) in exits {
+                            let dest = exit_tpl.dest();
+                            let (ta, tr) = dest.split_once(':').unwrap_or((area_id.as_str(), dest));
+                            if ta != area_id.as_str() {
+                                continue;
+                            }
+                            let Some(v_room) = area.rooms.get(tr) else {
+                                continue;
+                            };
+                            if is_non_euclidean_room(v_room) {
+                                continue;
+                            }
+                            let Some((dx, dy, dz)) = exit_dir_offset(dir) else {
+                                continue;
+                            };
+                            if coords.contains_key(tr) {
+                                continue;
+                            }
+                            let dist = exit_tpl.distance() as i32;
+                            let nx = ux + dx * dist;
+                            let ny = uy + dy * dist;
+                            let nz = v_room.z.unwrap_or(uz + dz);
+                            coords.insert(tr, (nx, ny, nz));
+                            visited.insert(tr);
+                            queue.push_back(tr);
+                        }
+                    }
+
+                    let mut by_pos: HashMap<(i32, i32, i32), Vec<&str>> = HashMap::new();
+                    for (rid, pos) in coords {
+                        by_pos.entry(pos).or_default().push(rid);
+                    }
+                    let mut overlaps: Vec<_> = by_pos
+                        .into_iter()
+                        .filter(|(_, rids)| rids.len() > 1)
+                        .collect();
+                    overlaps.sort_by_key(|(pos, _)| *pos);
+
+                    for ((x, y, z), mut rids) in overlaps {
+                        rids.sort();
+                        warnings.push(ValidationWarning {
+                            template_type: "area",
+                            template_id: area_id.clone(),
+                            field: format!("rooms.{}.coordinates", rids[0]),
+                            message: format!(
+                                "rooms {} overlap at map coordinate ({x}, {y}, {z}); adjust exits/distance or add 'non_euclidean' flag",
+                                rids.join(", ")
                             ),
                         });
                     }
@@ -1367,5 +1910,476 @@ effects = [{ effect_type = "stat", stat = "constitution", amount = 2 }]
         assert_eq!(cross_warnings.len(), 1);
         assert!(cross_warnings[0].message.contains("distance 2"));
         assert!(cross_warnings[0].message.contains("distance 5"));
+    }
+
+    #[test]
+    fn test_validate_stat_names_and_suggestions() {
+        let mut reg = TemplateRegistry::new();
+        reg.sets.insert(
+            "bad_set".into(),
+            SetDef {
+                id: "bad_set".into(),
+                name: "Bad Set".into(),
+                bonuses: vec![SetBonusEntry {
+                    min_pieces: 2,
+                    conditions: vec![],
+                    effects: vec![SetEffect {
+                        effect_type: "stat".into(),
+                        stat: Some("armor".into()),
+                        amount: Some(1),
+                        aura_id: None,
+                        radius: None,
+                    }],
+                }],
+                params: HashMap::new(),
+            },
+        );
+        reg.affixes.insert(
+            "bad_affix".into(),
+            AffixDef {
+                id: "bad_affix".into(),
+                name: "Bad".into(),
+                description: String::new(),
+                affix_type: "prefix".into(),
+                element: None,
+                amount: Some("1".into()),
+                stat: Some("defense".into()),
+                quality_min: "common".into(),
+                slot: vec![],
+                weight: 1,
+                params: HashMap::new(),
+            },
+        );
+        reg.passives.insert(
+            "bad_passive".into(),
+            PassiveDef {
+                id: "bad_passive".into(),
+                name: "Bad Passive".into(),
+                description: String::new(),
+                effects: vec![PassiveEffect {
+                    effect_type: "stat_bonus".into(),
+                    target: "armor".into(),
+                    amount: Some(1),
+                }],
+                params: HashMap::new(),
+            },
+        );
+        reg.passives.insert(
+            "good_passive".into(),
+            PassiveDef {
+                id: "good_passive".into(),
+                name: "Good Passive".into(),
+                description: String::new(),
+                effects: vec![PassiveEffect {
+                    effect_type: "skill_boost".into(),
+                    target: "self".into(),
+                    amount: Some(1),
+                }],
+                params: HashMap::new(),
+            },
+        );
+        let mut bad_skill = SkillDef::new(
+            "bad_buff",
+            "Bad Buff",
+            "desc",
+            crate::components::SkillType::Magic,
+        );
+        bad_skill.effect = Some(EffectTemplate::Buff {
+            stat: "armor".into(),
+            amount: 2,
+            duration: 10,
+        });
+        reg.skills.insert("bad_buff".into(), bad_skill);
+
+        let errors = reg.validate();
+        assert!(errors
+            .iter()
+            .any(|e| e.template_type == "set" && e.message.contains("did you mean 'ac'?")));
+        assert!(errors
+            .iter()
+            .any(|e| e.template_type == "affix" && e.message.contains("unknown stat 'defense'")));
+        assert!(errors
+            .iter()
+            .any(|e| e.template_type == "passive" && e.template_id == "bad_passive"));
+        assert!(!errors
+            .iter()
+            .any(|e| e.template_type == "passive" && e.template_id == "good_passive"));
+        assert!(errors
+            .iter()
+            .any(|e| e.template_type == "skill" && e.message.contains("did you mean 'ac'?")));
+    }
+
+    #[test]
+    fn test_validate_class_mob_and_patrol_consistency() {
+        let mut reg = TemplateRegistry::new();
+        let mut warrior_only =
+            SkillDef::new("bash", "Bash", "desc", crate::components::SkillType::Combat);
+        warrior_only.allowed_classes = vec!["warrior".into()];
+        warrior_only.requires_skill = Some("missing_prereq".into());
+        reg.skills.insert("bash".into(), warrior_only);
+
+        let high_lvl_dagger = ItemTemplate {
+            id: "high_dagger".into(),
+            name: "High Dagger".into(),
+            description: String::new(),
+            item_type: "weapon".into(),
+            level_requirement: 2,
+            equipment: Some(EquipmentDef {
+                slot: "weapon".into(),
+            }),
+            weapon: Some(WeaponDef {
+                damage: DiceString("1d4".into()),
+                damage_type: "pierce".into(),
+                speed: 1.5,
+                range: "melee".into(),
+                hands: "two_hand".into(),
+            }),
+            ..Default::default()
+        };
+        reg.items.insert("high_dagger".into(), high_lvl_dagger);
+
+        let shield_item = ItemTemplate {
+            id: "buckler".into(),
+            name: "Buckler".into(),
+            description: String::new(),
+            item_type: "armor".into(),
+            equipment: Some(EquipmentDef {
+                slot: "shield".into(),
+            }),
+            armor: Some(ArmorDef { base: 1, bonus: 0 }),
+            ..Default::default()
+        };
+        reg.items.insert("buckler".into(), shield_item);
+
+        let mut cls = test_class();
+        cls.id = "paladin".into();
+        cls.skill_pool = vec!["bash".into()];
+        cls.starting_items = vec!["high_dagger".into()];
+        reg.classes.insert("paladin".into(), cls);
+
+        // Mob with 2H + shield conflict and non-adjacent patrol step
+        let mob = MobTemplate {
+            id: "guard".into(),
+            name: "Guard".into(),
+            description: String::new(),
+            short_desc: String::new(),
+            level: 1,
+            attributes: RaceAttributes::default(),
+            health: HealthBounds {
+                current: 20,
+                max: 20,
+            },
+            armor: 0,
+            damage: None,
+            damage_type: None,
+            unarmed_attack: None,
+            race: None,
+            size: "medium".into(),
+            equipment: vec![
+                MobEquipmentEntry {
+                    template_id: "high_dagger".into(),
+                    slot: "weapon".into(),
+                },
+                MobEquipmentEntry {
+                    template_id: "buckler".into(),
+                    slot: "shield".into(),
+                },
+            ],
+            xp_value: 0,
+            loot: LootTable::default(),
+            ai_mode: "patrol".into(),
+            patrol_route: vec!["r1".into(), "r3".into()],
+            wander_rooms: vec!["missing_room".into()],
+            wander_area: false,
+            aggro_range: 0,
+            aggro_players: false,
+            aggro_mobs: false,
+            aggro_race: vec![],
+            faction: None,
+            faction_standing: 0,
+            trainer_types: vec![],
+            languages: vec![],
+            skills: vec![],
+            shop: None,
+            friendly: false,
+            banker: false,
+            scripts: vec![],
+            params: HashMap::new(),
+        };
+        let mut r1 = make_test_room("town", "r1");
+        r1.exits
+            .insert("north".into(), ExitTemplate::Simple("r2".into()));
+        r1.content.mobs.push(MobSpawnEntry {
+            template_id: "guard".into(),
+            count: 1,
+            respawn_secs: None,
+        });
+        let mut r2 = make_test_room("town", "r2");
+        r2.exits
+            .insert("south".into(), ExitTemplate::Simple("r1".into()));
+        r2.exits
+            .insert("north".into(), ExitTemplate::Simple("r3".into()));
+        let mut r3 = make_test_room("town", "r3");
+        r3.exits
+            .insert("south".into(), ExitTemplate::Simple("r2".into()));
+        let mut rooms = HashMap::new();
+        rooms.insert("r1".into(), r1);
+        rooms.insert("r2".into(), r2);
+        rooms.insert("r3".into(), r3);
+        reg.areas
+            .insert("town".into(), make_test_area("town", rooms));
+        reg.mobs.insert("guard".into(), mob);
+
+        let errors = reg.validate();
+        assert!(errors
+            .iter()
+            .any(|e| e.template_type == "skill" && e.field == "requires_skill"));
+        assert!(errors
+            .iter()
+            .any(|e| e.template_type == "class" && e.field == "skill_pool"));
+        assert!(errors
+            .iter()
+            .any(|e| e.template_type == "class" && e.field == "starting_items"));
+        assert!(errors.iter().any(|e| e.template_type == "mob"
+            && e.field == "equipment"
+            && e.message.contains("two-handed")));
+        assert!(errors
+            .iter()
+            .any(|e| e.template_type == "mob" && e.field == "wander_rooms"));
+        assert!(errors.iter().any(|e| e.template_type == "mob"
+            && e.field == "patrol_route"
+            && e.message.contains("non-adjacent")));
+    }
+
+    #[test]
+    fn test_validate_warnings_overlap_distance_and_non_euclidean_suppression() {
+        // Two rooms collide at (1, -1, 0): square(0,0) -> north market(0,-1) -> east apoth(1,-1)
+        // AND square(0,0) -> northeast inn(1,-1)
+        let mut reg = TemplateRegistry::new();
+        let mut sq = make_test_room("vale", "square");
+        sq.exits
+            .insert("north".into(), ExitTemplate::Simple("market".into()));
+        sq.exits
+            .insert("northeast".into(), ExitTemplate::Simple("inn".into()));
+        let mut market = make_test_room("vale", "market");
+        market
+            .exits
+            .insert("south".into(), ExitTemplate::Simple("square".into()));
+        market
+            .exits
+            .insert("east".into(), ExitTemplate::Simple("apoth".into()));
+        let mut apoth = make_test_room("vale", "apoth");
+        apoth
+            .exits
+            .insert("west".into(), ExitTemplate::Simple("market".into()));
+        let mut inn = make_test_room("vale", "inn");
+        inn.exits
+            .insert("southwest".into(), ExitTemplate::Simple("square".into()));
+        let mut rooms = HashMap::new();
+        rooms.insert("square".into(), sq);
+        rooms.insert("market".into(), market);
+        rooms.insert("apoth".into(), apoth);
+        rooms.insert("inn".into(), inn);
+        reg.areas
+            .insert("vale".into(), make_test_area("vale", rooms));
+
+        let w = reg.validate_warnings();
+        assert!(
+            w.iter().any(|w| w.message.contains("overlap")),
+            "expected coordinate overlap warning, got {w:?}"
+        );
+
+        // Suppressing via area flag silences geometry warnings
+        reg.areas
+            .get_mut("vale")
+            .unwrap()
+            .flags
+            .push("non_euclidean".into());
+        assert!(reg.validate_warnings().is_empty());
+
+        // Without area flag, exit distance = 2 resolves the overlap cleanly
+        reg.areas.get_mut("vale").unwrap().flags.clear();
+        reg.areas
+            .get_mut("vale")
+            .unwrap()
+            .rooms
+            .get_mut("square")
+            .unwrap()
+            .exits
+            .insert("north".into(), detailed_exit("market", 2));
+        reg.areas
+            .get_mut("vale")
+            .unwrap()
+            .rooms
+            .get_mut("market")
+            .unwrap()
+            .exits
+            .insert("south".into(), detailed_exit("square", 2));
+        assert!(reg.validate_warnings().is_empty());
+
+        // Reverse-direction mismatch warning is suppressed by room-level non_euclidean flag
+        reg.areas
+            .get_mut("vale")
+            .unwrap()
+            .rooms
+            .get_mut("inn")
+            .unwrap()
+            .exits
+            .clear();
+        reg.areas
+            .get_mut("vale")
+            .unwrap()
+            .rooms
+            .get_mut("inn")
+            .unwrap()
+            .exits
+            .insert("west".into(), ExitTemplate::Simple("square".into()));
+        assert!(reg
+            .validate_warnings()
+            .iter()
+            .any(|w| w.message.contains("returns via 'northeast'")));
+
+        reg.areas
+            .get_mut("vale")
+            .unwrap()
+            .rooms
+            .get_mut("inn")
+            .unwrap()
+            .flags
+            .push("non_euclidean".into());
+        assert!(reg.validate_warnings().is_empty());
+    }
+
+    #[test]
+    fn test_validate_triggers_mob_skills_and_factions() {
+        let mut reg = TemplateRegistry::new();
+
+        // Item trigger casting unknown skill
+        reg.items.insert(
+            "bad_club".into(),
+            ItemTemplate {
+                id: "bad_club".into(),
+                name: "Bad Club".into(),
+                description: String::new(),
+                item_type: "weapon".into(),
+                triggers: vec![TriggerDef {
+                    event: "on_hit".into(),
+                    chance: 10,
+                    cast: "no_such_skill".into(),
+                    target: "target".into(),
+                    script: None,
+                    params: HashMap::new(),
+                }],
+                ..Default::default()
+            },
+        );
+
+        // Mob referencing unknown skill and unknown faction
+        reg.mobs.insert(
+            "bad_mob".into(),
+            MobTemplate {
+                id: "bad_mob".into(),
+                name: "Bad Mob".into(),
+                description: String::new(),
+                short_desc: String::new(),
+                level: 1,
+                attributes: RaceAttributes::default(),
+                health: HealthBounds {
+                    current: 10,
+                    max: 10,
+                },
+                armor: 0,
+                damage: None,
+                damage_type: None,
+                unarmed_attack: None,
+                race: None,
+                size: "medium".into(),
+                equipment: vec![],
+                xp_value: 0,
+                loot: LootTable::default(),
+                ai_mode: "idle".into(),
+                patrol_route: vec![],
+                wander_rooms: vec![],
+                wander_area: false,
+                aggro_range: 0,
+                aggro_players: false,
+                aggro_mobs: false,
+                aggro_race: vec![],
+                faction: Some("no_such_faction".into()),
+                faction_standing: 0,
+                trainer_types: vec![],
+                languages: vec![],
+                skills: vec![MobSkillEntry {
+                    id: "no_such_skill".into(),
+                    level: 10,
+                }],
+                shop: None,
+                friendly: false,
+                banker: false,
+                scripts: vec![],
+                params: HashMap::new(),
+            },
+        );
+
+        // Quest rewarding unknown faction
+        reg.quests.insert(
+            "bad_quest".into(),
+            QuestDef {
+                id: "bad_quest".into(),
+                name: "Bad Quest".into(),
+                description: String::new(),
+                level_requirement: 1,
+                repeatable: false,
+                auto_complete: false,
+                giver_npc: None,
+                turn_in_npc: None,
+                prerequisites: vec![],
+                objectives: vec![],
+                rewards: QuestRewards {
+                    faction: vec![QuestRewardFaction {
+                        faction_id: "no_such_faction".into(),
+                        amount: 10,
+                    }],
+                    ..Default::default()
+                },
+                scripts: None,
+                params: HashMap::new(),
+            },
+        );
+
+        // Faction relationship pointing to unknown faction
+        let mut rels = HashMap::new();
+        rels.insert("ghost_faction".into(), 0.5);
+        reg.factions.insert(
+            "guard".into(),
+            FactionDef {
+                id: "guard".into(),
+                name: "Guard".into(),
+                description: String::new(),
+                starting_standing: 0,
+                min_standing: -1000,
+                max_standing: 1000,
+                ranks: vec![],
+                relationships: rels,
+                aggro_below: -500,
+            },
+        );
+
+        let errors = reg.validate();
+        assert!(errors
+            .iter()
+            .any(|e| e.template_type == "item" && e.field == "triggers[0].cast"));
+        assert!(errors
+            .iter()
+            .any(|e| e.template_type == "mob" && e.field == "skills[0].id"));
+        assert!(errors
+            .iter()
+            .any(|e| e.template_type == "mob" && e.field == "faction"));
+        assert!(errors
+            .iter()
+            .any(|e| e.template_type == "quest" && e.field == "rewards.faction[0].faction_id"));
+        assert!(errors
+            .iter()
+            .any(|e| e.template_type == "faction" && e.field == "relationships"));
     }
 }

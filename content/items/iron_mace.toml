@@ -1,0 +1,21 @@
+id = "iron_mace"
+name = "Iron Mace"
+description = "A heavy flanged iron mace balanced for steady one-handed swings."
+item_type = "weapon"
+subtype = "mace"
+rarity = "common"
+quality = "standard"
+level_requirement = 1
+weight = 4.0
+value = 45
+flags = ["metal"]
+
+[weapon]
+damage = "1d6+1"
+damage_type = "bludgeon"
+speed = 2.3
+range = "melee"
+hands = "one_hand"
+
+[equipment]
+slot = "weapon"

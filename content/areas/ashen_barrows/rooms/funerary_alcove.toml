@@ -1,0 +1,19 @@
+id = "funerary_alcove"
+area = "ashen_barrows"
+name = "Funerary Alcove"
+description = """
+Stone biers line this narrow alcove, their carved lids cracked and dusted with pale ash. Faded relief murals show priests kneeling before a sealed door and chanting to the sun.
+
+The crypt vestibule lies {cyan}east{/}, and a quiet doorway leads {cyan}south{/} into the sealed antechamber.
+"""
+z = -1
+no_weather = true
+
+[exits]
+east = "crypt_vestibule"
+south = "sealed_antechamber"
+
+[content]
+[[content.mobs]]
+template_id = "crypt_wraith"
+count = 1

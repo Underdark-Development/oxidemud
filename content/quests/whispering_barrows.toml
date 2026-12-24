@@ -1,0 +1,29 @@
+id = "whispering_barrows"
+name = "The Whispering Barrows"
+description = "Word has reached Captain Aric of rising dead south of the old stone bridge. Scout the Barrow Gate and report to Warden Elara at the outpost."
+level_requirement = 5
+repeatable = false
+auto_complete = false
+giver_npc = "town_guard_captain"
+turn_in_npc = "warden_elara"
+prerequisites = ["goblin_menace"]
+
+[[objectives]]
+type = "Explore"
+room = "ashen_barrows:barrow_gate"
+
+[[objectives]]
+type = "Talk"
+npc = "warden_elara"
+
+[rewards]
+xp = 400
+gold = 30
+
+[[rewards.items]]
+item_template_id = "healing_potion"
+count = 2
+
+[[rewards.faction]]
+faction_id = "blackwood_wardens"
+amount = 100

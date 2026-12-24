@@ -1,0 +1,30 @@
+id = "dwarf"
+name = "Dwarf"
+description = "Stout and steadfast, dwarves are renowned for their endurance, honor, and mastery of stone and steel."
+allowed_classes = ["warrior", "cleric", "ranger"]
+racial_abilities = ["dwarven_resilience"]
+age_default = 50
+age_max = 350
+
+[attributes]
+strength = 12
+dexterity = 9
+intelligence = 10
+wisdom = 11
+constitution = 12
+charisma = 8
+
+[allowed_genders.male]
+subject = "he"
+object = "him"
+possessive = "his"
+
+[allowed_genders.female]
+subject = "she"
+object = "her"
+possessive = "hers"
+
+[allowed_genders.neutral]
+subject = "they"
+object = "them"
+possessive = "their"

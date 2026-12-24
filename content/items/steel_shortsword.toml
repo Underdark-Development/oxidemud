@@ -1,0 +1,25 @@
+id = "steel_shortsword"
+name = "Steel Shortsword"
+description = "A crisp forged steel blade that holds a razor edge through hard fighting."
+item_type = "weapon"
+subtype = "sword"
+rarity = "common"
+quality = "standard"
+level_requirement = 4
+weight = 3.0
+value = 180
+flags = ["metal"]
+
+[weapon]
+damage = "1d8+1"
+damage_type = "slash"
+speed = 2.0
+range = "melee"
+hands = "one_hand"
+
+[equipment]
+slot = "weapon"
+
+[durability]
+max = 50
+decay_rate = 0.08

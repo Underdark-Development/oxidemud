@@ -1,0 +1,12 @@
+id = "ambidexterity"
+name = "Ambidexterity"
+description = "Equal facility with both hands, halving dual-wielding attack penalties."
+skill_type = "combat"
+max_rank = 100
+level_requirement = 2
+cost = { type = "none" }
+allowed_classes = ["rogue", "ranger", "warrior"]
+must_train = true
+trainer_types = ["combat", "physical"]
+use_while_fighting = true
+use_while_sitting = true

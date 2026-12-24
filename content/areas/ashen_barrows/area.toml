@@ -1,0 +1,32 @@
+id = "ashen_barrows"
+name = "The Ashen Barrows"
+description = "Windswept burial moors and multi-level stone crypts south of Riverside, haunted by cultists and the restless court of Lord Vaelor."
+level_range = [5, 10]
+credits = "OxideMUD Showcase World"
+
+[reset_interval]
+secs = 900
+
+[weather_matrix.spring]
+clear = 20
+rain = 35
+fog = 30
+strong_wind = 15
+
+[weather_matrix.summer]
+clear = 30
+rain = 25
+storm = 30
+strong_wind = 15
+
+[weather_matrix.autumn]
+clear = 15
+rain = 30
+fog = 40
+strong_wind = 15
+
+[weather_matrix.winter]
+clear = 15
+snow = 40
+blizzard = 25
+strong_wind = 20

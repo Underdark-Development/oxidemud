@@ -1,0 +1,30 @@
+id = "halfling"
+name = "Halfling"
+description = "Small, nimble, and disarmingly charming, halflings excel at staying out of trouble — or slipping through it."
+allowed_classes = ["rogue", "ranger", "cleric"]
+racial_abilities = ["halfling_nimbleness"]
+age_default = 25
+age_max = 150
+
+[attributes]
+strength = 8
+dexterity = 12
+intelligence = 10
+wisdom = 10
+constitution = 10
+charisma = 12
+
+[allowed_genders.male]
+subject = "he"
+object = "him"
+possessive = "his"
+
+[allowed_genders.female]
+subject = "she"
+object = "her"
+possessive = "hers"
+
+[allowed_genders.neutral]
+subject = "they"
+object = "them"
+possessive = "their"

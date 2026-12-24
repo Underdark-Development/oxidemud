@@ -1,0 +1,16 @@
+id = "backstab"
+name = "Backstab"
+description = "Drive a blade into a foe's blind spot, dealing devastating damage from stealth."
+skill_type = "combat"
+max_rank = 100
+level_requirement = 2
+cooldown_secs = 6
+targeting = { type = "single", value = { range = 1 } }
+cost = { type = "stamina", value = 15 }
+script = "skills/backstab.rhai"
+allowed_classes = ["rogue"]
+requires_skill = "hide"
+must_train = true
+trainer_types = ["combat", "physical"]
+use_while_fighting = true
+use_while_sitting = false

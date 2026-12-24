@@ -1,0 +1,39 @@
+id = "sewer_fence"
+name = "Sly Garret"
+description = "A sharp-featured fence seated atop a dry crate, quietly sorting silverware and stolen blades by lanternlight."
+short_desc = "Sly Garret the Fence"
+level = 12
+armor = 3
+race = "human"
+size = "medium"
+xp_value = 0
+ai_mode = "idle"
+faction = "sewer_syndicate"
+faction_standing = 0
+languages = ["common"]
+shop = "rat_market"
+friendly = true
+
+[attributes]
+strength = 11
+dexterity = 16
+intelligence = 15
+wisdom = 14
+constitution = 12
+charisma = 16
+
+[health]
+current = 140
+max = 140
+
+[[equipment]]
+template_id = "iron_dagger"
+slot = "weapon"
+
+[[equipment]]
+template_id = "shadow_cloak"
+slot = "back"
+
+[[equipment]]
+template_id = "leather_boots"
+slot = "feet"

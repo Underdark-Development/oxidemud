@@ -1,0 +1,17 @@
+id = "deep_sump"
+area = "starting_vale.sewers"
+name = "Deep Sump"
+description = """
+Ankle-deep runoff swirls at the foot of the slick spillway above, far too smooth and steep to climb. Bubbles pop sluggishly across the thick silt as pale fungi glow faintly along the brick corners.
+
+A dry culvert breaks {cyan}southeast{/} toward the brood anteroom.
+"""
+z = -2
+
+[exits]
+southeast = "brood_anteroom"
+
+[content]
+[[content.mobs]]
+template_id = "slime_ooze"
+count = 2

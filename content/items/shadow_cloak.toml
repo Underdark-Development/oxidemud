@@ -1,0 +1,16 @@
+id = "shadow_cloak"
+name = "Shadow Cloak"
+description = "A charcoal wool cloak stitched with dark thread that seems to drink in lanternlight."
+item_type = "armor"
+subtype = "cloak"
+rarity = "uncommon"
+quality = "fine"
+level_requirement = 4
+weight = 1.5
+value = 140
+
+[equipment]
+slot = "back"
+
+[armor]
+base = 2

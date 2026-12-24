@@ -1,0 +1,15 @@
+id = "poison_strike"
+name = "Poison Strike"
+description = "Deliver a quick, envenomed thrust that pierces flesh and sickens the target."
+skill_type = "combat"
+max_rank = 100
+level_requirement = 3
+cooldown_secs = 5
+targeting = { type = "single", value = { range = 1 } }
+cost = { type = "stamina", value = 12 }
+script = "skills/poison_strike.rhai"
+allowed_classes = ["rogue"]
+must_train = true
+trainer_types = ["combat", "physical"]
+use_while_fighting = true
+use_while_sitting = false

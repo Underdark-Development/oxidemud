@@ -1,0 +1,62 @@
+id = "barrow_cultist"
+name = "barrow cultist"
+description = "A hollow-eyed zealot draped in soot-stained funerary robes, whispering litanies to the Ashen King."
+short_desc = "a barrow cultist"
+level = 6
+armor = 1
+race = "human"
+size = "medium"
+xp_value = 190
+ai_mode = "idle"
+aggro_range = 5
+aggro_players = true
+aggro_race = ["human", "elf", "dwarf", "halfling"]
+languages = ["common"]
+friendly = false
+
+[unarmed_attack]
+damage = "1d4"
+damage_type = "bludgeon"
+verb_first = "strike"
+verb_third = "strikes"
+speed = 2.0
+
+[attributes]
+strength = 12
+dexterity = 13
+intelligence = 15
+wisdom = 14
+constitution = 13
+charisma = 11
+
+[health]
+current = 82
+max = 82
+
+[[equipment]]
+template_id = "iron_dagger"
+slot = "weapon"
+
+[[equipment]]
+template_id = "cultist_robe"
+slot = "torso"
+
+[[equipment]]
+template_id = "cloth_sandals"
+slot = "feet"
+
+[[loot.entries]]
+item = "copper_coin"
+chance = 85
+
+[loot.entries.count]
+min = 6
+max = 15
+
+[[loot.entries]]
+item = "apprentice_hat"
+chance = 20
+
+[[loot.entries]]
+item = "mana_draught"
+chance = 25

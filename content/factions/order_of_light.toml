@@ -1,0 +1,27 @@
+id = "order_of_light"
+name = "Order of Light"
+description = "The devoted clergy and healers tending the Temple of Light in Riverside."
+starting_standing = 0
+min_standing = -2000
+max_standing = 2000
+aggro_below = -500
+
+[relationships]
+town_guard = 0.5
+sewer_syndicate = -0.25
+
+[[ranks]]
+name = "Hostile"
+threshold = -500
+
+[[ranks]]
+name = "Neutral"
+threshold = 0
+
+[[ranks]]
+name = "Friendly"
+threshold = 250
+
+[[ranks]]
+name = "Adored"
+threshold = 750

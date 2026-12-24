@@ -1,0 +1,23 @@
+id = "hall_of_ash"
+area = "ashen_barrows"
+name = "Hall of Ash"
+description = """
+Deep drifts of grey funeral ash muffle every footstep between towering bronze braziers long since gone cold. At the far southern end rises a grand arched throne room choked with pale chill.
+
+The sunken catacomb lies {cyan}north{/}, and the throne room waits {cyan}south{/}.
+"""
+z = -2
+no_weather = true
+
+[exits]
+north = "sunken_catacomb"
+south = "barrow_lord_throne"
+
+[content]
+[[content.mobs]]
+template_id = "crypt_wraith"
+count = 1
+
+[[content.mobs]]
+template_id = "skeletal_knight"
+count = 1

@@ -1,0 +1,19 @@
+id = "barrow_lord_throne"
+area = "ashen_barrows"
+name = "Throne of the Ashen King"
+description = """
+A vast vaulted chamber crowns the deepest heart of the barrow. Upon a stepped dais of cracked obsidian sits a towering iron throne surrounded by rusted crowns and shattered shields. The air presses heavy and cold, blocking magical recall.
+
+The only way out lies {cyan}north{/} through the hall of ash.
+"""
+z = -2
+no_weather = true
+flags = ["no_recall", "no_teleport"]
+
+[exits]
+north = "hall_of_ash"
+
+[content]
+[[content.mobs]]
+template_id = "barrow_lord"
+count = 1

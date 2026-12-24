@@ -1,0 +1,23 @@
+id = "creek_bank"
+area = "starting_vale"
+name = "Creek Bank"
+description = """
+Clear water tumbles over smooth pebbles along the northern bend of Riverside Creek. Silver willows trail their branches in the current, and cool mist often clings to the grassy bank.
+
+A muddy track continues {cyan}northeast{/} to a ring of standing stones.
+The cobbled lane lies {cyan}west{/}.
+"""
+additional_weather = { fog = 25 }
+
+[exits]
+west = "north_lane"
+northeast = "standing_stones"
+
+[content]
+[[content.mobs]]
+template_id = "river_rat"
+count = 1
+
+[[content.mobs]]
+template_id = "ranger_scout"
+count = 1

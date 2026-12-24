@@ -1,0 +1,21 @@
+id = "sealed_antechamber"
+area = "ashen_barrows"
+name = "Sealed Antechamber"
+description = """
+A heavy slab door without keyhole or handle seals the {cyan}west{/} wall. Above its lintel, tarnished brass letters read:
+ {italic}"Speak aloud the vow of dawn, and the seal shall yield: Solaris guides the fallen."{/}
+
+Open archways lead {cyan}north{/} to the funerary alcove and {cyan}east{/} to the ossuary passage.
+"""
+z = -1
+no_weather = true
+script = "rooms/open_sesame.rhai"
+
+[params]
+keyword = "solaris guides the fallen"
+direction = "west"
+
+[exits]
+north = "funerary_alcove"
+east = "ossuary_passage"
+west = { dest = "forgotten_reliquary", door = true, closed = true, locked = true }
