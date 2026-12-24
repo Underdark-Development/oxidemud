@@ -163,10 +163,15 @@ fn render_status_bar(app: &App, buf: &mut ratatui::buffer::Buffer, status_area: 
             .add_modifier(ratatui::style::Modifier::BOLD),
     );
 
-    // Left-aligned metrics: unsaved changes, syntax errors, validation errors
-    let unsaved = app.active_screen().unsaved_count();
+    // Left-aligned metrics: total unsaved changes across all screens, plus active screen errors
+    let unsaved: usize = app.screens.iter().map(|s| s.unsaved_count()).sum();
     let syntax_errs = app.active_screen().syntax_error_count();
-    let val_errs = app.active_screen().validation_error_count();
+    let val_errs: usize = app
+        .screens
+        .iter()
+        .map(|s| s.validation_error_count())
+        .max()
+        .unwrap_or(0);
 
     let mut parts = Vec::new();
     if unsaved > 0 {

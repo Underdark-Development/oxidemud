@@ -201,7 +201,7 @@ impl EntitiesScreen {
             &self.unsaved,
         );
 
-        add_config_assets(&mut roots, &self.file_map);
+        add_config_assets(&mut roots, &self.file_map, &self.unsaved);
 
         apply_collapsed_keys(&mut roots, &collapsed_keys, target_info.as_ref());
 
@@ -398,7 +398,11 @@ fn add_group<T, F>(
 /// Add the "Config & Assets" group: shared-file categories (socials, weather,
 /// motd, banner) that have no per-ID templates. Each is a singleton node whose
 /// category/id match the FileMap key so it resolves for editing and saving.
-fn add_config_assets(roots: &mut Vec<TreeNode<NodeInfo>>, file_map: &crate::content::FileMap) {
+fn add_config_assets(
+    roots: &mut Vec<TreeNode<NodeInfo>>,
+    file_map: &crate::content::FileMap,
+    unsaved: &HashSet<(String, String)>,
+) {
     let mut names: Vec<(&str, &str)> = Vec::new();
     for cat in ["socials", "weather", "motd", "banner"] {
         if file_map.contains_key(cat) {
@@ -417,6 +421,7 @@ fn add_config_assets(roots: &mut Vec<TreeNode<NodeInfo>>, file_map: &crate::cont
     );
     let count = names.len();
     for (category, id) in names {
+        let dirty = unsaved.contains(&(category.to_string(), id.to_string()));
         node.add_child(TreeNode {
             label: category.to_string(),
             data: NodeInfo {
@@ -425,7 +430,7 @@ fn add_config_assets(roots: &mut Vec<TreeNode<NodeInfo>>, file_map: &crate::cont
             },
             children: Vec::new(),
             collapsed: false,
-            dirty: false,
+            dirty,
         });
     }
     node.label = format!("Config & Assets ({count})");

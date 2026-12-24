@@ -1778,7 +1778,7 @@ mod tests {
             Attributes::default(),
             Level(5),
             CombatState::Engaged {
-                target: Entity::from(hecs::Entity::from_bits(0x0000_0001_0000_0002).unwrap()),
+                target: hecs::Entity::from_bits(0x0000_0001_0000_0002).unwrap(),
                 round_started: std::time::Instant::now(),
                 stance: None,
             },
@@ -1886,7 +1886,7 @@ mod tests {
             Attributes::new(10, 18, 10, 10, 10, 10),
             Level(5),
             CombatState::Fleeing {
-                target: Entity::from(hecs::Entity::from_bits(0x0000_0001_0000_0002).unwrap()),
+                target: hecs::Entity::from_bits(0x0000_0001_0000_0002).unwrap(),
                 attempts: 0,
             },
             Name::new("Attacker"),

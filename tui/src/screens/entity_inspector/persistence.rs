@@ -719,6 +719,12 @@ impl EntityInspectorScreen {
                     registry.deities.insert(template_id.clone(), t.clone());
                 }
             }
+            "weather" => {
+                registry.weather = self.registry.weather.clone();
+            }
+            "socials" => {
+                registry.socials = self.registry.socials.clone();
+            }
             _ => {}
         }
     }

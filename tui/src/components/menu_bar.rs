@@ -137,6 +137,15 @@ impl MenuBar {
                 None,
                 CommandAction::CreateEntity("passive".into()),
             ),
+            MenuItem::action(
+                "Faction",
+                None,
+                CommandAction::CreateEntity("faction".into()),
+            ),
+            MenuItem::action("Quest", None, CommandAction::CreateEntity("quest".into())),
+            MenuItem::action("Recipe", None, CommandAction::CreateEntity("recipe".into())),
+            MenuItem::action("Shop", None, CommandAction::CreateEntity("shop".into())),
+            MenuItem::action("Deity", None, CommandAction::CreateEntity("deity".into())),
         ];
 
         let screen_items: Vec<MenuItem> = ScreenId::all()
@@ -337,7 +346,7 @@ impl MenuBar {
                 .unwrap_or(0);
             max_w = max_w.max(label_w + shortcut_w);
         }
-        let w = (max_w + 6).clamp(18, 40);
+        let w = (max_w + 6).clamp(18, 40).min(area.width);
         let mut dropdown_x = menu.x_pos;
         if dropdown_x + w > area.x + area.width {
             dropdown_x = (area.x + area.width).saturating_sub(w);
@@ -391,11 +400,14 @@ impl MenuBar {
         hovered: Option<usize>,
         _is_sub: bool,
     ) {
+        if rect.height < 3 || rect.width < 4 {
+            return;
+        }
         render_dropdown_box(buf, rect, theme::border_accent());
 
         for (i, item) in items.iter().enumerate() {
             let y = rect.y + 1 + i as u16;
-            if y >= rect.y + rect.height - 1 {
+            if y >= rect.y + rect.height.saturating_sub(1) {
                 break;
             }
 
@@ -664,6 +676,11 @@ impl MenuBar {
                 self.close_all();
             }
             return None;
+        }
+
+        // Clear top-bar hover once pointer leaves row 0 with no menu open.
+        if self.open_menu.is_none() {
+            self.hovered_label = None;
         }
 
         // Dropdown area interactions

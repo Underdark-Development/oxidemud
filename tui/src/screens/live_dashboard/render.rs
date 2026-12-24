@@ -344,7 +344,15 @@ pub(super) fn render_log_tab_controls(
     let filter_w = filter_btn.width();
 
     let total_right_w = pause_w + 2 + scroll_w + 2 + filter_w;
-    if area.width > total_right_w + 2 {
+    let tabs_right_edge = log_stream
+        .tab_rects
+        .last()
+        .map(|(_, r)| r.x + r.width)
+        .unwrap_or(area.x);
+    let avail_right = (area.x + area.width).saturating_sub(tabs_right_edge + 2);
+    log_stream.pause_chip_rect = Rect::default();
+    log_stream.filter_chip_rect = Rect::default();
+    if avail_right >= pause_w {
         let mut rx = area.x + area.width - pause_w;
         let p_hover = is_chip_hovered(rx, pause_w);
         let pause_state = if log_stream.paused || p_hover {
@@ -354,17 +362,19 @@ pub(super) fn render_log_tab_controls(
         };
         log_stream.pause_chip_rect = pause_btn.render(buf, rx, area.y, pause_state);
 
-        rx = rx.saturating_sub(scroll_w + 2);
-        let _ = scroll_chip.render(buf, rx, area.y, ButtonState::Inactive);
+        if avail_right >= total_right_w {
+            rx = rx.saturating_sub(scroll_w + 2);
+            let _ = scroll_chip.render(buf, rx, area.y, ButtonState::Inactive);
 
-        rx = rx.saturating_sub(filter_w + 2);
-        let f_hover = is_chip_hovered(rx, filter_w);
-        let filter_state = if log_stream.filter_text.active || f_hover {
-            ButtonState::Active
-        } else {
-            ButtonState::Inactive
-        };
-        log_stream.filter_chip_rect = filter_btn.render(buf, rx, area.y, filter_state);
+            rx = rx.saturating_sub(filter_w + 2);
+            let f_hover = is_chip_hovered(rx, filter_w);
+            let filter_state = if log_stream.filter_text.active || f_hover {
+                ButtonState::Active
+            } else {
+                ButtonState::Inactive
+            };
+            log_stream.filter_chip_rect = filter_btn.render(buf, rx, area.y, filter_state);
+        }
     }
 }
 
@@ -373,6 +383,7 @@ pub(super) fn render_log_filter_prompt(
     buf: &mut Buffer,
     filter: &LogFilterState,
     toast: &Option<(String, Instant)>,
+    toast_is_error: bool,
     filtered_count: usize,
     raw_total: usize,
 ) {
@@ -388,10 +399,19 @@ pub(super) fn render_log_filter_prompt(
 
     if let Some((ref msg, instant)) = toast {
         if instant.elapsed().as_secs() < 4 {
-            let toast_text = format!(" {msg} ");
+            let toast_bg = if toast_is_error {
+                theme::DANGER
+            } else {
+                theme::POSITIVE
+            };
+            let toast_fg = if toast_is_error { theme::FG } else { theme::BG };
+            let toast_text: String = format!(" {msg} ")
+                .chars()
+                .take(area.width as usize)
+                .collect();
             let toast_style = Style::default()
-                .bg(theme::POSITIVE)
-                .fg(theme::BG)
+                .bg(toast_bg)
+                .fg(toast_fg)
                 .add_modifier(Modifier::BOLD);
             for (i, ch) in toast_text.chars().enumerate() {
                 if let Some(cell) = buf.cell_mut((area.x + i as u16, area.y)) {
@@ -497,6 +517,12 @@ impl LiveDashboardScreen {
             DashboardView::FullLog => self.render_full_log(area, buf, mouse_pos),
         }
 
+        // Render Character Inspector first so sub-dialogs triggered from inside it
+        // (Kick, Teleport, Advance, Force Command) always render on top.
+        if self.character_inspector.is_open {
+            self.render_character_inspector(area, buf, mouse_pos);
+        }
+
         if self.gecho_dialog_open {
             self.render_gecho_dialog(area, buf, mouse_pos);
         }
@@ -509,12 +535,20 @@ impl LiveDashboardScreen {
             self.render_shutdown_dialog(area, buf, mouse_pos);
         }
 
-        if self.connect_dialog.is_open {
-            self.render_connect_dialog(area, buf, mouse_pos);
+        if self.cancel_shutdown_dialog_open {
+            self.render_cancel_shutdown_dialog(area, buf, mouse_pos);
         }
 
-        if self.character_inspector.is_open {
-            self.render_character_inspector(area, buf, mouse_pos);
+        if self.staging_state.commit_dialog_open {
+            self.render_staging_commit_dialog(area, buf, mouse_pos);
+        }
+
+        if self.staging_state.discard_dialog_open {
+            self.render_staging_discard_dialog(area, buf, mouse_pos);
+        }
+
+        if self.connect_dialog.is_open {
+            self.render_connect_dialog(area, buf, mouse_pos);
         }
 
         if self.character_inspector.advance_dialog_open {
@@ -541,19 +575,113 @@ impl LiveDashboardScreen {
         mouse_pos: Option<(u16, u16)>,
     ) {
         let is_small = area.width < 100 || area.height < 28;
+        let has_shutdown_banner = self
+            .telemetry
+            .as_ref()
+            .and_then(|t| t.shutdown.as_ref())
+            .is_some();
+        let has_staging_banner = self
+            .telemetry
+            .as_ref()
+            .is_some_and(|t| t.staging.dirty || t.staging.pending_restart);
+        let banner_rows = u16::from(has_shutdown_banner) + u16::from(has_staging_banner);
+        let cmd_rows = u16::from(self.command_bar.active);
 
         let chunks = Layout::default()
             .direction(Direction::Vertical)
             .constraints([
-                Constraint::Length(3), // 0: Top Header Banner
-                Constraint::Min(10),   // 1: Middle (Metrics & Players)
-                Constraint::Length(8), // 2: Bottom Log Feed
-                Constraint::Length(1), // 3: Quick Keybindings Bar
+                Constraint::Length(3),           // 0: Top Header Banner
+                Constraint::Length(banner_rows), // 1: Conditional Shutdown/Staging banners
+                Constraint::Min(10),             // 2: Middle (Metrics & Right Tabbed Pane)
+                Constraint::Length(8),           // 3: Bottom Log Feed
+                Constraint::Length(cmd_rows),    // 4: Optional ':' Immortal Command Bar
+                Constraint::Length(1),           // 5: Quick Keybindings Bar
             ])
             .split(area);
 
         self.header_rect = chunks[0];
-        self.logs_rect = chunks[2];
+        self.logs_rect = chunks[3];
+        self.command_bar.rect = chunks[4];
+        self.shutdown_cancel_btn_rect = Rect::default();
+        self.staging_review_btn_rect = Rect::default();
+
+        // Render conditional live status banners
+        if banner_rows > 0 {
+            let mut by = chunks[1].y;
+            if let Some(sd) = self.telemetry.as_ref().and_then(|t| t.shutdown.as_ref()) {
+                let row = Rect::new(chunks[1].x, by, chunks[1].width, 1);
+                for x in row.x..row.x + row.width {
+                    if let Some(cell) = buf.cell_mut((x, row.y)) {
+                        cell.set_char(' ');
+                        cell.set_style(Style::default().bg(theme::DANGER_BG));
+                    }
+                }
+                let mins = sd.remaining_secs / 60;
+                let secs = sd.remaining_secs % 60;
+                let kind_up = sd.kind.to_ascii_uppercase();
+                let txt = format!(" ⚠ {kind_up} IN {mins:02}:{secs:02} — {} ", sd.reason);
+                let btn = Button::new("Cancel (X)", ButtonVariant::Destructive);
+                let btn_w = btn.width();
+                let max_txt = row.width.saturating_sub(btn_w + 2) as usize;
+                let disp: String = txt.chars().take(max_txt).collect();
+                buf.set_string(
+                    row.x,
+                    row.y,
+                    disp,
+                    Style::default()
+                        .fg(theme::DANGER)
+                        .bg(theme::DANGER_BG)
+                        .add_modifier(Modifier::BOLD),
+                );
+                if row.width > btn_w + 1 {
+                    let bx = row.x + row.width - btn_w - 1;
+                    self.shutdown_cancel_btn_rect =
+                        btn.render(buf, bx, row.y, ButtonState::Inactive);
+                }
+                by += 1;
+            }
+            if has_staging_banner {
+                if let Some(st) = self.telemetry.as_ref().map(|t| &t.staging) {
+                    let row = Rect::new(chunks[1].x, by, chunks[1].width, 1);
+                    for x in row.x..row.x + row.width {
+                        if let Some(cell) = buf.cell_mut((x, row.y)) {
+                            cell.set_char(' ');
+                            cell.set_style(Style::default().bg(theme::SURFACE));
+                        }
+                    }
+                    let msg = if st.dirty {
+                        let cls = match st.classification.as_deref() {
+                            Some("restart_required") => "Restart Required",
+                            _ => "Hot-Safe",
+                        };
+                        format!(
+                            " ● Staged Content: +{} ~{} -{} ({cls}) ",
+                            st.added, st.modified, st.deleted
+                        )
+                    } else {
+                        " ⚠ Restart pending for committed structural changes ".to_string()
+                    };
+                    let btn = Button::new("Review (P)", ButtonVariant::Warning);
+                    let btn_w = btn.width();
+                    let max_txt = row.width.saturating_sub(btn_w + 2) as usize;
+                    let disp: String = msg.chars().take(max_txt).collect();
+                    buf.set_string(
+                        row.x,
+                        row.y,
+                        disp,
+                        Style::default()
+                            .fg(theme::WARNING)
+                            .bg(theme::SURFACE)
+                            .add_modifier(Modifier::BOLD),
+                    );
+                    if row.width > btn_w + 1 {
+                        let bx = row.x + row.width - btn_w - 1;
+                        self.staging_review_btn_rect =
+                            btn.render(buf, bx, row.y, ButtonState::Inactive);
+                    }
+                }
+            }
+        }
 
         // 1. Header Box (Server Telemetry Summary)
         let uptime = self.telemetry.as_ref().map(|t| t.uptime_secs).unwrap_or(0);
@@ -623,24 +751,25 @@ impl LiveDashboardScreen {
             .block(header_block)
             .render(chunks[0], buf);
 
-        // 2. Middle Row: Offline Connect card OR Adaptive System + Players panes
+        // 2. Middle Row: Offline Connect card OR Adaptive System + Right Tabbed Pane
         if self.status == ConnectionStatus::Disconnected && self.telemetry.is_none() {
             self.metrics_rect = Rect::default();
             self.players_rect = Rect::default();
-            self.render_offline_connect_card(chunks[1], buf, mouse_pos);
+            self.render_offline_connect_card(chunks[2], buf, mouse_pos);
         } else {
             self.offline_connect_btn_rect = Rect::default();
             let (sys_area, player_area) = if is_small {
+                let sys_h = chunks[2].height.saturating_sub(6).min(16);
                 let small_chunks = Layout::default()
                     .direction(Direction::Vertical)
-                    .constraints([Constraint::Length(19), Constraint::Min(6)])
-                    .split(chunks[1]);
+                    .constraints([Constraint::Length(sys_h), Constraint::Min(6)])
+                    .split(chunks[2]);
                 (small_chunks[0], small_chunks[1])
             } else {
                 let wide_chunks = Layout::default()
                     .direction(Direction::Horizontal)
                     .constraints([Constraint::Percentage(44), Constraint::Percentage(56)])
-                    .split(chunks[1]);
+                    .split(chunks[2]);
                 (wide_chunks[0], wide_chunks[1])
             };
 
@@ -760,13 +889,32 @@ impl LiveDashboardScreen {
                 .as_ref()
                 .map(|t| t.players.len())
                 .unwrap_or(0);
+            let linkdead_count = self
+                .telemetry
+                .as_ref()
+                .map(|t| t.linkdead_count)
+                .unwrap_or(0);
+            let lobby_sessions = self
+                .telemetry
+                .as_ref()
+                .map(|t| t.lobby_sessions)
+                .unwrap_or(0);
             let max_cap = self.telemetry.as_ref().map(|t| t.max_clients).unwrap_or(0);
             let peak_players = self.telemetry.as_ref().map(|t| t.peak_players).unwrap_or(0);
+            let mut extra_player_tags = String::new();
+            if linkdead_count > 0 {
+                extra_player_tags.push_str(&format!(" · {linkdead_count} LD"));
+            }
+            if lobby_sessions > 0 {
+                extra_player_tags.push_str(&format!(" · {lobby_sessions} lobby"));
+            }
             let (players_ratio, players_label) = if max_cap > 0 {
                 let lbl = if peak_players > 0 {
-                    format!("{players_count} / {max_cap} Active · peak {peak_players}")
+                    format!(
+                        "{players_count} / {max_cap} Active · peak {peak_players}{extra_player_tags}"
+                    )
                 } else {
-                    format!("{players_count} / {max_cap} Active")
+                    format!("{players_count} / {max_cap} Active{extra_player_tags}")
                 };
                 ((players_count as f64 / max_cap as f64).min(1.0), lbl)
             } else {
@@ -779,24 +927,56 @@ impl LiveDashboardScreen {
                 .label(players_label)
                 .render(inner_sys[2], buf);
 
-            // Tick Drift Sparkline
-            let last_drift = self.drift_history.last().copied().unwrap_or(0) as f64 / 10.0;
-            let peak_drift = self
-                .telemetry
-                .as_ref()
-                .map(|t| t.pulse_drift_peak_ms)
-                .unwrap_or(0.0);
-            let drift_color = if last_drift > 50.0 {
-                theme::DANGER
-            } else if last_drift > 15.0 {
-                theme::WARNING
-            } else {
-                theme::POSITIVE
-            };
-            let drift_title = if peak_drift > 0.0 {
-                format!("Tick Drift: {:.1}ms (peak {:.1}ms)", last_drift, peak_drift)
-            } else {
-                format!("Tick Drift: {:.1}ms", last_drift)
+            // Switchable Telemetry Sparkline (m or click to cycle)
+            self.sparkline_rect = inner_sys[3];
+            let (spark_data, spark_title, spark_color) = match self.sparkline_metric {
+                SparklineMetric::TickDrift => {
+                    let last_drift = self.drift_history.last().copied().unwrap_or(0) as f64 / 10.0;
+                    let peak_drift = self
+                        .telemetry
+                        .as_ref()
+                        .map(|t| t.pulse_drift_peak_ms)
+                        .unwrap_or(0.0);
+                    let color = if last_drift > 50.0 {
+                        theme::DANGER
+                    } else if last_drift > 15.0 {
+                        theme::WARNING
+                    } else {
+                        theme::POSITIVE
+                    };
+                    let title = if peak_drift > 0.0 {
+                        format!(
+                            "Tick Drift: {:.1}ms (peak {:.1}ms) [m]",
+                            last_drift, peak_drift
+                        )
+                    } else {
+                        format!("Tick Drift: {:.1}ms [m]", last_drift)
+                    };
+                    (self.drift_history.as_slice(), title, color)
+                }
+                SparklineMetric::CommandsPerMin => {
+                    let last_cpm = self.cmd_rate_history.last().copied().unwrap_or(0);
+                    (
+                        self.cmd_rate_history.as_slice(),
+                        format!("Commands/min: {last_cpm} [m]"),
+                        theme::PRIMARY,
+                    )
+                }
+                SparklineMetric::CpuPct => {
+                    let last_cpu = self.cpu_history.last().copied().unwrap_or(0) as f64 / 10.0;
+                    let color = if last_cpu > 80.0 {
+                        theme::DANGER
+                    } else if last_cpu > 50.0 {
+                        theme::WARNING
+                    } else {
+                        theme::POSITIVE
+                    };
+                    (
+                        self.cpu_history.as_slice(),
+                        format!("CPU History: {:.1}% [m]", last_cpu),
+                        color,
+                    )
+                }
             };
             if inner_sys[3].height >= 2 {
                 let bar_y = inner_sys[3].y + 1;
@@ -808,12 +988,12 @@ impl LiveDashboardScreen {
                 }
             }
             let spark_w = inner_sys[3].width as usize;
-            let start = self.drift_history.len().saturating_sub(spark_w);
-            let drift_slice = &self.drift_history[start..];
+            let start = spark_data.len().saturating_sub(spark_w);
+            let spark_slice = &spark_data[start..];
             Sparkline::default()
-                .block(Block::default().title(drift_title))
-                .data(drift_slice)
-                .style(Style::default().fg(drift_color).bg(theme::BG_DARK))
+                .block(Block::default().title(spark_title))
+                .data(spark_slice)
+                .style(Style::default().fg(spark_color).bg(theme::BG_DARK))
                 .render(inner_sys[3], buf);
 
             // Stats summary (Clock + DB + Server + Live + Content)
@@ -958,101 +1138,85 @@ impl LiveDashboardScreen {
                 .wrap(Wrap { trim: false })
                 .render(inner_sys[4], buf);
 
-            // --- Right/Bottom: Online Players Table Pane ---
-            let player_title = format!("Online Players ({})", players_count);
-            let player_block =
-                pane_block(&player_title, self.focused_pane == DashboardPane::Players);
+            // --- Right/Bottom: Tabbed Pane (Players | World & Areas | Staging) ---
+            let player_block = pane_block(
+                match self.right_pane_tab {
+                    RightPaneTab::Players => "Online Players",
+                    RightPaneTab::WorldAreas => "World & Areas",
+                    RightPaneTab::Staging => "Staged Content",
+                },
+                self.focused_pane == DashboardPane::Players,
+            );
+            let inner_right = player_block.inner(player_area);
+            player_block.render(player_area, buf);
 
-            if players_count == 0 {
-                let inner_p = player_block.inner(player_area);
-                player_block.render(player_area, buf);
-                if inner_p.height > 0 && inner_p.width > 0 {
-                    let msg_y = inner_p.y + inner_p.height / 2;
-                    Paragraph::new("No players currently online")
-                        .alignment(Alignment::Center)
-                        .style(theme::text_muted())
-                        .render(Rect::new(inner_p.x, msg_y, inner_p.width, 1), buf);
-                }
+            self.right_tab_rects.clear();
+            let (tabs_area, body_area) = if inner_right.height >= 2 {
+                let split = Layout::default()
+                    .direction(Direction::Vertical)
+                    .constraints([Constraint::Length(1), Constraint::Min(1)])
+                    .split(inner_right);
+                (split[0], split[1])
             } else {
-                let selected_idx = self.table_state.selected();
-                let rows: Vec<Row> = if let Some(ref t) = self.telemetry {
-                    t.players
-                        .iter()
-                        .enumerate()
-                        .map(|(idx, p)| {
-                            let is_selected = selected_idx == Some(idx);
-                            let mut name_spans = vec![Span::styled(
-                                p.name.clone(),
-                                Style::default()
-                                    .fg(theme::FG_BRIGHT)
-                                    .add_modifier(Modifier::BOLD),
-                            )];
-                            if let Some(chip) = role_chip_span(&p.access_level, is_selected) {
-                                name_spans.push(Span::raw(" "));
-                                name_spans.push(chip);
-                            }
-                            let (hp_txt, hp_style) = format_hp_state(p);
-                            let idle_txt = format_idle_secs(p.idle_secs);
-                            let idle_style = if p.idle_secs < 5 {
-                                Style::default().fg(theme::POSITIVE)
-                            } else {
-                                theme::text_muted()
-                            };
-                            let row = Row::new(vec![
-                                Cell::from(Line::from(name_spans)),
-                                Cell::from(Span::styled(
-                                    format_character_summary(p),
-                                    theme::text(),
-                                )),
-                                Cell::from(Span::styled(hp_txt, hp_style)),
-                                Cell::from(Span::styled(p.room.clone(), theme::text_muted())),
-                                Cell::from(Span::styled(idle_txt, idle_style)),
-                            ]);
-                            if is_selected {
-                                row.style(Style::default().bg(theme::SURFACE))
-                            } else {
-                                row
-                            }
-                        })
-                        .collect()
-                } else {
-                    Vec::new()
-                };
+                (Rect::default(), inner_right)
+            };
 
-                let mut headers = vec![
-                    "Player".to_string(),
-                    "Character".to_string(),
-                    "HP / State".to_string(),
-                    "Room".to_string(),
-                    "Idle".to_string(),
-                ];
-                if self.player_sort_column < headers.len() {
-                    headers[self.player_sort_column].push_str(if self.player_sort_ascending {
-                        " ▲"
-                    } else {
-                        " ▼"
-                    });
+            if tabs_area.height == 1 {
+                let all_tabs = RightPaneTab::all();
+                let labels: Vec<String> = all_tabs
+                    .iter()
+                    .map(|tab| match tab {
+                        RightPaneTab::Players => format!("Players ({players_count})"),
+                        RightPaneTab::WorldAreas => {
+                            let n = self
+                                .telemetry
+                                .as_ref()
+                                .map(|t| t.area_stats.len())
+                                .unwrap_or(0);
+                            format!("World & Areas ({n})")
+                        }
+                        RightPaneTab::Staging => {
+                            let cnt = self
+                                .telemetry
+                                .as_ref()
+                                .map(|t| t.staging.added + t.staging.modified + t.staging.deleted)
+                                .unwrap_or(0);
+                            if cnt > 0 {
+                                format!("Staging ({cnt})")
+                            } else {
+                                "Staging".to_string()
+                            }
+                        }
+                    })
+                    .collect();
+                let mut tabs = Tabs::new(labels, all_tabs.to_vec()).with_variant(TabsStyle::Chips);
+                if let Some(active_idx) = all_tabs.iter().position(|&t| t == self.right_pane_tab) {
+                    tabs.select(active_idx);
                 }
+                let rects = tabs.tab_rects(tabs_area);
+                (&tabs).render(tabs_area, buf);
+                for (tab, rect) in all_tabs.iter().zip(rects) {
+                    self.right_tab_rects.push((*tab, rect));
+                }
+            }
 
-                let table = Table::new(rows, PLAYER_TABLE_CONSTRAINTS)
-                    .header(
-                        Row::new(headers).style(
-                            theme::text()
-                                .fg(theme::FG_BRIGHT)
-                                .add_modifier(Modifier::BOLD),
-                        ),
-                    )
-                    .block(player_block)
-                    .row_highlight_style(Style::default());
-
-                StatefulWidget::render(table, player_area, buf, &mut self.table_state);
+            match self.right_pane_tab {
+                RightPaneTab::Players => {
+                    self.render_players_tab(body_area, buf);
+                }
+                RightPaneTab::WorldAreas => {
+                    self.render_world_areas_tab(body_area, buf);
+                }
+                RightPaneTab::Staging => {
+                    self.render_staging_tab(body_area, buf, mouse_pos);
+                }
             }
         }
 
         // --- 3. Bottom Panel: Event Log Feed ---
         let log_block = pane_block("Server Logs", self.focused_pane == DashboardPane::Logs);
-        let inner_log = log_block.inner(chunks[2]);
-        Widget::render(log_block, chunks[2], buf);
+        let inner_log = log_block.inner(chunks[3]);
+        Widget::render(log_block, chunks[3], buf);
 
         if inner_log.height >= 2 {
             let show_filter_prompt = self.log_filter_prompt_active();
@@ -1104,36 +1268,434 @@ impl LiveDashboardScreen {
                     buf,
                     &self.log_stream.filter_text,
                     &self.log_stream.toast,
+                    self.log_stream.toast_is_error,
                     total,
                     raw_total,
                 );
             }
         }
 
-        // --- 4. Footer Action Bar ---
-        let hints: &[(&str, &str)] = match self.focused_pane {
-            DashboardPane::Logs => &[
-                ("Tab", "Pane"),
-                ("L", "Full Logs"),
-                ("/", "Filter"),
-                ("Space", "Pause"),
-                ("Ctrl+E", "Export"),
-                ("[/]", "Tab"),
-                ("C", "Settings"),
-            ],
-            DashboardPane::Players => &[
-                ("Tab", "Pane"),
-                ("↑/↓", "Select"),
-                ("Enter/Click", "Actions"),
-                ("I", "Inspect"),
-                ("T", "Teleport"),
-                ("Shift+K", "Kick"),
-                ("G", "Echo"),
-                ("S", "Shutdown"),
-                ("C", "Settings"),
-            ],
+        // --- 4. Optional ':' Immortal Command Bar ---
+        if self.command_bar.active && chunks[4].height == 1 {
+            let bar = chunks[4];
+            for x in bar.x..bar.x + bar.width {
+                if let Some(cell) = buf.cell_mut((x, bar.y)) {
+                    cell.set_char(' ');
+                    cell.set_style(Style::default().bg(theme::BG_DARK));
+                }
+            }
+            buf.set_string(bar.x, bar.y, " : ", theme::prompt_style());
+            let input_rect = Rect::new(bar.x + 3, bar.y, bar.width.saturating_sub(3), 1);
+            self.command_bar.input.render(
+                buf,
+                input_rect,
+                true,
+                Style::default().fg(theme::FG).bg(theme::BG_DARK),
+                Style::default().fg(theme::FG_MUTED).bg(theme::BG_DARK),
+            );
+        }
+
+        // --- 5. Footer Action Bar ---
+        let hints: &[(&str, &str)] = if self.command_bar.active {
+            &[("Enter", "Run"), ("↑/↓", "History"), ("Esc", "Close")]
+        } else {
+            match self.focused_pane {
+                DashboardPane::Logs => &[
+                    ("Tab", "Pane"),
+                    ("L", "Full Logs"),
+                    ("/", "Filter"),
+                    ("Space", "Pause"),
+                    ("Shift+C", "Clear"),
+                    ("Ctrl+E", "Export"),
+                    (":", "Command"),
+                    ("C", "Settings"),
+                ],
+                DashboardPane::Players => &[
+                    ("Tab", "Pane"),
+                    ("Enter/Click", "Actions"),
+                    ("I", "Inspect"),
+                    ("T", "Teleport"),
+                    ("P", "Staging"),
+                    (":", "Command"),
+                    ("G", "Echo"),
+                    ("S", "Shutdown"),
+                    ("C", "Settings"),
+                ],
+            }
         };
-        HintBar::new(hints).render(buf, chunks[3]);
+        HintBar::new(hints).render(buf, chunks[5]);
+    }
+
+    fn render_players_tab(&mut self, area: Rect, buf: &mut Buffer) {
+        let visible_players: Vec<OnlinePlayerInfo> =
+            self.visible_players().into_iter().cloned().collect();
+        let players_count = visible_players.len();
+        let filter_h = u16::from(self.player_filter.active || !self.player_filter.query.is_empty());
+        let (table_area, filter_area) = if filter_h == 1 && area.height >= 2 {
+            let split = Layout::default()
+                .direction(Direction::Vertical)
+                .constraints([Constraint::Min(1), Constraint::Length(1)])
+                .split(area);
+            (split[0], Some(split[1]))
+        } else {
+            (area, None)
+        };
+
+        if players_count == 0 {
+            if table_area.height > 0 && table_area.width > 0 {
+                let msg = if self.player_filter.query.is_empty() {
+                    "No players currently online"
+                } else {
+                    "No players match filter"
+                };
+                let msg_y = table_area.y + table_area.height / 2;
+                Paragraph::new(msg)
+                    .alignment(Alignment::Center)
+                    .style(theme::text_muted())
+                    .render(Rect::new(table_area.x, msg_y, table_area.width, 1), buf);
+            }
+        } else {
+            let selected_idx = self.table_state.selected();
+            let rows: Vec<Row> = visible_players
+                .iter()
+                .enumerate()
+                .map(|(idx, p)| {
+                    let is_selected = selected_idx == Some(idx);
+                    let chip_bg = if is_selected {
+                        theme::BG_DARK
+                    } else {
+                        theme::SURFACE
+                    };
+                    let mut name_spans = vec![Span::styled(
+                        p.name.clone(),
+                        Style::default()
+                            .fg(theme::FG_BRIGHT)
+                            .add_modifier(Modifier::BOLD),
+                    )];
+                    if let Some(chip) = role_chip_span(&p.access_level, is_selected) {
+                        name_spans.push(Span::raw(" "));
+                        name_spans.push(chip);
+                    }
+                    if p.is_linkdead {
+                        name_spans.push(Span::raw(" "));
+                        name_spans.push(Span::styled(
+                            " LD ",
+                            Style::default()
+                                .fg(theme::WARNING)
+                                .bg(chip_bg)
+                                .add_modifier(Modifier::BOLD),
+                        ));
+                    }
+                    if p.in_combat {
+                        name_spans.push(Span::raw(" "));
+                        name_spans.push(Span::styled(
+                            " ⚔ ",
+                            Style::default()
+                                .fg(theme::DANGER)
+                                .bg(chip_bg)
+                                .add_modifier(Modifier::BOLD),
+                        ));
+                    }
+                    if p.wizin > 0 {
+                        name_spans.push(Span::raw(" "));
+                        name_spans.push(Span::styled(
+                            format!(" W{} ", p.wizin),
+                            Style::default()
+                                .fg(theme::PRIMARY)
+                                .bg(chip_bg)
+                                .add_modifier(Modifier::BOLD),
+                        ));
+                    }
+                    if p.possessing.is_some() {
+                        name_spans.push(Span::raw(" "));
+                        name_spans.push(Span::styled(
+                            " MOB ",
+                            Style::default()
+                                .fg(theme::WARNING)
+                                .bg(chip_bg)
+                                .add_modifier(Modifier::BOLD),
+                        ));
+                    }
+                    let (hp_txt, hp_style) = format_hp_state(p);
+                    let idle_txt = format_idle_secs(p.idle_secs);
+                    let idle_style = if p.idle_secs < 5 {
+                        Style::default().fg(theme::POSITIVE)
+                    } else {
+                        theme::text_muted()
+                    };
+                    let row = Row::new(vec![
+                        Cell::from(Line::from(name_spans)),
+                        Cell::from(Span::styled(format_character_summary(p), theme::text())),
+                        Cell::from(Span::styled(hp_txt, hp_style)),
+                        Cell::from(Span::styled(p.room.clone(), theme::text_muted())),
+                        Cell::from(Span::styled(idle_txt, idle_style)),
+                    ]);
+                    if is_selected {
+                        row.style(Style::default().bg(theme::SURFACE))
+                    } else {
+                        row
+                    }
+                })
+                .collect();
+
+            let mut headers = vec![
+                "Player".to_string(),
+                "Character".to_string(),
+                "HP / State".to_string(),
+                "Room".to_string(),
+                "Idle".to_string(),
+            ];
+            if self.player_sort_column < headers.len() {
+                headers[self.player_sort_column].push_str(if self.player_sort_ascending {
+                    " ▲"
+                } else {
+                    " ▼"
+                });
+            }
+
+            let table = Table::new(rows, PLAYER_TABLE_CONSTRAINTS)
+                .header(
+                    Row::new(headers).style(
+                        theme::text()
+                            .fg(theme::FG_BRIGHT)
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                )
+                .row_highlight_style(Style::default());
+
+            StatefulWidget::render(table, table_area, buf, &mut self.table_state);
+        }
+
+        if let Some(f_area) = filter_area {
+            render_log_filter_prompt(
+                f_area,
+                buf,
+                &self.player_filter,
+                &None,
+                false,
+                players_count,
+                self.telemetry
+                    .as_ref()
+                    .map(|t| t.players.len())
+                    .unwrap_or(0),
+            );
+        }
+    }
+
+    fn render_world_areas_tab(&mut self, area: Rect, buf: &mut Buffer) {
+        let Some(ref t) = self.telemetry else {
+            Paragraph::new("No telemetry received yet")
+                .alignment(Alignment::Center)
+                .style(theme::text_muted())
+                .render(area, buf);
+            return;
+        };
+
+        let combats_h = if t.active_combats.is_empty() {
+            0
+        } else {
+            (t.active_combats.len() as u16 + 1).min(5)
+        };
+        let split = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([Constraint::Min(3), Constraint::Length(combats_h)])
+            .split(area);
+
+        if t.area_stats.is_empty() {
+            Paragraph::new("No active areas")
+                .alignment(Alignment::Center)
+                .style(theme::text_muted())
+                .render(split[0], buf);
+        } else {
+            let sel = self.area_table_state.selected();
+            let rows: Vec<Row> = t
+                .area_stats
+                .iter()
+                .enumerate()
+                .map(|(i, a)| {
+                    let row = Row::new(vec![
+                        Cell::from(Span::styled(a.area.clone(), theme::text_bright())),
+                        Cell::from(Span::styled(a.players.to_string(), theme::text())),
+                        Cell::from(Span::styled(a.mobs.to_string(), theme::text())),
+                        Cell::from(Span::styled(
+                            a.in_combat.to_string(),
+                            if a.in_combat > 0 {
+                                Style::default().fg(theme::DANGER)
+                            } else {
+                                theme::text_muted()
+                            },
+                        )),
+                        Cell::from(Span::styled(a.weather.clone(), theme::text_muted())),
+                    ]);
+                    if sel == Some(i) {
+                        row.style(Style::default().bg(theme::SURFACE))
+                    } else {
+                        row
+                    }
+                })
+                .collect();
+            let table = Table::new(
+                rows,
+                [
+                    Constraint::Fill(1),
+                    Constraint::Length(8),
+                    Constraint::Length(6),
+                    Constraint::Length(7),
+                    Constraint::Length(12),
+                ],
+            )
+            .header(
+                Row::new(vec!["Area", "Players", "Mobs", "Combat", "Weather"]).style(
+                    theme::text()
+                        .fg(theme::FG_BRIGHT)
+                        .add_modifier(Modifier::BOLD),
+                ),
+            )
+            .row_highlight_style(Style::default());
+            StatefulWidget::render(table, split[0], buf, &mut self.area_table_state);
+        }
+
+        if combats_h > 0 && split[1].height > 0 {
+            let mut items = Vec::new();
+            items.push(ListItem::new(Line::from(Span::styled(
+                "Active Combats:",
+                Style::default()
+                    .fg(theme::DANGER)
+                    .add_modifier(Modifier::BOLD),
+            ))));
+            for c in t.active_combats.iter().take((combats_h - 1) as usize) {
+                items.push(ListItem::new(Line::from(format!(
+                    "  ⚔ {} ({}%) ↔ {} ({}%)  [{}]",
+                    c.attacker, c.attacker_hp_pct, c.target, c.target_hp_pct, c.room
+                ))));
+            }
+            Widget::render(List::new(items), split[1], buf);
+        }
+    }
+
+    fn render_staging_tab(&mut self, area: Rect, buf: &mut Buffer, mouse_pos: Option<(u16, u16)>) {
+        self.staging_state.btn_rects.clear();
+        if area.height < 2 || area.width < 12 {
+            return;
+        }
+        let split = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([
+                Constraint::Length(1),
+                Constraint::Min(1),
+                Constraint::Length(1),
+            ])
+            .split(area);
+
+        // Header summary line
+        let cls_span = match self.staging_state.classification.as_deref() {
+            Some("restart_required") => Span::styled(
+                " Restart Required ",
+                Style::default()
+                    .fg(theme::WARNING)
+                    .bg(theme::SURFACE)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Some("hot_safe") => Span::styled(
+                " Hot-Safe ",
+                Style::default()
+                    .fg(theme::POSITIVE)
+                    .bg(theme::SURFACE)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            _ => Span::styled(" Clean ", theme::text_muted()),
+        };
+        let header = Line::from(vec![
+            Span::styled("Status: ", theme::text_muted()),
+            cls_span,
+            Span::styled(
+                format!(
+                    "  +{} ~{} -{}",
+                    self.staging_state.added.len(),
+                    self.staging_state.modified.len(),
+                    self.staging_state.deleted.len()
+                ),
+                theme::text(),
+            ),
+        ]);
+        Paragraph::new(header).render(split[0], buf);
+
+        // Diff file list
+        if self.staging_state.loading {
+            Paragraph::new("Fetching staging status...")
+                .style(theme::text_muted())
+                .render(split[1], buf);
+        } else if let Some(ref err) = self.staging_state.error {
+            Paragraph::new(format!("Error: {err}"))
+                .style(Style::default().fg(theme::DANGER))
+                .render(split[1], buf);
+        } else {
+            let mut lines: Vec<ListItem> = Vec::new();
+            for p in &self.staging_state.added {
+                lines.push(ListItem::new(Span::styled(
+                    format!(" + {p}"),
+                    Style::default().fg(theme::POSITIVE),
+                )));
+            }
+            for p in &self.staging_state.modified {
+                lines.push(ListItem::new(Span::styled(
+                    format!(" ~ {p}"),
+                    Style::default().fg(theme::WARNING),
+                )));
+            }
+            for p in &self.staging_state.deleted {
+                lines.push(ListItem::new(Span::styled(
+                    format!(" - {p}"),
+                    Style::default().fg(theme::DANGER),
+                )));
+            }
+            for r in &self.staging_state.reasons {
+                lines.push(ListItem::new(Span::styled(
+                    format!(" · {r}"),
+                    theme::text_muted(),
+                )));
+            }
+            if lines.is_empty() {
+                lines.push(ListItem::new(Span::styled(
+                    " No staged changes. Live content matches disk.",
+                    theme::text_muted(),
+                )));
+            }
+            Widget::render(List::new(lines), split[1], buf);
+        }
+
+        // Action buttons
+        let buttons = [
+            ("refresh", Button::new("Refresh", ButtonVariant::Neutral)),
+            (
+                "commit",
+                Button::new("Commit / Publish", ButtonVariant::Default),
+            ),
+            (
+                "discard",
+                Button::new("Discard All", ButtonVariant::Destructive),
+            ),
+        ];
+        let mut x = split[2].x;
+        let y = split[2].y;
+        for (id, btn) in buttons {
+            if x + btn.width() > split[2].x + split[2].width {
+                break;
+            }
+            let hovered = mouse_pos.is_some_and(|(c, r)| r == y && c >= x && c < x + btn.width());
+            let rect = btn.render(
+                buf,
+                x,
+                y,
+                if hovered {
+                    ButtonState::Active
+                } else {
+                    ButtonState::Inactive
+                },
+            );
+            self.staging_state.btn_rects.push((id, rect));
+            x += btn.width() + 2;
+        }
     }
 
     fn render_offline_connect_card(
@@ -1277,6 +1839,7 @@ impl LiveDashboardScreen {
                 buf,
                 &self.log_stream.filter_text,
                 &self.log_stream.toast,
+                self.log_stream.toast_is_error,
                 total,
                 self.logs.len(),
             );

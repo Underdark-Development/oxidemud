@@ -32,8 +32,11 @@ pub struct CommandPalette {
     pub selected_index: usize,
     pub scroll_offset: usize,
     pub items: Vec<PaletteItem>,
+    contextual_items: Vec<PaletteItem>,
     pub item_rects: Vec<Rect>,
     pub hovered_index: Option<usize>,
+    follow_selection: bool,
+    last_list_height: usize,
 }
 
 impl CommandPalette {
@@ -215,8 +218,11 @@ impl CommandPalette {
             selected_index: 0,
             scroll_offset: 0,
             items,
+            contextual_items: Vec::new(),
             item_rects: Vec::new(),
             hovered_index: None,
+            follow_selection: true,
+            last_list_height: 11,
         }
     }
 
@@ -224,20 +230,42 @@ impl CommandPalette {
         self.input.clear();
         self.selected_index = 0;
         self.scroll_offset = 0;
+        self.contextual_items.clear();
         self.item_rects.clear();
         self.hovered_index = None;
+        self.follow_selection = true;
+    }
+
+    pub fn reset_with_contextual(&mut self, contextual: Vec<(String, CommandAction)>) {
+        self.reset();
+        self.contextual_items = contextual
+            .into_iter()
+            .filter(|(_, action)| !matches!(action, CommandAction::Separator))
+            .map(|(label, action)| PaletteItem::new(&label, None, action))
+            .collect();
+    }
+
+    fn all_items(&self) -> Vec<PaletteItem> {
+        if self.contextual_items.is_empty() {
+            return self.items.clone();
+        }
+        let mut combined = Vec::with_capacity(self.contextual_items.len() + self.items.len());
+        combined.extend(self.contextual_items.iter().cloned());
+        combined.extend(self.items.iter().cloned());
+        combined
     }
 
     pub fn filtered_items(&self) -> Vec<PaletteItem> {
+        let source = self.all_items();
         if self.input.is_empty() {
-            return self.items.clone();
+            return source;
         }
 
-        let mut scored: Vec<(usize, PaletteItem)> = self
-            .items
-            .iter()
+        let mut scored: Vec<(usize, PaletteItem)> = source
+            .into_iter()
             .filter_map(|item| {
-                match_score(&item.label, &self.input).map(|score| (score, item.clone()))
+                let score = match_score(&item.label, &self.input)?;
+                Some((score, item))
             })
             .collect();
 
@@ -247,6 +275,7 @@ impl CommandPalette {
     }
 
     pub fn ensure_selected_visible(&mut self, list_height: usize) {
+        self.follow_selection = true;
         let filtered_len = self.filtered_items().len();
         if filtered_len == 0 || list_height == 0 {
             self.scroll_offset = 0;
@@ -270,7 +299,7 @@ impl CommandPalette {
             self.scroll_offset = 0;
         }
 
-        let list_height = 11; // Standard palette height minus borders/prompt/sep
+        let list_height = self.last_list_height.max(1);
 
         match key.code {
             KeyCode::Up => {
@@ -320,18 +349,23 @@ impl CommandPalette {
                 }
             }
             KeyCode::Char(c) => {
-                if key.modifiers.contains(KeyModifiers::CONTROL) {
+                if key
+                    .modifiers
+                    .intersects(KeyModifiers::CONTROL | KeyModifiers::SUPER)
+                {
                     return None;
                 }
                 self.input.push(c);
                 self.selected_index = 0;
                 self.scroll_offset = 0;
+                self.follow_selection = true;
                 None
             }
             KeyCode::Backspace => {
                 self.input.pop();
                 self.selected_index = 0;
                 self.scroll_offset = 0;
+                self.follow_selection = true;
                 None
             }
             _ => None,
@@ -344,14 +378,16 @@ impl CommandPalette {
         match mouse.kind {
             MouseEventKind::ScrollUp => {
                 if self.scroll_offset > 0 {
+                    self.follow_selection = false;
                     self.scroll_offset -= 1;
                 }
                 None
             }
             MouseEventKind::ScrollDown => {
-                let list_height = 11;
+                let list_height = self.last_list_height.max(1);
                 let max_scroll = filtered.len().saturating_sub(list_height);
                 if self.scroll_offset < max_scroll {
+                    self.follow_selection = false;
                     self.scroll_offset += 1;
                 }
                 None
@@ -393,7 +429,7 @@ impl CommandPalette {
                 " Command Palette ",
                 theme::text().add_modifier(Modifier::BOLD),
             ))
-            .style(theme::canvas_style());
+            .style(Style::default().bg(theme::BG_DARK));
         let inner = block.inner(palette_area);
         block.render(palette_area, buf);
 
@@ -401,30 +437,38 @@ impl CommandPalette {
             for ix in inner.x..inner.x + inner.width {
                 if let Some(cell) = buf.cell_mut((ix, iy)) {
                     cell.set_char(' ');
-                    cell.set_bg(theme::BG);
+                    cell.set_bg(theme::BG_DARK);
                 }
             }
         }
 
-        if inner.height < 3 {
+        if inner.height < 3 || inner.width < 4 {
             return;
         }
 
         let prompt = "> ";
         buf.set_string(inner.x, inner.y, prompt, theme::prompt_style());
 
+        let max_input_chars = inner.width.saturating_sub(3) as usize;
         if self.input.is_empty() {
+            let ph: String = "Search commands...".chars().take(max_input_chars).collect();
             buf.set_string(
                 inner.x + 2,
                 inner.y,
-                "Search commands...",
-                Style::default().fg(theme::FG_FAINT),
+                ph,
+                Style::default().fg(theme::FG_FAINT).bg(theme::BG_DARK),
             );
         } else {
-            buf.set_string(inner.x + 2, inner.y, &self.input, theme::text());
+            let input_disp: String = self.input.chars().take(max_input_chars).collect();
+            buf.set_string(
+                inner.x + 2,
+                inner.y,
+                input_disp,
+                Style::default().fg(theme::FG).bg(theme::BG_DARK),
+            );
         }
 
-        let cursor_x = inner.x + 2 + self.input.chars().count() as u16;
+        let cursor_x = inner.x + 2 + self.input.chars().count().min(max_input_chars) as u16;
         if cursor_x < inner.x + inner.width {
             if let Some(cell) = buf.cell_mut((cursor_x, inner.y)) {
                 cell.set_bg(theme::HOVER);
@@ -437,6 +481,7 @@ impl CommandPalette {
             if let Some(cell) = buf.cell_mut((ix, sep_y)) {
                 cell.set_char('─');
                 cell.set_fg(theme::FG_MUTED);
+                cell.set_bg(theme::BG_DARK);
             }
         }
 
@@ -444,12 +489,18 @@ impl CommandPalette {
         let filtered = self.filtered_items();
         let list_y = sep_y + 1;
         let list_height = inner.height.saturating_sub(2) as usize;
+        self.last_list_height = list_height.max(1);
 
         if self.selected_index >= filtered.len() {
             self.selected_index = 0;
             self.scroll_offset = 0;
         }
-        self.ensure_selected_visible(list_height);
+        if self.follow_selection {
+            self.ensure_selected_visible(list_height);
+        } else {
+            let max_scroll = filtered.len().saturating_sub(list_height);
+            self.scroll_offset = self.scroll_offset.min(max_scroll);
+        }
 
         self.item_rects.clear();
         self.hovered_index = None;
@@ -488,13 +539,16 @@ impl CommandPalette {
                 }
             }
 
-            let display_label = format!(" {}", item.label);
+            let label_max = row_rect.width as usize;
+            let display_label: String =
+                format!(" {}", item.label).chars().take(label_max).collect();
             buf.set_string(row_rect.x, item_y, &display_label, style);
 
             if let Some(ref sc) = item.shortcut {
                 let sc_str = format!("{} ", sc);
-                let sc_x = (row_rect.x + row_rect.width).saturating_sub(sc_str.len() as u16);
-                if sc_x > row_rect.x + display_label.len() as u16 {
+                let sc_w = sc_str.chars().count() as u16;
+                let sc_x = (row_rect.x + row_rect.width).saturating_sub(sc_w);
+                if sc_x > row_rect.x + display_label.chars().count() as u16 {
                     buf.set_string(sc_x, item_y, &sc_str, style);
                 }
             }
@@ -519,7 +573,7 @@ fn match_score(label: &str, query: &str) -> Option<usize> {
         return Some(1000);
     }
     if let Some(idx) = label_lower.find(&query_lower) {
-        return Some(500 - idx);
+        return Some(500usize.saturating_sub(idx));
     }
     let mut score = 0;
     let mut label_chars = label_lower.chars().enumerate();
@@ -541,7 +595,7 @@ fn match_score(label: &str, query: &str) -> Option<usize> {
             return None;
         }
     }
-    if matched_chars == query_lower.len() {
+    if matched_chars == query_lower.chars().count() {
         Some(score.max(1))
     } else {
         None

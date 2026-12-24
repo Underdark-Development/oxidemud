@@ -1160,7 +1160,7 @@ mod tests {
             Experience(1000),
             LearnedSkills::new(),
             PlayerState::Resting(RestState::Standing),
-            Position::new(Entity::from(hecs::Entity::DANGLING)),
+            Position::new(hecs::Entity::DANGLING),
         ));
 
         (world, actor, templates)

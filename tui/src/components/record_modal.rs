@@ -110,8 +110,10 @@ impl RecordField {
 pub struct RecordModal {
     pub modal: Modal,
     pub fields: Vec<RecordField>,
+    pub preserved_fields: Vec<(String, Value)>,
     pub focused_index: usize, // 0..fields.len() for fields, fields.len() for button bar
     pub scroll_offset: usize,
+    follow_focus: bool,
     pub field_rects: Vec<(usize, Rect)>,
     pub chip_rects: Vec<(usize, usize, Rect)>, // (field_idx, option_or_tag_idx, rect)
     pub tag_input_rects: Vec<(usize, Rect)>,   // (field_idx, permanent tag input rect)
@@ -133,8 +135,10 @@ impl RecordModal {
         Self {
             modal,
             fields,
+            preserved_fields: Vec::new(),
             focused_index: 0,
             scroll_offset: 0,
+            follow_focus: true,
             field_rects: Vec::new(),
             chip_rects: Vec::new(),
             tag_input_rects: Vec::new(),
@@ -189,6 +193,7 @@ impl RecordModal {
         catalog: &CatalogContext,
     ) -> Self {
         let mut fields = Vec::new();
+        let mut preserved_fields = Vec::new();
 
         for (key, val) in table {
             let label = humanize_key(key);
@@ -214,6 +219,13 @@ impl RecordModal {
                     fields.push(RecordField::new(key, label, RecordFieldValue::Bool(*b)));
                 }
                 Value::Array(arr) => {
+                    // Preserve arrays containing nested tables/non-strings (e.g. SetDef.bonuses
+                    // conditions & effects) so saving a record never wipes them.
+                    let has_non_string = arr.iter().any(|v| !v.is_str());
+                    if !arr.is_empty() && has_non_string {
+                        preserved_fields.push((key.clone(), val.clone()));
+                        continue;
+                    }
                     let clean = key.trim();
                     let string_items: Vec<String> = arr
                         .iter()
@@ -267,6 +279,7 @@ impl RecordModal {
                 }
                 Value::Table(sub_table) => {
                     // Flatten sub-table scalars (e.g. min, max in count)
+                    let mut had_complex = false;
                     for (sub_k, sub_v) in sub_table {
                         let composite_key = format!("{key}.{sub_k}");
                         let composite_label = format!("{label} {}", humanize_key(sub_k));
@@ -289,27 +302,40 @@ impl RecordModal {
                                 composite_label,
                                 RecordFieldValue::Bool(*b),
                             )),
-                            _ => {}
+                            _ => {
+                                had_complex = true;
+                            }
                         }
                     }
+                    if had_complex {
+                        preserved_fields.push((key.clone(), val.clone()));
+                    }
                 }
-                _ => {}
+                _ => {
+                    preserved_fields.push((key.clone(), val.clone()));
+                }
             }
         }
 
-        Self::from_fields(
+        let mut modal = Self::from_fields(
             title,
             fields,
             vec![
                 Button::new("Cancel", ButtonVariant::Neutral),
                 Button::new("Save", ButtonVariant::Default),
             ],
-        )
+        );
+        modal.preserved_fields = preserved_fields;
+        modal
     }
 
     /// Exports modified values back into a TOML Table.
     pub fn to_toml_table(&self) -> toml::map::Map<String, Value> {
         let mut map = toml::map::Map::new();
+
+        for (k, v) in &self.preserved_fields {
+            map.insert(k.clone(), v.clone());
+        }
 
         for field in &self.fields {
             if let Some((parent_k, child_k)) = field.key.split_once('.') {
@@ -419,7 +445,7 @@ impl RecordModal {
         }
         self.content_height_cached = total_vrows;
 
-        if self.focused_index < self.fields.len() {
+        if self.follow_focus && self.focused_index < self.fields.len() {
             let f_start = field_starts[self.focused_index];
             let f_end =
                 f_start + self.field_height(&self.fields[self.focused_index], inner_w) as usize;
@@ -750,7 +776,12 @@ impl RecordModal {
                         }
                         return None;
                     }
-                    KeyCode::Tab | KeyCode::BackTab | KeyCode::Up | KeyCode::Down => {}
+                    KeyCode::Tab
+                    | KeyCode::BackTab
+                    | KeyCode::Up
+                    | KeyCode::Down
+                    | KeyCode::Left
+                    | KeyCode::Right => {}
                     _ => {
                         input.handle_key(key);
                         return None;
@@ -762,6 +793,7 @@ impl RecordModal {
         match key.code {
             KeyCode::Esc => Some(false),
             KeyCode::Tab | KeyCode::Down => {
+                self.follow_focus = true;
                 if self.focused_index < self.fields.len() {
                     self.focused_index += 1;
                     if self.focused_index == self.fields.len() {
@@ -771,6 +803,7 @@ impl RecordModal {
                 None
             }
             KeyCode::BackTab | KeyCode::Up => {
+                self.follow_focus = true;
                 if self.focused_index > 0 {
                     self.focused_index -= 1;
                 }
@@ -947,10 +980,12 @@ impl RecordModal {
 
         match mouse.kind {
             MouseEventKind::ScrollUp => {
+                self.follow_focus = false;
                 self.scroll_offset = self.scroll_offset.saturating_sub(2);
                 return None;
             }
             MouseEventKind::ScrollDown => {
+                self.follow_focus = false;
                 let max_scroll = self.content_height_cached.saturating_sub(4);
                 self.scroll_offset = (self.scroll_offset + 2).min(max_scroll);
                 return None;
@@ -1077,6 +1112,8 @@ fn select_options_for_field(
     let arr = array_path.trim();
     let mut opts = match clean {
         "event" => vec![
+            "ai",
+            "say",
             "on_hit",
             "on_equip",
             "on_unequip",
@@ -1090,6 +1127,7 @@ fn select_options_for_field(
         .into_iter()
         .map(String::from)
         .collect(),
+        "cast" => catalog.skills.clone(),
         "target" => vec!["target", "self", "room", "attacker"]
             .into_iter()
             .map(String::from)
@@ -1106,6 +1144,21 @@ fn select_options_for_field(
             .into_iter()
             .map(String::from)
             .collect(),
+        "room" if arr == "spawns" && !catalog.rooms.is_empty() => {
+            // Area spawns validate against bare room_id within the area.
+            let mut bare: Vec<String> = catalog
+                .rooms
+                .iter()
+                .map(|rk| {
+                    rk.split_once(':')
+                        .map(|(_, r)| r.to_string())
+                        .unwrap_or_else(|| rk.clone())
+                })
+                .collect();
+            bare.sort();
+            bare.dedup();
+            bare
+        }
         "room" | "dest" if !catalog.rooms.is_empty() => catalog.rooms.clone(),
         "item" | "item_template_id" if !catalog.items.is_empty() => catalog.items.clone(),
         "mob" | "npc" if !catalog.mobs.is_empty() => catalog.mobs.clone(),
@@ -1355,6 +1408,41 @@ mod tests {
                 Value::String("indoors".to_string()),
                 Value::String("safe".to_string()),
             ]))
+        );
+    }
+
+    #[test]
+    fn nested_table_arrays_are_preserved_on_roundtrip() {
+        let raw = r#"
+            min_pieces = 2
+            [[conditions]]
+            type = "equipped"
+            [[effects]]
+            stat = "strength"
+            amount = 2
+        "#;
+        let table: toml::map::Map<String, Value> = toml::from_str(raw).unwrap();
+        let modal = RecordModal::from_toml_table_for_array(
+            "Edit Set Bonus",
+            "bonuses",
+            &table,
+            &CatalogContext::default(),
+        );
+        let exported = modal.to_toml_table();
+        assert_eq!(exported.get("min_pieces"), Some(&Value::Integer(2)));
+        assert_eq!(
+            exported
+                .get("conditions")
+                .and_then(|v| v.as_array())
+                .map(|a| a.len()),
+            Some(1)
+        );
+        assert_eq!(
+            exported
+                .get("effects")
+                .and_then(|v| v.as_array())
+                .map(|a| a.len()),
+            Some(1)
         );
     }
 }

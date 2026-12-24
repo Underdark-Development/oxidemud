@@ -32,14 +32,15 @@ use content_rpc::{
     validate_content_write_bounds, write_content_sync,
 };
 use rest::{
-    get_character_state, imm_advance, imm_advance_core, imm_damage, imm_damage_core,
-    imm_force_command, imm_force_command_core, imm_gecho, imm_gecho_core, imm_heal, imm_heal_core,
-    imm_kick, imm_kick_core, imm_kill, imm_kill_core, imm_load_item, imm_load_item_core,
-    imm_load_mob, imm_load_mob_core, imm_purge_room, imm_purge_room_core, imm_put_item,
-    imm_put_item_core, imm_revive, imm_revive_core, imm_set_alignment, imm_set_alignment_core,
-    imm_set_faction, imm_set_faction_core, imm_set_stat, imm_set_stat_core, imm_shutdown,
-    imm_shutdown_core, imm_stat, imm_stat_core, imm_teleport, imm_teleport_core, list_players,
-    load_player_data_from_db,
+    get_character_state, get_character_state_for_user, imm_advance, imm_advance_core,
+    imm_cancel_shutdown_core, imm_damage, imm_damage_core, imm_force_command,
+    imm_force_command_core, imm_gecho, imm_gecho_core, imm_heal, imm_heal_core, imm_kick,
+    imm_kick_core, imm_kill, imm_kill_core, imm_load_item, imm_load_item_core, imm_load_mob,
+    imm_load_mob_core, imm_purge_room, imm_purge_room_core, imm_put_item, imm_put_item_core,
+    imm_revive, imm_revive_core, imm_set_alignment, imm_set_alignment_core, imm_set_faction,
+    imm_set_faction_core, imm_set_stat, imm_set_stat_core, imm_shutdown, imm_shutdown_core,
+    imm_stat, imm_stat_core, imm_teleport, imm_teleport_core, list_players_filtered,
+    list_players_for_user, load_player_data_from_db,
 };
 #[cfg(test)]
 use sim_rpc::{MAX_CONCURRENT_SIMS, SIM_SEMAPHORE};
@@ -179,6 +180,12 @@ struct ShutdownParams {
     delay_mins: Option<u32>,
 }
 
+#[derive(Debug, serde::Deserialize)]
+struct CancelShutdownParams {
+    #[serde(default)]
+    confirm: bool,
+}
+
 /// Authenticated identity attached to requests by `auth_middleware` so
 /// WebSocket handlers can enforce per-method RBAC.
 #[derive(Clone)]
@@ -211,6 +218,14 @@ pub async fn start_api_server(
         );
     }
 
+    if !ip.is_loopback() && has_tls_config && !allow_insecure {
+        tracing::warn!(
+            "API server TLS settings are configured for {}, but native TLS serving is not yet enabled; \
+             place a TLS-terminating reverse proxy in front of this listener.",
+            bind_addr
+        );
+    }
+
     if !ip.is_loopback() && !has_tls_config {
         tracing::warn!(
             "API server bound to a public interface ({}) with allow_insecure_http=true. \
@@ -223,7 +238,7 @@ pub async fn start_api_server(
         .route("/ws/play", get(ws_play_handler))
         .route("/ws/spade", get(ws_spade_handler))
         .route("/ws/rpc", get(ws_rpc_handler))
-        .route("/api/players", get(list_players))
+        .route("/api/players", get(list_players_for_user))
         .route("/api/character/:name", get(get_character_state))
         .route("/api/imm/put_item", post(imm_put_item))
         .route("/api/imm/teleport", post(imm_teleport))

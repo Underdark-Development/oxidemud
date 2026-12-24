@@ -22,8 +22,8 @@ pub(super) const MAX_CONCURRENT_SIMS: usize = 2;
 const SIM_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Concurrency limiter shared across all `simulate.*` RPC calls.
-pub(super) static SIM_SEMAPHORE: tokio::sync::Semaphore =
-    tokio::sync::Semaphore::const_new(MAX_CONCURRENT_SIMS);
+pub(super) static SIM_SEMAPHORE: std::sync::LazyLock<Arc<tokio::sync::Semaphore>> =
+    std::sync::LazyLock::new(|| Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_SIMS)));
 
 type CachedRegistry = (PathBuf, u64, Arc<TemplateRegistry>);
 static REGISTRY_CACHE: OnceLock<Mutex<Option<CachedRegistry>>> = OnceLock::new();
@@ -204,7 +204,7 @@ async fn run_blocking_sim<F>(work: F) -> Result<serde_json::Value, RpcErrorBody>
 where
     F: FnOnce() -> Result<String, RpcErrorBody> + Send + 'static,
 {
-    let _permit = SIM_SEMAPHORE.try_acquire().map_err(|_| {
+    let permit = SIM_SEMAPHORE.clone().try_acquire_owned().map_err(|_| {
         rpc_error(
             ERR_SIM_BUSY,
             "simulation server busy: too many concurrent simulations, please retry shortly",
@@ -212,7 +212,10 @@ where
         )
     })?;
 
-    let handle = tokio::task::spawn_blocking(work);
+    let handle = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        work()
+    });
     let output = match tokio::time::timeout(SIM_TIMEOUT, handle).await {
         Ok(Ok(res)) => res?,
         Ok(Err(e)) => {

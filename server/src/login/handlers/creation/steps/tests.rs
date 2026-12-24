@@ -183,7 +183,7 @@ fn test_deity_filtering() {
 
 #[tokio::test]
 async fn test_spawn_key_healing() {
-    let _lock_guard = crate::server::TEMPLATE_TEST_LOCK.lock().unwrap();
+    let _lock_guard = crate::server::TEMPLATE_TEST_LOCK.lock().await;
     use oxide_core::templates::{AreaTemplate, SpawnEntry};
     use std::collections::HashMap;
 
@@ -308,7 +308,7 @@ async fn test_spawn_key_healing() {
 
 #[tokio::test]
 async fn test_load_character_falls_back_to_void_with_no_spawns() {
-    let _lock_guard = crate::server::TEMPLATE_TEST_LOCK.lock().unwrap();
+    let _lock_guard = crate::server::TEMPLATE_TEST_LOCK.lock().await;
     crate::server::init_templates_for_test(TemplateRegistry::new());
 
     let db = Mutex::new(oxide_data::Database::open_in_memory().unwrap());
@@ -380,7 +380,7 @@ async fn test_load_character_falls_back_to_void_with_no_spawns() {
 
 #[tokio::test]
 async fn test_load_character_keeps_void_spawn_when_content_spawns_exist() {
-    let _lock_guard = crate::server::TEMPLATE_TEST_LOCK.lock().unwrap();
+    let _lock_guard = crate::server::TEMPLATE_TEST_LOCK.lock().await;
     use oxide_core::templates::{AreaTemplate, SpawnEntry};
     use std::collections::HashMap;
 
@@ -608,7 +608,7 @@ fn test_alignment_setting() {
 
 #[tokio::test]
 async fn test_load_character_restores_durability_and_stance() {
-    let _lock_guard = crate::server::TEMPLATE_TEST_LOCK.lock().unwrap();
+    let _lock_guard = crate::server::TEMPLATE_TEST_LOCK.lock().await;
     let mut registry = TemplateRegistry::new();
     registry.items.insert(
         "iron_sword".to_string(),
@@ -704,7 +704,7 @@ async fn test_load_character_restores_durability_and_stance() {
 
 #[tokio::test]
 async fn test_finalize_character_attaches_all_expected_components() {
-    let _lock_guard = crate::server::TEMPLATE_TEST_LOCK.lock().unwrap();
+    let _lock_guard = crate::server::TEMPLATE_TEST_LOCK.lock().await;
     let mut registry = TemplateRegistry::new();
     let class_t = oxide_core::templates::ClassTemplate {
         id: "warrior".to_string(),

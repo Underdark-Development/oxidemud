@@ -135,12 +135,19 @@ pub(super) async fn content_commit_method(
         .and_then(|p| p.get("auto_restart"))
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
-    let delay_mins = req
-        .params
-        .as_ref()
-        .and_then(|p| p.get("delay_mins"))
-        .and_then(|v| v.as_u64())
-        .map(|v| v.min(u32::MAX as u64) as u32);
+    let delay_mins = match req.params.as_ref().and_then(|p| p.get("delay_mins")) {
+        None | Some(serde_json::Value::Null) => None,
+        Some(v) => match v.as_u64() {
+            Some(n) if n <= u32::MAX as u64 => Some(n as u32),
+            _ => {
+                return Err(rpc_error(
+                    ERR_INVALID_PARAMS,
+                    "invalid params: 'delay_mins' must be a non-negative integer",
+                    None,
+                ))
+            }
+        },
+    };
     super::staging::commit_staged_async(&content_dir, user, auto_restart, delay_mins).await
 }
 

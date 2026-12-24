@@ -313,8 +313,10 @@ fn build_offline_app(screen_arg: Option<&str>) -> App {
         args.push(s.to_string());
     }
     let cli = Config::parse_from_args(args);
-    let mut file_config = SpadeConfig::default();
-    file_config.content_path = content_dir();
+    let file_config = SpadeConfig {
+        content_path: content_dir(),
+        ..Default::default()
+    };
     App::new(cli, file_config)
 }
 
@@ -768,6 +770,7 @@ fn capture_live_dashboard(out_dir: &Path) {
             hp_max: 420,
             is_ghost: false,
             access_level: "Admin".into(),
+            ..Default::default()
         },
         OnlinePlayerInfo {
             name: "Elena".into(),
@@ -781,6 +784,7 @@ fn capture_live_dashboard(out_dir: &Path) {
             hp_max: 410,
             is_ghost: false,
             access_level: "Immortal".into(),
+            ..Default::default()
         },
         OnlinePlayerInfo {
             name: "Kaelen".into(),
@@ -794,6 +798,7 @@ fn capture_live_dashboard(out_dir: &Path) {
             hp_max: 290,
             is_ghost: false,
             access_level: "Builder".into(),
+            ..Default::default()
         },
         OnlinePlayerInfo {
             name: "Lyra".into(),
@@ -807,6 +812,8 @@ fn capture_live_dashboard(out_dir: &Path) {
             hp_max: 165,
             is_ghost: false,
             access_level: "Player".into(),
+            in_combat: true,
+            ..Default::default()
         },
         OnlinePlayerInfo {
             name: "Thorne".into(),
@@ -820,6 +827,7 @@ fn capture_live_dashboard(out_dir: &Path) {
             hp_max: 260,
             is_ghost: false,
             access_level: "Player".into(),
+            ..Default::default()
         },
         OnlinePlayerInfo {
             name: "Vexis".into(),
@@ -833,6 +841,7 @@ fn capture_live_dashboard(out_dir: &Path) {
             hp_max: 110,
             is_ghost: false,
             access_level: "Player".into(),
+            ..Default::default()
         },
     ];
 
@@ -872,6 +881,7 @@ fn capture_live_dashboard(out_dir: &Path) {
         game_time: "Day 14 of Frostfall, 19:42 (Dusk)".into(),
         players,
         logs: sample_logs.clone(),
+        ..Default::default()
     };
 
     let dash_screen = &mut app.screens[ScreenId::LiveDashboard.as_index()];

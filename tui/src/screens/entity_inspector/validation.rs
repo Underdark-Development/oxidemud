@@ -234,7 +234,8 @@ impl EntityInspectorScreen {
             try_parse_category(&category, content).unwrap_or(Ok(()))
         });
         if self.raw_editor.error.is_none() {
-            if let Err(err) = self.validate_toml(&self.raw_editor.to_string_content()) {
+            let content = self.raw_editor.to_string_content();
+            if let Err(err) = self.validate_toml(&content) {
                 self.raw_editor.error = Some(raw_editor::RawEditorError {
                     line: 0,
                     col: 0,
@@ -243,8 +244,21 @@ impl EntityInspectorScreen {
                 });
                 return;
             }
+            // Validate semantic rules against a candidate registry containing the live buffer.
+            let mut candidate = self.registry.clone();
+            crate::screens::entities::insert_draft_into_registry(
+                &mut candidate,
+                &self.category,
+                &self.template_id,
+                &content,
+            );
+            let saved_registry = std::mem::replace(&mut self.registry, candidate);
             let sem_errors = self.validate_entity();
-            if let Some(err) = sem_errors.first() {
+            self.registry = saved_registry;
+            if let Some(err) = sem_errors
+                .iter()
+                .find(|e| !e.to_ascii_lowercase().starts_with("warning:"))
+            {
                 self.raw_editor.error = Some(raw_editor::RawEditorError {
                     line: 0,
                     col: 0,
@@ -271,11 +285,10 @@ impl EntityInspectorScreen {
         let base_seg = last_seg.split('[').next().unwrap_or(last_seg);
 
         match base_seg {
-            "item_type" => Some(
+            "item_type" | "buy_types" => Some(
                 vec![
                     "weapon",
                     "armor",
-                    "consumable",
                     "potion",
                     "scroll",
                     "food",
@@ -287,6 +300,19 @@ impl EntityInspectorScreen {
                     "treasure",
                     "light",
                     "wand",
+                ]
+                .into_iter()
+                .map(String::from)
+                .collect(),
+            ),
+            "rarity" => Some(
+                vec![
+                    "common",
+                    "uncommon",
+                    "rare",
+                    "epic",
+                    "legendary",
+                    "artifact",
                 ]
                 .into_iter()
                 .map(String::from)
@@ -305,7 +331,7 @@ impl EntityInspectorScreen {
                     .collect(),
             ),
             "ai_mode" => Some(
-                vec!["idle", "wander", "patrol", "aggressive", "guard", "flee"]
+                vec!["idle", "wander", "patrol", "aggro", "aggressive"]
                     .into_iter()
                     .map(String::from)
                     .collect(),
@@ -365,6 +391,8 @@ impl EntityInspectorScreen {
                 "on_interact".to_string(),
             ]),
             "event" => Some(vec![
+                "ai".to_string(),
+                "say".to_string(),
                 "on_hit".to_string(),
                 "on_equip".to_string(),
                 "on_unequip".to_string(),
@@ -373,6 +401,7 @@ impl EntityInspectorScreen {
                 "on_kill".to_string(),
                 "on_death".to_string(),
                 "on_damage".to_string(),
+                "on_spawn".to_string(),
             ]),
             "target" => Some(vec![
                 "target".to_string(),
@@ -408,15 +437,84 @@ impl EntityInspectorScreen {
                 ])
             }
             "quality_min" => Some(
-                vec!["common", "uncommon", "rare", "epic", "legendary"]
+                vec![
+                    "common",
+                    "uncommon",
+                    "rare",
+                    "epic",
+                    "legendary",
+                    "artifact",
+                ]
+                .into_iter()
+                .map(String::from)
+                .collect(),
+            ),
+            "friendly" | "banker" | "wander_area" | "aggro_players" | "aggro_mobs"
+            | "is_locked" | "is_closed" | "is_opaque" | "is_drink_container" | "replenishable"
+            | "allow_revive" | "allow_rest" | "allow_combat" | "indoors" | "pvp" | "unique"
+            | "two_handed" | "stackable" | "decayable" | "default" | "unlimited" | "no_weather"
+            | "repeatable" | "auto_complete" | "prestige" | "quality_scaling" | "must_train"
+            | "use_while_fighting" | "use_while_sitting" | "door" | "closed" | "locked"
+            | "hidden" => Some(vec!["true".to_string(), "false".to_string()]),
+            "bab" => Some(
+                vec!["full", "medium", "poor"]
                     .into_iter()
                     .map(String::from)
                     .collect(),
             ),
-            "friendly" | "banker" | "wander_area" | "aggro_players" | "is_locked" | "is_opaque"
-            | "allow_revive" | "allow_rest" | "allow_combat" | "indoors" | "pvp" | "unique"
-            | "two_handed" | "stackable" | "decayable" | "default" | "unlimited" => {
-                Some(vec!["true".to_string(), "false".to_string()])
+            "fort_save" | "ref_save" | "will_save" => {
+                Some(vec!["good", "poor"].into_iter().map(String::from).collect())
+            }
+            "alignment" | "requires_alignment" | "allowed_alignments" => Some(
+                oxide_core::components::Alignment::ALL
+                    .iter()
+                    .map(|s| s.to_string())
+                    .collect(),
+            ),
+            "weather_zone" => self.registry.weather.as_ref().map(|w| {
+                let mut opts: Vec<String> = w.zones.keys().cloned().collect();
+                opts.sort();
+                opts
+            }),
+            "racial_abilities" => {
+                let mut opts: Vec<String> = self.registry.passives.keys().cloned().collect();
+                opts.sort();
+                Some(opts)
+            }
+            "shop" => {
+                let mut opts: Vec<String> = self.registry.shops.keys().cloned().collect();
+                opts.sort();
+                Some(opts)
+            }
+            "giver_npc" | "turn_in_npc" => {
+                let mut opts: Vec<String> = self.registry.mobs.keys().cloned().collect();
+                opts.sort();
+                Some(opts)
+            }
+            "depleted_template" | "key_template_id" | "key_id" => {
+                let mut opts: Vec<String> = self.registry.items.keys().cloned().collect();
+                opts.sort();
+                Some(opts)
+            }
+            "cast" => {
+                let mut opts: Vec<String> = self.registry.skills.keys().cloned().collect();
+                opts.sort();
+                Some(opts)
+            }
+            "requires_race" => {
+                let mut opts: Vec<String> = self.registry.races.keys().cloned().collect();
+                opts.sort();
+                Some(opts)
+            }
+            "requires_quest" => {
+                let mut opts: Vec<String> = self.registry.quests.keys().cloned().collect();
+                opts.sort();
+                Some(opts)
+            }
+            "requires_faction" => {
+                let mut opts: Vec<String> = self.registry.factions.keys().cloned().collect();
+                opts.sort();
+                Some(opts)
             }
             "race" | "allowed_races" | "aggro_race" => {
                 let mut opts: Vec<String> = self.registry.races.keys().cloned().collect();
@@ -438,37 +536,10 @@ impl EntityInspectorScreen {
                 opts.sort();
                 Some(opts)
             }
-            "buy_types" => Some(
-                vec![
-                    "weapon",
-                    "armor",
-                    "consumable",
-                    "potion",
-                    "scroll",
-                    "food",
-                    "drink",
-                    "container",
-                    "key",
-                    "quest",
-                    "misc",
-                    "treasure",
-                    "light",
-                    "wand",
-                ]
-                .into_iter()
-                .map(String::from)
-                .collect(),
-            ),
             "trainer_types" => Some(
                 oxide_core::components::SkillType::all()
                     .iter()
                     .map(|s| s.as_str().to_string())
-                    .collect(),
-            ),
-            "allowed_alignments" => Some(
-                oxide_core::components::Alignment::ALL
-                    .iter()
-                    .map(|s| s.to_string())
                     .collect(),
             ),
             "exclude_weather" => self.registry.weather.as_ref().map(|w| {

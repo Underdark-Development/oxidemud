@@ -224,10 +224,10 @@ fn test_shutdown_action_emits_rpc_call() {
     assert!(!screen.shutdown_dialog_open);
     assert!(matches!(screen.take_action(), ScreenAction::None));
 
-    // Re-open shutdown dialog, enter delay "5", move focus to Shutdown and press Enter
+    // Re-open shutdown dialog, enter delay "5", Tab to Shutdown and press Enter
     assert!(screen.handle_key(make_key(KeyCode::Char('s'))));
     screen.handle_key(make_key(KeyCode::Char('5')));
-    screen.handle_key(make_key(KeyCode::Left));
+    screen.handle_key(make_key(KeyCode::Tab));
     assert!(screen.handle_key(make_key(KeyCode::Enter)));
     assert!(!screen.shutdown_dialog_open);
 
@@ -612,7 +612,7 @@ fn test_mouse_interaction_with_dashboard_panes() {
     let player2_click = MouseEvent {
         kind: MouseEventKind::Down(MouseButton::Left),
         column: screen.players_rect.x + 5,
-        row: screen.players_rect.y + 3,
+        row: screen.players_rect.y + 4,
         modifiers: KeyModifiers::NONE,
     };
     screen.handle_mouse(player2_click, area);
@@ -1043,14 +1043,30 @@ fn test_character_inspector_open_and_close() {
         Some("Gandalf")
     );
     match screen.take_action() {
-        ScreenAction::RpcCall { method, params, .. } => {
-            assert_eq!(method, "imm.stat");
-            assert_eq!(
-                params.get("target_name").and_then(|v| v.as_str()),
-                Some("Gandalf")
-            );
+        ScreenAction::RpcBatch(calls) => {
+            assert_eq!(calls.len(), 2);
+            match &calls[0] {
+                ScreenAction::RpcCall { method, params, .. } => {
+                    assert_eq!(method, "imm.stat");
+                    assert_eq!(
+                        params.get("target_name").and_then(|v| v.as_str()),
+                        Some("Gandalf")
+                    );
+                }
+                other => panic!("Expected RpcCall imm.stat, got {:?}", other),
+            }
+            match &calls[1] {
+                ScreenAction::RpcCall { method, params, .. } => {
+                    assert_eq!(method, "player.state");
+                    assert_eq!(params.get("name").and_then(|v| v.as_str()), Some("Gandalf"));
+                }
+                other => panic!("Expected RpcCall player.state, got {:?}", other),
+            }
         }
-        other => panic!("Expected RpcCall imm.stat, got {:?}", other),
+        other => panic!(
+            "Expected RpcBatch([imm.stat, player.state]), got {:?}",
+            other
+        ),
     }
 
     // Close inspector via Esc
@@ -1364,6 +1380,7 @@ fn test_telemetry_header_clock_and_formatting() {
         game_time: "07:00 (Morning) — 3rd of Spring, Year 2".into(),
         players: vec![],
         logs: vec![],
+        ..Default::default()
     };
     screen.update_telemetry(telemetry, ConnectionStatus::Connected, 8);
 
@@ -1581,6 +1598,7 @@ fn test_players_table_roles_hp_states_and_character_summary() {
         hp_max: 120,
         is_ghost: false,
         access_level: "Admin".into(),
+        ..Default::default()
     };
     assert_eq!(render::format_character_summary(&orc), "L17 Orc Warrior");
     assert_eq!(
@@ -1675,6 +1693,7 @@ fn test_player_action_menu_contextual_items_studio_bridge_and_teleport() {
         hp_max: 100,
         is_ghost: false,
         access_level: "Immortal".into(),
+        ..Default::default()
     };
 
     let healthy_menu = LiveDashboardScreen::build_player_action_menu(&base, 10, 10);
@@ -1787,4 +1806,158 @@ fn test_full_log_clear_logs_and_esc_behavior() {
     // Esc when no filter is active closes FullLog back to Dashboard
     assert!(screen.handle_key(make_key(KeyCode::Esc)));
     assert_eq!(screen.view_mode, DashboardView::Dashboard);
+}
+
+#[test]
+fn test_logs_pane_c_opens_settings_and_shift_c_clears_logs() {
+    let mut screen = LiveDashboardScreen::new();
+    screen.focused_pane = DashboardPane::Logs;
+    screen.add_log("hello".into());
+    screen.handle_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE));
+    assert!(screen.connect_dialog.is_open);
+    assert_eq!(screen.logs.len(), 1);
+    screen.connect_dialog.is_open = false;
+
+    screen.handle_key(KeyEvent::new(KeyCode::Char('C'), KeyModifiers::SHIFT));
+    assert!(screen.logs.is_empty());
+}
+
+#[test]
+fn test_command_bar_dispatches_and_recalls_history() {
+    let mut screen = LiveDashboardScreen::new();
+    screen.handle_key(KeyEvent::new(KeyCode::Char(':'), KeyModifiers::NONE));
+    assert!(screen.command_bar.active);
+    for ch in "gecho Hello world".chars() {
+        screen.handle_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+    }
+    screen.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert!(!screen.command_bar.active);
+    match screen.take_action() {
+        ScreenAction::RpcCall { method, params, .. } => {
+            assert_eq!(method, "imm.gecho");
+            assert_eq!(params["message"], "Hello world");
+        }
+        other => panic!("expected RpcCall imm.gecho, got {other:?}"),
+    }
+    // Re-open and recall via Up arrow
+    screen.handle_key(KeyEvent::new(KeyCode::Char(':'), KeyModifiers::NONE));
+    screen.handle_key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+    assert_eq!(screen.command_bar.input.text, "gecho Hello world");
+}
+
+#[test]
+fn test_shutdown_banner_and_cancel_rpc() {
+    let mut screen = LiveDashboardScreen::new();
+    let telemetry = SpadeTelemetry {
+        shutdown: Some(crate::network::ShutdownTelemetry {
+            kind: "shutdown".into(),
+            remaining_secs: 125,
+            reason: "patch".into(),
+        }),
+        ..Default::default()
+    };
+    screen.update_telemetry(telemetry, ConnectionStatus::Connected, 5);
+    let area = Rect::new(0, 0, 120, 32);
+    let mut buf = Buffer::empty(area);
+    screen.render(area, &mut buf, None);
+    assert!(screen.shutdown_cancel_btn_rect.width > 0);
+
+    screen.handle_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+    assert!(screen.cancel_shutdown_dialog_open);
+    screen.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    match screen.take_action() {
+        ScreenAction::RpcCall { method, params, .. } => {
+            assert_eq!(method, "imm.cancel_shutdown");
+            assert_eq!(params["confirm"], true);
+        }
+        other => panic!("expected imm.cancel_shutdown, got {other:?}"),
+    }
+}
+
+#[test]
+fn test_staging_tab_and_sparkline_toggle() {
+    let mut screen = LiveDashboardScreen::new();
+    assert_eq!(screen.sparkline_metric, SparklineMetric::TickDrift);
+    screen.handle_key(KeyEvent::new(KeyCode::Char('m'), KeyModifiers::NONE));
+    assert_eq!(screen.sparkline_metric, SparklineMetric::CommandsPerMin);
+    screen.handle_key(KeyEvent::new(KeyCode::Char('m'), KeyModifiers::NONE));
+    assert_eq!(screen.sparkline_metric, SparklineMetric::CpuPct);
+
+    screen.handle_key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::NONE));
+    assert_eq!(screen.right_pane_tab, RightPaneTab::Staging);
+    match screen.take_action() {
+        ScreenAction::RpcCall { method, .. } => assert_eq!(method, "content.status"),
+        other => panic!("expected content.status, got {other:?}"),
+    }
+}
+
+#[test]
+fn test_teleport_autocomplete_and_kick_z_order() {
+    let mut screen = LiveDashboardScreen::new();
+    screen.known_rooms = vec![
+        "starting_vale:bakery".into(),
+        "starting_vale:town_square".into(),
+    ];
+    screen.teleport_target = Some("Aria".into());
+    screen.teleport_input = "town".into();
+    screen.teleport_cursor = 4;
+    screen.teleport_dialog_open = true;
+    screen.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+    assert_eq!(screen.teleport_input, "starting_vale:town_square");
+
+    // Both Character Inspector and Kick dialog open: Kick dialog renders on top
+    screen.teleport_dialog_open = false;
+    screen.character_inspector.player = Some(OnlinePlayerInfo {
+        name: "Aria".into(),
+        ..Default::default()
+    });
+    screen.character_inspector.is_open = true;
+    screen.open_kick_dialog("Aria".into());
+    let area = Rect::new(0, 0, 120, 32);
+    let mut buf = Buffer::empty(area);
+    screen.render(area, &mut buf, None);
+    let top_row = screen.kick_dialog_rect.y;
+    let mut row_txt = String::new();
+    for x in screen.kick_dialog_rect.x..screen.kick_dialog_rect.x + screen.kick_dialog_rect.width {
+        row_txt.push_str(buf[(x, top_row)].symbol());
+    }
+    assert!(
+        row_txt.contains("Confirm Kick Player"),
+        "expected Kick dialog title on top of Character Inspector, got: {row_txt}"
+    );
+}
+
+#[test]
+fn test_tiny_viewport_render_safety() {
+    let mut screen = LiveDashboardScreen::new();
+    for (w, h) in [(10, 6), (14, 8), (20, 10)] {
+        let area = Rect::new(0, 0, w, h);
+        let mut buf = Buffer::empty(area);
+        screen.render(area, &mut buf, None);
+    }
+
+    let mut dialog = crate::components::Dialog::new(
+        crate::theme::DialogTone::Info,
+        "Test Title",
+        "Some long message that must wrap or skip cleanly.",
+        &["Cancel".into(), "OK".into()],
+    );
+    let mut modal = crate::components::Modal::new("Tiny Modal").with_buttons(vec![
+        crate::components::Button::new("Close", crate::theme::ButtonVariant::Neutral),
+    ]);
+    let mut dd = crate::components::DropdownList::new(
+        vec!["alpha".into(), "beta".into()],
+        0,
+        Rect::new(0, 0, 10, 1),
+    );
+    let mut menu = crate::components::menu_bar::MenuBar::new();
+    menu.open_menu = Some(0);
+    for (w, h) in [(8, 4), (12, 6), (14, 8)] {
+        let area = Rect::new(0, 0, w, h);
+        let mut buf = Buffer::empty(area);
+        dialog.render(area, &mut buf, None);
+        modal.render_shell(area, &mut buf, None, 40, 12);
+        dd.render(area, &mut buf, None);
+        menu.render_dropdowns(&mut buf, area);
+    }
 }

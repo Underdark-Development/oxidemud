@@ -35,7 +35,17 @@ impl EntitiesScreen {
                 self.sync_state = RemoteSyncState::Disconnected { count: 0 };
             }
             (RemoteSyncState::Disconnected { count }, true) => {
-                self.sync_state = RemoteSyncState::Synced { count: *count };
+                if *count == 0 {
+                    self.sync_state = RemoteSyncState::Syncing;
+                } else {
+                    self.sync_state = RemoteSyncState::Synced { count: *count };
+                }
+            }
+            (RemoteSyncState::Error(_), true) => {
+                self.sync_state = RemoteSyncState::Syncing;
+            }
+            (RemoteSyncState::Error(_), false) => {
+                self.sync_state = RemoteSyncState::Disconnected { count: 0 };
             }
             _ => {}
         }
@@ -1116,28 +1126,60 @@ pub fn insert_draft_into_registry(
             }
         }
         "areas" => {
-            if let Ok(t) = toml::from_str::<AreaTemplate>(toml_str) {
+            if let Ok(mut t) =
+                oxide_core::content_version::parse_versioned_toml::<AreaTemplate>("areas", toml_str)
+            {
+                if let Some(existing) = registry.areas.get(&t.id).or_else(|| registry.areas.get(id))
+                {
+                    t.rooms = existing.rooms.clone();
+                }
                 registry.areas.insert(id.to_string(), t);
             }
         }
         "shops" => {
-            if let Ok(t) = toml::from_str::<oxide_core::templates::ShopTemplate>(toml_str) {
+            if let Ok(t) = oxide_core::content_version::parse_versioned_toml::<
+                oxide_core::templates::ShopTemplate,
+            >("shops", toml_str)
+            {
                 registry.shops.insert(id.to_string(), t);
             }
         }
         "deities" => {
-            if let Ok(t) = toml::from_str::<oxide_core::templates::DeityTemplate>(toml_str) {
+            if let Ok(t) = oxide_core::content_version::parse_versioned_toml::<
+                oxide_core::templates::DeityTemplate,
+            >("deities", toml_str)
+            {
                 registry.deities.insert(id.to_string(), t);
             }
         }
         "rooms" => {
-            if let Ok(room) = toml::from_str::<RoomTemplate>(toml_str) {
-                let area_id = room.area.clone();
+            if let Ok(mut room) =
+                oxide_core::content_version::parse_versioned_toml::<RoomTemplate>("rooms", toml_str)
+            {
+                let area_id = if !room.area.is_empty() {
+                    room.area.clone()
+                } else {
+                    find_room_area(registry, id).unwrap_or("").to_string()
+                };
                 if !area_id.is_empty() {
+                    room.area = area_id.clone();
                     if let Some(area) = registry.areas.get_mut(&area_id) {
                         area.rooms.insert(id.to_string(), room);
                     }
                 }
+            }
+        }
+        "weather" => {
+            if let Ok(t) = toml::from_str::<oxide_core::templates::WeatherConfig>(toml_str) {
+                registry.weather = Some(t);
+            }
+        }
+        "socials" => {
+            if let Ok(map) = toml::from_str::<
+                std::collections::HashMap<String, oxide_core::templates::SocialDef>,
+            >(toml_str)
+            {
+                registry.socials = map;
             }
         }
         _ => {}
@@ -1376,6 +1418,7 @@ pub fn entity_exists_in_registry(registry: &TemplateRegistry, cat: &str, id: &st
         "recipes" => registry.recipes.contains_key(id),
         "shops" => registry.shops.contains_key(id),
         "deities" => registry.deities.contains_key(id),
+        "socials" | "weather" | "motd" | "banner" => true,
         _ => false,
     }
 }

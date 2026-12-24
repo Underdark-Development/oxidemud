@@ -425,8 +425,9 @@ impl EntitiesScreen {
 
         let tree_width = self.tree_width_pct(area.width);
 
-        // "Sync (Ctrl+R)" chip in the header row (right-aligned)
-        if matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left))
+        // "Sync (Ctrl+R)" chip in the header row (right-aligned, online only)
+        if self.is_online()
+            && matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left))
             && mouse.row == area.y
             && area.width >= 32
         {
@@ -782,7 +783,7 @@ impl EntitiesScreen {
                     if old_id != new_id && !is_draft && old_rel_path != new_rel_path {
                         let delete_call = crate::screens::ScreenAction::RpcCall {
                             method: "content.delete".to_string(),
-                            params: serde_json::json!({ "path": old_rel_path }),
+                            params: serde_json::json!({ "path": old_rel_path, "confirm": true }),
                             description: format!(
                                 "delete remote entity {}",
                                 crate::content::display_ref(&cat, &old_id)
@@ -869,6 +870,12 @@ impl EntitiesScreen {
                     Some(d) if !d.id.is_empty() => d,
                     _ => return Ok(false),
                 };
+                if crate::screens::entity_inspector::is_raw_content_category(&data.category) {
+                    return Err(format!(
+                        "Cannot delete shared config asset '{}'",
+                        data.category
+                    ));
+                }
                 if self
                     .detail
                     .as_ref()
@@ -1089,6 +1096,9 @@ impl EntitiesScreen {
                         Ok(()) => {
                             inspector.apply_changes(&mut self.working_registry);
                             inspector.apply_changes(&mut self.registry);
+                            if crate::screens::entity_inspector::is_raw_content_category(cat) {
+                                self.unsaved_raw_files.remove(cat);
+                            }
                             self.remove_draft(cat, id);
                             self.unsaved.remove(&(cat.clone(), id.clone()));
                             let area_id = if cat == "rooms" {
@@ -1129,7 +1139,7 @@ impl EntitiesScreen {
                             ))
                         })
                     {
-                        detail.dirty = false;
+                        detail.mark_clean();
                     }
                 }
                 self.rebuild_tree();

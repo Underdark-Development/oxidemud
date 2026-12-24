@@ -7,7 +7,19 @@ use tracing;
 
 use super::*;
 
-pub(super) async fn list_players() -> Result<Json<serde_json::Value>, StatusCode> {
+pub(super) async fn list_players_for_user(
+    Extension(user): Extension<AuthedUser>,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    let include_wizin = matches!(
+        user.access_level.to_lowercase().as_str(),
+        "immortal" | "god" | "admin"
+    );
+    list_players_filtered(include_wizin).await
+}
+
+pub(super) async fn list_players_filtered(
+    include_wizin: bool,
+) -> Result<Json<serde_json::Value>, StatusCode> {
     let world_lock = crate::get_world().ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;
     let world = world_lock.lock().await;
     let registry_lock = crate::get_registry().ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -16,7 +28,18 @@ pub(super) async fn list_players() -> Result<Json<serde_json::Value>, StatusCode
     let mut players_list = Vec::new();
     let entities = reg.connected_entities();
 
-    for entity in entities {
+    for active_entity in entities {
+        let entity = reg.original_entity(active_entity).unwrap_or(active_entity);
+        if !include_wizin {
+            let wizin = world
+                .query_one::<&oxide_core::Wizin>(entity)
+                .ok()
+                .and_then(|mut q| q.get().map(|w| w.0))
+                .unwrap_or(0);
+            if wizin > 0 {
+                continue;
+            }
+        }
         let name = if let Ok(mut q) = world.query_one::<&oxide_core::Name>(entity) {
             q.get()
                 .map(|n| n.0.clone())
@@ -47,21 +70,22 @@ pub(super) async fn list_players() -> Result<Json<serde_json::Value>, StatusCode
             "None".to_string()
         };
 
-        let room_key = if let Ok(mut q_pos) = world.query_one::<&oxide_core::Position>(entity) {
-            if let Some(pos) = q_pos.get() {
-                if let Ok(mut q_rk) = world.query_one::<&oxide_core::RoomKey>(pos.room) {
-                    q_rk.get()
-                        .map(|rk| rk.0.clone())
-                        .unwrap_or_else(|| "Unknown".to_string())
+        let room_key =
+            if let Ok(mut q_pos) = world.query_one::<&oxide_core::Position>(active_entity) {
+                if let Some(pos) = q_pos.get() {
+                    if let Ok(mut q_rk) = world.query_one::<&oxide_core::RoomKey>(pos.room) {
+                        q_rk.get()
+                            .map(|rk| rk.0.clone())
+                            .unwrap_or_else(|| "Unknown".to_string())
+                    } else {
+                        "Unknown".to_string()
+                    }
                 } else {
                     "Unknown".to_string()
                 }
             } else {
                 "Unknown".to_string()
-            }
-        } else {
-            "Unknown".to_string()
-        };
+            };
 
         players_list.push(serde_json::json!({
             "entity_id": entity.id(),
@@ -72,6 +96,12 @@ pub(super) async fn list_players() -> Result<Json<serde_json::Value>, StatusCode
             "room_key": room_key,
         }));
     }
+
+    players_list.sort_by(|a, b| {
+        let an = a.get("name").and_then(|v| v.as_str()).unwrap_or("");
+        let bn = b.get("name").and_then(|v| v.as_str()).unwrap_or("");
+        an.to_lowercase().cmp(&bn.to_lowercase())
+    });
 
     Ok(Json(serde_json::json!(players_list)))
 }
@@ -141,10 +171,19 @@ pub(super) fn load_player_data_from_db(
         .flatten()
         .unwrap_or_default();
 
-    let _gold = oxide_data::load_golds_component(conn, entity_id)
+    let gold = oxide_data::load_golds_component(conn, entity_id)
         .ok()
         .flatten()
         .unwrap_or((0, 0, 0, 0));
+
+    let bank_gold = oxide_data::load_bank_account_component(conn, entity_id)
+        .ok()
+        .flatten()
+        .unwrap_or(0);
+
+    let deity = oxide_data::load_deity_component(conn, entity_id)
+        .ok()
+        .flatten();
 
     let skills_map = oxide_data::load_skills(conn, entity_id).unwrap_or_default();
 
@@ -155,6 +194,7 @@ pub(super) fn load_player_data_from_db(
         .unwrap_or_default();
 
     let completed_quests: Vec<String> = quest_log.completed.iter().cloned().collect();
+    let active_quests_count = quest_log.active.len();
 
     let faction_standing = oxide_data::load_faction_standing_component(conn, entity_id)
         .ok()
@@ -185,6 +225,16 @@ pub(super) fn load_player_data_from_db(
         "level": level,
         "experience": xp,
         "alignment": alignment,
+        "deity": deity,
+        "current_room_key": char_row.current_room_key,
+        "gold": {
+            "platinum": gold.0,
+            "gold": gold.1,
+            "silver": gold.2,
+            "copper": gold.3
+        },
+        "bank_copper": bank_gold,
+        "active_quests_count": active_quests_count,
         "attributes": {
             "strength": attrs.strength,
             "dexterity": attrs.dexterity,
@@ -213,15 +263,65 @@ pub(super) fn load_player_data_from_db(
     }))
 }
 
-pub(super) async fn get_character_state(
-    Path(name): Path<String>,
-) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+pub(super) async fn get_character_state_for_user(
+    user: &AuthedUser,
+    name: &str,
+) -> Result<serde_json::Value, (StatusCode, String)> {
+    let is_imm = matches!(
+        user.access_level.to_lowercase().as_str(),
+        "immortal" | "god" | "admin"
+    );
     let db_lock = crate::get_db().ok_or((
         StatusCode::INTERNAL_SERVER_ERROR,
         "Database unavailable".to_string(),
     ))?;
     let db = db_lock.lock().await;
-    load_player_data_from_db(&db, &name).map(Json)
+    if !is_imm {
+        let char_row = oxide_data::get_character_by_name(db.conn(), name)
+            .map_err(|e| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    format!("Database error: {e}"),
+                )
+            })?
+            .ok_or_else(|| {
+                (
+                    StatusCode::NOT_FOUND,
+                    format!("Character '{name}' not found"),
+                )
+            })?;
+        if let Ok(Some(acc)) = oxide_data::get_account_by_id(db.conn(), char_row.account_id) {
+            if !acc.username.eq_ignore_ascii_case(&user.username) {
+                return Err((
+                    StatusCode::FORBIDDEN,
+                    "forbidden: players may only inspect their own characters".to_string(),
+                ));
+            }
+        } else {
+            return Err((StatusCode::FORBIDDEN, "forbidden".to_string()));
+        }
+    }
+    load_player_data_from_db(&db, name)
+}
+
+pub(super) async fn get_character_state(
+    Extension(user): Extension<AuthedUser>,
+    Path(name): Path<String>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    get_character_state_for_user(&user, &name).await.map(Json)
+}
+
+fn find_player_entity(world: &oxide_core::World, player_name: &str) -> Option<oxide_core::Entity> {
+    let needle = player_name.to_lowercase();
+    for (entity, (name_comp, _player)) in world
+        .query::<(&oxide_core::Name, &oxide_core::Player)>()
+        .iter()
+    {
+        if name_comp.0.to_lowercase() == needle {
+            return Some(entity);
+        }
+    }
+    None
 }
 
 pub(super) async fn imm_put_item_core(
@@ -246,27 +346,32 @@ pub(super) async fn imm_put_item_core(
         format!("Item template '{}' not found", params.item_template_id),
     ))?;
 
+    let count = params.count.unwrap_or(1).clamp(1, u8::MAX as u32) as u8;
+
     let mut world = world_lock.lock().await;
 
     // Find player entity
-    let mut player_raw = None;
-    for (entity, (name_comp,)) in world.query::<(&oxide_core::Name,)>().iter() {
-        if name_comp.0.to_lowercase() == params.player_name.to_lowercase() {
-            player_raw = Some(entity);
-            break;
-        }
-    }
-
-    let player_raw_entity = player_raw.ok_or((
+    let player_entity = find_player_entity(&world, &params.player_name).ok_or((
         StatusCode::NOT_FOUND,
         format!("Player '{}' not found", params.player_name),
     ))?;
-    let player_entity = player_raw_entity;
+
+    let has_inventory = world
+        .query_one::<&oxide_core::Inventory>(player_entity)
+        .ok()
+        .and_then(|mut q| q.get().map(|_| ()))
+        .is_some();
+    if !has_inventory {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Player does not have an inventory component".to_string(),
+        ));
+    }
 
     // Spawn item using spawn_loot_item
     let spawn = oxide_core::systems::loot::ItemSpawn {
         template_id: params.item_template_id.clone(),
-        count: params.count.unwrap_or(1) as u8,
+        count,
         quality: oxide_core::systems::loot::QualityTier::Common,
         prefix_ids: vec![],
         suffix_ids: vec![],
@@ -288,11 +393,13 @@ pub(super) async fn imm_put_item_core(
     }
 
     if !added {
+        let _ = world.despawn(item_entity);
         return Err((
             StatusCode::BAD_REQUEST,
             "Player does not have an inventory component".to_string(),
         ));
     }
+    let _ = world.insert(player_entity, (oxide_core::Dirty,));
 
     // Send line to player
     let reg = registry_lock.lock().await;
@@ -306,7 +413,7 @@ pub(super) async fn imm_put_item_core(
 
     Ok(serde_json::json!({
         "success": true,
-        "message": format!("Placed {} (x{}) in {}'s inventory.", item_def.name, params.count.unwrap_or(1), params.player_name)
+        "message": format!("Placed {} (x{}) in {}'s inventory.", item_def.name, count, params.player_name)
     }))
 }
 
@@ -332,21 +439,13 @@ pub(super) async fn imm_teleport_core(
         "Connection registry unavailable".to_string(),
     ))?;
 
-    let world = world_lock.lock().await;
+    let mut world = world_lock.lock().await;
 
     // Find player entity
-    let mut player_raw = None;
-    for (entity, (name_comp,)) in world.query::<(&oxide_core::Name,)>().iter() {
-        if name_comp.0.to_lowercase() == params.player_name.to_lowercase() {
-            player_raw = Some(entity);
-            break;
-        }
-    }
-    let player_raw_entity = player_raw.ok_or((
+    let player_entity = find_player_entity(&world, &params.player_name).ok_or((
         StatusCode::NOT_FOUND,
         format!("Player '{}' not found", params.player_name),
     ))?;
-    let player_entity = player_raw_entity;
 
     // Find room entity
     let target_room = templates
@@ -370,9 +469,22 @@ pub(super) async fn imm_teleport_core(
         "Player position component not found".to_string(),
     ))?;
 
+    // Disengage combat on both the teleported player and any attacker targeting them.
+    if let Ok(mut q) = world.query_one::<&mut oxide_core::CombatState>(player_entity) {
+        if let Some(cs) = q.get() {
+            *cs = oxide_core::CombatState::NotInCombat;
+        }
+    }
+    for (_, cs) in world.query::<&mut oxide_core::CombatState>().iter() {
+        if cs.target() == Some(player_entity) {
+            *cs = oxide_core::CombatState::NotInCombat;
+        }
+    }
+    let _ = world.insert(player_entity, (oxide_core::Dirty,));
+
     let reg = registry_lock.lock().await;
 
-    // Broadcast departure
+    // Broadcast departure and arrival respecting Wizin/visibility rules.
     let player_name_str = if let Ok(mut q) = world.query_one::<&oxide_core::Name>(player_entity) {
         q.get()
             .map(|n| n.0.clone())
@@ -381,18 +493,21 @@ pub(super) async fn imm_teleport_core(
         "Someone".to_string()
     };
 
-    reg.broadcast_to_room(
+    reg.broadcast_to_room_perceived(
         &world,
         current_room,
+        player_entity,
+        true,
         &format!("\r\n{} disappears in a puff of smoke.\r\n", player_name_str),
-        Some(player_entity),
+        Some("\r\nSomeone disappears in a puff of smoke.\r\n"),
     );
-    // Broadcast arrival
-    reg.broadcast_to_room(
+    reg.broadcast_to_room_perceived(
         &world,
         target_room,
+        player_entity,
+        true,
         &format!("\r\n{} arrives in a puff of smoke.\r\n", player_name_str),
-        Some(player_entity),
+        Some("\r\nSomeone arrives in a puff of smoke.\r\n"),
     );
 
     // Notify player and force look command
@@ -433,18 +548,10 @@ pub(super) async fn imm_force_command_core(
 
     let world = world_lock.lock().await;
     // Find player entity
-    let mut player_raw = None;
-    for (entity, (name_comp,)) in world.query::<(&oxide_core::Name,)>().iter() {
-        if name_comp.0.to_lowercase() == params.player_name.to_lowercase() {
-            player_raw = Some(entity);
-            break;
-        }
-    }
-    let player_raw_entity = player_raw.ok_or((
+    let player_entity = find_player_entity(&world, &params.player_name).ok_or((
         StatusCode::NOT_FOUND,
         format!("Player '{}' not found", params.player_name),
     ))?;
-    let player_entity = player_raw_entity;
     drop(world);
 
     execute_forced_command(player_entity, &params.command)
@@ -539,14 +646,7 @@ pub(super) async fn imm_set_stat_core(
     ))?;
     let mut world = world_lock.lock().await;
 
-    let mut player_entity = None;
-    for (entity, (name_comp,)) in world.query::<(&oxide_core::Name,)>().iter() {
-        if name_comp.0.to_lowercase() == params.player_name.to_lowercase() {
-            player_entity = Some(entity);
-            break;
-        }
-    }
-    let entity = player_entity.ok_or((
+    let entity = find_player_entity(&world, &params.player_name).ok_or((
         StatusCode::NOT_FOUND,
         format!("Player '{}' not found", params.player_name),
     ))?;
@@ -714,7 +814,7 @@ pub(super) async fn imm_load_item_core(
         format!("Item template '{}' not found", params.item_template_id),
     ))?;
 
-    let count = params.count.unwrap_or(1) as u8;
+    let count = params.count.unwrap_or(1).clamp(1, u8::MAX as u32) as u8;
     let spawn = oxide_core::systems::loot::ItemSpawn {
         template_id: params.item_template_id.clone(),
         count,
@@ -771,27 +871,108 @@ pub(super) async fn imm_gecho(
 pub(super) async fn imm_advance_core(
     params: AdvanceParams,
 ) -> Result<serde_json::Value, (StatusCode, String)> {
+    if params.target_level == 0 {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Target level must be at least 1.".to_string(),
+        ));
+    }
     let world_lock = crate::get_world().ok_or((
         StatusCode::INTERNAL_SERVER_ERROR,
         "World unavailable".to_string(),
     ))?;
     let mut world = world_lock.lock().await;
 
-    let mut player_entity = None;
-    for (entity, (name_comp,)) in world.query::<(&oxide_core::Name,)>().iter() {
-        if name_comp.0.to_lowercase() == params.player_name.to_lowercase() {
-            player_entity = Some(entity);
-            break;
-        }
-    }
-    let entity = player_entity.ok_or((
+    let entity = find_player_entity(&world, &params.player_name).ok_or((
         StatusCode::NOT_FOUND,
         format!("Player '{}' not found", params.player_name),
     ))?;
 
+    let old_level = world
+        .query_one::<&oxide_core::Level>(entity)
+        .ok()
+        .and_then(|mut q| q.get().map(|l| l.0))
+        .unwrap_or(1);
+
     if let Ok(mut q) = world.query_one::<&mut oxide_core::Level>(entity) {
         if let Some(lvl) = q.get() {
             lvl.0 = params.target_level;
+        }
+    }
+
+    let attrs = world
+        .query_one::<&oxide_core::Attributes>(entity)
+        .ok()
+        .and_then(|mut q| q.get().cloned())
+        .unwrap_or_default();
+
+    let formula_mana = oxide_core::Mana::from_formula(
+        params.target_level as u16,
+        attrs.intelligence as u16,
+        attrs.wisdom as u16,
+    );
+    if let Ok(mut q) = world.query_one::<&mut oxide_core::Mana>(entity) {
+        if let Some(mana) = q.get() {
+            mana.max = formula_mana.max;
+            if params.target_level >= old_level {
+                mana.current = mana.max;
+            } else {
+                mana.current = mana.current.min(mana.max);
+            }
+        }
+    }
+
+    let formula_stamina = oxide_core::Stamina::from_formula(
+        params.target_level as u16,
+        attrs.strength as u16,
+        attrs.dexterity as u16,
+    );
+    if let Ok(mut q) = world.query_one::<&mut oxide_core::Stamina>(entity) {
+        if let Some(stamina) = q.get() {
+            stamina.max = formula_stamina.max;
+            if params.target_level >= old_level {
+                stamina.current = stamina.max;
+            } else {
+                stamina.current = stamina.current.min(stamina.max);
+            }
+        }
+    }
+
+    if let Some(templates) = crate::get_templates() {
+        let class_id = world
+            .query_one::<&oxide_core::Class>(entity)
+            .ok()
+            .and_then(|mut q| q.get().map(|c| c.0.clone()))
+            .unwrap_or_default();
+        let hit_die = templates
+            .classes
+            .get(&class_id)
+            .map(|c| c.hit_die as i32)
+            .unwrap_or(6);
+        let con_mod = (attrs.constitution as i32 - 10) / 2;
+        let hp_per_level = (hit_die + con_mod).max(1);
+        let delta = params.target_level as i32 - old_level as i32;
+        if let Ok(mut q) = world.query_one::<&mut oxide_core::Health>(entity) {
+            if let Some(h) = q.get() {
+                h.max = (h.max + delta * hp_per_level).max(1);
+                if delta >= 0 {
+                    h.current = h.max;
+                } else {
+                    h.current = h.current.min(h.max);
+                }
+            }
+        }
+
+        let mc_opt = world
+            .query_one::<&oxide_core::MultiClassInfo>(entity)
+            .ok()
+            .and_then(|mut q| q.get().cloned());
+        if let Some(mut mc_info) = mc_opt {
+            if let Some(primary) = mc_info.classes.first_mut() {
+                primary.level = params.target_level;
+            }
+            let new_stats = oxide_core::calculate_multiclass_combat_stats(&mc_info, &templates);
+            let _ = world.insert(entity, (new_stats, mc_info));
         }
     }
     let _ = world.insert(entity, (oxide_core::Dirty,));
@@ -1054,6 +1235,18 @@ pub(super) async fn imm_revive_core(
             h.current = h.max.max(1);
         }
     }
+    if let Ok(mut q) = world.query_one::<&mut oxide_core::PlayerState>(entity) {
+        if let Some(state) = q.get() {
+            if matches!(
+                *state,
+                oxide_core::PlayerState::Dead
+                    | oxide_core::PlayerState::Resting(oxide_core::RestState::Dead)
+                    | oxide_core::PlayerState::Resting(oxide_core::RestState::Unconscious)
+            ) {
+                *state = oxide_core::PlayerState::Resting(oxide_core::RestState::Standing);
+            }
+        }
+    }
     let _ = world.insert(entity, (oxide_core::Dirty,));
 
     Ok(serde_json::json!({
@@ -1077,14 +1270,7 @@ pub(super) async fn imm_set_alignment_core(
     ))?;
     let mut world = world_lock.lock().await;
 
-    let mut player_entity = None;
-    for (entity, (name_comp,)) in world.query::<(&oxide_core::Name,)>().iter() {
-        if name_comp.0.to_lowercase() == params.player_name.to_lowercase() {
-            player_entity = Some(entity);
-            break;
-        }
-    }
-    let entity = player_entity.ok_or((
+    let entity = find_player_entity(&world, &params.player_name).ok_or((
         StatusCode::NOT_FOUND,
         format!("Player '{}' not found", params.player_name),
     ))?;
@@ -1136,14 +1322,7 @@ pub(super) async fn imm_set_faction_core(
     ))?;
     let mut world = world_lock.lock().await;
 
-    let mut player_entity = None;
-    for (entity, (name_comp,)) in world.query::<(&oxide_core::Name,)>().iter() {
-        if name_comp.0.to_lowercase() == params.player_name.to_lowercase() {
-            player_entity = Some(entity);
-            break;
-        }
-    }
-    let entity = player_entity.ok_or((
+    let entity = find_player_entity(&world, &params.player_name).ok_or((
         StatusCode::NOT_FOUND,
         format!("Player '{}' not found", params.player_name),
     ))?;
@@ -1206,6 +1385,7 @@ pub(super) async fn imm_purge_room_core(
     let mut to_despawn = Vec::new();
     for (entity, (pos, _npc)) in world
         .query::<(&oxide_core::Position, &oxide_core::Npc)>()
+        .without::<&oxide_core::Switched>()
         .iter()
     {
         if pos.room == room_entity {
@@ -1213,8 +1393,13 @@ pub(super) async fn imm_purge_room_core(
         }
     }
     let count = to_despawn.len();
-    for e in to_despawn {
-        let _ = world.despawn(e);
+    for e in &to_despawn {
+        for (_, cs) in world.query::<&mut oxide_core::CombatState>().iter() {
+            if cs.target() == Some(*e) {
+                *cs = oxide_core::CombatState::NotInCombat;
+            }
+        }
+        let _ = world.despawn(*e);
     }
 
     Ok(serde_json::json!({
@@ -1277,6 +1462,35 @@ pub(super) async fn imm_shutdown(
     Json(params): Json<ShutdownParams>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     Ok(Json(imm_shutdown_core(params, &user).await?))
+}
+
+pub(super) async fn imm_cancel_shutdown_core(
+    params: CancelShutdownParams,
+    user: &AuthedUser,
+) -> Result<serde_json::Value, (StatusCode, String)> {
+    require_admin(user).map_err(|e| (StatusCode::FORBIDDEN, e.message))?;
+    if !params.confirm {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "This is a destructive operation. Set `confirm` to true to proceed.".to_string(),
+        ));
+    }
+    let reason = format!("API cancel by {}", user.username);
+    let cancelled = crate::shutdown::cancel_scheduled_shutdown(&reason);
+    if cancelled {
+        tracing::info!(user = %user.username, "Scheduled shutdown cancelled via API");
+        Ok(serde_json::json!({
+            "success": true,
+            "cancelled": true,
+            "message": "Scheduled shutdown cancelled."
+        }))
+    } else {
+        Ok(serde_json::json!({
+            "success": true,
+            "cancelled": false,
+            "message": "No scheduled shutdown was active."
+        }))
+    }
 }
 
 async fn execute_forced_command(

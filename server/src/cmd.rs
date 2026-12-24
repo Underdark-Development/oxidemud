@@ -1025,8 +1025,10 @@ mod tests {
             oxide_core::Deity(Some("Elona".to_string())),
         ));
 
-        let mut restr = oxide_core::CommandRestrictions::default();
-        restr.min_level = 10;
+        let mut restr = oxide_core::CommandRestrictions {
+            min_level: 10,
+            ..Default::default()
+        };
         assert_eq!(
             check_command_restrictions(&mut world, actor, None, false, &restr).unwrap_err(),
             "You are not experienced enough to use that ability."

@@ -298,6 +298,10 @@ impl ConnectionRegistry {
             }
         }
     }
+    pub fn active_account_count(&self) -> usize {
+        self.active_accounts.len()
+    }
+
     pub fn connected_entities(&self) -> Vec<Entity> {
         self.map.keys().copied().collect()
     }

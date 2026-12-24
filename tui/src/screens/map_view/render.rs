@@ -64,6 +64,9 @@ impl MapViewScreen {
                 )),
             )
         } else {
+            if self.focus_pane == MapPane::Inspector {
+                self.focus_pane = MapPane::Canvas;
+            }
             (body_area, None)
         };
 

@@ -5,14 +5,14 @@ use ratatui::{
     buffer::Buffer,
     crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind},
     layout::{Constraint, Layout, Rect},
-    style::{Color, Modifier, Style},
+    style::{Modifier, Style},
     text::Line,
 };
 
 use crate::components::{CommandAction, HintBar};
 use crate::screens::{has_action_modifier, Screen, ScreenAction};
 use crate::theme;
-use unicode_width::UnicodeWidthStr;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Focus {
@@ -39,6 +39,7 @@ pub struct ScriptConsoleScreen {
     is_online: bool,
     dirty: bool,
     clean_content: String,
+    follow_cursor: bool,
 }
 
 impl Default for ScriptConsoleScreen {
@@ -84,9 +85,45 @@ impl ScriptConsoleScreen {
             is_online: false,
             dirty: false,
             clean_content,
+            follow_cursor: true,
         };
         screen.ensure_cursor_visible();
         screen
+    }
+
+    /// Commits a previously dispatched online `content.write` save once the server confirms it.
+    pub fn commit_remote_save(&mut self, name: &str) {
+        self.clean_content = self.lines.join("\n");
+        self.dirty = false;
+        self.log_output(format!("--- Saved remote script {name} ---"));
+    }
+
+    /// Records a failed online `content.write` save while preserving the dirty flag.
+    pub fn fail_remote_save(&mut self, err: &str) {
+        self.dirty = true;
+        self.log_output(format!("Error saving remote script: {err}"));
+    }
+
+    /// Populates the editor buffer from a remote `content.read` response.
+    pub fn apply_remote_script(&mut self, path: &str, content: &str) {
+        self.lines = content.lines().map(|s| s.to_string()).collect();
+        if self.lines.is_empty() {
+            self.lines.push(String::new());
+        }
+        self.clean_content = self.lines.join("\n");
+        self.dirty = false;
+        self.cursor_x = 0;
+        self.cursor_y = 0;
+        self.editor_scroll_x = 0;
+        self.editor_scroll_y = 0;
+        self.follow_cursor = true;
+        self.current_file = Some(PathBuf::from(path));
+        self.log_output(format!("--- Loaded remote script {path} ---"));
+    }
+
+    /// Logs a failed remote `content.read` response.
+    pub fn fail_remote_load(&mut self, err: &str) {
+        self.log_output(format!("Error loading remote script: {err}"));
     }
 
     fn recompute_dirty(&mut self) {
@@ -293,6 +330,7 @@ impl ScriptConsoleScreen {
     }
 
     fn ensure_cursor_visible(&mut self) {
+        self.follow_cursor = true;
         if self.cursor_y < self.editor_scroll_y {
             self.editor_scroll_y = self.cursor_y;
         }
@@ -332,9 +370,7 @@ impl ScriptConsoleScreen {
                 }),
                 description: format!("save remote script {name}"),
             };
-            self.clean_content = content;
-            self.dirty = false;
-            self.log_output(format!("--- Saved remote script {name} ---"));
+            self.log_output(format!("--- Saving remote script {name}... ---"));
             return Ok(());
         }
         if let Some(parent) = path.parent() {
@@ -367,6 +403,14 @@ impl Screen for ScriptConsoleScreen {
 
     fn set_online(&mut self, online: bool) {
         self.is_online = online;
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
     }
 
     fn handle_command_action(&mut self, action: &CommandAction) -> Result<bool, String> {
@@ -530,12 +574,19 @@ impl Screen for ScriptConsoleScreen {
 
         // Adjust scroll view vertically & horizontally
         let visible_height = editor_inner.height as usize;
-        let visible_code_width = editor_inner.width.saturating_sub(6) as usize;
+        let line_num_w = (self.lines.len().max(1).to_string().len() + 3).max(6);
+        let visible_code_width = editor_inner.width.saturating_sub(line_num_w as u16) as usize;
         self.last_editor_h = visible_height.max(1);
         self.last_editor_w = visible_code_width.max(1);
-        self.ensure_cursor_visible();
+        if self.follow_cursor {
+            self.ensure_cursor_visible();
+        } else {
+            let max_y = self.lines.len().saturating_sub(1);
+            self.editor_scroll_y = self.editor_scroll_y.min(max_y);
+        }
 
         // Draw editor lines
+        let num_digits = line_num_w.saturating_sub(3);
         for i in 0..visible_height {
             let idx = self.editor_scroll_y + i;
             if idx >= self.lines.len() {
@@ -545,7 +596,7 @@ impl Screen for ScriptConsoleScreen {
 
             // Line number
             let num_style = Style::default().fg(theme::FG_FAINT);
-            let num_str = format!("{:>3} │ ", idx + 1);
+            let num_str = format!("{:>width$} │ ", idx + 1, width = num_digits);
             set_str_safe(
                 buf,
                 editor_inner,
@@ -555,28 +606,34 @@ impl Screen for ScriptConsoleScreen {
                 num_style,
             );
 
-            // Slice line horizontally by column/char scroll
-            let byte_start = line_str
-                .char_indices()
-                .nth(self.editor_scroll_x)
-                .map(|(b, _)| b)
-                .unwrap_or(line_str.len());
+            // Slice line horizontally by display width to align with cursor_char_col()
+            let mut skipped_w = 0usize;
+            let mut byte_start = line_str.len();
+            for (b, ch) in line_str.char_indices() {
+                if skipped_w >= self.editor_scroll_x {
+                    byte_start = b;
+                    break;
+                }
+                skipped_w += ch.width().unwrap_or(0);
+            }
             let sliced = &line_str[byte_start..];
             let line = highlight_line(sliced);
             buf.set_line(
-                editor_inner.x + 6,
+                editor_inner.x + line_num_w as u16,
                 editor_inner.y + i as u16,
                 &line,
-                editor_inner.width.saturating_sub(6),
+                editor_inner.width.saturating_sub(line_num_w as u16),
             );
         }
 
         // Draw visual cursor block
         if editor_focused {
             let col_w = self.cursor_char_col();
-            let cx = editor_inner.x as i32 + 6 + (col_w as i32 - self.editor_scroll_x as i32);
+            let cx = editor_inner.x as i32
+                + line_num_w as i32
+                + (col_w as i32 - self.editor_scroll_x as i32);
             let cy = editor_inner.y as i32 + (self.cursor_y as i32 - self.editor_scroll_y as i32);
-            if cx >= editor_inner.x as i32 + 6
+            if cx >= editor_inner.x as i32 + line_num_w as i32
                 && cx < (editor_inner.x + editor_inner.width) as i32
                 && cy >= editor_inner.y as i32
                 && cy < (editor_inner.y + editor_inner.height) as i32
@@ -617,9 +674,11 @@ impl Screen for ScriptConsoleScreen {
                 break;
             }
             let log_line = &self.console_logs[idx];
-            buf.set_string(
-                console_inner.x,
-                console_inner.y + i as u16,
+            set_str_safe(
+                buf,
+                console_inner,
+                console_inner.x as i32,
+                (console_inner.y + i as u16) as i32,
                 log_line,
                 Style::default().fg(theme::FG_BRIGHT),
             );
@@ -644,6 +703,7 @@ impl Screen for ScriptConsoleScreen {
                 if mouse.row >= bottom_area.y {
                     self.console_scroll = self.console_scroll.saturating_sub(3);
                 } else {
+                    self.follow_cursor = false;
                     self.editor_scroll_y = self.editor_scroll_y.saturating_sub(3);
                 }
             }
@@ -652,6 +712,7 @@ impl Screen for ScriptConsoleScreen {
                     let max = self.console_logs.len().saturating_sub(1);
                     self.console_scroll = (self.console_scroll + 3).min(max);
                 } else {
+                    self.follow_cursor = false;
                     let max = self.lines.len().saturating_sub(1);
                     self.editor_scroll_y = (self.editor_scroll_y + 3).min(max);
                 }
@@ -686,6 +747,20 @@ impl Screen for ScriptConsoleScreen {
     }
 
     fn load_script_file(&mut self, path: &Path) {
+        if self.is_online {
+            let rel_path = crate::screens::entities::clean_remote_path(
+                &path.to_string_lossy(),
+                &self.content_path,
+            );
+            self.current_file = Some(PathBuf::from(&rel_path));
+            self.action = ScreenAction::RpcCall {
+                method: "content.read".to_string(),
+                params: serde_json::json!({ "path": rel_path }),
+                description: format!("load remote script {rel_path}"),
+            };
+            self.log_output(format!("--- Loading remote script {rel_path}... ---"));
+            return;
+        }
         let exists = path.exists();
         let content = fs::read_to_string(path).unwrap_or_else(|_| {
             let name = path
@@ -755,17 +830,19 @@ fn highlight_line(line: &str) -> Line<'_> {
             let style = match trimmed {
                 "let" | "const" | "fn" | "if" | "else" | "while" | "for" | "in" | "return"
                 | "import" | "as" => Style::default()
-                    .fg(Color::Magenta)
+                    .fg(theme::PRIMARY)
                     .add_modifier(Modifier::BOLD),
-                "true" | "false" => Style::default().fg(theme::PRIMARY),
-                _ if trimmed.chars().all(|c| c.is_numeric()) => Style::default().fg(theme::PRIMARY),
-                _ => Style::default().fg(Color::White),
+                "true" | "false" => Style::default().fg(theme::POSITIVE),
+                _ if !trimmed.is_empty() && trimmed.chars().all(|c| c.is_numeric()) => {
+                    Style::default().fg(theme::PRIMARY)
+                }
+                _ => Style::default().fg(theme::FG),
             };
 
             if word.contains('"') || word.contains('\'') {
                 spans.push(Span::styled(
                     word.to_string(),
-                    Style::default().fg(Color::Yellow),
+                    Style::default().fg(theme::WARNING),
                 ));
             } else {
                 spans.push(Span::styled(word.to_string(), style));

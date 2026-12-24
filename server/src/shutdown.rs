@@ -16,12 +16,35 @@ const FINAL_TAIL_THRESHOLD_SECS: u64 = 300;
 
 static SHUTDOWN_TX: OnceLock<watch::Sender<bool>> = OnceLock::new();
 static SCHEDULED_SHUTDOWN_ACTIVE: AtomicBool = AtomicBool::new(false);
-static SCHEDULED_TASK: OnceLock<Mutex<Option<tokio::task::JoinHandle<()>>>> = OnceLock::new();
+static SCHEDULED_STATE: OnceLock<Mutex<ScheduledState>> = OnceLock::new();
 /// Bumped on every schedule, cancel, and natural completion so in-flight
 /// countdown tasks can detect that they have been superseded.
 static SCHEDULE_EPOCH: AtomicU64 = AtomicU64::new(0);
 /// 0 = Shutdown, 1 = Restart
 static SHUTDOWN_KIND: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+#[derive(Default)]
+struct ScheduledState {
+    handle: Option<tokio::task::JoinHandle<()>>,
+    kind: Option<CountdownKind>,
+    deadline: Option<tokio::time::Instant>,
+    reason: Option<String>,
+}
+
+/// Snapshot of a pending scheduled shutdown or restart countdown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScheduledShutdownInfo {
+    /// Either `"shutdown"` or `"restart"`.
+    pub kind: &'static str,
+    /// Whole seconds remaining until termination.
+    pub remaining_secs: u64,
+    /// Human-readable reason provided when scheduled.
+    pub reason: String,
+}
+
+fn scheduled_state_lock() -> &'static Mutex<ScheduledState> {
+    SCHEDULED_STATE.get_or_init(|| Mutex::new(ScheduledState::default()))
+}
 
 /// Returns the final message to broadcast when the server actually terminates.
 pub fn final_shutdown_message() -> &'static str {
@@ -29,6 +52,27 @@ pub fn final_shutdown_message() -> &'static str {
         1 => "Restarting now!",
         _ => "Shutting down now!",
     }
+}
+
+/// Snapshot of the currently active shutdown/restart countdown, if any.
+pub fn scheduled_shutdown_status() -> Option<ScheduledShutdownInfo> {
+    if !scheduled_shutdown_pending() {
+        return None;
+    }
+    let guard = scheduled_state_lock().lock().ok()?;
+    let deadline = guard.deadline?;
+    let kind = match guard.kind.unwrap_or(CountdownKind::Shutdown) {
+        CountdownKind::Shutdown => "shutdown",
+        CountdownKind::Restart => "restart",
+    };
+    let remaining_secs = deadline
+        .saturating_duration_since(tokio::time::Instant::now())
+        .as_secs();
+    Some(ScheduledShutdownInfo {
+        kind,
+        remaining_secs,
+        reason: guard.reason.clone().unwrap_or_default(),
+    })
 }
 
 /// Errors returned by server shutdown control operations.
@@ -144,9 +188,8 @@ pub fn schedule_delayed_shutdown(
             "delay must be at most {cap} minutes"
         )));
     }
-    SHUTDOWN_KIND.store(0, Ordering::SeqCst);
     let marks = countdown_marks(delay, CountdownKind::Shutdown);
-    spawn_countdown_task(marks, delay, reason.to_owned())
+    spawn_countdown_task(CountdownKind::Shutdown, marks, delay, reason.to_owned())
 }
 
 /// Broadcast a five-minute restart countdown, then gracefully shut down.
@@ -154,18 +197,50 @@ pub fn schedule_delayed_shutdown(
 /// Used by SIGUSR1 / the deploy restart workflow; shares the countdown
 /// machinery with [`schedule_delayed_shutdown`] but uses restart wording.
 pub fn schedule_restart_countdown() -> Result<(), ShutdownControlError> {
-    SHUTDOWN_KIND.store(1, Ordering::SeqCst);
     let delay = Duration::from_secs(FINAL_TAIL_THRESHOLD_SECS);
     let marks = countdown_marks(delay, CountdownKind::Restart);
-    spawn_countdown_task(marks, delay, "scheduled restart countdown".to_owned())
+    spawn_countdown_task(
+        CountdownKind::Restart,
+        marks,
+        delay,
+        "scheduled restart countdown".to_owned(),
+    )
 }
 
 /// Cancel a pending scheduled shutdown, if one is active.
 ///
 /// Returns whether a countdown was actually cancelled. Players are notified.
 pub fn cancel_scheduled_shutdown(reason: &str) -> bool {
-    let slot = SCHEDULED_TASK.get_or_init(|| Mutex::new(None));
-    let handle = slot.lock().ok().and_then(|mut guard| guard.take());
+    let handle = match scheduled_state_lock().lock() {
+        Ok(mut guard) => {
+            let h = guard.handle.take();
+            if h.is_none() && SCHEDULED_SHUTDOWN_ACTIVE.load(Ordering::SeqCst) {
+                guard.kind = None;
+                guard.deadline = None;
+                guard.reason = None;
+                SHUTDOWN_KIND.store(0, Ordering::SeqCst);
+                SCHEDULE_EPOCH.fetch_add(1, Ordering::SeqCst);
+                SCHEDULED_SHUTDOWN_ACTIVE.store(false, Ordering::SeqCst);
+            }
+            if let Some(ref inner) = h {
+                if inner.is_finished() {
+                    guard.kind = None;
+                    guard.deadline = None;
+                    guard.reason = None;
+                    SHUTDOWN_KIND.store(0, Ordering::SeqCst);
+                    SCHEDULE_EPOCH.fetch_add(1, Ordering::SeqCst);
+                    SCHEDULED_SHUTDOWN_ACTIVE.store(false, Ordering::SeqCst);
+                    return false;
+                }
+            }
+            guard.kind = None;
+            guard.deadline = None;
+            guard.reason = None;
+            h
+        }
+        Err(_) => return false,
+    };
+
     let Some(handle) = handle else {
         tracing::info!(
             reason,
@@ -173,12 +248,6 @@ pub fn cancel_scheduled_shutdown(reason: &str) -> bool {
         );
         return false;
     };
-
-    // If the task already finished naturally, the shutdown may have just been
-    // signalled — do not announce a cancellation that cancels nothing.
-    if handle.is_finished() {
-        return false;
-    }
 
     handle.abort();
     SHUTDOWN_KIND.store(0, Ordering::SeqCst);
@@ -199,45 +268,55 @@ pub fn scheduled_shutdown_pending() -> bool {
     SCHEDULED_SHUTDOWN_ACTIVE.load(Ordering::SeqCst)
 }
 
-fn begin_scheduled_shutdown() -> Result<u64, ShutdownControlError> {
-    let _ = shutdown_sender()?;
-    SCHEDULED_SHUTDOWN_ACTIVE
-        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-        .map_err(|_| ShutdownControlError::AlreadyScheduled)?;
-    let epoch = SCHEDULE_EPOCH.fetch_add(1, Ordering::SeqCst) + 1;
-    Ok(epoch)
-}
-
 fn clear_scheduled_state() {
     SCHEDULE_EPOCH.fetch_add(1, Ordering::SeqCst);
     SCHEDULED_SHUTDOWN_ACTIVE.store(false, Ordering::SeqCst);
-    if let Some(slot) = SCHEDULED_TASK.get() {
-        if let Ok(mut guard) = slot.lock() {
-            *guard = None;
-        }
+    SHUTDOWN_KIND.store(0, Ordering::SeqCst);
+    if let Ok(mut guard) = scheduled_state_lock().lock() {
+        guard.handle = None;
+        guard.kind = None;
+        guard.deadline = None;
+        guard.reason = None;
     }
 }
 
 fn spawn_countdown_task(
+    kind: CountdownKind,
     marks: Vec<(Duration, String)>,
     total: Duration,
     reason: String,
 ) -> Result<(), ShutdownControlError> {
-    let my_epoch = begin_scheduled_shutdown()?;
+    let _ = shutdown_sender()?;
+    let mut guard = scheduled_state_lock()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if SCHEDULED_SHUTDOWN_ACTIVE.load(Ordering::SeqCst) {
+        return Err(ShutdownControlError::AlreadyScheduled);
+    }
+
+    let my_epoch = SCHEDULE_EPOCH.fetch_add(1, Ordering::SeqCst) + 1;
+    let start = tokio::time::Instant::now();
+    SCHEDULED_SHUTDOWN_ACTIVE.store(true, Ordering::SeqCst);
+    SHUTDOWN_KIND.store(u8::from(kind == CountdownKind::Restart), Ordering::SeqCst);
+    guard.kind = Some(kind);
+    guard.deadline = Some(start + total);
+    guard.reason = Some(reason.clone());
+
     // Convert remaining-time marks into absolute offsets from task start.
     let schedule: Vec<(Duration, String)> = marks
         .into_iter()
         .map(|(remaining, message)| (total - remaining, message))
         .collect();
 
-    let slot = SCHEDULED_TASK.get_or_init(|| Mutex::new(None));
     let handle = tokio::spawn(async move {
-        let start = tokio::time::Instant::now();
         for (offset, message) in &schedule {
             if SCHEDULE_EPOCH.load(Ordering::SeqCst) != my_epoch {
                 return;
             }
             tokio::time::sleep_until(start + *offset).await;
+            if SCHEDULE_EPOCH.load(Ordering::SeqCst) != my_epoch {
+                return;
+            }
             let sent = crate::console_broadcast(message).await;
             tracing::info!(
                 in_secs = offset.as_secs(),
@@ -258,9 +337,7 @@ fn spawn_countdown_task(
         clear_scheduled_state();
     });
 
-    if let Ok(mut guard) = slot.lock() {
-        *guard = Some(handle);
-    }
+    guard.handle = Some(handle);
     Ok(())
 }
 
@@ -466,10 +543,17 @@ mod tests {
         ));
     }
 
+    fn shutdown_test_lock() -> &'static tokio::sync::Mutex<()> {
+        static LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+        LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
+    }
+
     #[tokio::test]
     async fn cancel_aborts_pending_shutdown_without_signalling() {
+        let _guard = shutdown_test_lock().lock().await;
         let (_tx, mut rx) = watch::channel(false);
         let _ = install_shutdown_sender(_tx.clone());
+        let _ = cancel_scheduled_shutdown("test reset");
 
         schedule_delayed_shutdown(Duration::from_secs(2), "test").expect("schedule should succeed");
         assert!(scheduled_shutdown_pending());
@@ -482,5 +566,27 @@ mod tests {
             result.is_err(),
             "shutdown signal should not fire after cancel"
         );
+    }
+
+    #[tokio::test]
+    async fn duplicate_schedule_does_not_corrupt_shutdown_kind() {
+        let _guard = shutdown_test_lock().lock().await;
+        let (_tx, _rx) = watch::channel(false);
+        let _ = install_shutdown_sender(_tx.clone());
+
+        let _ = cancel_scheduled_shutdown("test reset");
+        schedule_delayed_shutdown(Duration::from_secs(60), "maintenance").unwrap();
+        assert_eq!(final_shutdown_message(), "Shutting down now!");
+        let info = scheduled_shutdown_status().expect("status should be active");
+        assert_eq!(info.kind, "shutdown");
+        assert_eq!(info.reason, "maintenance");
+        assert!(info.remaining_secs > 0 && info.remaining_secs <= 60);
+
+        let err = schedule_restart_countdown().unwrap_err();
+        assert_eq!(err, ShutdownControlError::AlreadyScheduled);
+        // Must preserve original shutdown kind after rejected duplicate request.
+        assert_eq!(final_shutdown_message(), "Shutting down now!");
+        assert!(cancel_scheduled_shutdown("test cleanup"));
+        assert!(scheduled_shutdown_status().is_none());
     }
 }

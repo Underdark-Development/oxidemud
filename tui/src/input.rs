@@ -44,9 +44,10 @@ pub fn handle_key(app: &mut App, key: KeyEvent) {
 
     // Command palette is open: route to command palette
     if app.command_palette_open {
-        if key.code == KeyCode::Esc
-            || (key.code == KeyCode::Char('p') && key.modifiers == KeyModifiers::CONTROL)
-        {
+        let is_toggle_close = (key.code == KeyCode::Char('p') || key.code == KeyCode::Char('P'))
+            && (key.modifiers.contains(KeyModifiers::CONTROL)
+                || key.modifiers.contains(KeyModifiers::SUPER));
+        if key.code == KeyCode::Esc || is_toggle_close {
             app.command_palette_open = false;
             return;
         }
@@ -82,7 +83,8 @@ pub fn handle_key(app: &mut App, key: KeyEvent) {
             || key.modifiers.contains(KeyModifiers::SUPER))
     {
         app.command_palette_open = true;
-        app.command_palette.reset();
+        let contextual = app.active_screen().contextual_commands();
+        app.command_palette.reset_with_contextual(contextual);
         return;
     }
 
@@ -125,9 +127,20 @@ pub fn handle_key(app: &mut App, key: KeyEvent) {
         return;
     }
 
+    // Menu shortcuts (Alt+W / Alt+V / Alt+H) stay reachable even while editing
+    // inline text fields per tui/AGENTS.md, without colliding with Alt+B/F/D word editing.
+    if key.modifiers == KeyModifiers::ALT
+        && matches!(key.code, KeyCode::Char('w' | 'W' | 'v' | 'V' | 'h' | 'H'))
+    {
+        if let Some(action) = app.menu_bar.handle_key(key) {
+            app.handle_command_action(action);
+        }
+        return;
+    }
+
     // In active Edit mode (inline text, Raw TOML, Script Editor, filter input),
-    // Alt/Ctrl word/redo shortcuts (e.g. Alt+B/F/D, Ctrl+R redo) and printable
-    // characters belong strictly to the focused editor.
+    // remaining Alt/Ctrl word/redo shortcuts and printable characters belong
+    // strictly to the focused editor.
     if app.active_screen().is_editing() {
         app.active_screen_mut().handle_key(key);
         return;

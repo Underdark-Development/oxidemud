@@ -122,12 +122,13 @@ impl App {
         entities.restore_drafts(crate::config_file::drafts::load());
         let mut map_view =
             MapViewScreen::new(content_path.clone(), registry.clone(), file_map.clone());
-        let script_console = ScriptConsoleScreen::with_content_path(content_path.clone());
+        let mut script_console = ScriptConsoleScreen::with_content_path(content_path.clone());
         let mut live_dashboard = LiveDashboardScreen::new();
 
         if mode == Mode::Online {
             entities.set_online_status(true);
             map_view.set_online(true);
+            script_console.set_online(true);
         }
 
         let default_target = if let Some(ref u) = url {
@@ -238,32 +239,72 @@ impl App {
         self.network_client.as_ref().and_then(|c| c.rpc())
     }
 
-    /// Save all unsaved entities before quitting, aborting quit on error or waiting for RPC saves.
+    /// Flushes modified builder drafts to the sidecar file on disk.
+    fn flush_dirty_drafts(&mut self) {
+        let entities_idx = ScreenId::Entities.as_index();
+        let (mut drafts_dirty, mut pending_drafts) = (false, std::collections::BTreeMap::new());
+        if let Some(entities) = self.screens[entities_idx]
+            .as_any_mut()
+            .downcast_mut::<crate::screens::entities::EntitiesScreen>()
+        {
+            drafts_dirty = entities.take_drafts_dirty();
+            if drafts_dirty {
+                pending_drafts = entities.drafts_map();
+            }
+        }
+        if drafts_dirty {
+            if let Err(e) = crate::config_file::drafts::save(&pending_drafts) {
+                self.add_spade_log(format!("[DRAFTS] Failed to persist drafts: {e}"));
+                self.set_status(format!("⚠️ Draft persistence error: {e}"));
+            }
+        }
+    }
+
+    /// Save all unsaved entities and scripts before quitting, aborting quit on error or waiting for RPC saves.
     pub fn save_all_and_quit(&mut self) {
         if self.mode == Mode::Online && self.rpc().is_none() {
             self.pending_quit_after_saves = false;
             self.set_status("⚠️ Save & Quit aborted: not connected to server RPC");
             return;
         }
+        let mut save_error: Option<String> = None;
         let entities_idx = ScreenId::Entities.as_index();
-        match self.screens[entities_idx].handle_command_action(&CommandAction::SaveAllEntities) {
-            Ok(true) => {
-                self.propagate_registry();
-                self.handle_action();
-                if self.pending_save_rpcs == 0 {
-                    self.should_quit = true;
-                } else {
-                    self.pending_quit_after_saves = true;
-                    self.set_status("Saving entities before quitting...");
+        if self.screens[entities_idx].unsaved_count() > 0 {
+            match self.screens[entities_idx].handle_command_action(&CommandAction::SaveAllEntities)
+            {
+                Ok(true) => {
+                    self.propagate_registry();
+                    self.handle_action();
+                }
+                Ok(false) => {}
+                Err(e) => {
+                    save_error = Some(e);
                 }
             }
-            Ok(false) => {
-                self.should_quit = true;
+        }
+        if save_error.is_none() {
+            let script_idx = ScreenId::ScriptConsole.as_index();
+            if self.screens[script_idx].unsaved_count() > 0 {
+                match self.screens[script_idx].handle_command_action(&CommandAction::SaveEntity) {
+                    Ok(true) => {
+                        self.handle_action();
+                    }
+                    Ok(false) => {}
+                    Err(e) => {
+                        save_error = Some(e);
+                    }
+                }
             }
-            Err(e) => {
-                self.pending_quit_after_saves = false;
-                self.set_status(format!("⚠️ Save & Quit aborted: {e}"));
-            }
+        }
+        if let Some(e) = save_error {
+            self.pending_quit_after_saves = false;
+            self.set_status(format!("⚠️ Save & Quit aborted: {e}"));
+        } else if self.pending_save_rpcs == 0 {
+            self.flush_dirty_drafts();
+            self.should_quit = true;
+        } else {
+            self.pending_quit_after_saves = true;
+            self.set_status("Saving changes before quitting...");
         }
     }
 
@@ -307,9 +348,6 @@ impl App {
             let idx = target.as_index();
             if idx < self.screens.len() && idx != entities_idx {
                 self.screens[idx].update_registry(&registry);
-                if self.mode != Mode::Online {
-                    self.screens[idx].reload();
-                }
             }
         }
         if target == ScreenId::MapView {
@@ -490,17 +528,44 @@ impl App {
                 ));
             }
             CommandAction::ShowAbout => {
-                self.set_status("MUD Game Engine — spade v0.1.0");
+                self.set_status(format!("OxideMUD — spade v{}", env!("CARGO_PKG_VERSION")));
+            }
+            CommandAction::ReloadContent | CommandAction::RefreshServerContent => {
+                self.reload_content();
+            }
+            CommandAction::CreateEntity(cat) => {
+                let entities_idx = ScreenId::Entities.as_index();
+                if self.active_screen != ScreenId::Entities {
+                    self.switch_screen(ScreenId::Entities);
+                }
+                match self.screens[entities_idx]
+                    .handle_command_action(&CommandAction::CreateEntity(cat.clone()))
+                {
+                    Ok(true) => {
+                        self.propagate_registry();
+                        self.set_status(format!("Created new {cat}"));
+                    }
+                    Ok(false) => {
+                        self.set_status(format!("Could not create new {cat}"));
+                    }
+                    Err(e) => {
+                        self.set_status(format!("Error: {e}"));
+                    }
+                }
+                self.handle_action();
             }
             CommandAction::SwitchMode(mode) => {
                 let old_mode = self.mode;
                 self.mode = mode;
                 self.set_status(format!("Switched execution mode to {:?}", mode));
                 if mode == Mode::Offline && old_mode != Mode::Offline {
+                    self.pending_quit_after_saves = false;
+                    self.pending_save_rpcs = 0;
                     self.network_client = None;
                     self.set_screens_online(false);
                     self.reload_content();
                 } else if mode == Mode::Online && old_mode == Mode::Offline {
+                    self.set_screens_online(true);
                     if self.network_client.is_none() {
                         let host = self.connection_host.clone();
                         let port = self.connection_port;
@@ -515,7 +580,6 @@ impl App {
                             api_key,
                         ));
                     } else if self.connection_status() == ConnectionStatus::Connected {
-                        self.set_screens_online(true);
                         self.refresh_remote_content();
                     }
                 }
@@ -538,10 +602,13 @@ impl App {
                     api_key,
                 ));
                 self.mode = Mode::Online;
+                self.set_screens_online(true);
                 self.set_status(format!("Connecting to {}:{}...", host, port));
             }
             CommandAction::DisconnectServer => {
                 self.add_spade_log("[NETWORK] Disconnected from server (manual).".to_string());
+                self.pending_quit_after_saves = false;
+                self.pending_save_rpcs = 0;
                 self.network_client = None;
                 self.mode = Mode::Offline;
                 self.set_screens_online(false);
@@ -687,7 +754,9 @@ impl App {
                     description,
                 } => {
                     if let Some(rpc) = self.rpc() {
-                        if description.starts_with("save remote entity ") {
+                        if description.starts_with("save remote entity ")
+                            || description.starts_with("save remote script ")
+                        {
                             self.pending_save_rpcs = self.pending_save_rpcs.saturating_add(1);
                         }
                         let desc = description.clone();
@@ -803,26 +872,8 @@ impl App {
         let mut last_conn_status = self.connection_status();
 
         while !self.should_quit {
-            // Persist unsaved builder drafts when they change. Runs every frame,
-            // so keyboard, mouse, and RPC-driven edits are all captured before
-            // the next event, and any `continue`/quit path re-enters this top.
-            let entities_idx = ScreenId::Entities.as_index();
-            let (mut drafts_dirty, mut pending_drafts) = (false, std::collections::BTreeMap::new());
-            if let Some(entities) = self.screens[entities_idx]
-                .as_any_mut()
-                .downcast_mut::<crate::screens::entities::EntitiesScreen>()
-            {
-                drafts_dirty = entities.take_drafts_dirty();
-                if drafts_dirty {
-                    pending_drafts = entities.drafts_map();
-                }
-            }
-            if drafts_dirty {
-                if let Err(e) = crate::config_file::drafts::save(&pending_drafts) {
-                    self.add_spade_log(format!("[DRAFTS] Failed to persist drafts: {e}"));
-                    self.set_status(format!("⚠️ Draft persistence error: {e}"));
-                }
-            }
+            // Persist unsaved builder drafts when they change.
+            self.flush_dirty_drafts();
 
             while let Ok((desc, res)) = self.rpc_resp_rx.try_recv() {
                 match res {
@@ -914,6 +965,27 @@ impl App {
                             if self.pending_quit_after_saves && self.pending_save_rpcs == 0 {
                                 self.should_quit = true;
                             }
+                        } else if let Some(name) = desc.strip_prefix("save remote script ") {
+                            self.pending_save_rpcs = self.pending_save_rpcs.saturating_sub(1);
+                            if let Some(sc) = self.screens[ScreenId::ScriptConsole.as_index()]
+                                .as_any_mut()
+                                .downcast_mut::<ScriptConsoleScreen>()
+                            {
+                                sc.commit_remote_save(name);
+                            }
+                            if self.pending_quit_after_saves && self.pending_save_rpcs == 0 {
+                                self.flush_dirty_drafts();
+                                self.should_quit = true;
+                            }
+                        } else if let Some(path) = desc.strip_prefix("load remote script ") {
+                            if let Some(content) = val.get("content").and_then(|c| c.as_str()) {
+                                if let Some(sc) = self.screens[ScreenId::ScriptConsole.as_index()]
+                                    .as_any_mut()
+                                    .downcast_mut::<ScriptConsoleScreen>()
+                                {
+                                    sc.apply_remote_script(path, content);
+                                }
+                            }
                         } else if desc.starts_with("delete remote entity ") {
                             self.propagate_registry();
                         }
@@ -926,13 +998,30 @@ impl App {
                         }
                     }
                     Err(err) => {
-                        if desc.starts_with("save remote entity ") {
+                        if desc.starts_with("save remote entity ")
+                            || desc.starts_with("save remote script ")
+                        {
                             self.pending_save_rpcs = self.pending_save_rpcs.saturating_sub(1);
                             if self.pending_quit_after_saves {
                                 self.pending_quit_after_saves = false;
                                 self.set_status(format!(
                                     "⚠️ Save & Quit aborted ({desc} failed): {err}"
                                 ));
+                            }
+                        }
+                        if desc.starts_with("save remote script ") {
+                            if let Some(sc) = self.screens[ScreenId::ScriptConsole.as_index()]
+                                .as_any_mut()
+                                .downcast_mut::<ScriptConsoleScreen>()
+                            {
+                                sc.fail_remote_save(&err);
+                            }
+                        } else if desc.starts_with("load remote script ") {
+                            if let Some(sc) = self.screens[ScreenId::ScriptConsole.as_index()]
+                                .as_any_mut()
+                                .downcast_mut::<ScriptConsoleScreen>()
+                            {
+                                sc.fail_remote_load(&err);
                             }
                         }
                         self.add_spade_log(format!("[RPC ERROR] {desc} failed: {err}"));
@@ -1040,21 +1129,23 @@ impl App {
                         }
                     }
                     ConnectionStatus::Disconnected => {
-                        let reason = self
-                            .network_client
-                            .as_ref()
-                            .and_then(|c| c.drop_reason())
-                            .map(|r| format!(" ({r})"))
-                            .unwrap_or_default();
-                        self.set_status(format!(
-                            "⚠️ Server connection lost{reason}. Auto-reconnecting..."
-                        ));
-                        self.add_spade_log(format!(
-                            "[NETWORK] Server connection lost{reason}. Auto-reconnecting..."
-                        ));
-                        self.push_notification(format!(
-                            "Server connection lost{reason} — auto-reconnecting"
-                        ));
+                        if self.mode != Mode::Offline {
+                            let reason = self
+                                .network_client
+                                .as_ref()
+                                .and_then(|c| c.drop_reason())
+                                .map(|r| format!(" ({r})"))
+                                .unwrap_or_default();
+                            self.set_status(format!(
+                                "⚠️ Server connection lost{reason}. Auto-reconnecting..."
+                            ));
+                            self.add_spade_log(format!(
+                                "[NETWORK] Server connection lost{reason}. Auto-reconnecting..."
+                            ));
+                            self.push_notification(format!(
+                                "Server connection lost{reason} — auto-reconnecting"
+                            ));
+                        }
                         let entities_screen = &mut self.screens[ScreenId::Entities.as_index()];
                         if let Some(entities) = entities_screen
                             .as_any_mut()
@@ -1160,6 +1251,8 @@ impl App {
             self.handle_action();
         }
 
+        // Flush any draft removals/updates produced during the final quit iteration.
+        self.flush_dirty_drafts();
         Ok(())
     }
 }

@@ -25,9 +25,11 @@ impl EntityInspectorScreen {
                     .weather
                     .as_ref()
                     .map_or(0, |w| w.seasons.len());
+                let zones = self.registry.weather.as_ref().map_or(0, |w| w.zones.len());
                 Self::add_field(table, "category", "weather");
                 Self::add_field(table, "conditions", conditions);
                 Self::add_field(table, "seasons", seasons);
+                Self::add_field(table, "zones", zones);
                 Self::add_field(table, "edit_mode", "shared weather.toml (Raw TOML)");
             }
             "motd" => {

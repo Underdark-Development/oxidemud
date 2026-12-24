@@ -654,3 +654,68 @@ fn sim_rpc_loads_staged_content_into_cached_registry() {
 
     let _ = fs::remove_dir_all(&content_dir);
 }
+
+#[tokio::test]
+async fn imm_cancel_shutdown_requires_admin_and_confirm() {
+    let imm = AuthedUser {
+        username: "imm".into(),
+        access_level: "immortal".into(),
+    };
+    let admin = AuthedUser {
+        username: "admin".into(),
+        access_level: "admin".into(),
+    };
+
+    let denied = handle_request(
+        &test_req(
+            "imm.cancel_shutdown",
+            serde_json::json!({ "confirm": true }),
+        ),
+        &imm,
+    )
+    .await;
+    assert_eq!(denied.error.as_ref().map(|e| e.code), Some(ERR_FORBIDDEN));
+
+    let unconfirmed = handle_request(
+        &test_req("imm.cancel_shutdown", serde_json::json!({})),
+        &admin,
+    )
+    .await;
+    assert_eq!(
+        unconfirmed.error.as_ref().map(|e| e.code),
+        Some(ERR_CONFIRM_REQUIRED)
+    );
+
+    let ok = handle_request(
+        &test_req(
+            "imm.cancel_shutdown",
+            serde_json::json!({ "confirm": true }),
+        ),
+        &admin,
+    )
+    .await;
+    assert!(ok.error.is_none());
+}
+
+#[tokio::test]
+async fn content_commit_rejects_non_integer_delay_mins() {
+    let admin = AuthedUser {
+        username: "admin".into(),
+        access_level: "admin".into(),
+    };
+    let resp = handle_request(
+        &test_req(
+            "content.commit",
+            serde_json::json!({ "confirm": true, "delay_mins": "five" }),
+        ),
+        &admin,
+    )
+    .await;
+    // Either content path is unconfigured (-32003) or invalid params (-32602),
+    // never silently coerced to 0 / immediate shutdown.
+    let code = resp.error.as_ref().map(|e| e.code);
+    assert!(matches!(
+        code,
+        Some(ERR_INVALID_PARAMS) | Some(ERR_CONTENT_NOT_CONFIGURED)
+    ));
+}

@@ -31,9 +31,9 @@ fn test_remote_sync_state_transitions() {
     );
     assert!(screen.is_online()); // Retains cache and marks disconnected
 
-    // Reconnect
+    // Reconnect (count == 0 stays Syncing until content.list returns)
     screen.set_online_status(true);
-    assert_eq!(screen.sync_state, RemoteSyncState::Synced { count: 0 });
+    assert_eq!(screen.sync_state, RemoteSyncState::Syncing);
 
     // Error
     screen.set_sync_error("Network timeout".to_string());

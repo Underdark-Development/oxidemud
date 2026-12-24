@@ -516,7 +516,7 @@ impl MapViewScreen {
         };
 
         let make_exit = |dest: String| -> ExitTemplate {
-            if door || dist > 1 {
+            if door || closed || locked || dist > 1 {
                 ExitTemplate::Detailed {
                     dest,
                     door,

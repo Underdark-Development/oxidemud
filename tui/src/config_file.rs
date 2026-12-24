@@ -101,9 +101,16 @@ pub fn save_config(config: &SpadeConfig) -> Result<(), std::io::Error> {
         let spade_dir = config_dir.join("spade");
         std::fs::create_dir_all(&spade_dir)?;
         let config_file = spade_dir.join("config.toml");
-        if let Ok(toml_str) = toml::to_string_pretty(config) {
-            std::fs::write(config_file, toml_str)?;
+        let tmp_file = spade_dir.join("config.toml.tmp");
+        let toml_str = toml::to_string_pretty(config)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+        std::fs::write(&tmp_file, toml_str)?;
+        #[cfg(unix)]
+        if config.connection.api_key.is_some() {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&tmp_file, std::fs::Permissions::from_mode(0o600));
         }
+        std::fs::rename(&tmp_file, &config_file)?;
     }
     Ok(())
 }

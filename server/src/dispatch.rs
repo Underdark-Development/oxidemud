@@ -445,9 +445,7 @@ mod tests {
 
     #[test]
     fn test_combat_kill_shares_quest_faction_and_xp_with_group() {
-        let _lock = crate::server::TEMPLATE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let _lock = crate::server::TEMPLATE_TEST_LOCK.blocking_lock();
         crate::config::init(std::path::Path::new(""));
 
         let mut reg = TemplateRegistry::new();

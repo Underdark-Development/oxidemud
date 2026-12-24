@@ -4674,7 +4674,7 @@ mod tests {
             .unwrap();
         let player_ent = conn.entity().unwrap();
         let mut q_pos = world.query_one::<&mut core::Position>(player_ent).unwrap();
-        q_pos.get().unwrap().room = core::Entity::from(dug_room_entity);
+        q_pos.get().unwrap().room = dug_room_entity;
         drop(q_pos);
 
         cmd_set(
@@ -4818,7 +4818,7 @@ mod tests {
         // Run OLC mutations using a temporary preview world snapshot & matching `world` for `@desc` / `@dig`.
         let (prev_reg, _) = oxide_server::api::staging::load_merged_registry_sync(&dir).unwrap();
         let prev_square = prev_reg
-            .find_room_by_key(&mut dummy_world, "vale:square")
+            .find_room_by_key(&dummy_world, "vale:square")
             .unwrap_or_else(|| {
                 dummy_world.spawn((
                     Room::new("Town Square", "Committed desc"),

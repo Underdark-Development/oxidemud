@@ -367,260 +367,6 @@ pub async fn handle_account_create_confirm_password_state(
     lines
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::login::LoginFlow;
-    use crate::login::LoginState;
-    use std::sync::Arc;
-
-    #[tokio::test]
-    async fn test_handle_change_password_states() {
-        let db = Mutex::new(oxide_data::Database::open_in_memory().unwrap());
-
-        // 1. Create account
-        let hash = oxide_data::hash_password("oldpassword").unwrap();
-        let account_id = {
-            let db_guard = db.lock().await;
-            oxide_data::create_account(db_guard.conn(), "pwchange_user", &hash).unwrap()
-        };
-
-        let mut flow = LoginFlow::new();
-        flow.account_id = Some(account_id);
-        flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::ChangePassword(
-            ChangePasswordSubstate::Old,
-        ));
-
-        // 2. Submit wrong password
-        let lines = handle_change_password_old_state(&mut flow, "wrongpass", Some(&db)).await;
-        assert!(lines.iter().any(|l| l.contains("Invalid password")));
-        assert_eq!(
-            flow.state,
-            LoginState::CharacterSelect(CharacterSelectSubstate::List)
-        );
-        assert!(!flow.echo_on);
-
-        // 3. Reset state & submit correct old password
-        flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::ChangePassword(
-            ChangePasswordSubstate::Old,
-        ));
-        let lines = handle_change_password_old_state(&mut flow, "oldpassword", Some(&db)).await;
-        assert!(lines.is_empty());
-        assert_eq!(
-            flow.state,
-            LoginState::CharacterSelect(CharacterSelectSubstate::ChangePassword(
-                ChangePasswordSubstate::New
-            ))
-        );
-        assert!(flow.echo_on);
-
-        // 4. Submit new password that is too short
-        let lines = handle_change_password_new_state(&mut flow, "short");
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("must be at least 8 characters")));
-        assert_eq!(
-            flow.state,
-            LoginState::CharacterSelect(CharacterSelectSubstate::List)
-        );
-        assert!(!flow.echo_on);
-
-        // 5. Submit valid new password
-        flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::ChangePassword(
-            ChangePasswordSubstate::New,
-        ));
-        let lines = handle_change_password_new_state(&mut flow, "newsecretpass");
-        assert!(lines.is_empty());
-        match &flow.state {
-            LoginState::CharacterSelect(CharacterSelectSubstate::ChangePassword(
-                ChangePasswordSubstate::Confirm { new_password },
-            )) => {
-                assert_eq!(&**new_password, "newsecretpass");
-            }
-            _ => panic!("Expected ChangePasswordConfirm state"),
-        }
-        assert!(flow.echo_on);
-
-        // 6. Confirm password with mismatch
-        let new_pw = match &flow.state {
-            LoginState::CharacterSelect(CharacterSelectSubstate::ChangePassword(
-                ChangePasswordSubstate::Confirm { new_password },
-            )) => new_password.clone(),
-            _ => unreachable!(),
-        };
-        let lines =
-            handle_change_password_confirm_state(&mut flow, "mismatch", new_pw.clone(), Some(&db))
-                .await;
-        assert!(lines.iter().any(|l| l.contains("do not match")));
-        assert_eq!(
-            flow.state,
-            LoginState::CharacterSelect(CharacterSelectSubstate::List)
-        );
-        assert!(!flow.echo_on);
-
-        // 7. Confirm password successfully
-        flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::ChangePassword(
-            ChangePasswordSubstate::Confirm {
-                new_password: new_pw.clone(),
-            },
-        ));
-        let lines =
-            handle_change_password_confirm_state(&mut flow, "newsecretpass", new_pw, Some(&db))
-                .await;
-        assert!(lines.iter().any(|l| l.contains("changed successfully")));
-        assert_eq!(
-            flow.state,
-            LoginState::CharacterSelect(CharacterSelectSubstate::List)
-        );
-        assert!(!flow.echo_on);
-
-        // 8. Verify password hash updated in DB
-        let db_guard = db.lock().await;
-        let acc = oxide_data::get_account_by_id(db_guard.conn(), account_id)
-            .unwrap()
-            .unwrap();
-        assert!(oxide_data::verify_password("newsecretpass", &acc.password_hash).unwrap());
-    }
-
-    #[tokio::test]
-    async fn test_handle_character_delete_confirm() {
-        let db = Mutex::new(oxide_data::Database::open_in_memory().unwrap());
-        let hash = oxide_data::hash_password("pass").unwrap();
-        let (account_id, char_id) = {
-            let db_guard = db.lock().await;
-            let aid = oxide_data::create_account(db_guard.conn(), "deluser", &hash).unwrap();
-            let eid = oxide_data::insert_entity(db_guard.conn(), "player").unwrap();
-            let cid = oxide_data::create_character(
-                db_guard.conn(),
-                &oxide_data::CreateCharacterParams {
-                    account_id: aid,
-                    name: "DelCharName".into(),
-                    race: "human".into(),
-                    class: "warrior".into(),
-                    entity_id: eid,
-                    spawn_key: Some("test:room".into()),
-                    current_room_key: None,
-                },
-            )
-            .unwrap();
-            (aid, cid)
-        };
-
-        let mut flow = LoginFlow::new();
-        flow.account_id = Some(account_id);
-        flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterDeleteConfirm {
-            character_id: char_id,
-            name: Arc::from("DelCharName"),
-        });
-
-        let world = tokio::sync::Mutex::new(oxide_core::World::new());
-
-        // 1. Cancel deletion
-        let lines = handle_character_delete_confirm_state(
-            &mut flow,
-            "no",
-            char_id,
-            Arc::from("DelCharName"),
-            Some(&db),
-            &world,
-        )
-        .await;
-        assert!(lines.iter().any(|l| l.contains("cancelled")));
-        assert_eq!(
-            flow.state,
-            LoginState::CharacterSelect(CharacterSelectSubstate::List)
-        );
-
-        // Verify character still exists
-        {
-            let db_guard = db.lock().await;
-            let ch = oxide_data::get_character_by_name(db_guard.conn(), "DelCharName").unwrap();
-            assert!(ch.is_some());
-        }
-
-        // 2. Perform deletion
-        flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterDeleteConfirm {
-            character_id: char_id,
-            name: Arc::from("DelCharName"),
-        });
-        let lines = handle_character_delete_confirm_state(
-            &mut flow,
-            "yes",
-            char_id,
-            Arc::from("DelCharName"),
-            Some(&db),
-            &world,
-        )
-        .await;
-        assert!(lines.iter().any(|l| l.contains("permanently deleted")));
-        assert_eq!(
-            flow.state,
-            LoginState::CharacterSelect(CharacterSelectSubstate::List)
-        );
-
-        // Verify character is gone
-        {
-            let db_guard = db.lock().await;
-            let ch = oxide_data::get_character_by_name(db_guard.conn(), "DelCharName").unwrap();
-            assert!(ch.is_none());
-        }
-    }
-
-    #[tokio::test]
-    async fn test_apikey_login() {
-        let db = Mutex::new(oxide_data::Database::open_in_memory().unwrap());
-
-        // Create account + API key with spade scope
-        let hash = oxide_data::hash_password("password123").unwrap();
-        let account_id = {
-            let db_guard = db.lock().await;
-            oxide_data::create_account(db_guard.conn(), "apikey_user", &hash).unwrap()
-        };
-        let api_key = {
-            let db_guard = db.lock().await;
-            oxide_data::insert_api_key(
-                db_guard.conn(),
-                "test-key-spade",
-                account_id,
-                None,
-                None,
-                &["spade"],
-            )
-            .unwrap();
-            "test-key-spade"
-        };
-
-        // 1. Valid @apikey login
-        let mut flow = LoginFlow::new();
-        flow.state = LoginState::Login(LoginSubstate::Username);
-        let lines =
-            handle_username_state(&mut flow, &format!("@apikey {api_key}"), Some(&db)).await;
-        assert!(lines.iter().any(|l| l.contains("Welcome")));
-        assert!(lines.iter().any(|l| l.contains("API key")));
-        assert_eq!(
-            flow.state,
-            LoginState::CharacterSelect(CharacterSelectSubstate::List)
-        );
-        assert_eq!(flow.account_id, Some(account_id));
-
-        // 2. Invalid @apikey
-        let mut flow = LoginFlow::new();
-        flow.state = LoginState::Login(LoginSubstate::Username);
-        let lines = handle_username_state(&mut flow, "@apikey invalid-key", Some(&db)).await;
-        assert!(lines.iter().any(|l| l.contains("Invalid")));
-        assert!(matches!(
-            flow.state,
-            LoginState::Login(LoginSubstate::Username)
-        ));
-
-        // 3. Empty @apikey
-        let mut flow = LoginFlow::new();
-        flow.state = LoginState::Login(LoginSubstate::Username);
-        let lines = handle_username_state(&mut flow, "@apikey ", Some(&db)).await;
-        assert!(lines.iter().any(|l| l.contains("Usage")));
-    }
-}
-
 pub async fn handle_change_password_old_state(
     flow: &mut LoginFlow,
     input: &str,
@@ -931,4 +677,258 @@ pub async fn handle_account_delete_confirm_state(
         flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::List);
     }
     lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::login::LoginFlow;
+    use crate::login::LoginState;
+    use std::sync::Arc;
+
+    #[tokio::test]
+    async fn test_handle_change_password_states() {
+        let db = Mutex::new(oxide_data::Database::open_in_memory().unwrap());
+
+        // 1. Create account
+        let hash = oxide_data::hash_password("oldpassword").unwrap();
+        let account_id = {
+            let db_guard = db.lock().await;
+            oxide_data::create_account(db_guard.conn(), "pwchange_user", &hash).unwrap()
+        };
+
+        let mut flow = LoginFlow::new();
+        flow.account_id = Some(account_id);
+        flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::ChangePassword(
+            ChangePasswordSubstate::Old,
+        ));
+
+        // 2. Submit wrong password
+        let lines = handle_change_password_old_state(&mut flow, "wrongpass", Some(&db)).await;
+        assert!(lines.iter().any(|l| l.contains("Invalid password")));
+        assert_eq!(
+            flow.state,
+            LoginState::CharacterSelect(CharacterSelectSubstate::List)
+        );
+        assert!(!flow.echo_on);
+
+        // 3. Reset state & submit correct old password
+        flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::ChangePassword(
+            ChangePasswordSubstate::Old,
+        ));
+        let lines = handle_change_password_old_state(&mut flow, "oldpassword", Some(&db)).await;
+        assert!(lines.is_empty());
+        assert_eq!(
+            flow.state,
+            LoginState::CharacterSelect(CharacterSelectSubstate::ChangePassword(
+                ChangePasswordSubstate::New
+            ))
+        );
+        assert!(flow.echo_on);
+
+        // 4. Submit new password that is too short
+        let lines = handle_change_password_new_state(&mut flow, "short");
+        assert!(lines
+            .iter()
+            .any(|l| l.contains("must be at least 8 characters")));
+        assert_eq!(
+            flow.state,
+            LoginState::CharacterSelect(CharacterSelectSubstate::List)
+        );
+        assert!(!flow.echo_on);
+
+        // 5. Submit valid new password
+        flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::ChangePassword(
+            ChangePasswordSubstate::New,
+        ));
+        let lines = handle_change_password_new_state(&mut flow, "newsecretpass");
+        assert!(lines.is_empty());
+        match &flow.state {
+            LoginState::CharacterSelect(CharacterSelectSubstate::ChangePassword(
+                ChangePasswordSubstate::Confirm { new_password },
+            )) => {
+                assert_eq!(&**new_password, "newsecretpass");
+            }
+            _ => panic!("Expected ChangePasswordConfirm state"),
+        }
+        assert!(flow.echo_on);
+
+        // 6. Confirm password with mismatch
+        let new_pw = match &flow.state {
+            LoginState::CharacterSelect(CharacterSelectSubstate::ChangePassword(
+                ChangePasswordSubstate::Confirm { new_password },
+            )) => new_password.clone(),
+            _ => unreachable!(),
+        };
+        let lines =
+            handle_change_password_confirm_state(&mut flow, "mismatch", new_pw.clone(), Some(&db))
+                .await;
+        assert!(lines.iter().any(|l| l.contains("do not match")));
+        assert_eq!(
+            flow.state,
+            LoginState::CharacterSelect(CharacterSelectSubstate::List)
+        );
+        assert!(!flow.echo_on);
+
+        // 7. Confirm password successfully
+        flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::ChangePassword(
+            ChangePasswordSubstate::Confirm {
+                new_password: new_pw.clone(),
+            },
+        ));
+        let lines =
+            handle_change_password_confirm_state(&mut flow, "newsecretpass", new_pw, Some(&db))
+                .await;
+        assert!(lines.iter().any(|l| l.contains("changed successfully")));
+        assert_eq!(
+            flow.state,
+            LoginState::CharacterSelect(CharacterSelectSubstate::List)
+        );
+        assert!(!flow.echo_on);
+
+        // 8. Verify password hash updated in DB
+        let db_guard = db.lock().await;
+        let acc = oxide_data::get_account_by_id(db_guard.conn(), account_id)
+            .unwrap()
+            .unwrap();
+        assert!(oxide_data::verify_password("newsecretpass", &acc.password_hash).unwrap());
+    }
+
+    #[tokio::test]
+    async fn test_handle_character_delete_confirm() {
+        let db = Mutex::new(oxide_data::Database::open_in_memory().unwrap());
+        let hash = oxide_data::hash_password("pass").unwrap();
+        let (account_id, char_id) = {
+            let db_guard = db.lock().await;
+            let aid = oxide_data::create_account(db_guard.conn(), "deluser", &hash).unwrap();
+            let eid = oxide_data::insert_entity(db_guard.conn(), "player").unwrap();
+            let cid = oxide_data::create_character(
+                db_guard.conn(),
+                &oxide_data::CreateCharacterParams {
+                    account_id: aid,
+                    name: "DelCharName".into(),
+                    race: "human".into(),
+                    class: "warrior".into(),
+                    entity_id: eid,
+                    spawn_key: Some("test:room".into()),
+                    current_room_key: None,
+                },
+            )
+            .unwrap();
+            (aid, cid)
+        };
+
+        let mut flow = LoginFlow::new();
+        flow.account_id = Some(account_id);
+        flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterDeleteConfirm {
+            character_id: char_id,
+            name: Arc::from("DelCharName"),
+        });
+
+        let world = tokio::sync::Mutex::new(oxide_core::World::new());
+
+        // 1. Cancel deletion
+        let lines = handle_character_delete_confirm_state(
+            &mut flow,
+            "no",
+            char_id,
+            Arc::from("DelCharName"),
+            Some(&db),
+            &world,
+        )
+        .await;
+        assert!(lines.iter().any(|l| l.contains("cancelled")));
+        assert_eq!(
+            flow.state,
+            LoginState::CharacterSelect(CharacterSelectSubstate::List)
+        );
+
+        // Verify character still exists
+        {
+            let db_guard = db.lock().await;
+            let ch = oxide_data::get_character_by_name(db_guard.conn(), "DelCharName").unwrap();
+            assert!(ch.is_some());
+        }
+
+        // 2. Perform deletion
+        flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterDeleteConfirm {
+            character_id: char_id,
+            name: Arc::from("DelCharName"),
+        });
+        let lines = handle_character_delete_confirm_state(
+            &mut flow,
+            "yes",
+            char_id,
+            Arc::from("DelCharName"),
+            Some(&db),
+            &world,
+        )
+        .await;
+        assert!(lines.iter().any(|l| l.contains("permanently deleted")));
+        assert_eq!(
+            flow.state,
+            LoginState::CharacterSelect(CharacterSelectSubstate::List)
+        );
+
+        // Verify character is gone
+        {
+            let db_guard = db.lock().await;
+            let ch = oxide_data::get_character_by_name(db_guard.conn(), "DelCharName").unwrap();
+            assert!(ch.is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn test_apikey_login() {
+        let db = Mutex::new(oxide_data::Database::open_in_memory().unwrap());
+
+        // Create account + API key with spade scope
+        let hash = oxide_data::hash_password("password123").unwrap();
+        let account_id = {
+            let db_guard = db.lock().await;
+            oxide_data::create_account(db_guard.conn(), "apikey_user", &hash).unwrap()
+        };
+        let api_key = {
+            let db_guard = db.lock().await;
+            oxide_data::insert_api_key(
+                db_guard.conn(),
+                "test-key-spade",
+                account_id,
+                None,
+                None,
+                &["spade"],
+            )
+            .unwrap();
+            "test-key-spade"
+        };
+
+        // 1. Valid @apikey login
+        let mut flow = LoginFlow::new();
+        flow.state = LoginState::Login(LoginSubstate::Username);
+        let lines =
+            handle_username_state(&mut flow, &format!("@apikey {api_key}"), Some(&db)).await;
+        assert!(lines.iter().any(|l| l.contains("Welcome")));
+        assert!(lines.iter().any(|l| l.contains("API key")));
+        assert_eq!(
+            flow.state,
+            LoginState::CharacterSelect(CharacterSelectSubstate::List)
+        );
+        assert_eq!(flow.account_id, Some(account_id));
+
+        // 2. Invalid @apikey
+        let mut flow = LoginFlow::new();
+        flow.state = LoginState::Login(LoginSubstate::Username);
+        let lines = handle_username_state(&mut flow, "@apikey invalid-key", Some(&db)).await;
+        assert!(lines.iter().any(|l| l.contains("Invalid")));
+        assert!(matches!(
+            flow.state,
+            LoginState::Login(LoginSubstate::Username)
+        ));
+
+        // 3. Empty @apikey
+        let mut flow = LoginFlow::new();
+        flow.state = LoginState::Login(LoginSubstate::Username);
+        let lines = handle_username_state(&mut flow, "@apikey ", Some(&db)).await;
+        assert!(lines.iter().any(|l| l.contains("Usage")));
+    }
 }

@@ -47,6 +47,7 @@ pub struct Tree<T> {
     pub hovered: Option<usize>,
     pub muted: bool,
     pub search_filter: Option<String>,
+    follow_selection: bool,
 }
 
 impl<T> Tree<T> {
@@ -59,6 +60,7 @@ impl<T> Tree<T> {
             hovered: None,
             muted: false,
             search_filter: None,
+            follow_selection: true,
         }
     }
 
@@ -106,6 +108,7 @@ impl<T> Tree<T> {
     }
 
     pub fn ensure_selected_visible(&mut self) {
+        self.follow_selection = true;
         let idx = match self.selected {
             Some(i) => i,
             None => return,
@@ -124,12 +127,14 @@ impl<T> Tree<T> {
     }
 
     pub fn scroll_up(&mut self) {
+        self.follow_selection = false;
         if self.scroll.offset > 0 {
             self.scroll.offset -= 1;
         }
     }
 
     pub fn scroll_down(&mut self) {
+        self.follow_selection = false;
         let max = self
             .scroll
             .total_lines
@@ -143,7 +148,12 @@ impl<T> Tree<T> {
         let total = self.flatten().len();
         self.scroll.total_lines = total;
         self.scroll.visible_lines = area_height;
-        self.ensure_selected_visible();
+        if self.follow_selection {
+            self.ensure_selected_visible();
+        } else {
+            let max = total.saturating_sub(area_height);
+            self.scroll.offset = self.scroll.offset.min(max);
+        }
     }
 
     pub fn selected_parent_index(&self) -> Option<usize> {

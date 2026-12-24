@@ -168,12 +168,33 @@ impl ValidationPanelScreen {
         let mut row_data: Vec<[String; 5]> = Vec::new();
 
         for load_err in &self.load_errors {
-            let entity_id = load_err
+            let file_stem = load_err
                 .path
                 .file_stem()
                 .and_then(|s| s.to_str())
-                .unwrap_or("file")
-                .to_string();
+                .unwrap_or("file");
+            let entity_id = if load_err.category == "areas" && file_stem == "area" {
+                load_err
+                    .path
+                    .parent()
+                    .and_then(|p| p.file_name())
+                    .and_then(|s| s.to_str())
+                    .unwrap_or(file_stem)
+                    .to_string()
+            } else if load_err.category == "rooms" {
+                let area_id = load_err
+                    .path
+                    .parent()
+                    .and_then(|p| p.parent())
+                    .and_then(|p| p.file_name())
+                    .and_then(|s| s.to_str());
+                match area_id {
+                    Some(area) if !area.is_empty() => format!("{area}:{file_stem}"),
+                    _ => file_stem.to_string(),
+                }
+            } else {
+                file_stem.to_string()
+            };
             let field = load_err.path.to_string_lossy().to_string();
             row_data.push([
                 load_err.category.clone(),
@@ -278,7 +299,13 @@ impl ValidationPanelScreen {
             ]);
         }
 
+        let prev_selected = self.table.selected;
+        let prev_scroll = self.table.scroll.offset;
         self.table = table;
+        if !self.table.rows.is_empty() {
+            self.table.selected = prev_selected.map(|i| i.min(self.table.rows.len() - 1));
+            self.table.scroll.offset = prev_scroll.min(self.table.rows.len() - 1);
+        }
     }
 
     fn inspect_selected_error(&mut self) {
@@ -328,28 +355,46 @@ impl Screen for ValidationPanelScreen {
         self.run_validation();
     }
 
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+
     fn take_action(&mut self) -> ScreenAction {
         std::mem::replace(&mut self.pending_action, ScreenAction::None)
     }
 
     fn handle_key(&mut self, key: KeyEvent) -> bool {
         match key.code {
-            KeyCode::Up => self.table.select_prev(),
-            KeyCode::Down => self.table.select_next(),
+            KeyCode::Up | KeyCode::Char('k') => self.table.select_prev(),
+            KeyCode::Down | KeyCode::Char('j') => self.table.select_next(),
             KeyCode::Home => self.table.select_first(),
             KeyCode::End => self.table.select_last(),
             KeyCode::PageUp => self.table.page_up(),
             KeyCode::PageDown => self.table.page_down(),
             KeyCode::Enter => self.inspect_selected_error(),
-            _ => {}
+            _ => return false,
         }
         true
     }
 
     fn handle_mouse(&mut self, mouse: MouseEvent, area: Rect) {
         match mouse.kind {
-            MouseEventKind::ScrollUp => self.table.select_prev(),
-            MouseEventKind::ScrollDown => self.table.select_next(),
+            MouseEventKind::ScrollUp => {
+                if self.table.selected.unwrap_or(0) > 0 {
+                    self.table.select_prev();
+                }
+            }
+            MouseEventKind::ScrollDown => {
+                if !self.table.rows.is_empty()
+                    && self.table.selected.unwrap_or(0) + 1 < self.table.rows.len()
+                {
+                    self.table.select_next();
+                }
+            }
             MouseEventKind::Down(MouseButton::Left) => {
                 let header_y = area.y + 1;
                 let table_top = area.y + 2;

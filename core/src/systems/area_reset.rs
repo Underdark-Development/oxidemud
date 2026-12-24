@@ -336,11 +336,13 @@ health = { current = 20, max = 20 }
         .unwrap();
         reg.mobs.insert("goblin".to_string(), mob);
 
-        let mut item = ItemTemplate::default();
-        item.id = "rock".to_string();
-        item.name = "A Smooth Rock".to_string();
-        item.description = "A smooth grey rock.".to_string();
-        item.item_type = "misc".to_string();
+        let item = ItemTemplate {
+            id: "rock".to_string(),
+            name: "A Smooth Rock".to_string(),
+            description: "A smooth grey rock.".to_string(),
+            item_type: "misc".to_string(),
+            ..Default::default()
+        };
         reg.items.insert("rock".to_string(), item);
 
         let room = RoomTemplate {

@@ -286,7 +286,7 @@ mod tests {
             let mut q = world.query::<(&Npc, &Attributes, &Armor, &Equipment)>();
             q.iter()
                 .find(|(_, (npc, _, _, _))| npc.template_id == "goblin_scavenger")
-                .map(|(entity, _)| Entity::from(entity))
+                .map(|(entity, _)| entity)
                 .expect("goblin should spawn")
         };
 
@@ -358,7 +358,7 @@ mod tests {
             let mut q = world.query::<(&Npc, &oxide_core::Trainer)>();
             q.iter()
                 .find(|(_, (npc, _))| npc.template_id == "trainer")
-                .map(|(entity, _)| Entity::from(entity))
+                .map(|(entity, _)| entity)
                 .expect("trainer should spawn and have Trainer component")
         };
 

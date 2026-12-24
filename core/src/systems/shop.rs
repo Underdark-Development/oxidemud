@@ -443,7 +443,7 @@ mod tests {
     fn haggle_floor_stays_within_bounds() {
         let p = ShopParams::default();
         let floor = haggle_floor(100, &p, 10, 1.0);
-        assert!(floor >= 50 && floor <= 95);
+        assert!((50..=95).contains(&floor));
         assert_eq!(floor, 75);
         let high_cha = haggle_floor(100, &p, 18, 1.0);
         assert!(high_cha < floor);

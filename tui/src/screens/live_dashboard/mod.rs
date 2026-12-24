@@ -147,13 +147,107 @@ pub struct LogFilterState {
     pub cursor: usize,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RightPaneTab {
+    #[default]
+    Players,
+    WorldAreas,
+    Staging,
+}
+
+impl RightPaneTab {
+    pub fn all() -> &'static [RightPaneTab] {
+        &[
+            RightPaneTab::Players,
+            RightPaneTab::WorldAreas,
+            RightPaneTab::Staging,
+        ]
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            RightPaneTab::Players => "Players",
+            RightPaneTab::WorldAreas => "World & Areas",
+            RightPaneTab::Staging => "Staging",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            RightPaneTab::Players => RightPaneTab::WorldAreas,
+            RightPaneTab::WorldAreas => RightPaneTab::Staging,
+            RightPaneTab::Staging => RightPaneTab::Players,
+        }
+    }
+
+    pub fn prev(self) -> Self {
+        match self {
+            RightPaneTab::Players => RightPaneTab::Staging,
+            RightPaneTab::WorldAreas => RightPaneTab::Players,
+            RightPaneTab::Staging => RightPaneTab::WorldAreas,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SparklineMetric {
+    #[default]
+    TickDrift,
+    CommandsPerMin,
+    CpuPct,
+}
+
+impl SparklineMetric {
+    pub fn next(self) -> Self {
+        match self {
+            SparklineMetric::TickDrift => SparklineMetric::CommandsPerMin,
+            SparklineMetric::CommandsPerMin => SparklineMetric::CpuPct,
+            SparklineMetric::CpuPct => SparklineMetric::TickDrift,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct StagingStatusState {
+    pub loading: bool,
+    pub revision: u64,
+    pub dirty: bool,
+    pub pending_restart: bool,
+    pub classification: Option<String>,
+    pub added: Vec<String>,
+    pub modified: Vec<String>,
+    pub deleted: Vec<String>,
+    pub reasons: Vec<String>,
+    pub error: Option<String>,
+    pub scroll_offset: usize,
+    pub commit_dialog_open: bool,
+    pub commit_auto_restart: bool,
+    pub commit_delay_input: String,
+    pub commit_delay_cursor: usize,
+    pub commit_dialog_rect: Rect,
+    pub discard_dialog_open: bool,
+    pub discard_dialog_rect: Rect,
+    pub btn_rects: Vec<(&'static str, Rect)>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct CommandBarState {
+    pub active: bool,
+    pub input: crate::components::TextInput,
+    pub history: Vec<String>,
+    pub history_idx: Option<usize>,
+    pub rect: Rect,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct LogStreamState {
     pub filter_tab: LogFilterTab,
     pub scroll_offset: usize,
     pub paused: bool,
+    pub manual_paused: bool,
     pub filter_text: LogFilterState,
     pub toast: Option<(String, Instant)>,
+    pub toast_is_error: bool,
     pub tab_rects: Vec<(LogFilterTab, Rect)>,
     pub pause_chip_rect: Rect,
     pub filter_chip_rect: Rect,
@@ -183,6 +277,14 @@ pub struct CharacterInspectorState {
     pub mana: Option<CharacterVitals>,
     pub stamina: Option<CharacterVitals>,
     pub attributes: Option<CharacterAttributes>,
+    pub gold_summary: Option<String>,
+    pub bank_copper: Option<u64>,
+    pub xp: Option<u64>,
+    pub alignment: Option<String>,
+    pub deity: Option<String>,
+    pub active_quests_count: Option<usize>,
+    pub inventory_count: Option<usize>,
+    pub equipment_count: Option<usize>,
     pub loading: bool,
     pub error: Option<String>,
     pub advance_dialog_open: bool,
@@ -292,15 +394,27 @@ pub struct LiveDashboardScreen {
     pub(super) action: ScreenAction,
     pub view_mode: DashboardView,
     pub focused_pane: DashboardPane,
+    pub right_pane_tab: RightPaneTab,
+    pub right_tab_rects: Vec<(RightPaneTab, Rect)>,
+    pub sparkline_metric: SparklineMetric,
+    pub sparkline_rect: Rect,
     pub telemetry: Option<SpadeTelemetry>,
     pub status: ConnectionStatus,
     pub ping_ms: u64,
     pub drift_history: Vec<u64>,
+    pub cmd_rate_history: Vec<u64>,
+    pub cpu_history: Vec<u64>,
     pub logs: VecDeque<String>,
     pub log_scroll_paused: bool,
-    pub log_filter: String,
     pub log_stream: LogStreamState,
     pub table_state: TableState,
+    pub area_table_state: TableState,
+    pub staging_state: StagingStatusState,
+    pub command_bar: CommandBarState,
+    pub player_filter: LogFilterState,
+    pub known_rooms: Vec<String>,
+    pub known_items: Vec<String>,
+    pub known_mobs: Vec<String>,
     pub gecho_dialog_open: bool,
     pub gecho_input: String,
     pub gecho_cursor: usize,
@@ -313,6 +427,10 @@ pub struct LiveDashboardScreen {
     pub shutdown_delay_input: String,
     pub shutdown_cursor: usize,
     pub shutdown_focus_idx: usize,
+    pub cancel_shutdown_dialog_open: bool,
+    pub cancel_shutdown_dialog_rect: Rect,
+    pub shutdown_cancel_btn_rect: Rect,
+    pub staging_review_btn_rect: Rect,
     pub connect_dialog: ConnectDialogState,
     pub connect_input: String,
     pub metrics_rect: Rect,
@@ -330,7 +448,6 @@ pub struct LiveDashboardScreen {
     pub teleport_cursor: usize,
     pub teleport_dialog_rect: Rect,
     pub character_inspector: CharacterInspectorState,
-    pub last_player_click: Option<(usize, Instant)>,
     pub player_sort_column: usize,
     pub player_sort_ascending: bool,
     pub context_menu: Option<ContextMenu>,
@@ -340,20 +457,38 @@ impl LiveDashboardScreen {
     pub fn new() -> Self {
         let mut table_state = TableState::default();
         table_state.select(Some(0));
+        let mut area_table_state = TableState::default();
+        area_table_state.select(Some(0));
 
         LiveDashboardScreen {
             action: ScreenAction::None,
             view_mode: DashboardView::Dashboard,
             focused_pane: DashboardPane::Players,
+            right_pane_tab: RightPaneTab::Players,
+            right_tab_rects: Vec::new(),
+            sparkline_metric: SparklineMetric::TickDrift,
+            sparkline_rect: Rect::default(),
             telemetry: None,
             status: ConnectionStatus::Disconnected,
             ping_ms: 0,
             drift_history: Vec::new(),
+            cmd_rate_history: Vec::new(),
+            cpu_history: Vec::new(),
             logs: VecDeque::new(),
             log_scroll_paused: false,
-            log_filter: String::new(),
             log_stream: LogStreamState::default(),
             table_state,
+            area_table_state,
+            staging_state: StagingStatusState::default(),
+            command_bar: CommandBarState {
+                input: crate::components::TextInput::new()
+                    .with_placeholder("gecho, tp, heal, shutdown, commit, help..."),
+                ..Default::default()
+            },
+            player_filter: LogFilterState::default(),
+            known_rooms: Vec::new(),
+            known_items: Vec::new(),
+            known_mobs: Vec::new(),
             gecho_dialog_open: false,
             gecho_input: String::new(),
             gecho_cursor: 0,
@@ -366,6 +501,10 @@ impl LiveDashboardScreen {
             shutdown_delay_input: String::new(),
             shutdown_cursor: 0,
             shutdown_focus_idx: 1,
+            cancel_shutdown_dialog_open: false,
+            cancel_shutdown_dialog_rect: Rect::default(),
+            shutdown_cancel_btn_rect: Rect::default(),
+            staging_review_btn_rect: Rect::default(),
             connect_dialog: ConnectDialogState::default(),
             connect_input: "127.0.0.1:8080".to_string(),
             metrics_rect: Rect::default(),
@@ -383,18 +522,56 @@ impl LiveDashboardScreen {
             teleport_cursor: 0,
             teleport_dialog_rect: Rect::default(),
             character_inspector: CharacterInspectorState::default(),
-            last_player_click: None,
             player_sort_column: 0,
             player_sort_ascending: true,
             context_menu: None,
         }
     }
 
+    /// Sets an informational or error toast in the log bar strip.
+    pub(super) fn set_toast(&mut self, msg: impl Into<String>, is_error: bool) {
+        self.log_stream.toast = Some((msg.into(), Instant::now()));
+        self.log_stream.toast_is_error = is_error;
+    }
+
+    /// Returns player rows filtered by the inline player search query.
+    pub(super) fn visible_players(&self) -> Vec<&OnlinePlayerInfo> {
+        let Some(ref t) = self.telemetry else {
+            return Vec::new();
+        };
+        let q = self.player_filter.query.trim().to_lowercase();
+        if q.is_empty() {
+            return t.players.iter().collect();
+        }
+        t.players
+            .iter()
+            .filter(|p| {
+                p.name.to_lowercase().contains(&q)
+                    || p.class.to_lowercase().contains(&q)
+                    || p.race.to_lowercase().contains(&q)
+                    || p.room.to_lowercase().contains(&q)
+                    || p.area.to_lowercase().contains(&q)
+            })
+            .collect()
+    }
+
+    /// Returns room autocomplete suggestions matching the current Teleport input.
+    pub(super) fn teleport_suggestions(&self) -> Vec<String> {
+        let q = self.teleport_input.trim().to_lowercase();
+        if self.known_rooms.is_empty() {
+            return Vec::new();
+        }
+        self.known_rooms
+            .iter()
+            .filter(|r| q.is_empty() || r.to_lowercase().contains(&q))
+            .take(5)
+            .cloned()
+            .collect()
+    }
+
     pub(super) fn selected_player(&self) -> Option<OnlinePlayerInfo> {
         let idx = self.table_state.selected()?;
-        self.telemetry
-            .as_ref()
-            .and_then(|t| t.players.get(idx).cloned())
+        self.visible_players().get(idx).map(|p| (*p).clone())
     }
 
     pub fn add_log(&mut self, log: String) {
@@ -479,8 +656,9 @@ impl LiveDashboardScreen {
 
     pub fn scroll_log_down(&mut self, lines: usize) {
         self.log_stream.scroll_offset = self.log_stream.scroll_offset.saturating_sub(lines);
-        if self.log_stream.scroll_offset == 0 && !self.log_scroll_paused {
+        if self.log_stream.scroll_offset == 0 && !self.log_stream.manual_paused {
             self.log_stream.paused = false;
+            self.log_scroll_paused = false;
         }
     }
 
@@ -494,6 +672,7 @@ impl LiveDashboardScreen {
     pub fn scroll_log_to_bottom(&mut self) {
         self.log_stream.scroll_offset = 0;
         self.log_stream.paused = false;
+        self.log_stream.manual_paused = false;
         self.log_scroll_paused = false;
     }
 
@@ -514,13 +693,10 @@ impl LiveDashboardScreen {
             .join("\n");
         match std::fs::write(&filename, content) {
             Ok(_) => {
-                self.log_stream.toast = Some((
-                    format!("Exported {} lines to {}", count, filename),
-                    Instant::now(),
-                ));
+                self.set_toast(format!("Exported {} lines to {}", count, filename), false);
             }
             Err(e) => {
-                self.log_stream.toast = Some((format!("Export failed: {}", e), Instant::now()));
+                self.set_toast(format!("Export failed: {}", e), true);
             }
         }
     }
@@ -542,12 +718,25 @@ impl Screen for LiveDashboardScreen {
             || self.gecho_dialog_open
             || self.kick_dialog_open
             || self.shutdown_dialog_open
+            || self.cancel_shutdown_dialog_open
+            || self.staging_state.commit_dialog_open
+            || self.staging_state.discard_dialog_open
             || self.teleport_dialog_open
             || self.log_stream.filter_text.active
+            || self.player_filter.active
+            || self.command_bar.active
             || self.character_inspector.is_open
             || self.character_inspector.advance_dialog_open
             || self.character_inspector.force_cmd_dialog_open
             || self.context_menu.is_some()
+    }
+
+    fn is_editing(&self) -> bool {
+        self.command_bar.active || self.player_filter.active || self.log_stream.filter_text.active
+    }
+
+    fn update_registry(&mut self, registry: &oxide_core::templates::TemplateRegistry) {
+        self.update_registry_catalog(registry);
     }
 
     fn take_action(&mut self) -> ScreenAction {

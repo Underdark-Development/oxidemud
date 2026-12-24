@@ -373,6 +373,134 @@ impl LiveDashboardScreen {
             }
         }
 
+        if self.command_bar.active {
+            match key.code {
+                KeyCode::Esc => {
+                    self.command_bar.active = false;
+                    self.command_bar.history_idx = None;
+                    return true;
+                }
+                KeyCode::Enter => {
+                    let cmd = self.command_bar.input.text.clone();
+                    self.command_bar.input.clear();
+                    self.command_bar.active = false;
+                    self.submit_imm_command_bar(&cmd);
+                    return true;
+                }
+                KeyCode::Up => {
+                    if !self.command_bar.history.is_empty() {
+                        let next_idx = match self.command_bar.history_idx {
+                            None => self.command_bar.history.len() - 1,
+                            Some(i) => i.saturating_sub(1),
+                        };
+                        self.command_bar.history_idx = Some(next_idx);
+                        self.command_bar.input = crate::components::TextInput::new()
+                            .with_text(self.command_bar.history[next_idx].clone());
+                    }
+                    return true;
+                }
+                KeyCode::Down => {
+                    if let Some(i) = self.command_bar.history_idx {
+                        if i + 1 < self.command_bar.history.len() {
+                            self.command_bar.history_idx = Some(i + 1);
+                            self.command_bar.input = crate::components::TextInput::new()
+                                .with_text(self.command_bar.history[i + 1].clone());
+                        } else {
+                            self.command_bar.history_idx = None;
+                            self.command_bar.input.clear();
+                        }
+                    }
+                    return true;
+                }
+                _ => {
+                    self.command_bar.input.handle_key(key);
+                    return true;
+                }
+            }
+        }
+
+        if self.cancel_shutdown_dialog_open {
+            match key.code {
+                KeyCode::Esc | KeyCode::Char('n') | KeyCode::Char('N') => {
+                    self.cancel_shutdown_dialog_open = false;
+                    return true;
+                }
+                KeyCode::Enter | KeyCode::Char('y') | KeyCode::Char('Y') => {
+                    self.submit_cancel_shutdown();
+                    return true;
+                }
+                _ => return true,
+            }
+        }
+
+        if self.staging_state.discard_dialog_open {
+            match key.code {
+                KeyCode::Esc | KeyCode::Char('n') | KeyCode::Char('N') => {
+                    self.staging_state.discard_dialog_open = false;
+                    return true;
+                }
+                KeyCode::Enter | KeyCode::Char('y') | KeyCode::Char('Y') => {
+                    self.submit_staging_discard();
+                    return true;
+                }
+                _ => return true,
+            }
+        }
+
+        if self.staging_state.commit_dialog_open {
+            let is_restart =
+                self.staging_state.classification.as_deref() == Some("restart_required");
+            match key.code {
+                KeyCode::Esc => {
+                    self.staging_state.commit_dialog_open = false;
+                    return true;
+                }
+                KeyCode::Char(' ') if is_restart => {
+                    self.staging_state.commit_auto_restart =
+                        !self.staging_state.commit_auto_restart;
+                    return true;
+                }
+                KeyCode::Enter => {
+                    self.submit_staging_commit();
+                    return true;
+                }
+                _ if is_restart && self.staging_state.commit_auto_restart => {
+                    handle_text_field_key(
+                        &mut self.staging_state.commit_delay_input,
+                        &mut self.staging_state.commit_delay_cursor,
+                        key,
+                        true,
+                    );
+                    return true;
+                }
+                _ => return true,
+            }
+        }
+
+        if self.player_filter.active {
+            match key.code {
+                KeyCode::Esc => {
+                    self.player_filter.query.clear();
+                    self.player_filter.cursor = 0;
+                    self.player_filter.active = false;
+                    return true;
+                }
+                KeyCode::Enter => {
+                    self.player_filter.active = false;
+                    return true;
+                }
+                _ => {
+                    handle_text_field_key(
+                        &mut self.player_filter.query,
+                        &mut self.player_filter.cursor,
+                        key,
+                        false,
+                    );
+                    return true;
+                }
+            }
+        }
+
         if self.connect_dialog.is_open {
             match key.code {
                 KeyCode::Esc => {
@@ -523,7 +651,7 @@ impl LiveDashboardScreen {
                     self.submit_shutdown();
                     return true;
                 }
-                KeyCode::Left | KeyCode::Right | KeyCode::Tab | KeyCode::BackTab => {
+                KeyCode::Tab | KeyCode::BackTab => {
                     self.shutdown_focus_idx = usize::from(self.shutdown_focus_idx == 0);
                     return true;
                 }
@@ -555,6 +683,13 @@ impl LiveDashboardScreen {
                 KeyCode::Esc => {
                     self.teleport_dialog_open = false;
                     self.teleport_target = None;
+                    return true;
+                }
+                KeyCode::Tab => {
+                    if let Some(first) = self.teleport_suggestions().into_iter().next() {
+                        self.teleport_input = first;
+                        self.teleport_cursor = self.teleport_input.len();
+                    }
                     return true;
                 }
                 KeyCode::Enter => {
@@ -805,13 +940,19 @@ impl LiveDashboardScreen {
                     self.log_stream.filter_text.cursor = self.log_stream.filter_text.query.len();
                     return true;
                 }
-                KeyCode::Char('c') | KeyCode::Char('C') if !has_action_modifier(&key) => {
+                KeyCode::Char('C') if key.modifiers.contains(KeyModifiers::SHIFT) => {
+                    self.logs.clear();
+                    self.log_stream.scroll_offset = 0;
+                    return true;
+                }
+                KeyCode::Char('l') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                     self.logs.clear();
                     self.log_stream.scroll_offset = 0;
                     return true;
                 }
                 KeyCode::Char(' ') if !has_action_modifier(&key) => {
                     self.log_stream.paused = !self.log_stream.paused;
+                    self.log_stream.manual_paused = self.log_stream.paused;
                     self.log_scroll_paused = self.log_stream.paused;
                     return true;
                 }
@@ -884,6 +1025,67 @@ impl LiveDashboardScreen {
                     DashboardView::Dashboard => DashboardView::FullLog,
                     DashboardView::FullLog => DashboardView::Dashboard,
                 };
+                true
+            }
+            KeyCode::Char(':') if !has_action_modifier(&key) => {
+                self.command_bar.active = true;
+                self.command_bar.history_idx = None;
+                true
+            }
+            KeyCode::Char('m') | KeyCode::Char('M') if !has_action_modifier(&key) => {
+                self.sparkline_metric = self.sparkline_metric.next();
+                true
+            }
+            KeyCode::Char('p') | KeyCode::Char('P') if !has_action_modifier(&key) => {
+                self.focused_pane = DashboardPane::Players;
+                self.right_pane_tab = RightPaneTab::Staging;
+                self.fetch_staging_status();
+                true
+            }
+            KeyCode::Char('x') | KeyCode::Char('X') if !has_action_modifier(&key) => {
+                if self
+                    .telemetry
+                    .as_ref()
+                    .and_then(|t| t.shutdown.as_ref())
+                    .is_some()
+                {
+                    self.cancel_shutdown_dialog_open = true;
+                }
+                true
+            }
+            KeyCode::Char('/')
+                if !has_action_modifier(&key)
+                    && self.focused_pane == DashboardPane::Players
+                    && self.right_pane_tab == RightPaneTab::Players =>
+            {
+                self.player_filter.active = true;
+                self.player_filter.cursor = self.player_filter.query.len();
+                true
+            }
+            KeyCode::Char('[')
+                if !has_action_modifier(&key) && self.focused_pane == DashboardPane::Players =>
+            {
+                self.right_pane_tab = self.right_pane_tab.prev();
+                if self.right_pane_tab == RightPaneTab::Staging {
+                    self.fetch_staging_status();
+                }
+                true
+            }
+            KeyCode::Char(']')
+                if !has_action_modifier(&key) && self.focused_pane == DashboardPane::Players =>
+            {
+                self.right_pane_tab = self.right_pane_tab.next();
+                if self.right_pane_tab == RightPaneTab::Staging {
+                    self.fetch_staging_status();
+                }
+                true
+            }
+            KeyCode::Char('r') | KeyCode::Char('R')
+                if !has_action_modifier(&key)
+                    && self.focused_pane == DashboardPane::Players
+                    && self.right_pane_tab == RightPaneTab::Staging =>
+            {
+                self.fetch_staging_status();
                 true
             }
             KeyCode::Char('c') | KeyCode::Char('C') if !has_action_modifier(&key) => {
@@ -1340,16 +1542,56 @@ impl LiveDashboardScreen {
                 self.scroll_log_down(3);
                 return;
             }
+            MouseEventKind::ScrollUp
+                if self.view_mode == DashboardView::Dashboard && in_rect(self.players_rect) =>
+            {
+                if self.right_pane_tab == RightPaneTab::Players {
+                    let count = self.visible_players().len();
+                    if count > 0 {
+                        let cur = self.table_state.selected().unwrap_or(0);
+                        self.table_state.select(Some(cur.saturating_sub(1)));
+                    }
+                } else if self.right_pane_tab == RightPaneTab::WorldAreas {
+                    let cur = self.area_table_state.selected().unwrap_or(0);
+                    self.area_table_state.select(Some(cur.saturating_sub(1)));
+                }
+                return;
+            }
+            MouseEventKind::ScrollDown
+                if self.view_mode == DashboardView::Dashboard && in_rect(self.players_rect) =>
+            {
+                if self.right_pane_tab == RightPaneTab::Players {
+                    let count = self.visible_players().len();
+                    if count > 0 {
+                        let cur = self.table_state.selected().unwrap_or(0);
+                        self.table_state.select(Some((cur + 1).min(count - 1)));
+                    }
+                } else if self.right_pane_tab == RightPaneTab::WorldAreas {
+                    let count = self
+                        .telemetry
+                        .as_ref()
+                        .map(|t| t.area_stats.len())
+                        .unwrap_or(0);
+                    if count > 0 {
+                        let cur = self.area_table_state.selected().unwrap_or(0);
+                        self.area_table_state.select(Some((cur + 1).min(count - 1)));
+                    }
+                }
+                return;
+            }
             MouseEventKind::Down(MouseButton::Right)
                 if self.view_mode == DashboardView::Dashboard && in_rect(self.players_rect) =>
             {
                 self.focused_pane = DashboardPane::Players;
-                let min_data_row = self.players_rect.y + 2;
-                let max_data_row = self.players_rect.y + self.players_rect.height.saturating_sub(1);
-                if row >= min_data_row && row < max_data_row {
-                    let sel_idx = (row - min_data_row) as usize + self.table_state.offset();
-                    if let Some(ref t) = self.telemetry {
-                        if let Some(player) = t.players.get(sel_idx) {
+                if self.right_pane_tab == RightPaneTab::Players {
+                    let min_data_row = self.players_rect.y + 3;
+                    let max_data_row =
+                        self.players_rect.y + self.players_rect.height.saturating_sub(1);
+                    if row >= min_data_row && row < max_data_row {
+                        let sel_idx = (row - min_data_row) as usize + self.table_state.offset();
+                        let vis: Vec<OnlinePlayerInfo> =
+                            self.visible_players().into_iter().cloned().collect();
+                        if let Some(player) = vis.get(sel_idx) {
                             self.table_state.select(Some(sel_idx));
                             self.context_menu =
                                 Some(Self::build_player_action_menu(player, col, row));
@@ -1411,6 +1653,20 @@ impl LiveDashboardScreen {
             }
 
             if self.view_mode == DashboardView::Dashboard {
+                if in_rect(self.shutdown_cancel_btn_rect) {
+                    self.cancel_shutdown_dialog_open = true;
+                    return;
+                }
+                if in_rect(self.staging_review_btn_rect) {
+                    self.focused_pane = DashboardPane::Players;
+                    self.right_pane_tab = RightPaneTab::Staging;
+                    self.fetch_staging_status();
+                    return;
+                }
+                if in_rect(self.sparkline_rect) {
+                    self.sparkline_metric = self.sparkline_metric.next();
+                    return;
+                }
                 if in_rect(self.offline_connect_btn_rect) {
                     let host = self.connect_dialog.host.clone();
                     let port = self.connect_dialog.port.parse().unwrap_or(8080);
@@ -1421,32 +1677,67 @@ impl LiveDashboardScreen {
                 }
                 if in_rect(self.players_rect) {
                     self.focused_pane = DashboardPane::Players;
-                    let header_row = self.players_rect.y + 1;
-                    let min_data_row = self.players_rect.y + 2;
-                    let max_data_row =
-                        self.players_rect.y + self.players_rect.height.saturating_sub(1);
-                    if row == header_row {
-                        let header_inner = Rect::new(
-                            self.players_rect.x + 1,
-                            header_row,
-                            self.players_rect.width.saturating_sub(2),
-                            1,
-                        );
-                        let col_areas = Layout::horizontal(super::render::PLAYER_TABLE_CONSTRAINTS)
-                            .split(header_inner);
-                        for (col_idx, r) in col_areas.iter().enumerate() {
-                            if col >= r.x && col < r.x + r.width {
-                                self.handle_player_header_click(col_idx);
-                                break;
+                    for &(tab, rect) in &self.right_tab_rects {
+                        if col >= rect.x
+                            && col < rect.x + rect.width
+                            && row >= rect.y
+                            && row < rect.y + rect.height
+                        {
+                            self.right_pane_tab = tab;
+                            if tab == RightPaneTab::Staging {
+                                self.fetch_staging_status();
+                            }
+                            return;
+                        }
+                    }
+                    if self.right_pane_tab == RightPaneTab::Staging {
+                        let clicked_btn = self
+                            .staging_state
+                            .btn_rects
+                            .iter()
+                            .find(|(_, r)| {
+                                col >= r.x
+                                    && col < r.x + r.width
+                                    && row >= r.y
+                                    && row < r.y + r.height
+                            })
+                            .map(|(id, _)| *id);
+                        if let Some(btn_id) = clicked_btn {
+                            match btn_id {
+                                "refresh" => self.fetch_staging_status(),
+                                "commit" => self.staging_state.commit_dialog_open = true,
+                                "discard" => self.staging_state.discard_dialog_open = true,
+                                _ => {}
                             }
                         }
-                    } else if row >= min_data_row && row < max_data_row {
-                        let rel_y = row - min_data_row;
-                        if let Some(ref t) = self.telemetry {
+                    } else if self.right_pane_tab == RightPaneTab::Players {
+                        let header_row = self.players_rect.y + 2;
+                        let min_data_row = self.players_rect.y + 3;
+                        let max_data_row =
+                            self.players_rect.y + self.players_rect.height.saturating_sub(1);
+                        if row == header_row {
+                            let header_inner = Rect::new(
+                                self.players_rect.x + 1,
+                                header_row,
+                                self.players_rect.width.saturating_sub(2),
+                                1,
+                            );
+                            let col_areas =
+                                Layout::horizontal(super::render::PLAYER_TABLE_CONSTRAINTS)
+                                    .split(header_inner);
+                            for (col_idx, r) in col_areas.iter().enumerate() {
+                                if col >= r.x && col < r.x + r.width {
+                                    self.handle_player_header_click(col_idx);
+                                    break;
+                                }
+                            }
+                        } else if row >= min_data_row && row < max_data_row {
+                            let rel_y = row - min_data_row;
                             let sel_idx = rel_y as usize + self.table_state.offset();
-                            if let Some(player) = t.players.get(sel_idx) {
+                            let vis: Vec<OnlinePlayerInfo> =
+                                self.visible_players().into_iter().cloned().collect();
+                            if let Some(player) = vis.get(sel_idx) {
                                 self.table_state.select(Some(sel_idx));
-                                self.last_player_click = Some((sel_idx, Instant::now()));
                                 self.context_menu =
                                     Some(Self::build_player_action_menu(player, col, row));
                             }

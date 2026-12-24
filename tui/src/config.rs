@@ -49,15 +49,23 @@ pub enum SubCommand {
 }
 
 impl Config {
-    pub fn parse() -> Self {
-        let mut cli = <Self as Parser>::parse();
+    fn finalize(mut cli: Self) -> Self {
         if let Some(SubCommand::Connect { target, port }) = cli.subcommand.take() {
             cli.mode = Some(Mode::Online);
             if target.contains("://") || target.contains('/') {
                 cli.url = Some(target);
+            } else if let Some((h, p, _tls)) = crate::network::parse_host_port_from_url(&target) {
+                cli.connect_host = Some(h);
+                if port.is_some() {
+                    cli.connect_port = port;
+                } else if target.contains(':') {
+                    cli.connect_port = Some(p);
+                }
             } else {
                 cli.connect_host = Some(target);
-                cli.connect_port = port;
+                if port.is_some() {
+                    cli.connect_port = port;
+                }
             }
         }
         if cli.mode.is_none() {
@@ -68,6 +76,10 @@ impl Config {
             }
         }
         cli
+    }
+
+    pub fn parse() -> Self {
+        Self::finalize(<Self as Parser>::parse())
     }
 
     pub fn mode(&self) -> Mode {
@@ -85,24 +97,7 @@ impl Config {
         I: IntoIterator<Item = T>,
         T: Into<std::ffi::OsString> + Clone,
     {
-        let mut cli = <Self as Parser>::parse_from(itr);
-        if let Some(SubCommand::Connect { target, port }) = cli.subcommand.take() {
-            cli.mode = Some(Mode::Online);
-            if target.contains("://") || target.contains('/') {
-                cli.url = Some(target);
-            } else {
-                cli.connect_host = Some(target);
-                cli.connect_port = port;
-            }
-        }
-        if cli.mode.is_none() {
-            if cli.url.is_some() || cli.connect_host.is_some() || cli.api_key.is_some() {
-                cli.mode = Some(Mode::Online);
-            } else {
-                cli.mode = Some(Mode::Offline);
-            }
-        }
-        cli
+        Self::finalize(<Self as Parser>::parse_from(itr))
     }
 }
 

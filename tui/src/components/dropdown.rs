@@ -104,7 +104,8 @@ impl DropdownList {
             .max()
             .unwrap_or(10);
         let desired_w = (max_opt_w + 4).max(self.anchor.width.min(36));
-        let width = desired_w.clamp(14, viewport.width.saturating_sub(2));
+        let max_w = viewport.width.saturating_sub(2);
+        let width = desired_w.min(max_w).max(14.min(max_w));
         let vis_count = self
             .options
             .len()

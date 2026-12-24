@@ -162,6 +162,15 @@ impl Modal {
         desired_w: u16,
         desired_h: u16,
     ) -> ModalLayout {
+        if area.width < 10 || area.height < 4 {
+            self.modal_area = None;
+            self.button_rects.clear();
+            return ModalLayout {
+                modal_area: Rect::default(),
+                content_area: Rect::default(),
+                button_bar_area: Rect::default(),
+            };
+        }
         let modal_area = self.compute_rect(area, desired_w, desired_h);
         self.modal_area = Some(modal_area);
 
@@ -171,7 +180,8 @@ impl Modal {
         for y in modal_area.y..modal_area.y + modal_area.height {
             for x in modal_area.x..modal_area.x + modal_area.width {
                 if let Some(cell) = buf.cell_mut((x, y)) {
-                    cell.set_bg(theme::BG);
+                    cell.set_char(' ');
+                    cell.set_bg(theme::BG_DARK);
                 }
             }
         }
@@ -182,15 +192,26 @@ impl Modal {
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
             .border_style(Style::default().fg(border_color))
-            .style(theme::canvas_style());
+            .style(Style::default().bg(theme::BG_DARK));
         let inner = block.inner(modal_area);
         block.render(modal_area, buf);
+        if inner.width < 4 || inner.height < 2 {
+            self.button_rects.clear();
+            return ModalLayout {
+                modal_area,
+                content_area: Rect::default(),
+                button_bar_area: Rect::default(),
+            };
+        }
 
         // 3. Render inline bold title at top
         let title_style = Style::default()
             .fg(theme::PRIMARY)
+            .bg(theme::BG_DARK)
             .add_modifier(Modifier::BOLD);
-        buf.set_string(inner.x + 1, inner.y, &self.title, title_style);
+        let title_max = inner.width.saturating_sub(2) as usize;
+        let title_disp: String = self.title.chars().take(title_max).collect();
+        buf.set_string(inner.x + 1, inner.y, title_disp, title_style);
 
         // 4. Button bar geometry & rendering (at bottom of inner rect, 1-cell inset)
         let btn_row_h = if self.buttons.is_empty() { 0 } else { 1 };
@@ -203,8 +224,12 @@ impl Modal {
         if !self.buttons.is_empty() {
             let mut btn_x = inner.x + 1 + usable_w.saturating_sub(btn_row_w);
             let btn_gap = 2u16;
+            let max_btn_right = inner.x + inner.width.saturating_sub(1);
 
             for (i, button) in self.buttons.iter().enumerate() {
+                if btn_x + button.width() > max_btn_right {
+                    break;
+                }
                 let is_hovered = mouse_pos.is_some_and(|(col, row)| {
                     row == btn_row_y && col >= btn_x && col < btn_x + button.width()
                 });

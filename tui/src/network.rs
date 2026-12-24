@@ -27,9 +27,85 @@ pub struct OnlinePlayerInfo {
     #[serde(default)]
     pub hp_max: i32,
     #[serde(default)]
+    pub mana_current: i32,
+    #[serde(default)]
+    pub mana_max: i32,
+    #[serde(default)]
+    pub stamina_current: i32,
+    #[serde(default)]
+    pub stamina_max: i32,
+    #[serde(default)]
+    pub state: String,
+    #[serde(default)]
+    pub in_combat: bool,
+    #[serde(default)]
+    pub combat_target: Option<String>,
+    #[serde(default)]
+    pub wizin: u8,
+    #[serde(default)]
+    pub possessing: Option<String>,
+    #[serde(default)]
+    pub is_linkdead: bool,
+    #[serde(default)]
+    pub area: String,
+    #[serde(default)]
     pub is_ghost: bool,
     #[serde(default)]
     pub access_level: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct StagingTelemetry {
+    #[serde(default)]
+    pub dirty: bool,
+    #[serde(default)]
+    pub added: usize,
+    #[serde(default)]
+    pub modified: usize,
+    #[serde(default)]
+    pub deleted: usize,
+    #[serde(default)]
+    pub classification: Option<String>,
+    #[serde(default)]
+    pub pending_restart: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ShutdownTelemetry {
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub remaining_secs: u64,
+    #[serde(default)]
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ActiveCombatInfo {
+    #[serde(default)]
+    pub attacker: String,
+    #[serde(default)]
+    pub target: String,
+    #[serde(default)]
+    pub room: String,
+    #[serde(default)]
+    pub attacker_hp_pct: i32,
+    #[serde(default)]
+    pub target_hp_pct: i32,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AreaLiveStats {
+    #[serde(default)]
+    pub area: String,
+    #[serde(default)]
+    pub players: usize,
+    #[serde(default)]
+    pub mobs: usize,
+    #[serde(default)]
+    pub in_combat: usize,
+    #[serde(default)]
+    pub weather: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -123,6 +199,10 @@ pub struct SpadeTelemetry {
     #[serde(default)]
     pub peak_players: usize,
     #[serde(default)]
+    pub linkdead_count: usize,
+    #[serde(default)]
+    pub lobby_sessions: usize,
+    #[serde(default)]
     pub total_accounts: usize,
     #[serde(default)]
     pub total_characters: usize,
@@ -134,6 +214,14 @@ pub struct SpadeTelemetry {
     pub live: LiveEntityCounts,
     #[serde(default)]
     pub content: ContentEntityCounts,
+    #[serde(default)]
+    pub staging: StagingTelemetry,
+    #[serde(default)]
+    pub shutdown: Option<ShutdownTelemetry>,
+    #[serde(default)]
+    pub active_combats: Vec<ActiveCombatInfo>,
+    #[serde(default)]
+    pub area_stats: Vec<AreaLiveStats>,
     pub game_time: String,
     pub players: Vec<OnlinePlayerInfo>,
     #[serde(default)]
@@ -326,7 +414,9 @@ impl SpadeNetworkClient {
                         *status_clone.lock().unwrap_or_else(|e| e.into_inner()) =
                             ConnectionStatus::Disconnected;
                         *rpc_clone.write().unwrap_or_else(|e| e.into_inner()) = None;
-                        tokio::time::sleep(Duration::from_secs(3)).await;
+                        attempt = attempt.saturating_add(1);
+                        let backoff_secs = std::cmp::min(1u64 << attempt.min(5), 30);
+                        tokio::time::sleep(Duration::from_secs(backoff_secs)).await;
                         continue;
                     }
                 };
@@ -372,6 +462,8 @@ impl SpadeNetworkClient {
                     match ws_res {
                         Ok((ws_stream, _)) => {
                             attempt = 0;
+                            // Drop any stale commands queued while disconnected.
+                            while cmd_rx.try_recv().is_ok() {}
                             *status_clone.lock().unwrap_or_else(|e| e.into_inner()) =
                                 ConnectionStatus::Connected;
                             *reason_clone.lock().unwrap_or_else(|e| e.into_inner()) = None;

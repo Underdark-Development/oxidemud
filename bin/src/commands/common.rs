@@ -382,6 +382,25 @@ pub fn has_holy_light(
             .is_some_and(|mut q| q.get().is_some())
 }
 
+/// Reconcile gather quest objectives for `player` and check for level-up XP
+/// rewards if any quest auto-completed.
+pub fn reconcile_quests_and_award_xp(
+    world: &mut core::World,
+    conn: &mut dyn Connection,
+    player: core::Entity,
+    templates: &core::templates::TemplateRegistry,
+) {
+    let msgs = core::reconcile_gather_objectives(world, player, templates);
+    if !msgs.is_empty() {
+        for msg in msgs {
+            conn.send_line(&msg);
+        }
+        for msg in oxide_server::award_xp(world, player) {
+            conn.send_line(&msg);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -422,25 +441,6 @@ mod tests {
                 require_conscious_action(&world, e, ActionPosture::AllowSittingResting).is_err()
             );
             assert!(require_conscious_action(&world, e, ActionPosture::RequireStanding).is_err());
-        }
-    }
-}
-
-/// Reconcile gather quest objectives for `player` and check for level-up XP
-/// rewards if any quest auto-completed.
-pub fn reconcile_quests_and_award_xp(
-    world: &mut core::World,
-    conn: &mut dyn Connection,
-    player: core::Entity,
-    templates: &core::templates::TemplateRegistry,
-) {
-    let msgs = core::reconcile_gather_objectives(world, player, templates);
-    if !msgs.is_empty() {
-        for msg in msgs {
-            conn.send_line(&msg);
-        }
-        for msg in oxide_server::award_xp(world, player) {
-            conn.send_line(&msg);
         }
     }
 }

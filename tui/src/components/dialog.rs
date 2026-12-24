@@ -88,10 +88,13 @@ impl Dialog {
             self.wrapped_lines = word_wrap(&self.message, wrap);
         }
 
+        if area.width < 14 || area.height < 8 {
+            return;
+        }
         let msg_lines = self.wrapped_lines.len() as u16;
         // Inner rows: pad, title, gap, message, gap, buttons, pad.
-        let max_w = area.width.saturating_sub(2).max(12);
-        let max_h = area.height.saturating_sub(2).max(8);
+        let max_w = area.width.saturating_sub(2);
+        let max_h = area.height.saturating_sub(2);
         let width = (inner_w + 2).min(max_w);
         let height = (msg_lines + 8).min(max_h);
         if width < 10 || height < 6 {
@@ -108,21 +111,35 @@ impl Dialog {
 
         dim_backdrop(buf, area);
         Clear.render(overlay, buf);
+        for fill_y in overlay.y..overlay.y + overlay.height {
+            for fill_x in overlay.x..overlay.x + overlay.width {
+                if let Some(cell) = buf.cell_mut((fill_x, fill_y)) {
+                    cell.set_char(' ');
+                    cell.set_style(Style::default().bg(theme::BG_DARK));
+                }
+            }
+        }
         let block = Block::default()
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
             .border_style(Style::default().fg(theme::dialog_border_color(self.tone)))
-            .style(theme::canvas_style());
+            .style(Style::default().bg(theme::BG_DARK));
         let inner = block.inner(overlay);
         block.render(overlay, buf);
+        if inner.width < 4 || inner.height < 4 {
+            return;
+        }
 
         let title_style = Style::default()
             .fg(theme::PRIMARY)
+            .bg(theme::BG_DARK)
             .add_modifier(Modifier::BOLD);
-        buf.set_string(inner.x + 1, inner.y + 1, &self.title, title_style);
+        let title_max = inner.width.saturating_sub(2) as usize;
+        let title_disp: String = self.title.chars().take(title_max).collect();
+        buf.set_string(inner.x + 1, inner.y + 1, title_disp, title_style);
 
         let max_msg_lines = inner.height.saturating_sub(5) as usize;
-        let msg_style = Style::default().fg(theme::FG);
+        let msg_style = Style::default().fg(theme::FG).bg(theme::BG_DARK);
         for (i, line) in self.wrapped_lines.iter().take(max_msg_lines).enumerate() {
             let max_chars = inner.width.saturating_sub(2) as usize;
             let trimmed: String = line.chars().take(max_chars).collect();
@@ -130,11 +147,15 @@ impl Dialog {
         }
 
         // Right-aligned button row with 1-cell horizontal padding inside the inner box.
-        let btn_row_y = inner.y + inner.height - 2;
+        let btn_row_y = inner.y + inner.height.saturating_sub(2);
         let usable_w = inner.width.saturating_sub(2);
         let mut btn_x = inner.x + 1 + usable_w.saturating_sub(btn_row_w);
         self.button_rects.clear();
+        let max_btn_right = inner.x + inner.width.saturating_sub(1);
         for (i, button) in self.buttons.iter().enumerate() {
+            if btn_x + button.width() > max_btn_right {
+                break;
+            }
             let is_hovered = mouse_pos.is_some_and(|(col, row)| {
                 row == btn_row_y && col >= btn_x && col < btn_x + button.width()
             });

@@ -40,7 +40,7 @@ static BANNER: OnceLock<std::sync::RwLock<Option<String>>> = OnceLock::new();
 pub(crate) static DB: OnceLock<Arc<Mutex<oxide_data::Database>>> = OnceLock::new();
 pub(crate) static TEMPLATES: OnceLock<std::sync::RwLock<Arc<TemplateRegistry>>> = OnceLock::new();
 #[cfg(test)]
-pub(crate) static TEMPLATE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+pub(crate) static TEMPLATE_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 pub(crate) static WORLD: OnceLock<Arc<Mutex<World>>> = OnceLock::new();
 pub(crate) static REGISTRY: OnceLock<Arc<Mutex<ConnectionRegistry>>> = OnceLock::new();
 static COMMANDS: OnceLock<Arc<CommandDispatch>> = OnceLock::new();
@@ -401,6 +401,81 @@ impl Server {
                 }
             }
         });
+
+        // Eagerly initialize server start timestamp so uptime reflects boot time.
+        let _ = SERVER_START.get_or_init(Instant::now);
+
+        // Background 1s process & command-rate telemetry sampler so peak metrics
+        // and commands/min are accurate even when no Spade client is connected.
+        {
+            let mut metrics_shutdown = shutdown.clone();
+            tokio::spawn(async move {
+                let mut sys = sysinfo::System::new();
+                let pid = sysinfo::get_current_pid().ok();
+                let mut interval = tokio::time::interval(std::time::Duration::from_secs(1));
+                interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                let mut cmd_samples: std::collections::VecDeque<u64> =
+                    std::collections::VecDeque::with_capacity(61);
+                let mut cpu_primed = false;
+                let cpu_count = std::thread::available_parallelism()
+                    .map(|n| n.get() as f32)
+                    .unwrap_or(1.0)
+                    .max(1.0);
+
+                // Prime CPU counters before the first measured interval tick.
+                sys.refresh_memory();
+                if let Some(p) = pid {
+                    sys.refresh_process(p);
+                }
+
+                loop {
+                    tokio::select! {
+                        _ = metrics_shutdown.changed() => break,
+                        _ = interval.tick() => {
+                            sys.refresh_memory();
+                            let total_mem = sys.total_memory();
+                            let (used_mem, raw_cpu) = if let Some(p) = pid {
+                                sys.refresh_process(p);
+                                sys.process(p)
+                                    .map(|proc_| (proc_.memory(), proc_.cpu_usage()))
+                                    .unwrap_or_else(|| (sys.used_memory(), 0.0))
+                            } else {
+                                (sys.used_memory(), 0.0)
+                            };
+                            let cpu_pct = if cpu_primed {
+                                (raw_cpu / cpu_count).clamp(0.0, 100.0)
+                            } else {
+                                cpu_primed = true;
+                                0.0
+                            };
+                            let peak_mem = record_memory_bytes(used_mem);
+                            let peak_cpu = record_cpu_pct(cpu_pct);
+
+                            let cmd_now = get_commands_total();
+                            cmd_samples.push_back(cmd_now);
+                            if cmd_samples.len() > 61 {
+                                cmd_samples.pop_front();
+                            }
+                            let cmds_per_min = cmd_samples
+                                .front()
+                                .map(|&oldest| cmd_now.saturating_sub(oldest))
+                                .unwrap_or(0);
+
+                            if let Ok(mut guard) = process_metrics_lock().write() {
+                                *guard = ProcessMetricsSnapshot {
+                                    memory_used_bytes: used_mem,
+                                    peak_memory_bytes: peak_mem,
+                                    total_memory_bytes: total_mem,
+                                    cpu_usage_pct: cpu_pct,
+                                    peak_cpu_pct: peak_cpu,
+                                    commands_per_min: cmds_per_min,
+                                };
+                            }
+                        }
+                    }
+                }
+            });
+        }
 
         let ip_counts: Arc<
             std::sync::Mutex<std::collections::HashMap<std::net::IpAddr, (u32, u8)>>,
@@ -1564,6 +1639,31 @@ pub fn get_commands_total() -> u64 {
     COMMANDS_TOTAL.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// Snapshot of process resource usage and command rate sampled server-wide every second.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ProcessMetricsSnapshot {
+    pub memory_used_bytes: u64,
+    pub peak_memory_bytes: u64,
+    pub total_memory_bytes: u64,
+    pub cpu_usage_pct: f32,
+    pub peak_cpu_pct: f32,
+    pub commands_per_min: u64,
+}
+
+static PROCESS_METRICS: OnceLock<std::sync::RwLock<ProcessMetricsSnapshot>> = OnceLock::new();
+
+fn process_metrics_lock() -> &'static std::sync::RwLock<ProcessMetricsSnapshot> {
+    PROCESS_METRICS.get_or_init(|| std::sync::RwLock::new(ProcessMetricsSnapshot::default()))
+}
+
+/// Returns the latest server-wide process metrics snapshot.
+pub fn get_process_metrics() -> ProcessMetricsSnapshot {
+    process_metrics_lock()
+        .read()
+        .map(|g| *g)
+        .unwrap_or_default()
+}
+
 fn format_uptime() -> String {
     let total_secs = get_uptime_secs();
     let days = total_secs / 86400;
@@ -2528,8 +2628,8 @@ mod tests {
         assert_eq!(health.current, health.max);
     }
 
-    fn init_test_templates() -> std::sync::MutexGuard<'static, ()> {
-        let guard = TEMPLATE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    fn init_test_templates() -> tokio::sync::MutexGuard<'static, ()> {
+        let guard = TEMPLATE_TEST_LOCK.blocking_lock();
         let mut registry = TemplateRegistry::new();
         let warrior = ClassTemplate {
             id: "warrior".to_string(),
@@ -2772,7 +2872,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_template_hot_reload_disabled() {
-        let _lock_guard = TEMPLATE_TEST_LOCK.lock().unwrap();
+        let _lock_guard = TEMPLATE_TEST_LOCK.lock().await;
         crate::config::init(std::path::Path::new("nonexistent.toml"));
         let temp_dir =
             std::env::temp_dir().join(format!("temp_templates_test_{}", fastrand::u32(..)));

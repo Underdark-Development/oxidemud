@@ -23,7 +23,13 @@ impl EventLoop {
             if crossterm::poll(Duration::from_millis(50)).unwrap_or(false) {
                 match crossterm::read().unwrap_or(CrosstermEvent::Resize(0, 0)) {
                     CrosstermEvent::Key(key) => {
-                        let _ = tx.blocking_send(Event::Key(key));
+                        if matches!(
+                            key.kind,
+                            ratatui::crossterm::event::KeyEventKind::Press
+                                | ratatui::crossterm::event::KeyEventKind::Repeat
+                        ) {
+                            let _ = tx.blocking_send(Event::Key(key));
+                        }
                     }
                     CrosstermEvent::Mouse(mouse) => {
                         let _ = tx.blocking_send(Event::Mouse(mouse));

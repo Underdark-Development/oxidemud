@@ -388,28 +388,45 @@ impl Screen for SpadeLogsScreen {
 
         // Toast message or filter prompt on the right of header
         if self.stream.filter_active || !self.stream.filter_query().is_empty() {
-            let q_preview = format!(" Filter: {} ", self.stream.filter_input.text);
-            let qw = q_preview.chars().count() as u16;
-            if header_inner.x + header_inner.width > curr_x + qw + 1 {
-                let qx = header_inner.x + header_inner.width - qw;
-                buf.set_string(
-                    qx,
-                    chip_y,
-                    &q_preview,
-                    Style::default()
-                        .fg(theme::PRIMARY)
-                        .bg(theme::SURFACE)
-                        .add_modifier(Modifier::BOLD),
-                );
+            let avail_w = (header_inner.x + header_inner.width).saturating_sub(curr_x + 2);
+            if avail_w >= 10 {
+                let box_w = avail_w.min(34);
+                let qx = header_inner.x + header_inner.width - box_w;
+                let filter_rect = Rect::new(qx, chip_y, box_w, 1);
+                if self.stream.filter_active {
+                    self.stream.filter_input.render(
+                        buf,
+                        filter_rect,
+                        true,
+                        Style::default().fg(theme::FG).bg(theme::SURFACE),
+                        Style::default().fg(theme::FG_MUTED).bg(theme::SURFACE),
+                    );
+                } else {
+                    let q_preview: String = format!(" Filter: {} ", self.stream.filter_input.text)
+                        .chars()
+                        .take(box_w as usize)
+                        .collect();
+                    buf.set_string(
+                        qx,
+                        chip_y,
+                        &q_preview,
+                        Style::default()
+                            .fg(theme::PRIMARY)
+                            .bg(theme::SURFACE)
+                            .add_modifier(Modifier::BOLD),
+                    );
+                }
             }
         } else if let Some((ref msg, t)) = self.stream.toast {
             if t.elapsed().as_secs() < 4 {
-                let msg_w = msg.chars().count() as u16;
+                let avail_w = (header_inner.x + header_inner.width).saturating_sub(curr_x + 1);
+                let msg_disp: String = msg.chars().take(avail_w as usize).collect();
+                let msg_w = msg_disp.chars().count() as u16;
                 let toast_x = header_inner.x + header_inner.width.saturating_sub(msg_w);
                 buf.set_string(
                     toast_x,
                     chip_y,
-                    msg,
+                    msg_disp,
                     Style::default()
                         .fg(theme::PRIMARY)
                         .add_modifier(Modifier::BOLD),

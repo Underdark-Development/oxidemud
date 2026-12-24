@@ -381,7 +381,7 @@ mod tests {
 
     #[test]
     fn test_exit_flags() {
-        let e = crate::Entity::from(hecs::Entity::from_bits(0x0000_0001_0000_0001).unwrap());
+        let e = hecs::Entity::from_bits(0x0000_0001_0000_0001).unwrap();
         let mut exit = Exit::new(Direction::North, e);
         assert!(!exit.is_door());
         assert!(!exit.is_closed());
@@ -394,7 +394,7 @@ mod tests {
 
     #[test]
     fn test_portal_exit() {
-        let e = crate::Entity::from(hecs::Entity::from_bits(0x0000_0001_0000_0002).unwrap());
+        let e = hecs::Entity::from_bits(0x0000_0001_0000_0002).unwrap();
         let portal = PortalExit::new(
             "sewer grate",
             e,
@@ -410,7 +410,7 @@ mod tests {
 
     #[test]
     fn test_room_exits_component() {
-        let e = crate::Entity::from(hecs::Entity::from_bits(0x0000_0001_0000_0003).unwrap());
+        let e = hecs::Entity::from_bits(0x0000_0001_0000_0003).unwrap();
         let exits = RoomExits(vec![
             Exit::new(Direction::North, e),
             Exit::new(Direction::South, e),
@@ -421,7 +421,7 @@ mod tests {
 
     #[test]
     fn test_room_portals_component() {
-        let e = crate::Entity::from(hecs::Entity::from_bits(0x0000_0001_0000_0004).unwrap());
+        let e = hecs::Entity::from_bits(0x0000_0001_0000_0004).unwrap();
         let portals = RoomPortals(vec![
             PortalExit::new("sewer grate", e, "A grate."),
             PortalExit::new("painting", e, "A painting."),

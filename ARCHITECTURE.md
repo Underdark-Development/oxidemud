@@ -346,18 +346,15 @@ Outline for an offline transpiler and runner architecture (`lpc-to-oxide`) to co
 
 ---
 
-### 5. Spade Live Dashboard Future Enhancements (Planned)
+### 5. Spade Live Dashboard Enhancements
 
-Future usability and cross-tooling capabilities planned for the Spade Live Dashboard (`F5`):
+Live operations capabilities in Spade Live Dashboard (`F5`):
 
-- **Studio Bridge (Map & Editor Links):**
-  - **Jump to Room in Map View:** Cross-link from online player rows and the character inspector to **Map View**, centering the map viewport on the selected player's current room.
-  - **Inspect Room Template:** Cross-link directly to **Entity Editor (`F1`)** with the player's current room template loaded for live inspection or editing.
-  - **Interactive Teleport Modal:** In-dashboard modal dialog with target room auto-completion to teleport players via `imm.teleport` RPC without leaving the dashboard.
-- **Integrated Immortal Command Prompt:**
-  - Interactive command entry bar (`:`) allowing direct execution of any server immortal command with history recall (`Up`/`Down`), routing execution through `/ws/rpc` and streaming output into the dashboard log feed.
-- **Subsystem Metrics & Profiling:**
-  - Additional telemetry gauges for Rhai script execution latency, WAL sync latency percentiles, and network packet dispatch rates.
+- **Studio Bridge (Implemented):** Jump to Room in Map View, Inspect Room Template in Entity Editor, and interactive Teleport modal with `Tab` room key auto-completion from the loaded `TemplateRegistry`.
+- **Live Operations Panes & Banners (Implemented):** Conditional Shutdown/Restart countdown banner with `imm.cancel_shutdown`, conditional Staging banner, tabbed right pane (`Players` | `World & Areas` | `Staging`), enriched live player status chips (`LD`, combat, `Wizin`, `Switched`), active combats strip, per-area weather/population breakdown, `content.status`/`content.commit`/`content.discard` controls, and expanded Character Inspector combining `imm.stat` + `player.state`.
+- **Integrated Immortal Command Bar (Implemented):** Bottom `:` prompt with `Up`/`Down` history recall dispatching staff commands directly over `/ws/rpc`.
+- **Switchable Sparkline (Implemented):** Cycles between `Tick Drift (ms)`, `Commands / min`, and `CPU (%)` (`m` key or click).
+- **Subsystem Profiling (Planned):** Additional telemetry for Rhai script execution latency, WAL sync latency percentiles, and network packet dispatch rates.
 
 ---
 

@@ -1788,6 +1788,7 @@ pub fn is_array_field_name(field_name: &str) -> bool {
             | "buy_types"
             | "slot"
             | "spawns"
+            | "level_range"
     )
 }
 
@@ -1815,11 +1816,30 @@ pub fn parse_string_to_array(val_str: &str) -> Value {
     Value::Array(items)
 }
 
+fn parse_string_to_int_array(val_str: &str) -> Value {
+    let trimmed = val_str.trim().trim_start_matches('[').trim_end_matches(']');
+    if trimmed.is_empty() {
+        return Value::Array(Vec::new());
+    }
+    let items: Vec<Value> = trimmed
+        .split(',')
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .map(|s| {
+            s.parse::<i64>()
+                .map(Value::Integer)
+                .unwrap_or_else(|_| Value::String(s.to_string()))
+        })
+        .collect();
+    Value::Array(items)
+}
+
 fn coerce_value_by_existing_or_name(
     existing: Option<&Value>,
     field_name: &str,
     val_str: &str,
 ) -> Value {
+    let leaf = field_name.rsplit('.').next().unwrap_or(field_name);
     if let Some(ex) = existing {
         match ex {
             Value::Integer(_) => {
@@ -1837,11 +1857,19 @@ fn coerce_value_by_existing_or_name(
                     return Value::Boolean(b);
                 }
             }
-            Value::Array(_) => {
+            Value::Array(arr) => {
+                if leaf == "level_range" || (!arr.is_empty() && arr.iter().all(|v| v.is_integer()))
+                {
+                    return parse_string_to_int_array(val_str);
+                }
                 return parse_string_to_array(val_str);
             }
             _ => {}
         }
+    }
+
+    if leaf == "level_range" {
+        return parse_string_to_int_array(val_str);
     }
 
     if is_array_field_name(field_name) {
@@ -1849,8 +1877,45 @@ fn coerce_value_by_existing_or_name(
     }
 
     // Name-based heuristic if existing value is absent
-    let leaf = field_name.rsplit('.').next().unwrap_or(field_name);
     if leaf == "level"
+        || leaf == "base"
+        || leaf == "bonus"
+        || leaf == "z"
+        || leaf == "secs"
+        || leaf == "restock_secs"
+        || leaf == "age_default"
+        || leaf == "age_max"
+        || leaf == "ac_bonus"
+        || leaf == "attack_penalty"
+        || leaf == "damage_bonus"
+        || leaf == "ac_penalty"
+        || leaf == "min_level"
+        || leaf == "starting_skill_slots"
+        || leaf == "copper"
+        || leaf == "silver"
+        || leaf == "gold"
+        || leaf == "platinum"
+        || leaf == "xp"
+        || leaf == "count"
+        || leaf == "starting_standing"
+        || leaf == "min_standing"
+        || leaf == "max_standing"
+        || leaf == "aggro_below"
+        || leaf == "duration_secs"
+        || leaf == "height_min"
+        || leaf == "height_max"
+        || leaf == "weight_min"
+        || leaf == "weight_max"
+        || leaf == "weight_reduction_pct"
+        || leaf == "max_items"
+        || leaf == "liquid_charges"
+        || leaf == "max_liquid_charges"
+        || leaf == "requires_level"
+        || leaf == "distance"
+        || leaf == "range"
+        || leaf == "radius"
+        || leaf == "amount"
+        || leaf == "duration"
         || leaf == "level_requirement"
         || leaf == "max_rank"
         || leaf == "cooldown_secs"
@@ -1912,7 +1977,13 @@ fn coerce_value_by_existing_or_name(
         }
     }
 
-    if leaf == "speed" || leaf == "capacity_weight" || leaf == "multiplier" {
+    if leaf == "speed"
+        || leaf == "capacity_weight"
+        || leaf == "multiplier"
+        || leaf == "buy_rate"
+        || leaf == "sell_rate"
+        || leaf == "decay_rate"
+    {
         if let Ok(f) = val_str.parse::<f64>() {
             return Value::Float(f);
         }
@@ -1933,6 +2004,14 @@ fn coerce_value_by_existing_or_name(
         || leaf == "prestige"
         || leaf == "quality_scaling"
         || leaf == "unlimited"
+        || leaf == "replenishable"
+        || leaf == "is_drink_container"
+        || leaf == "is_closed"
+        || leaf == "is_locked"
+        || leaf == "door"
+        || leaf == "closed"
+        || leaf == "locked"
+        || leaf == "hidden"
     {
         if let Ok(b) = val_str.parse::<bool>() {
             return Value::Boolean(b);

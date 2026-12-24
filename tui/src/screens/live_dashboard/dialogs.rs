@@ -218,6 +218,21 @@ pub(super) const FORCE_CMD_BUTTONS: [(&str, theme::ButtonVariant); 2] = [
     ("Cancel (Esc)", theme::ButtonVariant::Neutral),
 ];
 
+pub(super) const CANCEL_SHUTDOWN_BUTTONS: [(&str, theme::ButtonVariant); 2] = [
+    ("Confirm Cancel (Enter)", theme::ButtonVariant::Default),
+    ("Keep Running (Esc)", theme::ButtonVariant::Neutral),
+];
+
+pub(super) const STAGING_COMMIT_BUTTONS: [(&str, theme::ButtonVariant); 2] = [
+    ("Commit (Enter)", theme::ButtonVariant::Default),
+    ("Cancel (Esc)", theme::ButtonVariant::Neutral),
+];
+
+pub(super) const STAGING_DISCARD_BUTTONS: [(&str, theme::ButtonVariant); 2] = [
+    ("Discard All (Enter)", theme::ButtonVariant::Destructive),
+    ("Cancel (Esc)", theme::ButtonVariant::Neutral),
+];
+
 pub(super) const TELEPORT_BUTTONS: [(&str, theme::ButtonVariant); 2] = [
     ("Teleport (Enter)", theme::ButtonVariant::Default),
     ("Cancel (Esc)", theme::ButtonVariant::Neutral),
@@ -303,6 +318,10 @@ pub(super) fn render_prompt_input(
     row: u16,
 ) {
     let value_x = inner.x + 3;
+    let avail = inner.width.saturating_sub(4) as usize;
+    if avail == 0 {
+        return;
+    }
     buf.set_string(inner.x, row, " > ", theme::prompt_style());
     if value.is_empty() {
         buf.set_string(value_x, row, "█", theme::prompt_style());
@@ -312,22 +331,34 @@ pub(super) fn render_prompt_input(
     while cursor > 0 && !value.is_char_boundary(cursor) {
         cursor -= 1;
     }
-    let before = &value[..cursor];
-    let after = &value[cursor..];
+    let chars: Vec<(usize, char)> = value.char_indices().collect();
+    let total_chars = chars.len();
+    let char_cursor = value[..cursor].chars().count();
+    let scroll = if char_cursor >= avail {
+        char_cursor + 1 - avail
+    } else {
+        0
+    };
     let value_style = Style::default().fg(theme::FG).bg(theme::BG_DARK);
-    buf.set_string(value_x, row, before, value_style);
-    buf.set_string(
-        value_x + before.chars().count() as u16,
-        row,
-        "█",
-        theme::prompt_style(),
-    );
-    buf.set_string(
-        value_x + before.chars().count() as u16 + 1,
-        row,
-        after,
-        value_style,
-    );
+    for col in 0..avail {
+        let idx = scroll + col;
+        let x = value_x + col as u16;
+        if let Some(cell) = buf.cell_mut((x, row)) {
+            if idx == char_cursor && idx < total_chars {
+                cell.set_char(chars[idx].1);
+                cell.set_style(theme::prompt_style());
+            } else if idx == char_cursor {
+                cell.set_char('█');
+                cell.set_style(theme::prompt_style());
+            } else if idx < total_chars {
+                cell.set_char(chars[idx].1);
+                cell.set_style(value_style);
+            } else {
+                cell.set_char(' ');
+                cell.set_style(value_style);
+            }
+        }
+    }
 }
 
 impl LiveDashboardScreen {
@@ -536,19 +567,24 @@ impl LiveDashboardScreen {
         );
 
         // Footer buttons: Connect and Cancel (right-aligned)
-        let btn_y = inner_y + 12;
-        render_dialog_buttons(buf, dialog_area, btn_y, &CONNECT_BUTTONS, 0, mouse_pos);
+        let inner_h = dialog_area.height.saturating_sub(2);
+        let btn_y = inner_y + inner_h.saturating_sub(2).min(12);
+        if btn_y < dialog_area.y + dialog_area.height - 1 {
+            render_dialog_buttons(buf, dialog_area, btn_y, &CONNECT_BUTTONS, 0, mouse_pos);
+        }
 
         // Clean keyboard hints (centered, no bracket fatigue)
-        let hint_line = "Tab/↑↓ Field  •  Space Toggle  •  Enter Connect  •  Esc Cancel";
-        let hint_len = hint_line.chars().count() as u16;
-        let hint_x = dialog_area.x + (dialog_area.width.saturating_sub(hint_len)) / 2;
-        buf.set_string(
-            hint_x,
-            inner_y + 14,
-            hint_line,
-            Style::default().fg(theme::FG_MUTED).bg(theme::BG_DARK),
-        );
+        if inner_h >= 15 {
+            let hint_line = "Tab/↑↓ Field  •  Space Toggle  •  Enter Connect  •  Esc Cancel";
+            let hint_len = hint_line.chars().count() as u16;
+            let hint_x = dialog_area.x + (dialog_area.width.saturating_sub(hint_len)) / 2;
+            buf.set_string(
+                hint_x,
+                inner_y + 14,
+                hint_line,
+                Style::default().fg(theme::FG_MUTED).bg(theme::BG_DARK),
+            );
+        }
     }
 
     pub(super) fn render_advance_dialog(
@@ -641,7 +677,18 @@ impl LiveDashboardScreen {
         buf: &mut Buffer,
         mouse_pos: Option<(u16, u16)>,
     ) {
-        let dialog_area = standard_dialog_area(area);
+        let suggestions = self.teleport_suggestions();
+        let extra_h = if suggestions.is_empty() {
+            0
+        } else {
+            suggestions.len() as u16 + 1
+        };
+        let dialog_area = Rect {
+            x: area.x + area.width / 4,
+            y: area.y + area.height / 3,
+            width: area.width / 2,
+            height: (7 + extra_h).min(area.height.saturating_sub(2)),
+        };
         self.teleport_dialog_rect = dialog_area;
 
         let target_name = self.teleport_target.as_deref().unwrap_or("Player");
@@ -656,7 +703,7 @@ impl LiveDashboardScreen {
         buf.set_string(
             inner.x,
             inner.y,
-            "Target room (e.g. area:room):",
+            "Target room (e.g. area:room, Tab to complete):",
             Style::default().fg(theme::FG).bg(theme::BG_DARK),
         );
 
@@ -668,8 +715,161 @@ impl LiveDashboardScreen {
             inner.y + 1,
         );
 
-        let row_y = inner.y + inner.height - 1;
+        let max_sugg_rows = inner.height.saturating_sub(4) as usize;
+        for (i, room_key) in suggestions.iter().take(max_sugg_rows).enumerate() {
+            let sy = inner.y + 3 + i as u16;
+            let disp: String = format!("  {room_key}")
+                .chars()
+                .take(inner.width as usize)
+                .collect();
+            let style = if i == 0 {
+                Style::default()
+                    .fg(theme::PRIMARY)
+                    .bg(theme::SURFACE)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(theme::FG_MUTED).bg(theme::BG_DARK)
+            };
+            buf.set_string(inner.x, sy, disp, style);
+        }
+
+        let row_y = inner.y + inner.height.saturating_sub(1);
         render_dialog_buttons(buf, dialog_area, row_y, &TELEPORT_BUTTONS, 0, mouse_pos);
+    }
+
+    pub(super) fn render_cancel_shutdown_dialog(
+        &mut self,
+        area: Rect,
+        buf: &mut Buffer,
+        mouse_pos: Option<(u16, u16)>,
+    ) {
+        let dialog_area = standard_dialog_area(area);
+        self.cancel_shutdown_dialog_rect = dialog_area;
+        clear_and_fill_dialog(
+            dialog_area,
+            "Cancel Scheduled Shutdown",
+            theme::WARNING,
+            buf,
+        );
+        let inner = dialog_inner(dialog_area);
+        buf.set_string(
+            inner.x,
+            inner.y + 1,
+            "Abort the pending server shutdown/restart countdown?",
+            Style::default().fg(theme::FG).bg(theme::BG_DARK),
+        );
+        let row_y = inner.y + inner.height.saturating_sub(1);
+        render_dialog_buttons(
+            buf,
+            dialog_area,
+            row_y,
+            &CANCEL_SHUTDOWN_BUTTONS,
+            0,
+            mouse_pos,
+        );
+    }
+
+    pub(super) fn render_staging_commit_dialog(
+        &mut self,
+        area: Rect,
+        buf: &mut Buffer,
+        mouse_pos: Option<(u16, u16)>,
+    ) {
+        let is_restart = self.staging_state.classification.as_deref() == Some("restart_required");
+        let h = if is_restart { 11u16 } else { 7u16 };
+        let dialog_area = Rect {
+            x: area.x + area.width / 4,
+            y: area.y + area.height / 3,
+            width: area.width / 2,
+            height: h.min(area.height.saturating_sub(2)),
+        };
+        self.staging_state.commit_dialog_rect = dialog_area;
+        clear_and_fill_dialog(dialog_area, "Commit Staged Content", theme::PRIMARY, buf);
+        let inner = dialog_inner(dialog_area);
+        let summary = format!(
+            "Publish +{} ~{} -{} staged change(s) ({})",
+            self.staging_state.added.len(),
+            self.staging_state.modified.len(),
+            self.staging_state.deleted.len(),
+            if is_restart {
+                "Restart Required"
+            } else {
+                "Hot-Safe"
+            }
+        );
+        let disp: String = summary.chars().take(inner.width as usize).collect();
+        buf.set_string(
+            inner.x,
+            inner.y,
+            disp,
+            Style::default().fg(theme::FG).bg(theme::BG_DARK),
+        );
+        if is_restart && inner.height >= 7 {
+            render_checkbox(
+                buf,
+                inner.x,
+                inner.y + 2,
+                "Schedule restart countdown (Space)",
+                self.staging_state.commit_auto_restart,
+                true,
+            );
+            if self.staging_state.commit_auto_restart {
+                buf.set_string(
+                    inner.x,
+                    inner.y + 4,
+                    "Delay minutes:",
+                    Style::default().fg(theme::FG_MUTED).bg(theme::BG_DARK),
+                );
+                render_prompt_input(
+                    buf,
+                    inner,
+                    &self.staging_state.commit_delay_input,
+                    self.staging_state.commit_delay_cursor,
+                    inner.y + 5,
+                );
+            }
+        }
+        let row_y = inner.y + inner.height.saturating_sub(1);
+        render_dialog_buttons(
+            buf,
+            dialog_area,
+            row_y,
+            &STAGING_COMMIT_BUTTONS,
+            0,
+            mouse_pos,
+        );
+    }
+
+    pub(super) fn render_staging_discard_dialog(
+        &mut self,
+        area: Rect,
+        buf: &mut Buffer,
+        mouse_pos: Option<(u16, u16)>,
+    ) {
+        let dialog_area = standard_dialog_area(area);
+        self.staging_state.discard_dialog_rect = dialog_area;
+        clear_and_fill_dialog(
+            dialog_area,
+            "Discard All Staged Changes",
+            theme::DANGER,
+            buf,
+        );
+        let inner = dialog_inner(dialog_area);
+        buf.set_string(
+            inner.x,
+            inner.y + 1,
+            "Delete all staged edits in .staging/? This cannot be undone.",
+            Style::default().fg(theme::FG).bg(theme::BG_DARK),
+        );
+        let row_y = inner.y + inner.height.saturating_sub(1);
+        render_dialog_buttons(
+            buf,
+            dialog_area,
+            row_y,
+            &STAGING_DISCARD_BUTTONS,
+            1,
+            mouse_pos,
+        );
     }
 
     pub(super) fn render_character_inspector(
@@ -683,8 +883,8 @@ impl LiveDashboardScreen {
         };
 
         // Centered modal dialog per Spade UI/UX Design Guide
-        let dialog_width = 58.min(area.width);
-        let dialog_height = 24.min(area.height);
+        let dialog_width = 62.min(area.width);
+        let dialog_height = 26.min(area.height);
         let dialog_rect = Rect {
             x: area.x + (area.width.saturating_sub(dialog_width)) / 2,
             y: area.y + (area.height.saturating_sub(dialog_height)) / 2,
@@ -986,7 +1186,37 @@ impl LiveDashboardScreen {
             curr_y += 4;
         }
 
-        // 4. Immortal Actions Chips
+        // 4. Progression & Economy summary (populated by player.state RPC)
+        let mut sheet_parts = Vec::new();
+        if let Some(ref g) = self.character_inspector.gold_summary {
+            sheet_parts.push(format!("Gold: {g}"));
+        }
+        if let Some(xp) = self.character_inspector.xp {
+            sheet_parts.push(format!("XP: {xp}"));
+        }
+        if let Some(ref al) = self.character_inspector.alignment {
+            sheet_parts.push(format!("Align: {al}"));
+        }
+        if let Some(q) = self.character_inspector.active_quests_count {
+            sheet_parts.push(format!("Quests: {q}"));
+        }
+        if let (Some(inv), Some(eq)) = (
+            self.character_inspector.inventory_count,
+            self.character_inspector.equipment_count,
+        ) {
+            sheet_parts.push(format!("Inv: {inv} Eq: {eq}"));
+        }
+        if !sheet_parts.is_empty() && curr_y + 3 < dialog_rect.y + dialog_rect.height {
+            let line: String = sheet_parts
+                .join("  ·  ")
+                .chars()
+                .take(avail_w as usize)
+                .collect();
+            buf.set_string(inner_x, curr_y, line, Style::default().fg(theme::FG_MUTED));
+            curr_y += 2;
+        }
+
+        // 5. Immortal Actions Chips
         buf.set_string(
             inner_x,
             curr_y,

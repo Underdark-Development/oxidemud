@@ -1012,7 +1012,7 @@ mod tests {
             Level(1),
             DbId(fastrand::i64(1..10000)),
             Health::new(100),
-            Position::new(Entity::from(hecs::Entity::DANGLING)),
+            Position::new(hecs::Entity::DANGLING),
         ))
     }
 

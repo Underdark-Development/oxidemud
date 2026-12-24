@@ -477,7 +477,7 @@ pub(super) fn stage_delete_sync(content_dir: &FsPath, rel: &str) -> Result<Strin
 
     let _guard = STAGING_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let stage_root = staging_dir(content_dir);
-    let staged_resolved = stage_root.join(&norm);
+    let staged_resolved = resolve_content_path(&stage_root, &norm)?;
     reject_final_symlink(&staged_resolved, rel)?;
 
     if let Ok(md) = fs::symlink_metadata(&committed_resolved) {
@@ -712,6 +712,13 @@ pub(super) async fn commit_staged_async(
     }
 
     let shutdown_delay = if classification == CommitClass::RestartRequired && auto_restart {
+        if crate::shutdown::scheduled_shutdown_pending() {
+            return Err(rpc_error(
+                ERR_INVALID_PARAMS,
+                "a scheduled shutdown is already active (cancel it before committing with auto_restart)",
+                None,
+            ));
+        }
         Some(
             crate::shutdown::validate_delay_minutes(delay_mins.unwrap_or(0)).map_err(|e| {
                 rpc_error(ERR_INVALID_PARAMS, format!("invalid delay_mins: {e}"), None)
@@ -743,9 +750,24 @@ pub(super) async fn commit_staged_async(
     }
 
     let dir_for_promote = content_dir.to_path_buf();
+    let expected_diff_added = diff.added.clone();
+    let expected_diff_modified = diff.modified.clone();
+    let expected_diff_deleted = diff.deleted.clone();
+    let expected_class = diff.classification;
     let (promoted_diff, new_registry, rev) = tokio::task::spawn_blocking(move || {
         let _guard = STAGING_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let diff = compute_diff_inner(&dir_for_promote);
+        if diff.added != expected_diff_added
+            || diff.modified != expected_diff_modified
+            || diff.deleted != expected_diff_deleted
+            || diff.classification != expected_class
+        {
+            return Err(rpc_error(
+                ERR_INVALID_PARAMS,
+                "staged content changed during commit preflight; please re-check content.status and retry",
+                None,
+            ));
+        }
         let stage_root = staging_dir(&dir_for_promote);
 
         for rel in &diff.added {
@@ -1105,9 +1127,7 @@ mod tests {
 
     #[tokio::test(flavor = "current_thread")]
     async fn hot_safe_commit_promotes_and_reconciles_live_world() {
-        let _template_guard = crate::server::TEMPLATE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let _template_guard = crate::server::TEMPLATE_TEST_LOCK.lock().await;
         let dir = temp_dir("hotsafe_commit");
         stage_write_sync(
             &dir,

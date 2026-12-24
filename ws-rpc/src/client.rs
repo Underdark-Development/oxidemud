@@ -85,6 +85,7 @@ impl RpcClient {
         // are not dropped by proxies/tunnels.
         {
             let connected = connected.clone();
+            let pending = pending.clone();
             tokio::spawn(async move {
                 let mut ping_interval = tokio::time::interval_at(
                     tokio::time::Instant::now() + DEFAULT_KEEPALIVE_INTERVAL,
@@ -117,6 +118,7 @@ impl RpcClient {
                     }
                 }
                 connected.store(false, Ordering::Relaxed);
+                fail_all(&pending).await;
                 let _ = write.close().await;
             });
         }
@@ -124,7 +126,9 @@ impl RpcClient {
         Ok(RpcClient {
             writer: writer_tx,
             pending,
-            next_id: AtomicU64::new(0),
+            // Start at 1 so request ids never collide with the server's
+            // JSON-RPC parse-error sentinel (id: 0).
+            next_id: AtomicU64::new(1),
             connected,
         })
     }
@@ -155,6 +159,9 @@ impl RpcClient {
         method: &str,
         params: serde_json::Value,
     ) -> Result<serde_json::Value, RpcError> {
+        if !self.is_connected() {
+            return Err(RpcError::Closed);
+        }
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let request = Request {
             jsonrpc: "2.0".into(),
@@ -208,6 +215,15 @@ fn response_to_result(response: Response) -> Result<serde_json::Value, RpcError>
         let msg = err.message;
         return if err.code == METHOD_NOT_FOUND_CODE {
             Err(RpcError::MethodNotFound(msg))
+        } else if let Some(data) = err.data {
+            let detail = match serde_json::to_string(&data) {
+                Ok(s) => s,
+                Err(_) => data.to_string(),
+            };
+            Err(RpcError::Server(format!(
+                "{msg} (code {}): {detail}",
+                err.code
+            )))
         } else {
             Err(RpcError::Server(format!("{msg} (code {})", err.code)))
         };
@@ -365,5 +381,39 @@ mod tests {
         };
         let err = response_to_result(response).unwrap_err();
         assert!(matches!(err, RpcError::Server(_)));
+    }
+
+    #[test]
+    fn response_with_error_preserves_data() {
+        let response = Response {
+            jsonrpc: "2.0".into(),
+            id: 6,
+            result: None,
+            error: Some(crate::types::RpcErrorBody {
+                code: -32002,
+                message: "validation failed".into(),
+                data: Some(serde_json::json!({ "errors": ["bad id"] })),
+            }),
+        };
+        let err = response_to_result(response).unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("validation failed"));
+        assert!(msg.contains("bad id"));
+    }
+
+    #[tokio::test]
+    async fn call_fails_fast_when_disconnected() {
+        let (writer_tx, _writer_rx) = mpsc::unbounded_channel();
+        let client = RpcClient {
+            writer: writer_tx,
+            pending: Arc::new(Mutex::new(HashMap::new())),
+            next_id: AtomicU64::new(1),
+            connected: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        };
+        let err = client
+            .call("ping", serde_json::json!({}))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, RpcError::Closed));
     }
 }
