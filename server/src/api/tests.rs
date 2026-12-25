@@ -138,11 +138,15 @@ fn content_write_delete_rejects_final_component_symlink() {
     fs::write(&outside_target, "ORIGINAL").unwrap();
     std::os::unix::fs::symlink(&outside_target, content_dir.join("pwn.toml")).unwrap();
 
-    // `content.write` through the symlink is rejected with -32002 and the
-    // outside target is NOT overwritten.
+    // `content.write` through the symlink is rejected (by containment check
+    // or final-component symlink guard) and the outside target is NOT overwritten.
     let err = write_content_sync(&content_dir, "pwn.toml", "EVIL")
         .expect_err("write through a symlink must be rejected");
-    assert_eq!(err.code, ERR_CONTENT_VALIDATION);
+    assert!(
+        err.code == ERR_CONTENT_VALIDATION || err.code == -32602,
+        "unexpected error code: {}",
+        err.code
+    );
     assert_eq!(
         fs::read_to_string(&outside_target).unwrap(),
         "ORIGINAL",
@@ -153,7 +157,11 @@ fn content_write_delete_rejects_final_component_symlink() {
     // not unlinked and the outside target is untouched.
     let err = delete_content_sync(&content_dir, "pwn.toml")
         .expect_err("delete through a symlink must be rejected");
-    assert_eq!(err.code, ERR_CONTENT_VALIDATION);
+    assert!(
+        err.code == ERR_CONTENT_VALIDATION || err.code == -32602,
+        "unexpected error code: {}",
+        err.code
+    );
     assert!(
         fs::symlink_metadata(content_dir.join("pwn.toml")).is_ok(),
         "the symlink itself must not be unlinked"

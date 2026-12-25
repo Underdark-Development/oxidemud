@@ -1172,9 +1172,9 @@ mod tests {
         let mut world = World::new();
         let mut reg = ConnectionRegistry::new();
 
-        let (tx1, _rx1) = tokio::sync::mpsc::unbounded_channel();
-        let (tx2, _rx2) = tokio::sync::mpsc::unbounded_channel();
-        let (tx3, _rx3) = tokio::sync::mpsc::unbounded_channel();
+        let (tx1, _rx1) = crate::ClientSender::channel();
+        let (tx2, _rx2) = crate::ClientSender::channel();
+        let (tx3, _rx3) = crate::ClientSender::channel();
 
         let zeta = world.spawn((
             Name::new("Zeta"),

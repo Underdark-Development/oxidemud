@@ -789,7 +789,7 @@ pub fn cmd_force(
         fn set_access_level(&mut self, level: core::AccessLevel) {
             self.access = level;
         }
-        fn output_sender(&self) -> Option<tokio::sync::mpsc::UnboundedSender<Vec<u8>>> {
+        fn output_sender(&self) -> Option<oxide_server::ClientSender> {
             None
         }
     }
@@ -1242,6 +1242,20 @@ pub fn cmd_purge(
                 skipped_possessed += 1;
                 continue;
             }
+            core::systems::combat::handle_combatant_down(world, m);
+            let carried: Vec<core::Entity> = world
+                .query_one::<&core::Inventory>(m)
+                .ok()
+                .and_then(|mut q| q.get().map(|inv| inv.0.clone()))
+                .unwrap_or_default();
+            let equipped: Vec<core::Entity> = world
+                .query_one::<&core::Equipment>(m)
+                .ok()
+                .and_then(|mut q| q.get().map(|eq| eq.slots.iter().map(|(_, e)| *e).collect()))
+                .unwrap_or_default();
+            for item_e in carried.into_iter().chain(equipped) {
+                let _ = world.despawn(item_e);
+            }
             if world.despawn(m).is_ok() {
                 mob_count += 1;
             }
@@ -1610,11 +1624,13 @@ pub fn cmd_teleport(
         return;
     };
 
+    core::systems::combat::handle_combatant_down(world, target);
     if let Ok(mut q) = world.query_one::<&mut core::Position>(target) {
         if let Some(pos) = q.get() {
             pos.room = dest;
         }
     }
+    let _ = world.insert(target, (core::Dirty,));
     conn.send_line(&format!("You teleported {target_name}."));
 }
 

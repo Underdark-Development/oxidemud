@@ -1,5 +1,5 @@
 use axum::{
-    extract::Request,
+    extract::{ConnectInfo, DefaultBodyLimit, Request},
     http::{HeaderMap, StatusCode},
     middleware::{self, Next},
     response::Response,
@@ -32,6 +32,8 @@ use content_rpc::{
     delete_content_sync, list_content_sync, read_content_sync, resolve_content_path,
     validate_content_write_bounds, write_content_sync,
 };
+#[cfg(test)]
+use rest::load_player_data_from_db;
 use rest::{
     access_level_from_str, get_character_state, get_character_state_for_user, imm_advance,
     imm_advance_core, imm_cancel_shutdown_core, imm_damage, imm_damage_core, imm_force_command,
@@ -41,20 +43,21 @@ use rest::{
     imm_revive, imm_revive_core, imm_set_alignment, imm_set_alignment_core, imm_set_faction,
     imm_set_faction_core, imm_set_stat, imm_set_stat_core, imm_shutdown, imm_shutdown_core,
     imm_stat, imm_stat_core, imm_teleport, imm_teleport_core, list_players_filtered,
-    list_players_for_user, load_player_data_from_db,
+    list_players_for_user,
 };
 #[cfg(test)]
 use sim_rpc::{MAX_CONCURRENT_SIMS, SIM_SEMAPHORE};
 #[cfg(test)]
 use ws_rpc::{
     build_parse_error_response, handle_request, ERR_CONFIRM_REQUIRED, ERR_FORBIDDEN,
-    ERR_METHOD_NOT_FOUND, ERR_PARSE, ERR_SIM_BUSY,
+    ERR_METHOD_NOT_FOUND, ERR_PARSE,
 };
 use ws_rpc::{
     require_admin, rpc_error, ws_rpc_handler, ERR_CONTENT_NOT_CONFIGURED, ERR_CONTENT_VALIDATION,
-    ERR_INTERNAL, ERR_INVALID_PARAMS, MAX_CONTENT_BYTES, MAX_PATH_DEPTH, MAX_PATH_LEN,
+    ERR_INTERNAL, ERR_INVALID_PARAMS, ERR_SIM_BUSY, MAX_CONTENT_BYTES, MAX_PATH_DEPTH,
+    MAX_PATH_LEN,
 };
-use ws_spade::{ws_play_handler, ws_spade_handler};
+use ws_spade::ws_spade_handler;
 
 #[derive(Debug, serde::Deserialize)]
 struct PutItemParams {
@@ -235,10 +238,7 @@ pub async fn start_api_server(
         );
     }
 
-    let app = Router::new()
-        .route("/ws/play", get(ws_play_handler))
-        .route("/ws/spade", get(ws_spade_handler))
-        .route("/ws/rpc", get(ws_rpc_handler))
+    let rest_routes = Router::new()
         .route("/api/players", get(list_players_for_user))
         .route("/api/character/:name", get(get_character_state))
         .route("/api/imm/put_item", post(imm_put_item))
@@ -259,6 +259,12 @@ pub async fn start_api_server(
         .route("/api/imm/set_faction", post(imm_set_faction))
         .route("/api/imm/purge_room", post(imm_purge_room))
         .route("/api/imm/shutdown", post(imm_shutdown))
+        .layer(DefaultBodyLimit::max(64 * 1024));
+
+    let app = Router::new()
+        .route("/ws/spade", get(ws_spade_handler))
+        .route("/ws/rpc", get(ws_rpc_handler))
+        .merge(rest_routes)
         .layer(middleware::from_fn(auth_middleware));
 
     let listener = tokio::net::TcpListener::bind(&addr).await?;
@@ -269,9 +275,12 @@ pub async fn start_api_server(
         tracing::info!("REST API & WebSocket server shutting down gracefully");
     };
 
-    axum::serve(listener, app)
-        .with_graceful_shutdown(graceful)
-        .await?;
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(graceful)
+    .await?;
 
     Ok(())
 }
@@ -281,12 +290,25 @@ async fn auth_middleware(
     mut request: Request,
     next: Next,
 ) -> Result<Response, StatusCode> {
+    let peer_ip = request
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|ci| ci.0.ip());
+
+    if crate::rate_limit::is_api_auth_blocked(peer_ip) {
+        return Err(StatusCode::TOO_MANY_REQUESTS);
+    }
+
     let auth_header = headers
         .get("Authorization")
         .and_then(|h| h.to_str().ok())
-        .ok_or(StatusCode::UNAUTHORIZED)?;
+        .ok_or_else(|| {
+            crate::rate_limit::record_api_auth_failure(peer_ip);
+            StatusCode::UNAUTHORIZED
+        })?;
 
     if !auth_header.starts_with("Bearer ") {
+        crate::rate_limit::record_api_auth_failure(peer_ip);
         return Err(StatusCode::UNAUTHORIZED);
     }
 
@@ -294,21 +316,31 @@ async fn auth_middleware(
 
     // Ensure it's a valid UUID format before querying the DB to prevent injection / useless lookups
     if uuid::Uuid::parse_str(token).is_err() {
+        crate::rate_limit::record_api_auth_failure(peer_ip);
         return Err(StatusCode::UNAUTHORIZED);
     }
+
+    let path = request.uri().path().to_string();
+    let required_scopes: &[&str] = if path == "/ws/spade" {
+        &["spade"]
+    } else {
+        &["mcp", "spade"]
+    };
 
     let db_lock = crate::get_db().ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;
     let (_account_id, username, access_level) = {
         let db = db_lock.lock().await;
-        match oxide_data::validate_api_key(db.conn(), token, None) {
+        match oxide_data::validate_api_key_any_scope(db.conn(), token, required_scopes) {
             Ok(Some(info)) => info,
-            _ => return Err(StatusCode::UNAUTHORIZED),
+            _ => {
+                crate::rate_limit::record_api_auth_failure(peer_ip);
+                return Err(StatusCode::UNAUTHORIZED);
+            }
         }
     };
 
     // Log the request with username (masking key)
     let method = request.method().clone();
-    let path = request.uri().path().to_string();
     tracing::info!(
         "Received REST API call: {} {} (user: {})",
         method,

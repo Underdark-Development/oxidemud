@@ -781,7 +781,7 @@ async fn cmd_apikey(args: &str) {
 }
 
 fn parse_expiry_duration(duration: &str) -> Option<String> {
-    let now = chrono::Local::now();
+    let now = chrono::Utc::now();
     let duration = duration.trim();
     if duration.len() < 2 {
         return None;

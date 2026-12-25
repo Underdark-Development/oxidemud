@@ -519,8 +519,8 @@ faction = "bandits"
         handle_group_accept(&mut world, mate).unwrap();
 
         let mut registry = ConnectionRegistry::new();
-        let (tx_k, _rx_k) = tokio::sync::mpsc::unbounded_channel();
-        let (tx_m, mut rx_m) = tokio::sync::mpsc::unbounded_channel();
+        let (tx_k, _rx_k) = crate::ClientSender::channel();
+        let (tx_m, mut rx_m) = crate::ClientSender::channel();
         registry.register(killer, tx_k);
         registry.register(mate, tx_m);
 
@@ -590,16 +590,16 @@ faction = "bandits"
         let dest_watcher = world.spawn((Position::new(dest), Name::new("Watcher"), Player::new(4)));
 
         let mut registry = ConnectionRegistry::new();
-        let (tx_a, mut rx_a) = tokio::sync::mpsc::unbounded_channel();
-        let (tx_t, mut rx_t) = tokio::sync::mpsc::unbounded_channel();
-        let (tx_b, mut rx_b) = tokio::sync::mpsc::unbounded_channel();
-        let (tx_w, mut rx_w) = tokio::sync::mpsc::unbounded_channel();
+        let (tx_a, mut rx_a) = crate::ClientSender::channel();
+        let (tx_t, mut rx_t) = crate::ClientSender::channel();
+        let (tx_b, mut rx_b) = crate::ClientSender::channel();
+        let (tx_w, mut rx_w) = crate::ClientSender::channel();
         registry.register(attacker, tx_a);
         registry.register(target, tx_t);
         registry.register(bystander, tx_b);
         registry.register(dest_watcher, tx_w);
 
-        let drain = |rx: &mut tokio::sync::mpsc::UnboundedReceiver<Vec<u8>>| -> String {
+        let drain = |rx: &mut tokio::sync::mpsc::Receiver<Vec<u8>>| -> String {
             let mut out = String::new();
             while let Ok(bytes) = rx.try_recv() {
                 out.push_str(&String::from_utf8_lossy(&bytes));
@@ -747,13 +747,13 @@ faction = "bandits"
         let target = world.spawn((Position::new(room), Name::new("Hero"), Player::new(2)));
 
         let mut registry = ConnectionRegistry::new();
-        let (tx_w, mut rx_w) = tokio::sync::mpsc::unbounded_channel();
-        let (tx_t, mut rx_t) = tokio::sync::mpsc::unbounded_channel();
+        let (tx_w, mut rx_w) = crate::ClientSender::channel();
+        let (tx_t, mut rx_t) = crate::ClientSender::channel();
         registry.register(staff, tx_w);
         registry.transfer_entity(staff, wolf);
         registry.register(target, tx_t);
 
-        let drain = |rx: &mut tokio::sync::mpsc::UnboundedReceiver<Vec<u8>>| -> String {
+        let drain = |rx: &mut tokio::sync::mpsc::Receiver<Vec<u8>>| -> String {
             let mut out = String::new();
             while let Ok(bytes) = rx.try_recv() {
                 out.push_str(&String::from_utf8_lossy(&bytes));

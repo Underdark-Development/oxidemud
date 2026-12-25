@@ -137,7 +137,23 @@ pub async fn handle_character_select_state(
 
     match cmd.to_lowercase().as_str() {
         "c" => {
+            const MAX_PLAYER_CHARACTERS: usize = 10;
+            let access_level = oxide_data::get_account_by_id(db_guard.conn(), account_id)
+                .ok()
+                .flatten()
+                .map(|a| a.access_level)
+                .unwrap_or_default();
+            let is_staff = matches!(
+                access_level.to_lowercase().as_str(),
+                "immortal" | "god" | "admin"
+            );
             drop(db_guard);
+            if !is_staff && chars.len() >= MAX_PLAYER_CHARACTERS {
+                lines.push(format!(
+                    "You have reached the maximum of {MAX_PLAYER_CHARACTERS} characters per account."
+                ));
+                return lines;
+            }
             clear_create_buffer(flow);
             lines.push(String::new());
             lines.push("--- Create a New Character ---".to_string());

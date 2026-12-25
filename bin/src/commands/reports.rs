@@ -49,6 +49,30 @@ pub fn register(server: &mut Server) {
     });
 }
 
+const MAX_REPORT_MESSAGE_CHARS: usize = 500;
+const REPORT_COOLDOWN_SECS: u64 = 30;
+
+fn check_and_record_report_cooldown(entity: core::Entity) -> bool {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    use std::time::{Duration, Instant};
+
+    static COOLDOWNS: OnceLock<Mutex<HashMap<core::Entity, Instant>>> = OnceLock::new();
+    let map_lock = COOLDOWNS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut map = map_lock.lock().unwrap_or_else(|e| e.into_inner());
+    let now = Instant::now();
+    if let Some(&last) = map.get(&entity) {
+        if now.duration_since(last) < Duration::from_secs(REPORT_COOLDOWN_SECS) {
+            return false;
+        }
+    }
+    if map.len() > 2048 {
+        map.retain(|_, &mut t| now.duration_since(t) < Duration::from_secs(REPORT_COOLDOWN_SECS));
+    }
+    map.insert(entity, now);
+    true
+}
+
 fn submit_report(
     world: &mut World,
     conn: &mut dyn Connection,
@@ -65,6 +89,18 @@ fn submit_report(
     let msg = args.trim();
     if msg.is_empty() {
         conn.send_line(&format!("Report what? Use: {} <message>", report_type));
+        return;
+    }
+    if msg.chars().count() > MAX_REPORT_MESSAGE_CHARS {
+        conn.send_line(&format!(
+            "Report message is too long (maximum {MAX_REPORT_MESSAGE_CHARS} characters)."
+        ));
+        return;
+    }
+    if !check_and_record_report_cooldown(entity) {
+        conn.send_line(&format!(
+            "Please wait {REPORT_COOLDOWN_SECS} seconds between reports."
+        ));
         return;
     }
 

@@ -829,7 +829,16 @@ pub(super) async fn imm_load_item_core(
             "Failed to spawn item entity".to_string(),
         ))?;
 
-    let _ = world.insert(item_entity, (oxide_core::Position::new(target_room),));
+    let mut added_to_floor = false;
+    if let Ok(mut q) = world.query_one::<&mut oxide_core::FloorItems>(target_room) {
+        if let Some(floor) = q.get() {
+            floor.0.push(item_entity);
+            added_to_floor = true;
+        }
+    }
+    if !added_to_floor {
+        let _ = world.insert(target_room, (oxide_core::FloorItems(vec![item_entity]),));
+    }
     let _ = world.insert(item_entity, (oxide_core::Dirty,));
 
     Ok(serde_json::json!({
@@ -1186,7 +1195,10 @@ pub(super) async fn imm_kill_core(
     let mut world = world_lock.lock().await;
 
     let mut target_entity = None;
-    for (entity, (name_comp,)) in world.query::<(&oxide_core::Name,)>().iter() {
+    for (entity, (name_comp, _health)) in world
+        .query::<(&oxide_core::Name, &oxide_core::Health)>()
+        .iter()
+    {
         if name_comp.0.to_lowercase() == params.target_name.to_lowercase() {
             target_entity = Some(entity);
             break;
@@ -1197,6 +1209,10 @@ pub(super) async fn imm_kill_core(
         format!("Target '{}' not found", params.target_name),
     ))?;
 
+    let switched_orig = world
+        .query_one::<&oxide_core::Switched>(entity)
+        .ok()
+        .and_then(|mut q| q.get().map(|s| s.original_entity));
     let mob_info = world
         .query_one::<(&oxide_core::Npc, Option<&oxide_core::Level>)>(entity)
         .ok()
@@ -1214,6 +1230,10 @@ pub(super) async fn imm_kill_core(
         if let Some(templates) = crate::get_templates() {
             oxide_core::spawn_corpse_loot(&mut world, corpse_ent, &mob_id, mob_level, &templates);
         }
+    }
+    if let Some(orig) = switched_orig {
+        let _ = world.remove_one::<oxide_core::Switched>(entity);
+        let _ = world.insert(orig, (oxide_core::Dirty,));
     }
     let _ = world.insert(entity, (oxide_core::Dirty,));
 
@@ -1414,10 +1434,22 @@ pub(super) async fn imm_purge_room_core(
     }
     let count = to_despawn.len();
     for e in &to_despawn {
-        for (_, cs) in world.query::<&mut oxide_core::CombatState>().iter() {
-            if cs.target() == Some(*e) {
-                *cs = oxide_core::CombatState::NotInCombat;
-            }
+        oxide_core::systems::combat::handle_combatant_down(&mut world, *e);
+        let carried: Vec<oxide_core::Entity> = world
+            .query_one::<&oxide_core::Inventory>(*e)
+            .ok()
+            .and_then(|mut q| q.get().map(|inv| inv.0.clone()))
+            .unwrap_or_default();
+        let equipped: Vec<oxide_core::Entity> = world
+            .query_one::<&oxide_core::Equipment>(*e)
+            .ok()
+            .and_then(|mut q| {
+                q.get()
+                    .map(|eq| eq.slots.iter().map(|(_, item_e)| *item_e).collect())
+            })
+            .unwrap_or_default();
+        for item_e in carried.into_iter().chain(equipped) {
+            let _ = world.despawn(item_e);
         }
         let _ = world.despawn(*e);
     }
@@ -1527,7 +1559,7 @@ async fn execute_forced_command(
 
     struct ApiForceConnection {
         entity: oxide_core::Entity,
-        tx: Option<tokio::sync::mpsc::UnboundedSender<Vec<u8>>>,
+        tx: Option<crate::ClientSender>,
     }
 
     impl crate::Connection for ApiForceConnection {
@@ -1563,7 +1595,7 @@ async fn execute_forced_command(
             crate::ConnectionFlags::new()
         }
         fn set_flags(&mut self, _flags: crate::ConnectionFlags) {}
-        fn output_sender(&self) -> Option<tokio::sync::mpsc::UnboundedSender<Vec<u8>>> {
+        fn output_sender(&self) -> Option<crate::ClientSender> {
             self.tx.clone()
         }
     }

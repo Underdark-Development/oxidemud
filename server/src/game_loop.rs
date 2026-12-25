@@ -835,7 +835,7 @@ thunder = 100
 
         let watcher = world.spawn((oxide_core::Position::new(peak), oxide_core::Player::new(1)));
         let mut reg = ConnectionRegistry::new();
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let (tx, mut rx) = crate::ClientSender::channel();
         reg.register(watcher, tx);
 
         apply_weather_tick(&mut world, &reg, &templates, oxide_core::Season::Spring);

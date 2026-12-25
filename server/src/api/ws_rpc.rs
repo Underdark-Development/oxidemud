@@ -276,7 +276,7 @@ pub(super) async fn handle_request(req: &RpcRequest, user: &AuthedUser) -> RpcRe
                 if let Err(e) = require_builder(user) {
                     return rpc_response_error(req.id, e);
                 }
-                sim_rpc::sim_dispatch(op, req.params.clone()).await
+                sim_rpc::sim_dispatch(user, op, req.params.clone()).await
             } else {
                 Err(RpcErrorBody {
                     code: ERR_METHOD_NOT_FOUND,

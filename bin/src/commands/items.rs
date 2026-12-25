@@ -1419,6 +1419,7 @@ pub fn cmd_drop(
         || item_name.eq_ignore_ascii_case("all")
         || item_name.to_ascii_lowercase().starts_with("all.");
     for item in items {
+        core::systems::combat::strip_item_db_ids_recursive(world, item, 0);
         if let Ok(mut q) = world.query_one::<&mut core::Inventory>(entity) {
             if let Some(inv) = q.get() {
                 inv.0.retain(|e| *e != item);
@@ -1772,6 +1773,7 @@ pub fn cmd_give(
         .unwrap_or_else(|| "Someone".to_string());
 
     for item_ent in items_to_give {
+        core::systems::combat::strip_item_db_ids_recursive(world, item_ent, 0);
         if let Ok(mut q) = world.query_one::<&mut core::Inventory>(entity) {
             if let Some(inv) = q.get() {
                 inv.0.retain(|&e| e != item_ent);
@@ -2344,7 +2346,7 @@ mod tests {
             core::Player::new(2),
             core::Inventory::default(),
         ));
-        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let (tx, _rx) = oxide_server::ClientSender::channel();
         conn_reg.register(target, tx);
 
         cmd_give(
@@ -2673,7 +2675,7 @@ mod tests {
             core::Name::new("Bystander"),
             core::Player::new(2),
         ));
-        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let (tx, _rx) = oxide_server::ClientSender::channel();
         conn_reg.register(target, tx);
         world
             .insert(player, (core::Inventory(vec![torch]),))
@@ -2869,7 +2871,7 @@ mod tests {
         let (mut world, _void, room_a, _room_b) = test_world();
         let (alice, mut alice_conn, mut registry) = test_player(&mut world, room_a);
         let (bob, _bob_conn, _reg2) = test_player(&mut world, room_a);
-        let (tx_bob, _rx_bob) = tokio::sync::mpsc::unbounded_channel();
+        let (tx_bob, _rx_bob) = oxide_server::ClientSender::channel();
         world
             .insert(bob, (core::Name::new("Bob"), core::Inventory::new()))
             .unwrap();

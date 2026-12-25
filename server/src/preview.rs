@@ -286,7 +286,7 @@ fn rebuild_preview_preserving_sessions(
         player_name: String,
         preferred_preview_room: Option<String>,
         spec: PreviewAvatarSpec,
-        sender: Option<tokio::sync::mpsc::UnboundedSender<Vec<u8>>>,
+        sender: Option<crate::ClientSender>,
         protocol: &'static str,
     }
 

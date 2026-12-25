@@ -10,6 +10,7 @@ use tokio::net::TcpListener;
 use tokio::sync::{Mutex, Notify};
 
 const LOGIN_READ_TIMEOUT: Duration = Duration::from_secs(60);
+const POST_AUTH_LOGIN_READ_TIMEOUT: Duration = Duration::from_secs(600);
 const MAX_LOGIN_LINE_LENGTH: usize = 256;
 
 use crate::cmd::{Command, CommandDispatch};
@@ -477,6 +478,8 @@ impl Server {
             });
         }
 
+        crate::memory::spawn_memory_sampler();
+
         let ip_counts: Arc<
             std::sync::Mutex<std::collections::HashMap<std::net::IpAddr, (u32, u8)>>,
         > = Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
@@ -521,13 +524,42 @@ impl Server {
                         None
                     };
                     let ip = addr.ip();
+                    if crate::memory::is_under_memory_pressure() {
+                        tracing::warn!(%addr, "Rejecting connection: memory pressure active");
+                        let _ = stream
+                            .write_all(b"Server is temporarily low on memory. Please try again shortly.\r\n")
+                            .await;
+                        let _ = stream.shutdown().await;
+                        continue;
+                    }
+                    if !crate::rate_limit::allow_new_connection(ip) {
+                        tracing::warn!(%addr, "Rejecting connection: per-IP rate limit exceeded");
+                        let _ = stream
+                            .write_all(b"Too many connections from your address. Please wait a minute.\r\n")
+                            .await;
+                        let _ = stream.shutdown().await;
+                        continue;
+                    }
+                    let max_per_ip = crate::rate_limit::max_active_conns_for_ip(ip) as u32;
                     let index = {
                         let mut counts = ip_counts.lock().unwrap_or_else(|e| e.into_inner());
                         let entry = counts.entry(ip).or_insert((0, 0));
-                        entry.0 = entry.0.saturating_add(1);
-                        let idx = entry.1;
-                        entry.1 = entry.1.wrapping_add(1);
-                        idx
+                        if entry.0 >= max_per_ip {
+                            None
+                        } else {
+                            entry.0 = entry.0.saturating_add(1);
+                            let idx = entry.1;
+                            entry.1 = entry.1.wrapping_add(1);
+                            Some(idx)
+                        }
+                    };
+                    let Some(index) = index else {
+                        tracing::warn!(%addr, max_per_ip, "Rejecting connection: per-IP active cap reached");
+                        let _ = stream
+                            .write_all(b"Too many active connections from your address.\r\n")
+                            .await;
+                        let _ = stream.shutdown().await;
+                        continue;
                     };
 
                     let conn_id = encode_connection_id(ip, index);
@@ -679,12 +711,16 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
         templates,
         on_entity_spawned,
     } = ctx;
+    let peer_ip = stream.peer_addr().ok().map(|a| a.ip());
     let (reader_half, mut writer_half) = stream.into_split();
 
-    let (tx, mut output_rx) = tokio::sync::mpsc::unbounded_channel();
+    let slow_disconnect = std::sync::Arc::new(tokio::sync::Notify::new());
+    let (tx, mut output_rx) = crate::ClientSender::channel_with_notify(slow_disconnect.clone());
     let output_tx = tx.clone();
     let mut conn = TelnetConnection::new_with_tx(conn_id.clone(), tx);
     let mut login_flow = LoginFlow::new();
+    login_flow.peer_ip = peer_ip;
+    let mut cmd_limiter = crate::rate_limit::CommandRateLimiter::default();
     let kick_notify = std::sync::Arc::new(tokio::sync::Notify::new());
     let kick_notify_writer = kick_notify.clone();
     let close_notify = std::sync::Arc::new(tokio::sync::Notify::new());
@@ -806,6 +842,11 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
                 conn.disconnect();
                 break;
             }
+            _ = slow_disconnect.notified() => {
+                tracing::warn!("Connection ({conn_id}) disconnected: outbound queue overflow (slow consumer)");
+                conn.disconnect();
+                break;
+            }
             res = async {
                 if is_login_state {
                     let bounded_future = read_line_bounded(
@@ -814,21 +855,22 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
                         &mut line,
                         MAX_LOGIN_LINE_LENGTH + 2,
                     );
-                    let res = if is_pre_auth {
-                        match tokio::time::timeout(LOGIN_READ_TIMEOUT, bounded_future).await {
-                            Ok(result) => result,
-                            Err(_elapsed) => {
-                                conn.send_line("\r\nTimed out waiting for input.");
-                                tracing::info!(
-                                    "Connection ({conn_id}) dropped: timed out waiting for input"
-                                );
-                                conn.disconnect();
-                                timed_out_in_login = true;
-                                return Ok(0);
-                            }
-                        }
+                    let timeout_dur = if is_pre_auth {
+                        LOGIN_READ_TIMEOUT
                     } else {
-                        bounded_future.await
+                        POST_AUTH_LOGIN_READ_TIMEOUT
+                    };
+                    let res = match tokio::time::timeout(timeout_dur, bounded_future).await {
+                        Ok(result) => result,
+                        Err(_elapsed) => {
+                            conn.send_line("\r\nTimed out waiting for input.");
+                            tracing::info!(
+                                "Connection ({conn_id}) dropped: timed out waiting for input"
+                            );
+                            conn.disconnect();
+                            timed_out_in_login = true;
+                            return Ok(0);
+                        }
                     };
                     match res {
                         Ok(BoundedRead::Eof) => Ok(0),
@@ -901,7 +943,10 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
                     drop(world_lock);
                 }
 
-                let trimmed = line.trim_end_matches(&['\r', '\n'][..]);
+                let sanitized_line = crate::rate_limit::sanitize_inbound_line(
+                    line.trim_end_matches(&['\r', '\n'][..]),
+                );
+                let trimmed = sanitized_line.as_str();
                 if is_login_state
                     && (line_too_long.is_some() || trimmed.len() > MAX_LOGIN_LINE_LENGTH)
                 {
@@ -934,6 +979,25 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
                 }
 
                 if login_flow.state().is_playing() {
+                    let (burst, refill) = if conn.access_level() >= oxide_core::AccessLevel::Builder
+                        || active_editor.is_some()
+                    {
+                        (100.0, 50.0)
+                    } else {
+                        (20.0, 10.0)
+                    };
+                    if let Err(should_disconnect) = cmd_limiter.check(burst, refill) {
+                        if should_disconnect {
+                            conn.send_line("Flooding detected. Disconnecting.");
+                            tracing::warn!(
+                                "Connection ({conn_id}) disconnected for command flooding"
+                            );
+                            conn.disconnect();
+                            break;
+                        }
+                        conn.send_line("Slow down! You are sending commands too fast.");
+                        continue;
+                    }
                     if let Some(tx) = conn.output_sender() {
                         let _ = tx.send(b"\x00\xFFRESET\x00".to_vec());
                     }

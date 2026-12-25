@@ -1,4 +1,67 @@
-use tokio::sync::mpsc;
+use std::sync::Arc;
+use tokio::sync::{mpsc, Notify};
+
+pub const CLIENT_OUTBOUND_CAPACITY: usize = 256;
+
+/// Bounded outbound sender for client sessions. Uses non-blocking `try_send` so
+/// stalled/slowloris consumers never block the global `WORLD` lock or grow RAM
+/// unboundedly; on overflow, `slow_disconnect` is notified to drop the client.
+#[derive(Clone)]
+pub struct ClientSender {
+    tx: mpsc::Sender<Vec<u8>>,
+    slow_disconnect: Arc<Notify>,
+}
+
+impl ClientSender {
+    /// Create a bounded `(ClientSender, Receiver)` pair.
+    pub fn channel() -> (Self, mpsc::Receiver<Vec<u8>>) {
+        let (tx, rx) = mpsc::channel(CLIENT_OUTBOUND_CAPACITY);
+        (
+            Self {
+                tx,
+                slow_disconnect: Arc::new(Notify::new()),
+            },
+            rx,
+        )
+    }
+
+    /// Create a bounded pair with an externally shared `slow_disconnect` notify.
+    pub fn channel_with_notify(slow_disconnect: Arc<Notify>) -> (Self, mpsc::Receiver<Vec<u8>>) {
+        let (tx, rx) = mpsc::channel(CLIENT_OUTBOUND_CAPACITY);
+        (
+            Self {
+                tx,
+                slow_disconnect,
+            },
+            rx,
+        )
+    }
+
+    /// Non-blocking send matching the previous `UnboundedSender::send` signature
+    /// so callers never block while holding locks.
+    pub fn send(&self, bytes: Vec<u8>) -> Result<(), mpsc::error::TrySendError<Vec<u8>>> {
+        match self.tx.try_send(bytes) {
+            Ok(()) => Ok(()),
+            Err(mpsc::error::TrySendError::Full(b)) => {
+                self.slow_disconnect.notify_one();
+                Err(mpsc::error::TrySendError::Full(b))
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Check whether the receiving half has been dropped.
+    pub fn is_closed(&self) -> bool {
+        self.tx.is_closed()
+    }
+
+    /// Return a handle notified if this client's outbound queue overflows.
+    pub fn slow_disconnect_notify(&self) -> Arc<Notify> {
+        Arc::clone(&self.slow_disconnect)
+    }
+}
+
+pub type ClientReceiver = mpsc::Receiver<Vec<u8>>;
 
 use oxide_core::{AccessLevel, Entity};
 
@@ -130,7 +193,7 @@ pub trait Connection: Send {
     }
 
     /// Returns a clone of the output sender, if available.
-    fn output_sender(&self) -> Option<mpsc::UnboundedSender<Vec<u8>>>;
+    fn output_sender(&self) -> Option<ClientSender>;
 
     /// Whether this connection is currently inside the isolated Builder Preview world.
     fn is_in_preview(&self) -> bool {
@@ -166,12 +229,12 @@ pub trait Connection: Send {
 // TelnetConnection
 // ---------------------------------------------------------------------------
 
-type Output = Vec<u8>;
+// Output = Vec<u8> is carried by ClientSender / ClientReceiver.
 
 pub struct TelnetConnection {
     id: String,
     entity: Option<Entity>,
-    tx: Option<mpsc::UnboundedSender<Output>>,
+    tx: Option<ClientSender>,
     flags: ConnectionFlags,
     screen_width: u16,
     access_level: AccessLevel,
@@ -184,8 +247,8 @@ pub struct TelnetConnection {
 }
 
 impl TelnetConnection {
-    pub fn new(id: String) -> (Self, mpsc::UnboundedReceiver<Output>) {
-        let (tx, rx) = mpsc::unbounded_channel();
+    pub fn new(id: String) -> (Self, ClientReceiver) {
+        let (tx, rx) = ClientSender::channel();
         let conn = TelnetConnection {
             id,
             entity: None,
@@ -203,7 +266,7 @@ impl TelnetConnection {
         (conn, rx)
     }
 
-    pub fn new_with_tx(id: String, tx: mpsc::UnboundedSender<Output>) -> Self {
+    pub fn new_with_tx(id: String, tx: ClientSender) -> Self {
         TelnetConnection {
             id,
             entity: None,
@@ -310,7 +373,7 @@ impl Connection for TelnetConnection {
         "Telnet"
     }
 
-    fn output_sender(&self) -> Option<mpsc::UnboundedSender<Vec<u8>>> {
+    fn output_sender(&self) -> Option<ClientSender> {
         self.tx.clone()
     }
 
@@ -358,7 +421,7 @@ impl Connection for TelnetConnection {
 pub struct WsConnection {
     id: String,
     entity: Option<Entity>,
-    tx: Option<mpsc::UnboundedSender<Output>>,
+    tx: Option<ClientSender>,
     flags: ConnectionFlags,
     screen_width: u16,
     access_level: AccessLevel,
@@ -371,8 +434,8 @@ pub struct WsConnection {
 }
 
 impl WsConnection {
-    pub fn new(id: String) -> (Self, mpsc::UnboundedReceiver<Output>) {
-        let (tx, rx) = mpsc::unbounded_channel();
+    pub fn new(id: String) -> (Self, ClientReceiver) {
+        let (tx, rx) = ClientSender::channel();
         let conn = WsConnection {
             id,
             entity: None,
@@ -390,7 +453,7 @@ impl WsConnection {
         (conn, rx)
     }
 
-    pub fn new_with_tx(id: String, tx: mpsc::UnboundedSender<Output>) -> Self {
+    pub fn new_with_tx(id: String, tx: ClientSender) -> Self {
         WsConnection {
             id,
             entity: None,
@@ -497,7 +560,7 @@ impl Connection for WsConnection {
         "Telnet"
     }
 
-    fn output_sender(&self) -> Option<mpsc::UnboundedSender<Vec<u8>>> {
+    fn output_sender(&self) -> Option<ClientSender> {
         self.tx.clone()
     }
 

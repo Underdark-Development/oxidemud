@@ -1,21 +1,22 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use tokio::sync::{mpsc, Notify};
+use tokio::sync::Notify;
 
+use crate::connection::ClientSender;
 use oxide_core::{DbId, Entity, World};
 
 /// Metadata for an active authenticated account session.
 #[derive(Clone)]
 pub struct ActiveAccountSession {
     pub conn_id: String,
-    pub tx: mpsc::UnboundedSender<Vec<u8>>,
+    pub tx: ClientSender,
     pub cleanup_done: Arc<Notify>,
 }
 
 /// Maps player entities to their output channel senders for room broadcasts.
 pub struct ConnectionRegistry {
-    map: HashMap<Entity, mpsc::UnboundedSender<Vec<u8>>>,
+    map: HashMap<Entity, ClientSender>,
     protocols: HashMap<Entity, &'static str>,
     /// Active authenticated sessions per account (players: 1, Imm+: multiple allowed).
     active_accounts: HashMap<i64, Vec<ActiveAccountSession>>,
@@ -121,7 +122,7 @@ impl ConnectionRegistry {
         }
     }
 
-    pub fn register(&mut self, entity: Entity, tx: mpsc::UnboundedSender<Vec<u8>>) {
+    pub fn register(&mut self, entity: Entity, tx: ClientSender) {
         self.map.insert(entity, tx);
     }
 
@@ -187,7 +188,7 @@ impl ConnectionRegistry {
     }
 
     /// Get the sender for a specific entity (or its active possessed mob if parked).
-    pub fn sender(&self, entity: Entity) -> Option<&mpsc::UnboundedSender<Vec<u8>>> {
+    pub fn sender(&self, entity: Entity) -> Option<&ClientSender> {
         let active = self.active_entity(entity);
         self.map.get(&active)
     }
@@ -349,7 +350,7 @@ mod tests {
         let mut world = World::new();
         let dummy_room = world.spawn(());
         let player = world.spawn((Position::new(dummy_room), Name::new("Test")));
-        let (tx, _rx) = mpsc::unbounded_channel();
+        let (tx, _rx) = crate::ClientSender::channel();
 
         registry.register(player, tx);
         assert!(registry.is_connected(player));
@@ -366,8 +367,8 @@ mod tests {
         let player_a = world.spawn((Position::new(room_a), Name::new("A")));
         let player_b = world.spawn((Position::new(room_b), Name::new("B")));
 
-        let (tx_a, _) = mpsc::unbounded_channel();
-        let (tx_b, _) = mpsc::unbounded_channel();
+        let (tx_a, _) = crate::ClientSender::channel();
+        let (tx_b, _) = crate::ClientSender::channel();
         registry.register(player_a, tx_a);
         registry.register(player_b, tx_b);
 
@@ -386,7 +387,7 @@ mod tests {
         let mut registry = ConnectionRegistry::new();
 
         let player = world.spawn((Position::new(room_a), Name::new("P")));
-        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (tx, mut rx) = crate::ClientSender::channel();
         registry.register(player, tx);
 
         registry.broadcast_to_room(&world, room_a, "hello", None);
@@ -405,7 +406,7 @@ mod tests {
         let mut registry = ConnectionRegistry::new();
 
         let sender = world.spawn((Position::new(room_a), Name::new("Sender")));
-        let (tx_s, mut rx_s) = mpsc::unbounded_channel();
+        let (tx_s, mut rx_s) = crate::ClientSender::channel();
         registry.register(sender, tx_s);
 
         world.spawn((Position::new(room_a), Name::new("Other")));
@@ -418,8 +419,8 @@ mod tests {
     #[test]
     fn test_account_session_replace_and_remove_by_conn_id() {
         let mut registry = ConnectionRegistry::new();
-        let (tx1, _rx1) = mpsc::unbounded_channel();
-        let (tx2, _rx2) = mpsc::unbounded_channel();
+        let (tx1, _rx1) = crate::ClientSender::channel();
+        let (tx2, _rx2) = crate::ClientSender::channel();
         let n1 = Arc::new(Notify::new());
         let n2 = Arc::new(Notify::new());
 
@@ -458,8 +459,8 @@ mod tests {
     #[test]
     fn test_imm_multi_account_and_character_takeover() {
         let mut registry = ConnectionRegistry::new();
-        let (tx1, _rx1) = mpsc::unbounded_channel();
-        let (tx2, _rx2) = mpsc::unbounded_channel();
+        let (tx1, _rx1) = crate::ClientSender::channel();
+        let (tx2, _rx2) = crate::ClientSender::channel();
         let n1 = Arc::new(Notify::new());
         let n2 = Arc::new(Notify::new());
 
@@ -506,7 +507,7 @@ mod tests {
         let player = world.spawn(());
         let mob = world.spawn(());
         let mut registry = ConnectionRegistry::new();
-        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (tx, mut rx) = crate::ClientSender::channel();
 
         registry.register(player, tx);
         registry.set_protocol(player, "WebSocket");

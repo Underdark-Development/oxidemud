@@ -90,7 +90,7 @@ impl Connection for MockConnection {
     fn set_access_level(&mut self, level: core::AccessLevel) {
         *self.access_level.borrow_mut() = level;
     }
-    fn output_sender(&self) -> Option<tokio::sync::mpsc::UnboundedSender<Vec<u8>>> {
+    fn output_sender(&self) -> Option<oxide_server::ClientSender> {
         None
     }
     fn is_in_preview(&self) -> bool {
@@ -153,7 +153,7 @@ pub fn test_player(
     let mut conn = MockConnection::new();
     conn.set_entity(player);
     let mut registry = ConnectionRegistry::new();
-    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let (tx, _rx) = oxide_server::ClientSender::channel();
     registry.register(player, tx);
     (player, conn, registry)
 }

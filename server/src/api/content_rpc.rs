@@ -81,15 +81,23 @@ pub(super) async fn content_snapshot_method(
         )
     })?;
     let content_dir = content_dir.clone();
-    tokio::task::spawn_blocking(move || super::staging::snapshot_merged_sync(&content_dir))
-        .await
-        .map_err(|e| {
-            rpc_error(
-                ERR_INTERNAL,
-                format!("content snapshot task failed: {e}"),
-                None,
-            )
-        })?
+    let mut val =
+        tokio::task::spawn_blocking(move || super::staging::snapshot_merged_sync(&content_dir))
+            .await
+            .map_err(|e| {
+                rpc_error(
+                    ERR_INTERNAL,
+                    format!("content snapshot task failed: {e}"),
+                    None,
+                )
+            })??;
+    if let Some(obj) = val.as_object_mut() {
+        obj.insert(
+            "boot_id".to_string(),
+            serde_json::Value::String(crate::memory::boot_id().to_string()),
+        );
+    }
+    Ok(val)
 }
 
 /// `content.status` / `content.diff` — summarizes staged additions, modifications,
@@ -106,7 +114,7 @@ pub(super) async fn content_status_method(
         )
     })?;
     let content_dir = content_dir.clone();
-    tokio::task::spawn_blocking(move || super::staging::status_sync(&content_dir))
+    let mut val = tokio::task::spawn_blocking(move || super::staging::status_sync(&content_dir))
         .await
         .map_err(|e| {
             rpc_error(
@@ -114,7 +122,14 @@ pub(super) async fn content_status_method(
                 format!("content status task failed: {e}"),
                 None,
             )
-        })
+        })?;
+    if let Some(obj) = val.as_object_mut() {
+        obj.insert(
+            "boot_id".to_string(),
+            serde_json::Value::String(crate::memory::boot_id().to_string()),
+        );
+    }
+    Ok(val)
 }
 
 /// `content.commit` — params `{ confirm: true, auto_restart?: bool, delay_mins?: u32 }`.
@@ -358,6 +373,13 @@ pub(super) async fn content_write_method(
     _user: &AuthedUser,
     req: &RpcRequest,
 ) -> Result<serde_json::Value, RpcErrorBody> {
+    if crate::memory::is_under_memory_pressure() {
+        return Err(rpc_error(
+            ERR_SIM_BUSY,
+            "server temporarily low on memory; staging writes paused",
+            None,
+        ));
+    }
     let rel = req
         .params
         .as_ref()

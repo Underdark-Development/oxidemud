@@ -7,9 +7,11 @@ pub mod editor;
 pub mod game_loop;
 pub mod logging;
 pub mod login;
+pub mod memory;
 pub mod persistence;
 pub mod preview;
 pub mod prompt;
+pub mod rate_limit;
 pub mod registry;
 mod server;
 pub mod shutdown;
@@ -140,7 +142,6 @@ impl oxide_core::MessageOutputBridge for ServerMessageBridge {
 mod tests {
     use super::*;
     use oxide_core::{MessageOutputBridge, Position};
-    use tokio::sync::mpsc;
 
     #[test]
     fn test_server_message_bridge_queues_and_flushes() {
@@ -150,8 +151,8 @@ mod tests {
         let other = world.spawn((Position::new(room),));
 
         let mut reg = ConnectionRegistry::new();
-        let (tx_actor, mut rx_actor) = mpsc::unbounded_channel();
-        let (tx_other, mut rx_other) = mpsc::unbounded_channel();
+        let (tx_actor, mut rx_actor) = crate::ClientSender::channel();
+        let (tx_other, mut rx_other) = crate::ClientSender::channel();
         reg.register(actor, tx_actor);
         reg.register(other, tx_other);
 

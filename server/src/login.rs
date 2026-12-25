@@ -75,6 +75,8 @@ pub struct LoginFlow {
     // --- Output flags (set by handlers, consumed by caller) ---
     /// Whether server-side echo should be enabled.
     echo_on: bool,
+    /// Optional peer IP address for per-IP login/account-creation rate limits.
+    pub peer_ip: Option<std::net::IpAddr>,
     /// Whether the caller should disconnect the connection.
     pub disconnect_requested: bool,
 }
@@ -96,6 +98,7 @@ impl LoginFlow {
             entity: None,
             entity_just_spawned: false,
             echo_on: false,
+            peer_ip: None,
             disconnect_requested: false,
         }
     }

@@ -459,7 +459,7 @@ mod tests {
             core::Player::new(2),
             core::Health::new(80),
         ));
-        let (tx_m, mut rx_m) = tokio::sync::mpsc::unbounded_channel();
+        let (tx_m, mut rx_m) = oxide_server::ClientSender::channel();
         registry.register(member, tx_m);
 
         let wizin = world.spawn((
@@ -468,7 +468,7 @@ mod tests {
             core::Player::new(3),
             core::Wizin(AccessLevel::Admin as u8),
         ));
-        let (tx_w, _rx_w) = tokio::sync::mpsc::unbounded_channel();
+        let (tx_w, _rx_w) = oxide_server::ClientSender::channel();
         registry.register(wizin, tx_w);
 
         // Wizin player cannot be invited by regular player
@@ -507,7 +507,7 @@ mod tests {
         assert!(!lines.iter().any(|l| l.contains(", ,")));
 
         // Leader disband does not receive duplicate message
-        let (tx_l, mut rx_l) = tokio::sync::mpsc::unbounded_channel();
+        let (tx_l, mut rx_l) = oxide_server::ClientSender::channel();
         registry.register(leader, tx_l);
         cmd_group(&mut world, &mut leader_conn, "group", "disband", &registry);
         let l_lines = leader_conn.take_lines();

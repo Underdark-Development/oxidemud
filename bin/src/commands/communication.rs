@@ -153,11 +153,12 @@ pub fn register(server: &mut Server) {
 }
 
 fn format_speech(color_tag: &str, text: &str, is_ghost: bool) -> String {
+    let safe = core::format::sanitize_player_markup(text);
     if is_ghost {
-        let ghost_text = format_ghost_text(text);
+        let ghost_text = format_ghost_text(&safe);
         format!("{{{color_tag}}}\"{{/}}{ghost_text}{{{color_tag}}}\"{{/}}")
     } else {
-        format!("{{{color_tag}}}\"{text}\"{{/}}")
+        format!("{{{color_tag}}}\"{safe}\"{{/}}")
     }
 }
 
@@ -705,10 +706,11 @@ fn send_to_channel(
         .and_then(|mut q| q.get().map(|s| matches!(s, core::PlayerState::Dead)))
         .unwrap_or(false);
 
+    let safe_message = core::format::sanitize_player_markup(message);
     let msg_fmt = if !ch.is_ooc && is_ghost {
-        format_ghost_text(message)
+        format_ghost_text(&safe_message)
     } else {
-        message.to_string()
+        safe_message
     };
 
     // Sender message — "You" instead of player name
@@ -1194,7 +1196,7 @@ mod tests {
         let (player, mut conn, mut registry) = test_player(&mut world, void_room);
 
         let target = world.spawn((Position::new(room_a), Name::new("Target")));
-        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let (tx, _rx) = oxide_server::ClientSender::channel();
         registry.register(target, tx);
 
         cmd_tell(&mut world, &mut conn, "", "Target hello", &registry);
@@ -1212,7 +1214,7 @@ mod tests {
         let (_player, mut conn, mut registry) = test_player(&mut world, room_a);
 
         let target = world.spawn((Position::new(void_room), Name::new("Target")));
-        let (tx_target, mut rx_target) = tokio::sync::mpsc::unbounded_channel();
+        let (tx_target, mut rx_target) = oxide_server::ClientSender::channel();
         registry.register(target, tx_target);
 
         cmd_tell(&mut world, &mut conn, "", "Target hello", &registry);
@@ -1232,7 +1234,7 @@ mod tests {
         let _ = world.insert(player, (core::AccessLevel::Immortal,));
 
         let target = world.spawn((Position::new(void_room), Name::new("Target")));
-        let (tx_target, mut rx_target) = tokio::sync::mpsc::unbounded_channel();
+        let (tx_target, mut rx_target) = oxide_server::ClientSender::channel();
         registry.register(target, tx_target);
 
         cmd_tell(&mut world, &mut conn, "", "Target hello", &registry);
@@ -1345,8 +1347,8 @@ mod tests {
         conn_speaker.set_entity(speaker);
 
         let listener = world.spawn((Position::new(room_a), Name::new("Listener")));
-        let (tx_speaker, _rx_speaker) = tokio::sync::mpsc::unbounded_channel();
-        let (tx_listener, mut rx_listener) = tokio::sync::mpsc::unbounded_channel();
+        let (tx_speaker, _rx_speaker) = oxide_server::ClientSender::channel();
+        let (tx_listener, mut rx_listener) = oxide_server::ClientSender::channel();
 
         let mut registry = ConnectionRegistry::new();
         registry.register(speaker, tx_speaker);
@@ -1375,8 +1377,8 @@ mod tests {
         conn_speaker.set_entity(speaker);
 
         let listener = world.spawn((Position::new(room_a), Name::new("Listener")));
-        let (tx_speaker, _rx_speaker) = tokio::sync::mpsc::unbounded_channel();
-        let (tx_listener, mut rx_listener) = tokio::sync::mpsc::unbounded_channel();
+        let (tx_speaker, _rx_speaker) = oxide_server::ClientSender::channel();
+        let (tx_listener, mut rx_listener) = oxide_server::ClientSender::channel();
 
         let mut registry = ConnectionRegistry::new();
         registry.register(speaker, tx_speaker);
@@ -1417,7 +1419,7 @@ mod tests {
             .set(oxide_server::ConnectionFlag::Ansi, true);
 
         let target = world.spawn((Position::new(room_a), Name::new("Target")));
-        let (tx_target, mut rx_target) = tokio::sync::mpsc::unbounded_channel();
+        let (tx_target, mut rx_target) = oxide_server::ClientSender::channel();
         registry.register(target, tx_target);
 
         cmd_tell(&mut world, &mut conn, "", "Target secret info", &registry);
@@ -1451,7 +1453,7 @@ mod tests {
             .set(oxide_server::ConnectionFlag::Ansi, true);
 
         let target = world.spawn((Position::new(room_a), Name::new("Target")));
-        let (tx_target, mut rx_target) = tokio::sync::mpsc::unbounded_channel();
+        let (tx_target, mut rx_target) = oxide_server::ClientSender::channel();
         registry.register(target, tx_target);
 
         cmd_whisper(&mut world, &mut conn, "", "Target psst", &registry);
@@ -1487,7 +1489,7 @@ mod tests {
             .set(oxide_server::ConnectionFlag::Ansi, true);
 
         let listener = world.spawn((Position::new(room_b), Name::new("Listener")));
-        let (tx_listener, mut rx_listener) = tokio::sync::mpsc::unbounded_channel();
+        let (tx_listener, mut rx_listener) = oxide_server::ClientSender::channel();
         registry.register(listener, tx_listener);
 
         cmd_shout(&mut world, &mut conn, "", "look out!", &registry);
@@ -1522,8 +1524,8 @@ mod tests {
             .set(oxide_server::ConnectionFlag::Ansi, true);
 
         let member = world.spawn((Position::new(room_a), Name::new("Member")));
-        let (tx_leader, mut rx_leader) = tokio::sync::mpsc::unbounded_channel();
-        let (tx_member, mut rx_member) = tokio::sync::mpsc::unbounded_channel();
+        let (tx_leader, mut rx_leader) = oxide_server::ClientSender::channel();
+        let (tx_member, mut rx_member) = oxide_server::ClientSender::channel();
         registry.register(leader, tx_leader);
         registry.register(member, tx_member);
 
@@ -1700,7 +1702,7 @@ mod tests {
             core::Player::new(2),
             core::ChannelPrefs::default(),
         ));
-        let (tx_silent, mut rx_silent) = tokio::sync::mpsc::unbounded_channel();
+        let (tx_silent, mut rx_silent) = oxide_server::ClientSender::channel();
         registry.register(silent_listener, tx_silent);
 
         let east_listener = world.spawn((
@@ -1709,7 +1711,7 @@ mod tests {
             core::Player::new(3),
             core::ChannelPrefs::default(),
         ));
-        let (tx_east, mut rx_east) = tokio::sync::mpsc::unbounded_channel();
+        let (tx_east, mut rx_east) = oxide_server::ClientSender::channel();
         registry.register(east_listener, tx_east);
 
         // Non-OOC IC channel must NOT garble a living player

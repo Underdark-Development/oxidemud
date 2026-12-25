@@ -306,6 +306,7 @@ pub fn save_player_progress(
                 let item_db_id = save_player_item(
                     world,
                     conn,
+                    db_id,
                     item_entity,
                     &template_id,
                     opt_db_id,
@@ -323,6 +324,7 @@ pub fn save_player_progress(
                 let item_db_id = save_player_item(
                     world,
                     conn,
+                    db_id,
                     item_entity,
                     &template_id,
                     opt_db_id,
@@ -336,9 +338,12 @@ pub fn save_player_progress(
         }
 
         // Prune dropped/sold/destroyed item rows owned previously by this player
+        // only when no inventory, equipment, or container row still references them.
         if has_inventory && has_equipment {
             for old_id in old_item_ids {
-                if !kept_item_ids.contains(&old_id) {
+                if !kept_item_ids.contains(&old_id)
+                    && !oxide_data::is_item_entity_referenced(conn, old_id)?
+                {
                     oxide_data::delete_entity(conn, old_id)?;
                 }
             }
@@ -419,6 +424,7 @@ const MAX_CONTAINER_SAVE_DEPTH: usize = 8;
 fn save_player_item(
     world: &World,
     conn: &oxide_data::Connection,
+    owner_db_id: i64,
     item_entity: Entity,
     template_id: &str,
     opt_db_id: Option<i64>,
@@ -427,8 +433,8 @@ fn save_player_item(
     depth: usize,
 ) -> Result<i64, oxide_data::DbError> {
     let item_db_id = match opt_db_id {
-        Some(id) => id,
-        None => {
+        Some(id) if oxide_data::is_item_entity_available_for_owner(conn, id, owner_db_id)? => id,
+        _ => {
             let new_id = oxide_data::insert_entity(conn, "item")?;
             newly_assigned.push((item_entity, new_id));
             new_id
@@ -545,6 +551,7 @@ fn save_player_item(
                     let child_db_id = save_player_item(
                         world,
                         conn,
+                        owner_db_id,
                         child_entity,
                         &child_tpl_id,
                         child_opt_db_id,

@@ -4,6 +4,7 @@ use oxide_server::{Command, CommandHelp, Connection, ConnectionRegistry, Server}
 
 const MAX_ALIAS_NAME_LEN: usize = 32;
 const MAX_ALIAS_VALUE_LEN: usize = 256;
+const MAX_ALIASES_PER_CHARACTER: usize = 64;
 
 const HELP_ALIAS: &str = r#"Usage: alias [name] [command]
   alias                    List all aliases
@@ -69,15 +70,23 @@ pub fn cmd_alias(
             return conn.send_line(&msg);
         }
 
+        let lower_name = alias_name.to_ascii_lowercase();
         let old_value = {
             let mut q = match world.query_one::<&mut core::Aliases>(entity) {
                 Ok(q) => q,
                 Err(_) => return conn.send_line("You can't manage aliases right now."),
             };
             match q.get() {
-                Some(aliases) => aliases
-                    .0
-                    .insert(alias_name.to_ascii_lowercase(), alias_value.to_string()),
+                Some(aliases) => {
+                    if !aliases.0.contains_key(&lower_name)
+                        && aliases.0.len() >= MAX_ALIASES_PER_CHARACTER
+                    {
+                        return conn.send_line(&format!(
+                            "You have reached the maximum of {MAX_ALIASES_PER_CHARACTER} aliases."
+                        ));
+                    }
+                    aliases.0.insert(lower_name, alias_value.to_string())
+                }
                 None => return conn.send_line("You can't manage aliases right now."),
             }
         };

@@ -355,8 +355,8 @@ mod tests {
             core::Name::new("Watcher"),
             core::Player::new(4),
         ));
-        let (tx_b, mut rx_b) = tokio::sync::mpsc::unbounded_channel();
-        let (tx_w, mut rx_w) = tokio::sync::mpsc::unbounded_channel();
+        let (tx_b, mut rx_b) = oxide_server::ClientSender::channel();
+        let (tx_w, mut rx_w) = oxide_server::ClientSender::channel();
         registry.register(bystander, tx_b);
         registry.register(watcher, tx_w);
 

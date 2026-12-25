@@ -1268,18 +1268,14 @@ pub fn cmd_enter(
 
 struct FollowerConn<'a> {
     entity: core::Entity,
-    tx: &'a tokio::sync::mpsc::UnboundedSender<Vec<u8>>,
+    tx: &'a oxide_server::ClientSender,
     access: AccessLevel,
     screen_width: u16,
     flags: oxide_server::ConnectionFlags,
 }
 
 impl<'a> FollowerConn<'a> {
-    fn for_entity(
-        world: &World,
-        entity: core::Entity,
-        tx: &'a tokio::sync::mpsc::UnboundedSender<Vec<u8>>,
-    ) -> Self {
+    fn for_entity(world: &World, entity: core::Entity, tx: &'a oxide_server::ClientSender) -> Self {
         let access = core::effective_access_level(world, entity);
         let orig = core::resolve_original_entity(world, entity);
         let screen_width = world
@@ -1332,7 +1328,7 @@ impl<'a> Connection for FollowerConn<'a> {
     fn access_level(&self) -> AccessLevel {
         self.access
     }
-    fn output_sender(&self) -> Option<tokio::sync::mpsc::UnboundedSender<Vec<u8>>> {
+    fn output_sender(&self) -> Option<oxide_server::ClientSender> {
         Some(self.tx.clone())
     }
 }
@@ -2674,8 +2670,8 @@ mod tests {
         let (_p2, c2, _) = test_player(&mut world, room_a);
         let (_p3, c3, _) = test_player(&mut world, room_b);
 
-        let (tx2, mut rx2) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
-        let (tx3, mut rx3) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
+        let (tx2, mut rx2) = oxide_server::ClientSender::channel();
+        let (tx3, mut rx3) = oxide_server::ClientSender::channel();
 
         let dangling_entity = {
             let mut w = World::new();
@@ -2843,7 +2839,7 @@ mod tests {
             core::PlayerState::Dead,
         ));
 
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let (tx, mut rx) = oxide_server::ClientSender::channel();
         let registry = {
             let mut reg = ConnectionRegistry::new();
             reg.register(ghost, tx);
@@ -2896,7 +2892,7 @@ mod tests {
             .set(oxide_server::ConnectionFlag::Ansi, true);
 
         let other_player = world.spawn((Position::new(room_a), Name::new("OtherPlayer")));
-        let (tx_other, _rx_other) = tokio::sync::mpsc::unbounded_channel();
+        let (tx_other, _rx_other) = oxide_server::ClientSender::channel();
         registry.register(other_player, tx_other);
 
         cmd_look(&mut world, &mut conn, "look", "", &registry);
@@ -3285,7 +3281,7 @@ mod tests {
                 autofollow: true,
             },
         ));
-        let (tx_a, _rx_a) = tokio::sync::mpsc::unbounded_channel();
+        let (tx_a, _rx_a) = oxide_server::ClientSender::channel();
         registry.register(awake_follower, tx_a);
 
         let sleeping_follower = world.spawn((
@@ -3298,7 +3294,7 @@ mod tests {
                 autofollow: true,
             },
         ));
-        let (tx_s, _rx_s) = tokio::sync::mpsc::unbounded_channel();
+        let (tx_s, _rx_s) = oxide_server::ClientSender::channel();
         registry.register(sleeping_follower, tx_s);
 
         cmd_move(&mut world, &mut leader_conn, "east", "", &registry);
@@ -3327,7 +3323,7 @@ mod tests {
     fn test_phase6_look_visibility_hidden_exits_auras_appearance_and_recall() {
         let (mut world, _void, room_a, room_b) = test_world();
         let (observer, mut obs_conn, mut registry) = test_player(&mut world, room_a);
-        let (tx_obs, _rx_obs) = tokio::sync::mpsc::unbounded_channel();
+        let (tx_obs, _rx_obs) = oxide_server::ClientSender::channel();
         registry.register(observer, tx_obs);
 
         let mut hidden_exit = Exit::new(Direction::North, room_b);
@@ -3378,9 +3374,9 @@ mod tests {
                 }],
             },
         ));
-        let (tx_w, _rx_w) = tokio::sync::mpsc::unbounded_channel();
-        let (tx_g, _rx_g) = tokio::sync::mpsc::unbounded_channel();
-        let (tx_v, mut rx_v) = tokio::sync::mpsc::unbounded_channel();
+        let (tx_w, _rx_w) = oxide_server::ClientSender::channel();
+        let (tx_g, _rx_g) = oxide_server::ClientSender::channel();
+        let (tx_v, mut rx_v) = oxide_server::ClientSender::channel();
         registry.register(wizin_admin, tx_w);
         registry.register(ghost_player, tx_g);
         registry.register(visible_player, tx_v);

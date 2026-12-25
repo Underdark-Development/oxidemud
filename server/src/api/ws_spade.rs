@@ -1,6 +1,6 @@
 use axum::{
     extract::{
-        ws::{Message as AxumWsMessage, WebSocket, WebSocketUpgrade},
+        ws::{Message as AxumWsMessage, WebSocketUpgrade},
         Extension,
     },
     http::StatusCode,
@@ -10,53 +10,6 @@ use std::collections::BTreeMap;
 use tracing;
 
 use super::{ws_rpc::require_immortal, AuthedUser};
-use crate::connection::{Connection, WsConnection};
-
-pub(super) async fn ws_play_handler(ws: WebSocketUpgrade) -> Response {
-    let max_msg_size = crate::config::get().websocket.max_message_size_bytes;
-    ws.max_message_size(max_msg_size)
-        .on_upgrade(handle_ws_play_socket)
-}
-
-async fn handle_ws_play_socket(mut socket: WebSocket) {
-    let conn_id = format!("ws-{}", uuid::Uuid::new_v4());
-    let (mut conn, mut rx) = WsConnection::new(conn_id.clone());
-
-    tracing::info!("New WebSocket player connection established: {}", conn_id);
-
-    let welcome = format!(
-        "Welcome to OxideMUD! Connected via WebSocket ({})\r\n",
-        conn_id
-    );
-    let _ = socket.send(AxumWsMessage::Text(welcome)).await;
-
-    loop {
-        tokio::select! {
-            Some(bytes) = rx.recv() => {
-                if let Ok(text) = String::from_utf8(bytes) {
-                    if socket.send(AxumWsMessage::Text(text)).await.is_err() {
-                        break;
-                    }
-                }
-            }
-            res = socket.recv() => {
-                match res {
-                    Some(Ok(AxumWsMessage::Text(text))) => {
-                        let trimmed = text.trim();
-                        if !trimmed.is_empty() {
-                            tracing::debug!("Received WS command from {}: {}", conn_id, trimmed);
-                            conn.send_line(&format!("Received command: {}", trimmed));
-                        }
-                    }
-                    Some(Ok(AxumWsMessage::Close(_))) | None => break,
-                    _ => {}
-                }
-            }
-        }
-    }
-
-    tracing::info!("WebSocket player connection closed: {}", conn_id);
-}
 
 #[derive(Default, Clone)]
 struct SlowDbStats {
@@ -470,6 +423,24 @@ fn sample_world_telemetry(prev: &CachedWorldTelemetry) -> CachedWorldTelemetry {
             .ok()
             .and_then(|mut q| q.get().map(|h| (h.current, h.max)))
             .unwrap_or((0, 0));
+        let wizin = w
+            .query_one::<&oxide_core::Wizin>(entity)
+            .ok()
+            .and_then(|mut q| q.get().map(|wz| wz.0))
+            .unwrap_or(0);
+        let access_level = w
+            .query_one::<&oxide_core::AccessLevel>(entity)
+            .ok()
+            .and_then(|mut q| q.get().copied())
+            .map(|al| match al {
+                oxide_core::AccessLevel::Player => "Player",
+                oxide_core::AccessLevel::Builder => "Builder",
+                oxide_core::AccessLevel::Immortal => "Immortal",
+                oxide_core::AccessLevel::God => "God",
+                oxide_core::AccessLevel::Admin => "Admin",
+            })
+            .unwrap_or("Player")
+            .to_string();
         let room_key = room_key_of(&w, entity);
         let area = area_from_room_key(&room_key);
         *area_players.entry(area.clone()).or_insert(0) += 1;
@@ -486,9 +457,10 @@ fn sample_world_telemetry(prev: &CachedWorldTelemetry) -> CachedWorldTelemetry {
             "hp_max": hp_max,
             "state": "linkdead",
             "in_combat": w.query_one::<&oxide_core::CombatState>(entity).ok().is_some_and(|mut q| q.get().is_some_and(|cs| cs.is_in_combat())),
+            "wizin": wizin,
             "is_linkdead": true,
             "is_ghost": false,
-            "access_level": "Player"
+            "access_level": access_level
         }));
     }
 
@@ -689,6 +661,22 @@ pub(super) async fn ws_spade_handler(
                         };
 
                         cached_world = sample_world_telemetry(&cached_world);
+                        let viewer_level = super::access_level_from_str(&user.access_level);
+                        let visible_players: Vec<serde_json::Value> = cached_world
+                            .players_info
+                            .iter()
+                            .filter(|p| {
+                                let wizin = p.get("wizin").and_then(|v| v.as_u64()).unwrap_or(0) as u8;
+                                if wizin == 0 {
+                                    return true;
+                                }
+                                if wizin >= oxide_core::AccessLevel::Admin as u8 {
+                                    return viewer_level == oxide_core::AccessLevel::Admin;
+                                }
+                                wizin <= viewer_level as u8
+                            })
+                            .cloned()
+                            .collect();
                         let peak_players = crate::record_online_players(cached_world.players_info.len());
 
                         let telemetry = serde_json::json!({
@@ -731,7 +719,7 @@ pub(super) async fn ws_spade_handler(
                             "active_combats": cached_world.active_combats,
                             "area_stats": cached_world.area_stats,
                             "game_time": cached_world.game_time_str,
-                            "players": cached_world.players_info,
+                            "players": visible_players,
                             "logs": []
                         });
 

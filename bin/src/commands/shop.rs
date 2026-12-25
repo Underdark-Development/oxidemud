@@ -127,12 +127,48 @@ fn complete_purchase(
     };
     let item_name = item_tmpl.name.clone();
 
-    let has_inventory = world
+    const MAX_PLAYER_INVENTORY_ITEMS: usize = 200;
+    let inv_count = world
         .query_one::<&core::Inventory>(entity)
-        .is_ok_and(|mut q| q.get().is_some());
-    if !has_inventory {
+        .ok()
+        .and_then(|mut q| q.get().map(|inv| inv.0.len()));
+    let Some(inv_count) = inv_count else {
         conn.send_line("You have nowhere to carry that.");
         return false;
+    };
+    if inv_count >= MAX_PLAYER_INVENTORY_ITEMS {
+        conn.send_line("Your inventory is full.");
+        return false;
+    }
+    if item_tmpl.weight > 0.0 {
+        let strength = world
+            .query_one::<&core::Attributes>(entity)
+            .ok()
+            .and_then(|mut q| q.get().map(|a| a.strength))
+            .unwrap_or(10);
+        let max_weight = (strength as f32) * 10.0;
+        let current_weight: f32 = world
+            .query_one::<&core::Inventory>(entity)
+            .ok()
+            .and_then(|mut q| {
+                q.get().map(|inv| {
+                    inv.0
+                        .iter()
+                        .filter_map(|&e| {
+                            world.query_one::<&core::Item>(e).ok().and_then(|mut iq| {
+                                iq.get().and_then(|it| {
+                                    templates.items.get(&it.template_id).map(|t| t.weight)
+                                })
+                            })
+                        })
+                        .sum()
+                })
+            })
+            .unwrap_or(0.0);
+        if max_weight > 0.0 && current_weight + item_tmpl.weight > max_weight + 1e-5 {
+            conn.send_line("That is too heavy for you to carry.");
+            return false;
+        }
     }
 
     let mut wallet = match world.query_one::<&mut core::Wallet>(entity) {

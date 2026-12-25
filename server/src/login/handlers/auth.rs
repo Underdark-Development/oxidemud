@@ -46,6 +46,14 @@ pub async fn handle_username_state(
     let mut lines = Vec::new();
     let input = input.trim();
 
+    if crate::rate_limit::is_login_blocked(flow.peer_ip) {
+        lines.push(
+            "Too many failed login attempts from your address. Please wait a minute.".to_string(),
+        );
+        flow.disconnect_requested = true;
+        return lines;
+    }
+
     // API key login: @apikey <key>
     if let Some(rest) = input.strip_prefix("@apikey") {
         if !rest.is_empty() && !rest.starts_with(' ') {
@@ -65,6 +73,7 @@ pub async fn handle_username_state(
                 match oxide_data::validate_api_key(db_guard.conn(), key, Some("spade")) {
                     Ok(Some(t)) => t,
                     Ok(None) => {
+                        crate::rate_limit::record_failed_login(flow.peer_ip);
                         lines.push("Invalid or expired API key.".to_string());
                         flow.strikes += 1;
                         if flow.strikes >= 3 {
@@ -179,6 +188,20 @@ pub async fn handle_password_state(
         (account.id, account.password_hash.clone())
     };
 
+    if !crate::memory::has_memory_headroom(crate::memory::ARGON2_MEMORY_ESTIMATE_BYTES) {
+        lines.push(
+            "Server is temporarily busy verifying logins. Please try again shortly.".to_string(),
+        );
+        return lines;
+    }
+    let _argon2_permit = match crate::memory::argon2_semaphore().acquire().await {
+        Ok(p) => p,
+        Err(_) => {
+            lines.push("Authentication service unavailable.".to_string());
+            return lines;
+        }
+    };
+
     let input_pw = input.trim().to_string();
     let hash_for_verify = password_hash;
     let valid = match tokio::task::spawn_blocking(move || {
@@ -215,6 +238,7 @@ pub async fn handle_password_state(
         }
         flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::List);
     } else {
+        crate::rate_limit::record_failed_login(flow.peer_ip);
         let new_attempts = attempts + 1;
         if new_attempts >= 3 {
             lines.push("Too many failed attempts. Disconnecting.".to_string());
@@ -312,6 +336,26 @@ pub async fn handle_account_create_confirm_password_state(
     let db = match db {
         Some(d) => d,
         None => return lines,
+    };
+
+    if !crate::rate_limit::allow_account_creation(flow.peer_ip) {
+        lines.push(
+            "Too many accounts created from your address recently. Please try again later."
+                .to_string(),
+        );
+        flow.disconnect_requested = true;
+        return lines;
+    }
+    if !crate::memory::has_memory_headroom(crate::memory::ARGON2_MEMORY_ESTIMATE_BYTES) {
+        lines.push("Server is temporarily low on memory. Please try again shortly.".to_string());
+        return lines;
+    }
+    let _argon2_permit = match crate::memory::argon2_semaphore().acquire().await {
+        Ok(p) => p,
+        Err(_) => {
+            lines.push("Authentication service unavailable.".to_string());
+            return lines;
+        }
     };
 
     let pw_to_hash = stored_pw.to_string();
@@ -479,6 +523,23 @@ pub async fn handle_change_password_confirm_state(
             flow.echo_on = false;
             lines.push("Session error. Please log in again.".to_string());
             flow.state = LoginState::Login(LoginSubstate::Username);
+            return lines;
+        }
+    };
+
+    if !crate::memory::has_memory_headroom(crate::memory::ARGON2_MEMORY_ESTIMATE_BYTES) {
+        flow.echo_on = false;
+        lines.push("Server is temporarily low on memory. Password change cancelled.".to_string());
+        flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::List);
+        return lines;
+    }
+    let _argon2_permit = match crate::memory::argon2_semaphore().acquire().await {
+        Ok(p) => p,
+        Err(_) => {
+            flow.echo_on = false;
+            lines
+                .push("Authentication service unavailable. Password change cancelled.".to_string());
+            flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::List);
             return lines;
         }
     };

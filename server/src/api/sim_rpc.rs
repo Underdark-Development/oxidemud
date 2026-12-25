@@ -13,7 +13,7 @@ use super::ws_rpc::{
     rpc_error, rpc_status_error, ERR_CONTENT_NOT_CONFIGURED, ERR_INTERNAL, ERR_INVALID_PARAMS,
     ERR_METHOD_NOT_FOUND, ERR_SIM_BUSY, ERR_SIM_TIMEOUT,
 };
-use super::{load_player_data_from_db, staging};
+use super::{staging, AuthedUser};
 
 /// Maximum number of simulations allowed to execute concurrently on the server.
 pub(super) const MAX_CONCURRENT_SIMS: usize = 2;
@@ -177,13 +177,13 @@ pub(super) fn load_cached_merged_registry(
     Ok(arc)
 }
 
-async fn load_player_for_sim(name: &str) -> Result<LoadedPlayer, RpcErrorBody> {
-    let db_lock =
-        crate::get_db().ok_or_else(|| rpc_error(ERR_INTERNAL, "database unavailable", None))?;
-    let value = {
-        let db = db_lock.lock().await;
-        load_player_data_from_db(&db, name).map_err(|(sc, m)| rpc_status_error(sc, m))?
-    };
+async fn load_player_for_sim(
+    user: &super::AuthedUser,
+    name: &str,
+) -> Result<LoadedPlayer, RpcErrorBody> {
+    let value = super::get_character_state_for_user(user, name)
+        .await
+        .map_err(|(sc, m)| rpc_status_error(sc, m))?;
     serde_json::from_value(value).map_err(|e| {
         rpc_error(
             ERR_INTERNAL,
@@ -204,6 +204,13 @@ async fn run_blocking_sim<F>(work: F) -> Result<serde_json::Value, RpcErrorBody>
 where
     F: FnOnce() -> Result<String, RpcErrorBody> + Send + 'static,
 {
+    if crate::memory::is_under_memory_pressure() {
+        return Err(rpc_error(
+            ERR_SIM_BUSY,
+            "server temporarily low on memory; simulations paused",
+            None,
+        ));
+    }
     let permit = SIM_SEMAPHORE.clone().try_acquire_owned().map_err(|_| {
         rpc_error(
             ERR_SIM_BUSY,
@@ -247,6 +254,7 @@ fn sim_err(e: String) -> RpcErrorBody {
 /// Dispatch `simulate.<op>` WS-RPC requests on a bounded blocking pool against
 /// the cached merged `committed + .staging` content tree.
 pub(super) async fn sim_dispatch(
+    user: &AuthedUser,
     op: &str,
     params: Option<serde_json::Value>,
 ) -> Result<serde_json::Value, RpcErrorBody> {
@@ -339,7 +347,7 @@ pub(super) async fn sim_dispatch(
         "crafting" => {
             let p: SimulateCraftingParams = parse_params(params)?;
             let player = match p.player_name.as_deref() {
-                Some(name) => Some(load_player_for_sim(name).await?),
+                Some(name) => Some(load_player_for_sim(user, name).await?),
                 None => None,
             };
             let content_dir = require_content_path()?;
@@ -380,7 +388,7 @@ pub(super) async fn sim_dispatch(
         "skill_use" => {
             let p: SimulateSkillUseParams = parse_params(params)?;
             let player = match p.actor_name.as_deref() {
-                Some(name) => Some(load_player_for_sim(name).await?),
+                Some(name) => Some(load_player_for_sim(user, name).await?),
                 None => None,
             };
             let content_dir = require_content_path()?;
@@ -425,7 +433,7 @@ pub(super) async fn sim_dispatch(
         "prayer" => {
             let p: SimulatePrayerParams = parse_params(params)?;
             let player = match p.player_name.as_deref() {
-                Some(name) => Some(load_player_for_sim(name).await?),
+                Some(name) => Some(load_player_for_sim(user, name).await?),
                 None => None,
             };
             let content_dir = require_content_path()?;
@@ -469,7 +477,7 @@ pub(super) async fn sim_dispatch(
         "prestige_eligibility" => {
             let p: SimulatePrestigeParams = parse_params(params)?;
             let player = match p.player_name.as_deref() {
-                Some(name) => Some(load_player_for_sim(name).await?),
+                Some(name) => Some(load_player_for_sim(user, name).await?),
                 None => None,
             };
             let content_dir = require_content_path()?;
@@ -519,7 +527,7 @@ pub(super) async fn sim_dispatch(
         "death_penalty" => {
             let p: SimulateDeathParams = parse_params(params)?;
             let player = match p.player_name.as_deref() {
-                Some(name) => Some(load_player_for_sim(name).await?),
+                Some(name) => Some(load_player_for_sim(user, name).await?),
                 None => None,
             };
             run_blocking_sim(move || {
