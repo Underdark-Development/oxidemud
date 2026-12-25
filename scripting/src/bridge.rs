@@ -4,6 +4,10 @@ use oxide_core::script_dispatch::{collect_learned_skill_scripts, collect_say_scr
 use oxide_core::{DamageType, Entity, HitContext, ScriptingBridge, World};
 use rhai::Scope;
 
+fn log_script_error(hook: &'static str, script: &str, err: &str) {
+    tracing::warn!(hook, script, error = %err, "Script execution failed");
+}
+
 fn notify_script_error(entity: Entity, script: &str, err: &str) {
     if let Some(bridge) = oxide_core::scripting::get_message_bridge() {
         bridge.send_to_entity(entity, &format!("[Script Error in '{}']: {}", script, err));
@@ -39,10 +43,12 @@ impl ScriptingBridge for ScriptEngine {
         self.engine
             .call_fn::<bool>(&mut scope, &ast, "on_trigger", ())
             .map_err(|e| {
+                let err_str = e.to_string();
+                log_script_error("on_trigger", script, &err_str);
                 if let Some(act) = actor.or(Some(entity)) {
-                    notify_script_error(act, script, &e.to_string());
+                    notify_script_error(act, script, &err_str);
                 }
-                e.to_string()
+                err_str
             })
     }
 
@@ -88,6 +94,7 @@ impl ScriptingBridge for ScriptEngine {
                     Err(e) => {
                         let err_str = e.to_string();
                         if !err_str.contains("Function not found") {
+                            log_script_error("on_combat_hit", &script_path, &err_str);
                             notify_script_error(target, &script_path, &err_str);
                         }
                     }
@@ -133,6 +140,7 @@ impl ScriptingBridge for ScriptEngine {
                     Err(e) => {
                         let err_str = e.to_string();
                         if !err_str.contains("Function not found") {
+                            log_script_error("on_combat_damage", &script_path, &err_str);
                             notify_script_error(target, &script_path, &err_str);
                         }
                     }
@@ -166,7 +174,11 @@ impl ScriptingBridge for ScriptEngine {
 
         self.engine
             .call_fn::<Option<String>>(&mut scope, &ast, "on_ai_pulse", ())
-            .map_err(|e| e.to_string())
+            .map_err(|e| {
+                let err_str = e.to_string();
+                log_script_error("on_ai_pulse", script, &err_str);
+                err_str
+            })
     }
 
     fn execute_say_hook(
@@ -192,7 +204,11 @@ impl ScriptingBridge for ScriptEngine {
 
             self.engine
                 .call_fn::<()>(&mut scope, &ast, "on_say", ())
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| {
+                    let err_str = e.to_string();
+                    log_script_error("on_say", &script_path, &err_str);
+                    err_str
+                })?;
         }
 
         Ok(())
@@ -213,7 +229,11 @@ impl ScriptingBridge for ScriptEngine {
 
         self.engine
             .call_fn::<()>(&mut scope, &ast, "on_use", ())
-            .map_err(|e| e.to_string())
+            .map_err(|e| {
+                let err_str = e.to_string();
+                log_script_error("on_use", script, &err_str);
+                err_str
+            })
     }
 
     fn execute_quest_hook(
@@ -261,7 +281,17 @@ impl ScriptingBridge for ScriptEngine {
 
         self.engine
             .run_ast_with_scope(&mut scope, &ast)
-            .map_err(|e| e.to_string())
+            .map_err(|e| {
+                let err_str = e.to_string();
+                tracing::warn!(
+                    hook = "quest_hook",
+                    quest_id = %quest_id,
+                    script = %script,
+                    error = %err_str,
+                    "Script execution failed"
+                );
+                err_str
+            })
     }
 
     fn execute_script_skill(
@@ -281,13 +311,21 @@ impl ScriptingBridge for ScriptEngine {
             match self.engine.call_fn::<()>(&mut scope, &ast, fn_name, ()) {
                 Ok(()) => return Ok(()),
                 Err(e) if matches!(*e, rhai::EvalAltResult::ErrorFunctionNotFound(..)) => continue,
-                Err(e) => return Err(format!("Script error in {script} ({fn_name}): {e}")),
+                Err(e) => {
+                    let err_str = format!("Script error in {script} ({fn_name}): {e}");
+                    log_script_error("script_skill", script, &err_str);
+                    return Err(err_str);
+                }
             }
         }
 
         self.engine
             .run_ast_with_scope(&mut scope, &ast)
-            .map_err(|e| format!("Script error in {script}: {e}"))
+            .map_err(|e| {
+                let err_str = format!("Script error in {script}: {e}");
+                log_script_error("script_skill", script, &err_str);
+                err_str
+            })
     }
 
     fn execute_entity_command(
@@ -309,13 +347,21 @@ impl ScriptingBridge for ScriptEngine {
             match self.engine.call_fn::<()>(&mut scope, &ast, fn_name, ()) {
                 Ok(()) => return Ok(()),
                 Err(e) if matches!(*e, rhai::EvalAltResult::ErrorFunctionNotFound(..)) => continue,
-                Err(e) => return Err(format!("Script error in {script} ({fn_name}): {e}")),
+                Err(e) => {
+                    let err_str = format!("Script error in {script} ({fn_name}): {e}");
+                    log_script_error("entity_command", script, &err_str);
+                    return Err(err_str);
+                }
             }
         }
 
         self.engine
             .run_ast_with_scope(&mut scope, &ast)
-            .map_err(|e| format!("Script error in {script}: {e}"))
+            .map_err(|e| {
+                let err_str = format!("Script error in {script}: {e}");
+                log_script_error("entity_command", script, &err_str);
+                err_str
+            })
     }
 
     fn evaluate_script_predicate(
@@ -337,12 +383,20 @@ impl ScriptingBridge for ScriptEngine {
             } else {
                 self.engine
                     .eval_ast_with_scope::<bool>(&mut scope, &ast)
-                    .map_err(|e| e.to_string())
+                    .map_err(|e| {
+                        let err_str = e.to_string();
+                        log_script_error("predicate", script, &err_str);
+                        err_str
+                    })
             }
         } else {
             self.engine
                 .eval_with_scope::<bool>(&mut scope, script)
-                .map_err(|e| e.to_string())
+                .map_err(|e| {
+                    let err_str = e.to_string();
+                    log_script_error("predicate", script, &err_str);
+                    err_str
+                })
         }
     }
 

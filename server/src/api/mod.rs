@@ -295,7 +295,15 @@ async fn auth_middleware(
         .get::<ConnectInfo<SocketAddr>>()
         .map(|ci| ci.0.ip());
 
+    let path = request.uri().path().to_string();
+
     if crate::rate_limit::is_api_auth_blocked(peer_ip) {
+        tracing::warn!(
+            target: "security",
+            ip = ?peer_ip,
+            path = %path,
+            "Rejected API request: IP in auth cooldown"
+        );
         return Err(StatusCode::TOO_MANY_REQUESTS);
     }
 
@@ -304,11 +312,25 @@ async fn auth_middleware(
         .and_then(|h| h.to_str().ok())
         .ok_or_else(|| {
             crate::rate_limit::record_api_auth_failure(peer_ip);
+            tracing::warn!(
+                target: "security",
+                ip = ?peer_ip,
+                path = %path,
+                reason = "missing_header",
+                "API authentication failed"
+            );
             StatusCode::UNAUTHORIZED
         })?;
 
     if !auth_header.starts_with("Bearer ") {
         crate::rate_limit::record_api_auth_failure(peer_ip);
+        tracing::warn!(
+            target: "security",
+            ip = ?peer_ip,
+            path = %path,
+            reason = "invalid_scheme",
+            "API authentication failed"
+        );
         return Err(StatusCode::UNAUTHORIZED);
     }
 
@@ -317,31 +339,51 @@ async fn auth_middleware(
     // Ensure it's a valid UUID format before querying the DB to prevent injection / useless lookups
     if uuid::Uuid::parse_str(token).is_err() {
         crate::rate_limit::record_api_auth_failure(peer_ip);
+        tracing::warn!(
+            target: "security",
+            ip = ?peer_ip,
+            path = %path,
+            reason = "invalid_token_format",
+            "API authentication failed"
+        );
         return Err(StatusCode::UNAUTHORIZED);
     }
 
-    let path = request.uri().path().to_string();
     let required_scopes: &[&str] = if path == "/ws/spade" {
         &["spade"]
     } else {
         &["mcp", "spade"]
     };
 
-    let db_lock = crate::get_db().ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;
+    let db_lock = crate::get_db().ok_or_else(|| {
+        tracing::error!(path = %path, "API auth failed: database unavailable");
+        StatusCode::INTERNAL_SERVER_ERROR
+    })?;
     let (_account_id, username, access_level) = {
         let db = db_lock.lock().await;
         match oxide_data::validate_api_key_any_scope(db.conn(), token, required_scopes) {
             Ok(Some(info)) => info,
-            _ => {
+            Ok(None) => {
                 crate::rate_limit::record_api_auth_failure(peer_ip);
+                tracing::warn!(
+                    target: "security",
+                    ip = ?peer_ip,
+                    path = %path,
+                    reason = "invalid_or_unscoped_key",
+                    "API authentication failed"
+                );
                 return Err(StatusCode::UNAUTHORIZED);
+            }
+            Err(e) => {
+                tracing::error!(error = %e, path = %path, "Database error validating API key");
+                return Err(StatusCode::INTERNAL_SERVER_ERROR);
             }
         }
     };
 
     // Log the request with username (masking key)
     let method = request.method().clone();
-    tracing::info!(
+    tracing::debug!(
         "Received REST API call: {} {} (user: {})",
         method,
         path,
@@ -356,6 +398,7 @@ async fn auth_middleware(
         );
         if !allowed {
             tracing::warn!(
+                target: "security",
                 "Unauthorized IMM API access attempt by user '{}' (access level: {}) to path '{}'",
                 username,
                 access_level,

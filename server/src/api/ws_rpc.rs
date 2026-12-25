@@ -49,11 +49,13 @@ pub(super) async fn ws_rpc_handler(
         .max(MAX_CONTENT_BYTES + 65_536);
     ws.max_message_size(max_msg_size)
         .on_upgrade(move |socket: WebSocket| async move {
+            let username = user.username.clone();
             tracing::info!(
                 "New JSON-RPC WebSocket session established (user: {})",
-                user.username
+                username
             );
             dispatch_loop(socket, user).await;
+            tracing::info!(user = %username, "JSON-RPC WebSocket session closed");
         })
 }
 
@@ -81,6 +83,11 @@ async fn dispatch_loop(mut socket: WebSocket, user: AuthedUser) {
                         match serde_json::from_str::<RpcRequest>(&text) {
                             Ok(req) => {
                                 let Ok(permit) = semaphore.clone().try_acquire_owned() else {
+                                    tracing::warn!(
+                                        user = %user.username,
+                                        method = %req.method,
+                                        "Rejected RPC request: concurrent request limit reached"
+                                    );
                                     let busy = rpc_response_error(
                                         req.id,
                                         rpc_error(
@@ -107,6 +114,10 @@ async fn dispatch_loop(mut socket: WebSocket, user: AuthedUser) {
                                 });
                             }
                             Err(_) => {
+                                tracing::warn!(
+                                    user = %user.username,
+                                    "Malformed JSON-RPC frame received"
+                                );
                                 let response = build_parse_error_response();
                                 if let Ok(out) = serde_json::to_string(&response) {
                                     if socket.send(AxumWsMessage::Text(out)).await.is_err() {
@@ -264,12 +275,6 @@ pub(super) async fn handle_request(req: &RpcRequest, user: &AuthedUser) -> RpcRe
                     if let Err(e) = require_confirm(&params) {
                         return rpc_response_error(req.id, e);
                     }
-                    tracing::info!(
-                        target: "audit",
-                        user = %user.username,
-                        method = %req.method,
-                        "Destructive IMM RPC invoked"
-                    );
                 }
                 imm_dispatch(op, params, user).await
             } else if let Some(op) = req.method.strip_prefix("simulate.") {
@@ -329,6 +334,13 @@ pub(super) fn require_builder(user: &AuthedUser) -> Result<(), RpcErrorBody> {
     if allowed {
         Ok(())
     } else {
+        tracing::warn!(
+            target: "security",
+            user = %user.username,
+            access_level = %user.access_level,
+            required = "builder",
+            "Rejected unauthorized RPC call"
+        );
         Err(rpc_error(
             ERR_FORBIDDEN,
             "forbidden: requires builder access",
@@ -346,6 +358,13 @@ pub(super) fn require_immortal(user: &AuthedUser) -> Result<(), RpcErrorBody> {
     if allowed {
         Ok(())
     } else {
+        tracing::warn!(
+            target: "security",
+            user = %user.username,
+            access_level = %user.access_level,
+            required = "immortal",
+            "Rejected unauthorized RPC call"
+        );
         Err(rpc_error(
             ERR_FORBIDDEN,
             "forbidden: requires immortal access",
@@ -360,6 +379,13 @@ pub(super) fn require_admin(user: &AuthedUser) -> Result<(), RpcErrorBody> {
     if user.access_level.eq_ignore_ascii_case("admin") {
         Ok(())
     } else {
+        tracing::warn!(
+            target: "security",
+            user = %user.username,
+            access_level = %user.access_level,
+            required = "admin",
+            "Rejected unauthorized RPC call"
+        );
         Err(rpc_error(
             ERR_FORBIDDEN,
             "forbidden: requires admin access",
@@ -384,7 +410,9 @@ async fn imm_dispatch(
                         .map_err(|e| {
                             rpc_error(ERR_INVALID_PARAMS, format!("invalid params: {e}"), None)
                         })?;
-                return $core(p).await.map_err(|(sc, m)| rpc_status_error(sc, m));
+                return $core(p, user)
+                    .await
+                    .map_err(|(sc, m)| rpc_status_error(sc, m));
             }
         };
     }
@@ -398,7 +426,14 @@ async fn imm_dispatch(
     dispatch!("load_item", LoadItemParams, imm_load_item_core);
     dispatch!("gecho", GechoParams, imm_gecho_core);
     dispatch!("advance", AdvanceParams, imm_advance_core);
-    dispatch!("stat", StatParams, imm_stat_core);
+    if op == "stat" {
+        let p: StatParams =
+            serde_json::from_value(params.clone().unwrap_or(serde_json::Value::Null))
+                .map_err(|e| rpc_error(ERR_INVALID_PARAMS, format!("invalid params: {e}"), None))?;
+        return imm_stat_core(p)
+            .await
+            .map_err(|(sc, m)| rpc_status_error(sc, m));
+    }
     dispatch!("heal", HealParams, imm_heal_core);
     dispatch!("damage", DamageParams, imm_damage_core);
     dispatch!("kill", KillParams, imm_kill_core);

@@ -364,38 +364,74 @@ pub fn save_player_progress(
         }
 
         if let Some(ref quest_log) = quest_log {
-            if let Ok(json) = serde_json::to_string(quest_log) {
-                oxide_data::save_quest_log_component(conn, db_id, &json)?;
+            match serde_json::to_string(quest_log) {
+                Ok(json) => oxide_data::save_quest_log_component(conn, db_id, &json)?,
+                Err(e) => tracing::error!(
+                    db_id,
+                    component = "quest_log",
+                    error = %e,
+                    "Failed to serialize component for persistence"
+                ),
             }
         }
 
         if let Some(ref faction_standing) = faction_standing {
-            if let Ok(json) = serde_json::to_string(faction_standing) {
-                oxide_data::save_faction_standing_component(conn, db_id, &json)?;
+            match serde_json::to_string(faction_standing) {
+                Ok(json) => oxide_data::save_faction_standing_component(conn, db_id, &json)?,
+                Err(e) => tracing::error!(
+                    db_id,
+                    component = "faction_standing",
+                    error = %e,
+                    "Failed to serialize component for persistence"
+                ),
             }
         }
 
         if let Some(ref learned_recipes) = learned_recipes {
-            if let Ok(json) = serde_json::to_string(learned_recipes) {
-                oxide_data::save_learned_recipes_component(conn, db_id, &json)?;
+            match serde_json::to_string(learned_recipes) {
+                Ok(json) => oxide_data::save_learned_recipes_component(conn, db_id, &json)?,
+                Err(e) => tracing::error!(
+                    db_id,
+                    component = "learned_recipes",
+                    error = %e,
+                    "Failed to serialize component for persistence"
+                ),
             }
         }
 
         if let Some(ref multiclass_info) = multiclass_info {
-            if let Ok(json) = serde_json::to_string(multiclass_info) {
-                oxide_data::save_multiclass_component(conn, db_id, &json)?;
+            match serde_json::to_string(multiclass_info) {
+                Ok(json) => oxide_data::save_multiclass_component(conn, db_id, &json)?,
+                Err(e) => tracing::error!(
+                    db_id,
+                    component = "multiclass_info",
+                    error = %e,
+                    "Failed to serialize component for persistence"
+                ),
             }
         }
 
         if let Some(ref aliases) = aliases {
-            if let Ok(json) = serde_json::to_string(aliases) {
-                oxide_data::save_player_aliases(conn, db_id, &json)?;
+            match serde_json::to_string(aliases) {
+                Ok(json) => oxide_data::save_player_aliases(conn, db_id, &json)?,
+                Err(e) => tracing::error!(
+                    db_id,
+                    component = "aliases",
+                    error = %e,
+                    "Failed to serialize component for persistence"
+                ),
             }
         }
 
         if let Some(ref channel_prefs) = channel_prefs {
-            if let Ok(json) = serde_json::to_string(channel_prefs) {
-                oxide_data::save_channel_prefs(conn, db_id, &json)?;
+            match serde_json::to_string(channel_prefs) {
+                Ok(json) => oxide_data::save_channel_prefs(conn, db_id, &json)?,
+                Err(e) => tracing::error!(
+                    db_id,
+                    component = "channel_prefs",
+                    error = %e,
+                    "Failed to serialize component for persistence"
+                ),
             }
         }
 
@@ -592,9 +628,23 @@ pub fn save_player_positions(world: &mut World, db: &oxide_data::Database) {
             .ok()
             .and_then(|mut q| q.get().map(|k| k.0.clone()))
         {
-            let _ =
-                oxide_data::update_character_current_room_key(conn, player_entity_id, &room_key);
-            let _ = oxide_data::update_character_last_seen(conn, player_entity_id);
+            if let Err(e) =
+                oxide_data::update_character_current_room_key(conn, player_entity_id, &room_key)
+            {
+                tracing::error!(
+                    db_id = player_entity_id,
+                    room_key = %room_key,
+                    error = %e,
+                    "Failed to save player current_room_key"
+                );
+            }
+            if let Err(e) = oxide_data::update_character_last_seen(conn, player_entity_id) {
+                tracing::error!(
+                    db_id = player_entity_id,
+                    error = %e,
+                    "Failed to update player last_seen"
+                );
+            }
         }
     }
 }
@@ -602,7 +652,9 @@ pub fn save_player_positions(world: &mut World, db: &oxide_data::Database) {
 pub fn save_world_time(world: &World, db: &oxide_data::Database) {
     let mut q = world.query::<&oxide_core::GameTime>();
     if let Some((_, gt)) = q.into_iter().next() {
-        let _ = db.save_world_time(gt.hour, gt.minute, gt.day, gt.season.name(), gt.year);
+        if let Err(e) = db.save_world_time(gt.hour, gt.minute, gt.day, gt.season.name(), gt.year) {
+            tracing::error!(error = %e, "Failed to save world time to database");
+        }
     }
 }
 
@@ -623,13 +675,19 @@ pub fn load_or_init_world_time(
     }
 
     if let Some(db) = db {
-        if let Ok(Some((hour, minute, day, season_str, year))) = db.load_world_time() {
-            let season = season_str
-                .parse::<oxide_core::Season>()
-                .unwrap_or(oxide_core::Season::Spring);
-            let mut gt = oxide_core::GameTime::new(hour, day, season, year);
-            gt.minute = minute;
-            return world.spawn((gt,));
+        match db.load_world_time() {
+            Ok(Some((hour, minute, day, season_str, year))) => {
+                let season = season_str
+                    .parse::<oxide_core::Season>()
+                    .unwrap_or(oxide_core::Season::Spring);
+                let mut gt = oxide_core::GameTime::new(hour, day, season, year);
+                gt.minute = minute;
+                return world.spawn((gt,));
+            }
+            Ok(None) => {}
+            Err(e) => {
+                tracing::error!(error = %e, "Failed to load world time from database; using defaults");
+            }
         }
     }
 
@@ -693,7 +751,9 @@ pub fn save_weather_states_with_templates(
     }
 
     for (zone_id, (base, modifier)) in canonical_states {
-        let _ = db.save_weather_state(&zone_id, base.as_deref(), modifier.as_deref());
+        if let Err(e) = db.save_weather_state(&zone_id, base.as_deref(), modifier.as_deref()) {
+            tracing::error!(zone_id = %zone_id, error = %e, "Failed to save weather state to database");
+        }
     }
 }
 
@@ -715,8 +775,12 @@ pub fn load_weather_states_with_templates(
     weather_config: Option<&oxide_core::templates::weather::WeatherConfig>,
     templates: Option<&oxide_core::templates::TemplateRegistry>,
 ) {
-    let Ok(records) = db.load_weather_states() else {
-        return;
+    let records = match db.load_weather_states() {
+        Ok(r) => r,
+        Err(e) => {
+            tracing::error!(error = %e, "Failed to load weather states from database");
+            return;
+        }
     };
     if records.is_empty() {
         return;

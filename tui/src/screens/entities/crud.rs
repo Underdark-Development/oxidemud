@@ -139,6 +139,10 @@ impl EntitiesScreen {
                     self.remote_raw_files
                         .insert("weather".to_string(), content.clone());
                 }
+                "reserved_names.toml" => {
+                    self.remote_raw_files
+                        .insert("reserved_names".to_string(), content.clone());
+                }
                 "motd.txt" => {
                     self.remote_raw_files
                         .insert("motd".to_string(), content.clone());
@@ -1427,6 +1431,7 @@ pub(super) fn construct_fallback_path(cat: &str, id: &str, area_id: &str) -> Str
         }
         "socials" => "socials.toml".to_string(),
         "weather" => "weather.toml".to_string(),
+        "reserved_names" => "reserved_names.toml".to_string(),
         "motd" => "motd.txt".to_string(),
         "banner" => "banner.txt".to_string(),
         _ => format!("{cat}/{id}.toml"),

@@ -308,6 +308,14 @@ fn spawn_countdown_task(
         .map(|(remaining, message)| (total - remaining, message))
         .collect();
 
+    tracing::warn!(
+        target: "audit",
+        kind = ?kind,
+        delay_secs = total.as_secs(),
+        reason = %reason,
+        "Scheduled shutdown countdown started"
+    );
+
     let handle = tokio::spawn(async move {
         for (offset, message) in &schedule {
             if SCHEDULE_EPOCH.load(Ordering::SeqCst) != my_epoch {
@@ -318,8 +326,8 @@ fn spawn_countdown_task(
                 return;
             }
             let sent = crate::console_broadcast(message).await;
-            tracing::info!(
-                in_secs = offset.as_secs(),
+            tracing::debug!(
+                remaining_secs = total.saturating_sub(*offset).as_secs(),
                 sent,
                 "Scheduled shutdown countdown broadcast"
             );

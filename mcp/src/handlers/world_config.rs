@@ -1,10 +1,10 @@
-//! CRUD handlers for standalone world configuration files (`socials.toml` & `weather.toml`).
+//! CRUD handlers for standalone world configuration files (`socials.toml`, `weather.toml`, & `reserved_names.toml`).
 
 use std::collections::HashMap;
 use std::fs;
 
 use oxide_core::content_version::parse_versioned_toml;
-use oxide_core::templates::{SocialDef, WeatherConfig};
+use oxide_core::templates::{ReservedNamesConfig, SocialDef, WeatherConfig};
 use rmcp::handler::server::wrapper::Parameters;
 use toml_edit::{DocumentMut, Item, Table, Value};
 
@@ -397,6 +397,92 @@ pub async fn delete_weather_condition(
     }
 }
 
+pub async fn get_reserved_names(ctx: &HandlerContext<'_>) -> String {
+    let raw = match read_config_toml(ctx, "reserved_names.toml").await {
+        Ok(Some(s)) => s,
+        Ok(None) => {
+            return "No reserved_names.toml file found (using built-in defaults only).".to_string()
+        }
+        Err(e) => return format!("Error: {e}"),
+    };
+    let cfg = match parse_versioned_toml::<ReservedNamesConfig>("reserved_names", &raw) {
+        Ok(c) => c,
+        Err(e) => return format!("Error: Failed to parse reserved_names.toml: {e}"),
+    };
+    format!(
+        "system ({}): {:?}\nimm_only ({}): {:?}\nblocked_prefixes ({}): {:?}\ncreatures ({}): {:?}\ncustom ({}): {:?}",
+        cfg.system.len(),
+        cfg.system,
+        cfg.imm_only.len(),
+        cfg.imm_only,
+        cfg.blocked_prefixes.len(),
+        cfg.blocked_prefixes,
+        cfg.creatures.len(),
+        cfg.creatures,
+        cfg.custom.len(),
+        cfg.custom
+    )
+}
+
+pub async fn update_reserved_names(
+    ctx: &HandlerContext<'_>,
+    params: Parameters<UpdateReservedNamesParams>,
+) -> String {
+    let p = params.0;
+    let mut cfg = match read_config_toml(ctx, "reserved_names.toml").await {
+        Ok(Some(s)) => match parse_versioned_toml::<ReservedNamesConfig>("reserved_names", &s) {
+            Ok(c) => c,
+            Err(e) => return format!("Error: Failed to parse reserved_names.toml: {e}"),
+        },
+        Ok(None) => ReservedNamesConfig::default(),
+        Err(e) => return format!("Error: {e}"),
+    };
+
+    let normalize = |mut list: Vec<String>| -> Vec<String> {
+        list.iter_mut()
+            .for_each(|s| *s = s.trim().to_ascii_lowercase());
+        list.retain(|s| !s.is_empty());
+        list.sort();
+        list.dedup();
+        list
+    };
+
+    if let Some(v) = p.system {
+        cfg.system = normalize(v);
+    }
+    if let Some(v) = p.imm_only {
+        cfg.imm_only = normalize(v);
+    }
+    if let Some(v) = p.blocked_prefixes {
+        cfg.blocked_prefixes = normalize(v);
+    }
+    if let Some(v) = p.creatures {
+        cfg.creatures = normalize(v);
+    }
+    if let Some(v) = p.custom {
+        cfg.custom = normalize(v);
+    }
+
+    let rendered = match toml::to_string_pretty(&cfg) {
+        Ok(s) => format!("format_version = 1\n\n{s}"),
+        Err(e) => return format!("Error: Failed to serialize reserved_names.toml: {e}"),
+    };
+    if let Err(e) = parse_versioned_toml::<ReservedNamesConfig>("reserved_names", &rendered) {
+        return format!("Error: Invalid reserved_names.toml after update: {e}");
+    }
+    match write_config_toml(ctx, "reserved_names.toml", &rendered).await {
+        Ok(()) => format!(
+            "Updated reserved_names.toml (system: {}, imm_only: {}, blocked_prefixes: {}, creatures: {}, custom: {}).",
+            cfg.system.len(),
+            cfg.imm_only.len(),
+            cfg.blocked_prefixes.len(),
+            cfg.creatures.len(),
+            cfg.custom.len()
+        ),
+        Err(e) => format!("Error: {e}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -566,6 +652,41 @@ mod tests {
         assert_eq!(del, "Deleted weather condition 'gale'.");
         let after_del = get_weather(&ctx).await;
         assert!(!after_del.contains("gale: Gale"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn test_reserved_names_offline_get_and_update() {
+        let dir = temp_dir("reserved_names");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let pool = Arc::new(tokio::sync::Mutex::new(None));
+        let (url, key) = (None, None);
+        let ctx = HandlerContext::new(&dir, &url, &key, &pool);
+
+        let initial = get_reserved_names(&ctx).await;
+        assert!(initial.contains("No reserved_names.toml"));
+
+        let updated = update_reserved_names(
+            &ctx,
+            Parameters(UpdateReservedNamesParams {
+                system: Some(vec![" Void ".into(), "self".into(), "void".into()]),
+                imm_only: Some(vec!["God".into(), "imm".into()]),
+                blocked_prefixes: Some(vec!["Admin".into(), "imm".into()]),
+                creatures: Some(vec!["Kobold".into(), "snake".into()]),
+                custom: Some(vec!["MyBoss".into()]),
+            }),
+        )
+        .await;
+        assert!(updated.contains("Updated reserved_names.toml"));
+        assert!(updated.contains("system: 2"));
+        assert!(updated.contains("custom: 1"));
+
+        let fetched = get_reserved_names(&ctx).await;
+        assert!(fetched.contains("kobold"));
+        assert!(fetched.contains("myboss"));
+        assert!(fetched.contains("imm"));
 
         let _ = fs::remove_dir_all(&dir);
     }

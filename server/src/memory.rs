@@ -78,12 +78,14 @@ pub fn sample_memory_now() -> MemorySnapshot {
         cg_total,
         cg_free,
     );
-    USABLE_HEADROOM_BYTES.store(snap.usable_headroom, Ordering::Relaxed);
-    // Enter pressure when usable headroom falls below one Argon2 op worth of RAM
-    // (only if we got a real total reading from the OS).
-    let under_pressure =
-        snap.effective_total > 0 && snap.usable_headroom < ARGON2_MEMORY_ESTIMATE_BYTES;
-    MEMORY_PRESSURE.store(under_pressure, Ordering::Relaxed);
+    if snap.effective_total > 0 && snap.effective_available > 0 {
+        USABLE_HEADROOM_BYTES.store(snap.usable_headroom, Ordering::Relaxed);
+        let under_pressure = snap.usable_headroom < ARGON2_MEMORY_ESTIMATE_BYTES;
+        MEMORY_PRESSURE.store(under_pressure, Ordering::Relaxed);
+    } else {
+        USABLE_HEADROOM_BYTES.store(u64::MAX, Ordering::Relaxed);
+        MEMORY_PRESSURE.store(false, Ordering::Relaxed);
+    }
     snap
 }
 
@@ -119,7 +121,12 @@ pub fn argon2_semaphore() -> &'static Semaphore {
         let cpus = std::thread::available_parallelism()
             .map(|n| n.get())
             .unwrap_or(2);
-        let permits = compute_argon2_permits(snap.usable_headroom, cpus);
+        let headroom = if snap.effective_total > 0 && snap.effective_available > 0 {
+            snap.usable_headroom
+        } else {
+            u64::MAX
+        };
+        let permits = compute_argon2_permits(headroom, cpus);
         tracing::info!(
             "Initialized Argon2 semaphore with {} permits ({} MiB usable headroom, {} MiB OS buffer)",
             permits,
@@ -150,22 +157,26 @@ pub fn spawn_memory_sampler() {
                 cg_total,
                 cg_free,
             );
-            USABLE_HEADROOM_BYTES.store(snap.usable_headroom, Ordering::Relaxed);
-            let under_pressure =
-                snap.effective_total > 0 && snap.usable_headroom < ARGON2_MEMORY_ESTIMATE_BYTES;
-            let was_pressure = MEMORY_PRESSURE.swap(under_pressure, Ordering::Relaxed);
-            if under_pressure && !was_pressure {
-                tracing::warn!(
-                    "Memory pressure ACTIVE: {} MiB usable headroom (effective avail: {} MiB, OS buffer: {} MiB)",
-                    snap.usable_headroom / MIB,
-                    snap.effective_available / MIB,
-                    snap.os_buffer_bytes / MIB,
-                );
-            } else if !under_pressure && was_pressure {
-                tracing::info!(
-                    "Memory pressure cleared: {} MiB usable headroom",
-                    snap.usable_headroom / MIB,
-                );
+            if snap.effective_total > 0 && snap.effective_available > 0 {
+                USABLE_HEADROOM_BYTES.store(snap.usable_headroom, Ordering::Relaxed);
+                let under_pressure = snap.usable_headroom < ARGON2_MEMORY_ESTIMATE_BYTES;
+                let was_pressure = MEMORY_PRESSURE.swap(under_pressure, Ordering::Relaxed);
+                if under_pressure && !was_pressure {
+                    tracing::warn!(
+                        "Memory pressure ACTIVE: {} MiB usable headroom (effective avail: {} MiB, OS buffer: {} MiB)",
+                        snap.usable_headroom / MIB,
+                        snap.effective_available / MIB,
+                        snap.os_buffer_bytes / MIB,
+                    );
+                } else if !under_pressure && was_pressure {
+                    tracing::info!(
+                        "Memory pressure cleared: {} MiB usable headroom",
+                        snap.usable_headroom / MIB,
+                    );
+                }
+            } else {
+                USABLE_HEADROOM_BYTES.store(u64::MAX, Ordering::Relaxed);
+                MEMORY_PRESSURE.store(false, Ordering::Relaxed);
             }
         }
     });

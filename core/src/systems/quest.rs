@@ -772,9 +772,7 @@ fn run_quest_script(
 ) {
     if let Some(path) = script_path {
         if let Some(bridge) = crate::scripting::get_scripting_bridge() {
-            if let Err(e) = bridge.execute_quest_hook(path, player, quest_id, world) {
-                tracing::error!("Error executing quest script '{}': {}", path, e);
-            }
+            let _ = bridge.execute_quest_hook(path, player, quest_id, world);
         }
     }
 }

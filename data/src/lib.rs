@@ -23,7 +23,13 @@ fn restrict_db_file_permissions(path: &Path) {
         let mut perms = meta.permissions();
         if perms.mode() & 0o777 != 0o600 {
             perms.set_mode(0o600);
-            let _ = std::fs::set_permissions(path, perms);
+            if let Err(e) = std::fs::set_permissions(path, perms) {
+                tracing::warn!(
+                    path = %path.display(),
+                    error = %e,
+                    "Failed to restrict database file permissions to 0600"
+                );
+            }
         }
     }
 }
@@ -625,11 +631,55 @@ impl Database {
             )?;
         }
 
+        if current < 33 {
+            // Migration 33: case-insensitive unique indexes on accounts.username and characters.name.
+            // If legacy case-colliding rows already exist, log a warning rather than failing startup.
+            for (index_name, sql) in [
+                (
+                    "idx_accounts_username_nocase",
+                    "CREATE UNIQUE INDEX IF NOT EXISTS idx_accounts_username_nocase ON accounts(LOWER(username))",
+                ),
+                (
+                    "idx_characters_name_nocase",
+                    "CREATE UNIQUE INDEX IF NOT EXISTS idx_characters_name_nocase ON characters(LOWER(name))",
+                ),
+            ] {
+                if let Err(e) = self.conn.execute_batch(sql) {
+                    if queries::is_unique_constraint_error(&e) {
+                        tracing::warn!(
+                            index = index_name,
+                            error = %e,
+                            "Skipping case-insensitive unique index due to existing colliding rows"
+                        );
+                    } else {
+                        return Err(e);
+                    }
+                }
+            }
+            self.conn.execute(
+                "INSERT OR IGNORE INTO schema_version (version) VALUES (33)",
+                [],
+            )?;
+        }
+
+        if current < 33 {
+            tracing::info!(
+                from = current,
+                to = 33,
+                "Applied SQLite database migrations"
+            );
+        }
+
         Ok(())
     }
 
     pub fn run_backup(&self, backup_dir: impl AsRef<Path>) -> Result<(), rusqlite::Error> {
-        if let Err(_e) = std::fs::create_dir_all(&backup_dir) {
+        if let Err(e) = std::fs::create_dir_all(&backup_dir) {
+            tracing::error!(
+                dir = %backup_dir.as_ref().display(),
+                error = %e,
+                "Failed to create backup directory"
+            );
             return Err(rusqlite::Error::InvalidPath(
                 backup_dir.as_ref().to_path_buf(),
             ));

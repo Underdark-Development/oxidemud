@@ -137,7 +137,11 @@ pub fn migrate_content_dir(content_path: &Path, write: bool) -> MigrationReport 
         migrate_areas_recursive(&areas_dir, write, &mut report);
     }
 
-    for &(filename, cat) in &[("weather.toml", "weather"), ("socials.toml", "socials")] {
+    for &(filename, cat) in &[
+        ("weather.toml", "weather"),
+        ("socials.toml", "socials"),
+        ("reserved_names.toml", "reserved_names"),
+    ] {
         let path = content_path.join(filename);
         if path.exists() && !is_symlink(&path) {
             migrate_content_file(&path, cat, write, &mut report);

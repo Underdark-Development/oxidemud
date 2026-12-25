@@ -29,6 +29,11 @@ impl ScriptEngine {
     pub(crate) fn resolve_script_path(&self, rel_path: &str) -> Result<PathBuf, String> {
         let rel = Path::new(rel_path);
         if rel_path.is_empty() || rel.is_absolute() {
+            tracing::warn!(
+                target: "security",
+                path = %rel_path,
+                "Blocked invalid or escaping script path"
+            );
             return Err(format!("Invalid script path: {rel_path}"));
         }
         for comp in rel.components() {
@@ -36,6 +41,11 @@ impl ScriptEngine {
                 comp,
                 Component::ParentDir | Component::RootDir | Component::Prefix(_)
             ) {
+                tracing::warn!(
+                    target: "security",
+                    path = %rel_path,
+                    "Blocked invalid or escaping script path"
+                );
                 return Err(format!(
                     "Path traversal not allowed in script path: {rel_path}"
                 ));
@@ -49,6 +59,11 @@ impl ScriptEngine {
             let canon_target = std::fs::canonicalize(&joined)
                 .map_err(|e| format!("Failed to resolve script {rel_path}: {e}"))?;
             if !canon_target.starts_with(&canon_dir) {
+                tracing::warn!(
+                    target: "security",
+                    path = %rel_path,
+                    "Blocked invalid or escaping script path"
+                );
                 return Err(format!("Script path escapes script directory: {rel_path}"));
             }
         }
@@ -65,22 +80,31 @@ impl ScriptEngine {
         }
 
         let full_path = self.resolve_script_path(rel_path)?;
-        let meta = std::fs::metadata(&full_path)
-            .map_err(|e| format!("Failed to stat script {}: {}", rel_path, e))?;
+        let meta = std::fs::metadata(&full_path).map_err(|e| {
+            let err = format!("Failed to stat script {}: {}", rel_path, e);
+            tracing::warn!(script = %rel_path, error = %err, "Failed to load or compile script");
+            err
+        })?;
         if meta.len() > MAX_SCRIPT_FILE_BYTES {
-            return Err(format!(
+            let err = format!(
                 "Script {} exceeds max size of {} bytes",
                 rel_path, MAX_SCRIPT_FILE_BYTES
-            ));
+            );
+            tracing::warn!(script = %rel_path, error = %err, "Failed to load or compile script");
+            return Err(err);
         }
-        let content = std::fs::read_to_string(&full_path)
-            .map_err(|e| format!("Failed to read script {}: {}", rel_path, e))?;
+        let content = std::fs::read_to_string(&full_path).map_err(|e| {
+            let err = format!("Failed to read script {}: {}", rel_path, e);
+            tracing::warn!(script = %rel_path, error = %err, "Failed to load or compile script");
+            err
+        })?;
 
         let processed = strip_tests(&content);
-        let ast = self
-            .engine
-            .compile(&processed)
-            .map_err(|e| format!("Compile error in {}: {}", rel_path, e))?;
+        let ast = self.engine.compile(&processed).map_err(|e| {
+            let err = format!("Compile error in {}: {}", rel_path, e);
+            tracing::warn!(script = %rel_path, error = %err, "Failed to load or compile script");
+            err
+        })?;
 
         let mut cache = self.ast_cache.write().unwrap_or_else(|e| e.into_inner());
         cache.insert(rel_path.to_string(), ast.clone());

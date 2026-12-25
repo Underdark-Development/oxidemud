@@ -458,7 +458,14 @@ impl SpadeNetworkClient {
                         "[NETWORK ERROR] Skipping telemetry connect for {url_str}: {reason}"
                     ));
                 } else {
-                    let ws_res = connect_async(request).await;
+                    let ws_res: Result<_, String> =
+                        match tokio::time::timeout(Duration::from_secs(10), connect_async(request))
+                            .await
+                        {
+                            Ok(Ok(ok)) => Ok(ok),
+                            Ok(Err(e)) => Err(format!("telemetry connection failed: {e}")),
+                            Err(_) => Err("telemetry handshake timed out after 10s".to_string()),
+                        };
                     match ws_res {
                         Ok((ws_stream, _)) => {
                             attempt = 0;
@@ -579,8 +586,7 @@ impl SpadeNetworkClient {
                                 "[NETWORK] Connection lost to {url_str}: {drop_reason}. Auto-reconnecting..."
                             ));
                         }
-                        Err(e) => {
-                            let reason = format!("telemetry connection failed: {e}");
+                        Err(reason) => {
                             *status_clone.lock().unwrap_or_else(|e| e.into_inner()) =
                                 ConnectionStatus::Disconnected;
                             *reason_clone.lock().unwrap_or_else(|e| e.into_inner()) =

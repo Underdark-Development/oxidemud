@@ -1131,7 +1131,10 @@ pub fn singularize(s: &str) -> String {
 /// a per-ID template. Socials/weather are singleton TOML config; motd/banner
 /// are plain-text assets. See `config_assets` and `new`.
 pub(super) fn is_raw_content_category(category: &str) -> bool {
-    matches!(category, "socials" | "weather" | "motd" | "banner")
+    matches!(
+        category,
+        "socials" | "weather" | "reserved_names" | "motd" | "banner"
+    )
 }
 
 pub(super) fn parse_array_field(field: &str) -> Option<(String, usize)> {

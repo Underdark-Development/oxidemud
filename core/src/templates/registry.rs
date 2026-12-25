@@ -77,6 +77,139 @@ pub struct DerivedIndices {
     pub items_by_set: HashMap<String, Vec<String>>,
     /// Equipment slot name → item template IDs for that slot
     pub items_by_slot: HashMap<String, Vec<String>>,
+    /// Lowercase reserved names blocked for everyone (system, creatures, custom, in-game entities/commands).
+    pub reserved_all: HashSet<String>,
+    /// Lowercase names reserved exclusively for Immortal+ staff accounts.
+    pub reserved_imm_only: HashSet<String>,
+    /// Lowercase prefixes reserved exclusively for Immortal+ staff accounts.
+    pub reserved_imm_prefixes: Vec<String>,
+}
+
+const BUILTIN_RESERVED_SYSTEM: &[&str] = &[
+    "all",
+    "any",
+    "back",
+    "both",
+    "cancel",
+    "corpse",
+    "create",
+    "delete",
+    "done",
+    "each",
+    "everyone",
+    "exit",
+    "group",
+    "guest",
+    "help",
+    "here",
+    "info",
+    "list",
+    "logout",
+    "look",
+    "me",
+    "motd",
+    "myself",
+    "nobody",
+    "none",
+    "nothing",
+    "party",
+    "player",
+    "quit",
+    "random",
+    "remove",
+    "reroll",
+    "reset",
+    "room",
+    "self",
+    "skip",
+    "someone",
+    "something",
+    "target",
+    "undo",
+    "void",
+    "who",
+];
+
+const BUILTIN_RESERVED_IMM_ONLY: &[&str] = &[
+    "admin",
+    "administrator",
+    "builder",
+    "coder",
+    "creator",
+    "deity",
+    "demigod",
+    "dev",
+    "developer",
+    "dm",
+    "gamemaster",
+    "gm",
+    "god",
+    "goddess",
+    "imm",
+    "immortal",
+    "implementor",
+    "mod",
+    "moderator",
+    "operator",
+    "overlord",
+    "overseer",
+    "owner",
+    "root",
+    "server",
+    "staff",
+    "superuser",
+    "sysop",
+    "system",
+    "wiz",
+    "wizard",
+];
+
+const BUILTIN_RESERVED_IMM_PREFIXES: &[&str] =
+    &["admin", "sysop", "staff", "imm", "god", "gm", "mod"];
+
+const RESERVED_STOP_WORDS: &[&str] = &[
+    "the", "and", "for", "from", "with", "into", "onto", "over", "under", "near", "that", "this",
+    "its", "his", "her", "their", "our", "your",
+];
+
+fn insert_reserved_token(set: &mut HashSet<String>, raw: &str) {
+    let trimmed = raw.trim().to_ascii_lowercase();
+    if !trimmed.is_empty() {
+        set.insert(trimmed);
+    }
+}
+
+fn insert_reserved_name_and_words(set: &mut HashSet<String>, id: &str, name: &str) {
+    insert_reserved_token(set, id);
+    insert_reserved_token(set, name);
+    for word in name.split(|c: char| !c.is_ascii_alphanumeric() && c != '\'' && c != '-') {
+        let lower = word
+            .trim_matches(|c| c == '\'' || c == '-')
+            .to_ascii_lowercase();
+        if lower.len() >= 3 && !RESERVED_STOP_WORDS.contains(&lower.as_str()) {
+            set.insert(lower);
+        }
+    }
+}
+
+/// Check built-in reserved names when no `TemplateRegistry` is loaded.
+pub fn is_builtin_reserved_name(name: &str, access_level: crate::AccessLevel) -> bool {
+    let lower = name.trim().to_ascii_lowercase();
+    if BUILTIN_RESERVED_SYSTEM.contains(&lower.as_str()) {
+        return true;
+    }
+    if access_level < crate::AccessLevel::Immortal {
+        if BUILTIN_RESERVED_IMM_ONLY.contains(&lower.as_str()) {
+            return true;
+        }
+        if BUILTIN_RESERVED_IMM_PREFIXES
+            .iter()
+            .any(|p| lower.starts_with(p))
+        {
+            return true;
+        }
+    }
+    false
 }
 
 // ---------------------------------------------------------------------------
@@ -102,6 +235,7 @@ pub struct TemplateRegistry {
     pub recipes: HashMap<String, RecipeDef>,
     pub socials: HashMap<String, SocialDef>,
     pub weather: Option<WeatherConfig>,
+    pub reserved_names: ReservedNamesConfig,
     pub indices: DerivedIndices,
 }
 
@@ -1300,10 +1434,149 @@ impl TemplateRegistry {
             }
         }
 
+        let (reserved_all, reserved_imm_only, reserved_imm_prefixes) =
+            self.compute_reserved_name_indices();
+
         self.indices = DerivedIndices {
             items_by_set,
             items_by_slot,
+            reserved_all,
+            reserved_imm_only,
+            reserved_imm_prefixes,
         };
+    }
+
+    fn compute_reserved_name_indices(&self) -> (HashSet<String>, HashSet<String>, Vec<String>) {
+        let mut reserved_all = HashSet::new();
+        for &w in BUILTIN_RESERVED_SYSTEM {
+            reserved_all.insert(w.to_string());
+        }
+        for entry in self
+            .reserved_names
+            .system
+            .iter()
+            .chain(self.reserved_names.creatures.iter())
+            .chain(self.reserved_names.custom.iter())
+        {
+            insert_reserved_token(&mut reserved_all, entry);
+        }
+
+        // Auto-extract in-game entity & command names from loaded templates.
+        for (id, d) in &self.deities {
+            insert_reserved_name_and_words(&mut reserved_all, id, &d.name);
+        }
+        for (id, m) in &self.mobs {
+            insert_reserved_name_and_words(&mut reserved_all, id, &m.name);
+        }
+        for (id, r) in &self.races {
+            insert_reserved_name_and_words(&mut reserved_all, id, &r.name);
+        }
+        for (id, c) in &self.classes {
+            insert_reserved_name_and_words(&mut reserved_all, id, &c.name);
+        }
+        for (id, f) in &self.factions {
+            insert_reserved_name_and_words(&mut reserved_all, id, &f.name);
+        }
+        for (id, s) in &self.stances {
+            insert_reserved_name_and_words(&mut reserved_all, id, &s.name);
+        }
+        for (area_id, area) in &self.areas {
+            insert_reserved_name_and_words(&mut reserved_all, area_id, &area.name);
+            for (room_id, room) in &area.rooms {
+                insert_reserved_name_and_words(&mut reserved_all, room_id, &room.name);
+                for portal in &room.portals {
+                    insert_reserved_token(&mut reserved_all, &portal.keyword);
+                }
+            }
+        }
+        for (id, skill) in &self.skills {
+            insert_reserved_name_and_words(&mut reserved_all, id, &skill.name);
+        }
+        for (id, social) in &self.socials {
+            insert_reserved_name_and_words(&mut reserved_all, id, &social.name);
+        }
+
+        let mut reserved_imm_only = HashSet::new();
+        for &w in BUILTIN_RESERVED_IMM_ONLY {
+            reserved_imm_only.insert(w.to_string());
+        }
+        for entry in &self.reserved_names.imm_only {
+            insert_reserved_token(&mut reserved_imm_only, entry);
+        }
+
+        let reserved_imm_prefixes: Vec<String> = if self.reserved_names.blocked_prefixes.is_empty()
+        {
+            BUILTIN_RESERVED_IMM_PREFIXES
+                .iter()
+                .map(|s| s.to_string())
+                .collect()
+        } else {
+            self.reserved_names
+                .blocked_prefixes
+                .iter()
+                .map(|s| s.trim().to_ascii_lowercase())
+                .filter(|s| !s.is_empty())
+                .collect()
+        };
+
+        (reserved_all, reserved_imm_only, reserved_imm_prefixes)
+    }
+
+    /// Returns `true` if `name` is reserved for a character created by an account
+    /// with `access_level`. Checks configured lists, auto-extracted template names
+    /// (deities, mobs, races, classes, factions, stances, areas, rooms, portals,
+    /// skills, socials), and dynamic script-registered skills/commands.
+    pub fn is_reserved_character_name(&self, name: &str, access_level: crate::AccessLevel) -> bool {
+        let lower = name.trim().to_ascii_lowercase();
+        if lower.is_empty() {
+            return true;
+        }
+
+        // Check dynamic script-registered skills and direct commands.
+        let hits_dynamic = crate::scripting::with_dynamic_skills(|ds| {
+            ds.direct_commands.contains_key(&lower)
+                || ds.skills.contains_key(&lower)
+                || ds
+                    .skills
+                    .values()
+                    .any(|s| s.name.eq_ignore_ascii_case(&lower))
+        });
+        if hits_dynamic {
+            return true;
+        }
+
+        // If build_indices() hasn't been called (e.g. unit test), compute on the fly.
+        if self.indices.reserved_all.is_empty() {
+            let (all, imm_only, prefixes) = self.compute_reserved_name_indices();
+            if all.contains(&lower) {
+                return true;
+            }
+            if access_level < crate::AccessLevel::Immortal {
+                return imm_only.contains(&lower)
+                    || prefixes
+                        .iter()
+                        .any(|p| !p.is_empty() && lower.starts_with(p));
+            }
+            return false;
+        }
+
+        if self.indices.reserved_all.contains(&lower) {
+            return true;
+        }
+        if access_level < crate::AccessLevel::Immortal {
+            if self.indices.reserved_imm_only.contains(&lower) {
+                return true;
+            }
+            if self
+                .indices
+                .reserved_imm_prefixes
+                .iter()
+                .any(|p| !p.is_empty() && lower.starts_with(p))
+            {
+                return true;
+            }
+        }
+        false
     }
 
     // ── Race helpers ──
@@ -1325,7 +1598,8 @@ impl TemplateRegistry {
             .classes
             .values()
             .filter(|c| {
-                (race.allowed_classes.is_empty() || race.allowed_classes.contains(&c.id))
+                !c.prestige
+                    && (race.allowed_classes.is_empty() || race.allowed_classes.contains(&c.id))
                     && (c.allowed_races.is_empty()
                         || c.allowed_races.contains(&race_id.to_string()))
             })
@@ -1343,10 +1617,9 @@ impl TemplateRegistry {
             .races
             .values()
             .filter(|r| {
-                r.allowed_classes.is_empty()
-                    || class.allowed_races.is_empty()
-                    || (r.allowed_classes.contains(&class_id.to_string())
-                        && class.allowed_races.contains(&r.id.to_string()))
+                (r.allowed_classes.is_empty() || r.allowed_classes.contains(&class_id.to_string()))
+                    && (class.allowed_races.is_empty()
+                        || class.allowed_races.contains(&r.id.to_string()))
             })
             .collect();
         races.sort_by(|a, b| a.id.cmp(&b.id));
@@ -1672,6 +1945,169 @@ mod tests {
         assert_eq!(available.len(), 2);
         assert!(available.iter().any(|c| c.id == "warrior"));
         assert!(available.iter().any(|c| c.id == "mage"));
+    }
+
+    #[test]
+    fn test_available_classes_for_race_excludes_prestige() {
+        let mut reg = TemplateRegistry::new();
+        let mut human = test_race();
+        human.allowed_classes.clear();
+        reg.races.insert("human".into(), human);
+        reg.classes.insert("warrior".into(), test_class());
+        let mut prestige = test_class();
+        prestige.id = "paladin".into();
+        prestige.prestige = true;
+        prestige.allowed_races = vec!["human".into()];
+        reg.classes.insert("paladin".into(), prestige);
+
+        let available = reg.available_classes_for_race("human");
+        assert_eq!(available.len(), 1);
+        assert_eq!(available[0].id, "warrior");
+    }
+
+    #[test]
+    fn test_available_races_for_class_uses_and_logic() {
+        let mut reg = TemplateRegistry::new();
+        let mut human = test_race();
+        human.id = "human".into();
+        human.allowed_classes = vec!["warrior".into()];
+        reg.races.insert("human".into(), human);
+
+        let mut elf = test_race();
+        elf.id = "elf".into();
+        elf.allowed_classes = vec!["mage".into()];
+        reg.races.insert("elf".into(), elf);
+
+        let mut mage = test_class();
+        mage.id = "mage".into();
+        mage.allowed_races = vec!["human".into(), "elf".into()];
+        reg.classes.insert("mage".into(), mage);
+
+        let races = reg.available_races_for_class("mage");
+        assert_eq!(races.len(), 1);
+        assert_eq!(races[0].id, "elf");
+    }
+
+    #[test]
+    fn test_compute_character_attributes_uses_minus_10_baseline() {
+        let race = RaceTemplate {
+            attributes: RaceAttributes {
+                strength: 12,
+                dexterity: 9,
+                intelligence: 10,
+                wisdom: 11,
+                constitution: 12,
+                charisma: 8,
+            },
+            ..test_race()
+        };
+        let mut class = test_class();
+        class.attribute_mods = ClassAttributeMods {
+            strength: 2,
+            dexterity: 0,
+            intelligence: 0,
+            wisdom: 0,
+            constitution: 1,
+            charisma: 0,
+        };
+        let base = crate::Attributes::new(15, 14, 13, 12, 10, 8);
+        let final_attrs = compute_character_attributes(Some(&race), Some(&class), &base);
+        // STR: 15 + (12-10) + 2 = 19, DEX: 14 + (9-10) = 13, INT: 13, WIS: 13, CON: 13, CHA: 6
+        assert_eq!(final_attrs.strength, 19);
+        assert_eq!(final_attrs.dexterity, 13);
+        assert_eq!(final_attrs.intelligence, 13);
+        assert_eq!(final_attrs.wisdom, 13);
+        assert_eq!(final_attrs.constitution, 13);
+        assert_eq!(final_attrs.charisma, 6);
+    }
+
+    #[test]
+    fn test_reserved_character_names_and_imm_bypass() {
+        let mut reg = TemplateRegistry::new();
+        reg.reserved_names = ReservedNamesConfig {
+            system: vec!["void".into()],
+            imm_only: vec!["god".into()],
+            blocked_prefixes: vec!["imm".into(), "admin".into()],
+            creatures: vec!["kobold".into(), "snake".into()],
+            custom: vec!["customban".into()],
+        };
+        reg.deities.insert(
+            "solaris".into(),
+            DeityTemplate {
+                id: "solaris".into(),
+                name: "Solaris".into(),
+                description: String::new(),
+                alignment: None,
+                symbol: String::new(),
+                favored_weapon: None,
+                tenets: vec![],
+                domains: vec![],
+                allowed_races: vec![],
+                allowed_classes: vec![],
+                allowed_alignments: vec![],
+                prayer_effect: None,
+                params: HashMap::new(),
+            },
+        );
+        let mut area = AreaTemplate {
+            id: "starting_vale".into(),
+            name: "The Starting Vale".into(),
+            description: String::new(),
+            level_range: None,
+            flags: vec![],
+            weather_zone: None,
+            no_weather: false,
+            weather_matrix: HashMap::new(),
+            reset_interval: None,
+            credits: None,
+            spawns: vec![],
+            rooms: HashMap::new(),
+        };
+        area.rooms.insert(
+            "riverside".into(),
+            RoomTemplate {
+                id: "riverside".into(),
+                name: "Riverside Crossing".into(),
+                description: String::new(),
+                area: "starting_vale".into(),
+                flags: vec![],
+                exits: HashMap::new(),
+                portals: vec![],
+                content: RoomContent::default(),
+                script: None,
+                allow_revive: false,
+                z: Some(0),
+                no_weather: false,
+                exclude_weather: vec![],
+                additional_weather: HashMap::new(),
+                params: HashMap::new(),
+            },
+        );
+        reg.areas.insert("starting_vale".into(), area);
+        reg.build_indices();
+
+        let player = crate::AccessLevel::Player;
+        let imm = crate::AccessLevel::Immortal;
+
+        // Blocked for everyone
+        assert!(reg.is_reserved_character_name("void", player));
+        assert!(reg.is_reserved_character_name("void", imm));
+        assert!(reg.is_reserved_character_name("Kobold", player));
+        assert!(reg.is_reserved_character_name("snake", imm));
+        assert!(reg.is_reserved_character_name("Solaris", player));
+        assert!(reg.is_reserved_character_name("Riverside", player));
+        assert!(reg.is_reserved_character_name("customban", player));
+
+        // Imm-only and prefix rules
+        assert!(reg.is_reserved_character_name("god", player));
+        assert!(!reg.is_reserved_character_name("god", imm));
+        assert!(reg.is_reserved_character_name("ImmKlanni", player));
+        assert!(!reg.is_reserved_character_name("ImmKlanni", imm));
+        assert!(reg.is_reserved_character_name("AdminBob", player));
+        assert!(!reg.is_reserved_character_name("AdminBob", imm));
+
+        // Normal name allowed
+        assert!(!reg.is_reserved_character_name("Aragorn", player));
     }
 
     #[test]

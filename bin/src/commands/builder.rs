@@ -580,6 +580,13 @@ pub fn cmd_award(
         "You gain {amount} experience points! (Total: {new_xp})"
     ));
 
+    tracing::warn!(
+        target: "audit",
+        executor = ?entity,
+        amount,
+        "Admin XP award executed"
+    );
+
     oxide_server::award_xp(world, entity);
 
     let level = world
@@ -807,6 +814,14 @@ pub fn cmd_force(
         return;
     };
     dispatch.execute(world, &mut mock_conn, cmd_to_run, registry);
+
+    tracing::warn!(
+        target: "audit",
+        executor = ?executor_entity,
+        target = %target_name,
+        command = %cmd_to_run,
+        "Immortal force executed"
+    );
 
     conn.send_line(&format!("You force {target_name} to: {cmd_to_run}"));
     for line in mock_conn.output {
@@ -1383,6 +1398,14 @@ pub fn cmd_purge(
         conn.send_line("Nothing matched to purge.");
         return;
     }
+    tracing::warn!(
+        target: "audit",
+        executor = ?executor,
+        mobs = mob_count,
+        corpses = corpse_count,
+        items = item_count,
+        "Immortal purge executed"
+    );
     let mut msg = format!(
         "Purged {mob_count} mob(s), {corpse_count} corpse(s), and {item_count} floor item(s)."
     );
@@ -1407,7 +1430,7 @@ pub fn cmd_gecho(
         conn.send_line("Usage: gecho <message>");
         return;
     }
-    tracing::warn!(executor = ?conn.entity(), "gecho run: {msg}");
+    tracing::warn!(target: "audit", executor = ?conn.entity(), "gecho run: {msg}");
     let bytes = format!("{msg}\r\n").into_bytes();
     for entity in registry.connected_entities() {
         if let Some(tx) = registry.sender(entity) {
@@ -1631,6 +1654,13 @@ pub fn cmd_teleport(
         }
     }
     let _ = world.insert(target, (core::Dirty,));
+    tracing::warn!(
+        target: "audit",
+        executor = ?conn.entity(),
+        target = %target_name,
+        dest = %dest_name,
+        "Immortal teleport executed"
+    );
     conn.send_line(&format!("You teleported {target_name}."));
 }
 
@@ -1707,6 +1737,13 @@ pub fn cmd_switch(
         from: player_ent,
         to: mob,
     });
+    tracing::info!(
+        target: "audit",
+        executor = ?player_ent,
+        mob = %mob_name,
+        mob_entity = ?mob,
+        "God switched into mob"
+    );
     conn.send_line(&format!("You possess the body of {mob_name}."));
     cmd_look(world, conn, "look", "", _registry);
 }
@@ -1743,6 +1780,13 @@ pub fn cmd_return(
         from: current_ent,
         to: orig,
     });
+    tracing::info!(
+        target: "audit",
+        executor = ?orig,
+        mob = %mob_name,
+        mob_entity = ?current_ent,
+        "God returned from mob"
+    );
     conn.send_line(&format!(
         "You release control of {mob_name} and return to your original form."
     ));
@@ -2412,16 +2456,15 @@ pub fn cmd_portal(
         None => return,
     };
 
-    if core::is_void_room(world, current_room) {
-        conn.send_line(void_guard_message());
-        return;
-    }
-    if !require_preview_for_olc(conn) {
-        return;
-    }
-
     match parts[0] {
         "add" => {
+            if core::is_void_room(world, current_room) {
+                conn.send_line(void_guard_message());
+                return;
+            }
+            if !require_preview_for_olc(conn) {
+                return;
+            }
             if parts.len() < 3 {
                 conn.send_line("Usage: @portal add <target_room_key> <portal_name> [hide/show]");
                 return;
@@ -2502,6 +2545,13 @@ pub fn cmd_portal(
             ));
         }
         "remove" => {
+            if core::is_void_room(world, current_room) {
+                conn.send_line(void_guard_message());
+                return;
+            }
+            if !require_preview_for_olc(conn) {
+                return;
+            }
             if parts.len() < 2 {
                 conn.send_line("Usage: @portal remove <portal_name>");
                 return;
@@ -2543,6 +2593,13 @@ pub fn cmd_portal(
             conn.send_line(&format!("Portal '{}' removed.", portal_name));
         }
         "hide" => {
+            if core::is_void_room(world, current_room) {
+                conn.send_line(void_guard_message());
+                return;
+            }
+            if !require_preview_for_olc(conn) {
+                return;
+            }
             if parts.len() < 2 {
                 conn.send_line("Usage: @portal hide <portal_name>");
                 return;
@@ -2595,6 +2652,13 @@ pub fn cmd_portal(
             conn.send_line(&format!("Portal '{}' is now hidden.", portal_name));
         }
         "show" => {
+            if core::is_void_room(world, current_room) {
+                conn.send_line(void_guard_message());
+                return;
+            }
+            if !require_preview_for_olc(conn) {
+                return;
+            }
             if parts.len() < 2 {
                 conn.send_line("Usage: @portal show <portal_name>");
                 return;
@@ -2713,6 +2777,13 @@ pub fn cmd_portal(
                     }
                 }
                 "edit" => {
+                    if core::is_void_room(world, current_room) {
+                        conn.send_line(void_guard_message());
+                        return;
+                    }
+                    if !require_preview_for_olc(conn) {
+                        return;
+                    }
                     let room_key = world
                         .query_one::<&core::RoomKey>(current_room)
                         .ok()
@@ -2735,6 +2806,13 @@ pub fn cmd_portal(
                     ));
                 }
                 _ => {
+                    if core::is_void_room(world, current_room) {
+                        conn.send_line(void_guard_message());
+                        return;
+                    }
+                    if !require_preview_for_olc(conn) {
+                        return;
+                    }
                     let new_text = parts[2..].join(" ");
                     let room_key = world
                         .query_one::<&core::RoomKey>(current_room)
@@ -4295,7 +4373,10 @@ fn cmd_report_close(
 ) {
     match oxide_data::update_report_status(guard.conn(), id, "closed", notes, Some(staff_name)) {
         Ok(()) => conn.send_line(&format!("Report #{} closed.", id)),
-        Err(e) => conn.send_line(&format!("Error closing report: {e}")),
+        Err(e) => {
+            tracing::error!(report_id = id, error = %e, "Failed to close player report");
+            conn.send_line(&format!("Error closing report: {e}"));
+        }
     }
 }
 
@@ -4308,7 +4389,10 @@ fn cmd_report_reply(
 ) {
     match oxide_data::add_report_reply(guard.conn(), id, staff_name, message) {
         Ok(()) => conn.send_line(&format!("Reply added to report #{}.", id)),
-        Err(e) => conn.send_line(&format!("Error adding reply: {e}")),
+        Err(e) => {
+            tracing::error!(report_id = id, error = %e, "Failed to add reply to player report");
+            conn.send_line(&format!("Error adding reply: {e}"));
+        }
     }
 }
 

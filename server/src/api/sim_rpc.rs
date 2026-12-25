@@ -200,11 +200,20 @@ fn format_loaded_actor(player: &LoadedPlayer) -> String {
     )
 }
 
-async fn run_blocking_sim<F>(work: F) -> Result<serde_json::Value, RpcErrorBody>
+async fn run_blocking_sim<F>(
+    user: &AuthedUser,
+    op: &str,
+    work: F,
+) -> Result<serde_json::Value, RpcErrorBody>
 where
     F: FnOnce() -> Result<String, RpcErrorBody> + Send + 'static,
 {
     if crate::memory::is_under_memory_pressure() {
+        tracing::warn!(
+            user = %user.username,
+            op,
+            "Rejected simulation: memory pressure active"
+        );
         return Err(rpc_error(
             ERR_SIM_BUSY,
             "server temporarily low on memory; simulations paused",
@@ -212,6 +221,11 @@ where
         ));
     }
     let permit = SIM_SEMAPHORE.clone().try_acquire_owned().map_err(|_| {
+        tracing::warn!(
+            user = %user.username,
+            op,
+            "Rejected simulation: concurrency limit reached"
+        );
         rpc_error(
             ERR_SIM_BUSY,
             "simulation server busy: too many concurrent simulations, please retry shortly",
@@ -226,13 +240,25 @@ where
     let output = match tokio::time::timeout(SIM_TIMEOUT, handle).await {
         Ok(Ok(res)) => res?,
         Ok(Err(e)) => {
+            tracing::error!(
+                user = %user.username,
+                op,
+                error = %e,
+                "Simulation task failed"
+            );
             return Err(rpc_error(
                 ERR_INTERNAL,
                 format!("simulation task failed: {e}"),
                 None,
-            ))
+            ));
         }
         Err(_) => {
+            tracing::warn!(
+                user = %user.username,
+                op,
+                timeout_secs = SIM_TIMEOUT.as_secs(),
+                "Simulation timed out"
+            );
             return Err(rpc_error(
                 ERR_SIM_TIMEOUT,
                 format!(
@@ -240,7 +266,7 @@ where
                     SIM_TIMEOUT.as_secs()
                 ),
                 None,
-            ))
+            ));
         }
     };
 
@@ -262,7 +288,7 @@ pub(super) async fn sim_dispatch(
         "loot" => {
             let p: SimulateLootParams = parse_params(params)?;
             let content_dir = require_content_path()?;
-            run_blocking_sim(move || {
+            run_blocking_sim(user, op, move || {
                 let registry = load_cached_merged_registry(&content_dir)?;
                 simulator::simulate_loot(
                     &registry,
@@ -277,7 +303,7 @@ pub(super) async fn sim_dispatch(
         "combat" => {
             let p: SimulateCombatParams = parse_params(params)?;
             let content_dir = require_content_path()?;
-            run_blocking_sim(move || {
+            run_blocking_sim(user, op, move || {
                 let registry = load_cached_merged_registry(&content_dir)?;
                 simulator::simulate_combat(&registry, &p).map_err(sim_err)
             })
@@ -286,7 +312,7 @@ pub(super) async fn sim_dispatch(
         "progression" => {
             let p: SimulateProgressionParams = parse_params(params)?;
             let content_dir = require_content_path()?;
-            run_blocking_sim(move || {
+            run_blocking_sim(user, op, move || {
                 let registry = load_cached_merged_registry(&content_dir)?;
                 simulator::simulate_progression(
                     &registry,
@@ -302,7 +328,7 @@ pub(super) async fn sim_dispatch(
         "gear_loadout" => {
             let p: SimulateGearLoadoutParams = parse_params(params)?;
             let content_dir = require_content_path()?;
-            run_blocking_sim(move || {
+            run_blocking_sim(user, op, move || {
                 let registry = load_cached_merged_registry(&content_dir)?;
                 simulator::simulate_gear_loadout(
                     &registry,
@@ -318,7 +344,7 @@ pub(super) async fn sim_dispatch(
         "ai_wander" => {
             let p: SimulateAiWanderParams = parse_params(params)?;
             let content_dir = require_content_path()?;
-            run_blocking_sim(move || {
+            run_blocking_sim(user, op, move || {
                 let registry = load_cached_merged_registry(&content_dir)?;
                 simulator::simulate_ai_wander(&registry, &p.mob_id, &p.start_room_str, p.ticks)
                     .map_err(sim_err)
@@ -328,7 +354,7 @@ pub(super) async fn sim_dispatch(
         "shop_transaction" => {
             let p: SimulateShopTransactionParams = parse_params(params)?;
             let content_dir = require_content_path()?;
-            run_blocking_sim(move || {
+            run_blocking_sim(user, op, move || {
                 let registry = load_cached_merged_registry(&content_dir)?;
                 simulator::simulate_shop_transaction(&registry, &p.shop_id, &p.item_id)
                     .map_err(sim_err)
@@ -338,7 +364,7 @@ pub(super) async fn sim_dispatch(
         "character_creation" => {
             let p: SimulateCharacterCreationParams = parse_params(params)?;
             let content_dir = require_content_path()?;
-            run_blocking_sim(move || {
+            run_blocking_sim(user, op, move || {
                 let registry = load_cached_merged_registry(&content_dir)?;
                 simulator::simulate_character_creation(&registry, &p).map_err(sim_err)
             })
@@ -351,7 +377,7 @@ pub(super) async fn sim_dispatch(
                 None => None,
             };
             let content_dir = require_content_path()?;
-            run_blocking_sim(move || {
+            run_blocking_sim(user, op, move || {
                 let registry = load_cached_merged_registry(&content_dir)?;
                 let mut player_level = p.player_level.unwrap_or(1);
                 let mut dexterity = p.dexterity.unwrap_or(10);
@@ -392,7 +418,7 @@ pub(super) async fn sim_dispatch(
                 None => None,
             };
             let content_dir = require_content_path()?;
-            run_blocking_sim(move || {
+            run_blocking_sim(user, op, move || {
                 let registry = load_cached_merged_registry(&content_dir)?;
                 let mut sim_params = SimulateSkillUseParams {
                     skill_id: p.skill_id.clone(),
@@ -437,7 +463,7 @@ pub(super) async fn sim_dispatch(
                 None => None,
             };
             let content_dir = require_content_path()?;
-            run_blocking_sim(move || {
+            run_blocking_sim(user, op, move || {
                 let registry = load_cached_merged_registry(&content_dir)?;
                 let mut player_race = p.player_race.unwrap_or_else(|| "human".to_string());
                 let mut player_class = p.player_class.unwrap_or_else(|| "cleric".to_string());
@@ -481,7 +507,7 @@ pub(super) async fn sim_dispatch(
                 None => None,
             };
             let content_dir = require_content_path()?;
-            run_blocking_sim(move || {
+            run_blocking_sim(user, op, move || {
                 let registry = load_cached_merged_registry(&content_dir)?;
                 let mut base_classes = p.base_classes.unwrap_or_default();
                 let mut skill_ranks = p.skill_ranks.unwrap_or_default();
@@ -519,7 +545,7 @@ pub(super) async fn sim_dispatch(
         }
         "group_formation" => {
             let p: SimulateGroupParams = parse_params(params)?;
-            run_blocking_sim(move || {
+            run_blocking_sim(user, op, move || {
                 simulator::simulate_group_formation(&p.formation, &p.members).map_err(sim_err)
             })
             .await
@@ -530,7 +556,7 @@ pub(super) async fn sim_dispatch(
                 Some(name) => Some(load_player_for_sim(user, name).await?),
                 None => None,
             };
-            run_blocking_sim(move || {
+            run_blocking_sim(user, op, move || {
                 let mut current_level = p.current_level.unwrap_or(1);
                 let mut current_xp = p.current_xp.unwrap_or(0);
                 let mut loaded_msg = String::new();

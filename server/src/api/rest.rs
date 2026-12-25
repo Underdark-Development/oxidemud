@@ -120,10 +120,11 @@ pub(super) fn load_player_data_from_db(
             ))
         }
         Err(e) => {
+            tracing::error!(character = %name, error = %e, "Database error loading character state");
             return Err((
                 StatusCode::INTERNAL_SERVER_ERROR,
                 format!("Database error: {e}"),
-            ))
+            ));
         }
     };
 
@@ -279,6 +280,7 @@ pub(super) async fn get_character_state_for_user(
     if !is_imm {
         let char_row = oxide_data::get_character_by_name(db.conn(), name)
             .map_err(|e| {
+                tracing::error!(character = %name, error = %e, "Database error looking up character");
                 (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     format!("Database error: {e}"),
@@ -292,12 +294,24 @@ pub(super) async fn get_character_state_for_user(
             })?;
         if let Ok(Some(acc)) = oxide_data::get_account_by_id(db.conn(), char_row.account_id) {
             if !acc.username.eq_ignore_ascii_case(&user.username) {
+                tracing::warn!(
+                    target: "security",
+                    user = %user.username,
+                    character = %name,
+                    "Rejected cross-account character state inspection"
+                );
                 return Err((
                     StatusCode::FORBIDDEN,
                     "forbidden: players may only inspect their own characters".to_string(),
                 ));
             }
         } else {
+            tracing::warn!(
+                target: "security",
+                user = %user.username,
+                character = %name,
+                "Rejected cross-account character state inspection"
+            );
             return Err((StatusCode::FORBIDDEN, "forbidden".to_string()));
         }
     }
@@ -326,6 +340,7 @@ fn find_player_entity(world: &oxide_core::World, player_name: &str) -> Option<ox
 
 pub(super) async fn imm_put_item_core(
     params: PutItemParams,
+    user: &AuthedUser,
 ) -> Result<serde_json::Value, (StatusCode, String)> {
     let templates = crate::get_templates().ok_or((
         StatusCode::INTERNAL_SERVER_ERROR,
@@ -411,6 +426,15 @@ pub(super) async fn imm_put_item_core(
         let _ = tx.send(msg.into_bytes());
     }
 
+    tracing::info!(
+        target: "audit",
+        user = %user.username,
+        player = %params.player_name,
+        item_template_id = %params.item_template_id,
+        count,
+        "API imm.put_item executed"
+    );
+
     Ok(serde_json::json!({
         "success": true,
         "message": format!("Placed {} (x{}) in {}'s inventory.", item_def.name, count, params.player_name)
@@ -418,13 +442,15 @@ pub(super) async fn imm_put_item_core(
 }
 
 pub(super) async fn imm_put_item(
+    Extension(user): Extension<AuthedUser>,
     Json(params): Json<PutItemParams>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    Ok(Json(imm_put_item_core(params).await?))
+    Ok(Json(imm_put_item_core(params, &user).await?))
 }
 
 pub(super) async fn imm_teleport_core(
     params: TeleportParams,
+    user: &AuthedUser,
 ) -> Result<serde_json::Value, (StatusCode, String)> {
     let templates = crate::get_templates().ok_or((
         StatusCode::INTERNAL_SERVER_ERROR,
@@ -519,6 +545,14 @@ pub(super) async fn imm_teleport_core(
         let _ = execute_forced_command(player_entity, "look").await;
     }
 
+    tracing::info!(
+        target: "audit",
+        user = %user.username,
+        player = %params.player_name,
+        room_key = %params.room_key,
+        "API imm.teleport executed"
+    );
+
     Ok(serde_json::json!({
         "success": true,
         "message": format!("Teleported {} to room key '{}'.", params.player_name, params.room_key)
@@ -526,13 +560,15 @@ pub(super) async fn imm_teleport_core(
 }
 
 pub(super) async fn imm_teleport(
+    Extension(user): Extension<AuthedUser>,
     Json(params): Json<TeleportParams>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    Ok(Json(imm_teleport_core(params).await?))
+    Ok(Json(imm_teleport_core(params, &user).await?))
 }
 
 pub(super) async fn imm_force_command_core(
     params: ForceCommandParams,
+    user: &AuthedUser,
 ) -> Result<serde_json::Value, (StatusCode, String)> {
     if !params.confirm {
         return Err((
@@ -558,6 +594,14 @@ pub(super) async fn imm_force_command_core(
         .await
         .map_err(|e| (e, "Failed to execute forced command".to_string()))?;
 
+    tracing::warn!(
+        target: "audit",
+        user = %user.username,
+        player = %params.player_name,
+        command = %params.command,
+        "API imm.force_command executed"
+    );
+
     Ok(serde_json::json!({
         "success": true,
         "message": format!("Forced {} to run command '{}'.", params.player_name, params.command)
@@ -565,13 +609,15 @@ pub(super) async fn imm_force_command_core(
 }
 
 pub(super) async fn imm_force_command(
+    Extension(user): Extension<AuthedUser>,
     Json(params): Json<ForceCommandParams>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    Ok(Json(imm_force_command_core(params).await?))
+    Ok(Json(imm_force_command_core(params, &user).await?))
 }
 
 pub(super) async fn imm_kick_core(
     params: KickParams,
+    user: &AuthedUser,
 ) -> Result<serde_json::Value, (StatusCode, String)> {
     if !params.confirm {
         return Err((
@@ -625,6 +671,13 @@ pub(super) async fn imm_kick_core(
     }
     let _ = tx.send(payload);
 
+    tracing::warn!(
+        target: "audit",
+        user = %user.username,
+        player = %params.player_name,
+        "API imm.kick executed"
+    );
+
     Ok(serde_json::json!({
         "success": true,
         "message": format!("Kicked player '{}'.", params.player_name)
@@ -632,13 +685,15 @@ pub(super) async fn imm_kick_core(
 }
 
 pub(super) async fn imm_kick(
+    Extension(user): Extension<AuthedUser>,
     Json(params): Json<KickParams>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    Ok(Json(imm_kick_core(params).await?))
+    Ok(Json(imm_kick_core(params, &user).await?))
 }
 
 pub(super) async fn imm_set_stat_core(
     params: SetStatParams,
+    user: &AuthedUser,
 ) -> Result<serde_json::Value, (StatusCode, String)> {
     let world_lock = crate::get_world().ok_or((
         StatusCode::INTERNAL_SERVER_ERROR,
@@ -737,6 +792,14 @@ pub(super) async fn imm_set_stat_core(
 
     let _ = world.insert(entity, (oxide_core::Dirty,));
 
+    tracing::info!(
+        target: "audit",
+        user = %user.username,
+        player = %params.player_name,
+        updated = %updated.join(", "),
+        "API imm.set_stat executed"
+    );
+
     Ok(serde_json::json!({
         "success": true,
         "message": format!("Updated stats for {}: {}", params.player_name, updated.join(", "))
@@ -744,13 +807,15 @@ pub(super) async fn imm_set_stat_core(
 }
 
 pub(super) async fn imm_set_stat(
+    Extension(user): Extension<AuthedUser>,
     Json(params): Json<SetStatParams>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    Ok(Json(imm_set_stat_core(params).await?))
+    Ok(Json(imm_set_stat_core(params, &user).await?))
 }
 
 pub(super) async fn imm_load_mob_core(
     params: LoadMobParams,
+    user: &AuthedUser,
 ) -> Result<serde_json::Value, (StatusCode, String)> {
     let templates = crate::get_templates().ok_or((
         StatusCode::INTERNAL_SERVER_ERROR,
@@ -777,6 +842,14 @@ pub(super) async fn imm_load_mob_core(
     let mob_entity = mob_tpl.spawn(&mut world, target_room, &templates);
     let _ = world.insert(mob_entity, (oxide_core::Dirty,));
 
+    tracing::info!(
+        target: "audit",
+        user = %user.username,
+        room_key = %params.room_key,
+        mob_template_id = %params.mob_template_id,
+        "API imm.load_mob executed"
+    );
+
     Ok(serde_json::json!({
         "success": true,
         "message": format!("Spawned mob '{}' in room '{}'.", mob_tpl.name, params.room_key)
@@ -784,13 +857,15 @@ pub(super) async fn imm_load_mob_core(
 }
 
 pub(super) async fn imm_load_mob(
+    Extension(user): Extension<AuthedUser>,
     Json(params): Json<LoadMobParams>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    Ok(Json(imm_load_mob_core(params).await?))
+    Ok(Json(imm_load_mob_core(params, &user).await?))
 }
 
 pub(super) async fn imm_load_item_core(
     params: LoadItemParams,
+    user: &AuthedUser,
 ) -> Result<serde_json::Value, (StatusCode, String)> {
     let templates = crate::get_templates().ok_or((
         StatusCode::INTERNAL_SERVER_ERROR,
@@ -841,6 +916,15 @@ pub(super) async fn imm_load_item_core(
     }
     let _ = world.insert(item_entity, (oxide_core::Dirty,));
 
+    tracing::info!(
+        target: "audit",
+        user = %user.username,
+        room_key = %params.room_key,
+        item_template_id = %params.item_template_id,
+        count,
+        "API imm.load_item executed"
+    );
+
     Ok(serde_json::json!({
         "success": true,
         "message": format!("Spawned item '{}' (x{}) in room '{}'.", item_def.name, count, params.room_key)
@@ -848,13 +932,15 @@ pub(super) async fn imm_load_item_core(
 }
 
 pub(super) async fn imm_load_item(
+    Extension(user): Extension<AuthedUser>,
     Json(params): Json<LoadItemParams>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    Ok(Json(imm_load_item_core(params).await?))
+    Ok(Json(imm_load_item_core(params, &user).await?))
 }
 
 pub(super) async fn imm_gecho_core(
     params: GechoParams,
+    user: &AuthedUser,
 ) -> Result<serde_json::Value, (StatusCode, String)> {
     let registry_lock = crate::get_registry().ok_or((
         StatusCode::INTERNAL_SERVER_ERROR,
@@ -865,6 +951,13 @@ pub(super) async fn imm_gecho_core(
     let formatted_msg = format!("{}\r\n", params.message);
     reg.broadcast_all(&formatted_msg);
 
+    tracing::warn!(
+        target: "audit",
+        user = %user.username,
+        message = %params.message,
+        "API imm.gecho executed"
+    );
+
     Ok(serde_json::json!({
         "success": true,
         "message": format!("Broadcasted global echo: '{}'", params.message)
@@ -872,13 +965,15 @@ pub(super) async fn imm_gecho_core(
 }
 
 pub(super) async fn imm_gecho(
+    Extension(user): Extension<AuthedUser>,
     Json(params): Json<GechoParams>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    Ok(Json(imm_gecho_core(params).await?))
+    Ok(Json(imm_gecho_core(params, &user).await?))
 }
 
 pub(super) async fn imm_advance_core(
     params: AdvanceParams,
+    user: &AuthedUser,
 ) -> Result<serde_json::Value, (StatusCode, String)> {
     if params.target_level == 0 {
         return Err((
@@ -986,6 +1081,14 @@ pub(super) async fn imm_advance_core(
     }
     let _ = world.insert(entity, (oxide_core::Dirty,));
 
+    tracing::info!(
+        target: "audit",
+        user = %user.username,
+        player = %params.player_name,
+        target_level = params.target_level,
+        "API imm.advance executed"
+    );
+
     Ok(serde_json::json!({
         "success": true,
         "message": format!("Advanced {} to level {}.", params.player_name, params.target_level)
@@ -993,9 +1096,10 @@ pub(super) async fn imm_advance_core(
 }
 
 pub(super) async fn imm_advance(
+    Extension(user): Extension<AuthedUser>,
     Json(params): Json<AdvanceParams>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    Ok(Json(imm_advance_core(params).await?))
+    Ok(Json(imm_advance_core(params, &user).await?))
 }
 
 pub(super) async fn imm_stat_core(
@@ -1081,6 +1185,7 @@ pub(super) async fn imm_stat(
 
 pub(super) async fn imm_heal_core(
     params: HealParams,
+    user: &AuthedUser,
 ) -> Result<serde_json::Value, (StatusCode, String)> {
     let world_lock = crate::get_world().ok_or((
         StatusCode::INTERNAL_SERVER_ERROR,
@@ -1117,6 +1222,13 @@ pub(super) async fn imm_heal_core(
     }
     let _ = world.insert(entity, (oxide_core::Dirty,));
 
+    tracing::info!(
+        target: "audit",
+        user = %user.username,
+        target = %params.target_name,
+        "API imm.heal executed"
+    );
+
     Ok(serde_json::json!({
         "success": true,
         "message": format!("Fully healed target '{}'.", params.target_name)
@@ -1124,13 +1236,15 @@ pub(super) async fn imm_heal_core(
 }
 
 pub(super) async fn imm_heal(
+    Extension(user): Extension<AuthedUser>,
     Json(params): Json<HealParams>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    Ok(Json(imm_heal_core(params).await?))
+    Ok(Json(imm_heal_core(params, &user).await?))
 }
 
 pub(super) async fn imm_damage_core(
     params: DamageParams,
+    user: &AuthedUser,
 ) -> Result<serde_json::Value, (StatusCode, String)> {
     let world_lock = crate::get_world().ok_or((
         StatusCode::INTERNAL_SERVER_ERROR,
@@ -1166,6 +1280,15 @@ pub(super) async fn imm_damage_core(
     }
     let _ = world.insert(entity, (oxide_core::Dirty,));
 
+    tracing::info!(
+        target: "audit",
+        user = %user.username,
+        target = %params.target_name,
+        amount = params.amount,
+        remaining_hp = new_hp,
+        "API imm.damage executed"
+    );
+
     Ok(serde_json::json!({
         "success": true,
         "message": format!("Dealt {} damage to {}. Remaining HP: {}.", params.amount, params.target_name, new_hp)
@@ -1173,13 +1296,15 @@ pub(super) async fn imm_damage_core(
 }
 
 pub(super) async fn imm_damage(
+    Extension(user): Extension<AuthedUser>,
     Json(params): Json<DamageParams>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    Ok(Json(imm_damage_core(params).await?))
+    Ok(Json(imm_damage_core(params, &user).await?))
 }
 
 pub(super) async fn imm_kill_core(
     params: KillParams,
+    user: &AuthedUser,
 ) -> Result<serde_json::Value, (StatusCode, String)> {
     if !params.confirm {
         return Err((
@@ -1237,6 +1362,13 @@ pub(super) async fn imm_kill_core(
     }
     let _ = world.insert(entity, (oxide_core::Dirty,));
 
+    tracing::warn!(
+        target: "audit",
+        user = %user.username,
+        target = %params.target_name,
+        "API imm.kill executed"
+    );
+
     Ok(serde_json::json!({
         "success": true,
         "message": format!("Instantly killed target '{}'.", params.target_name)
@@ -1244,13 +1376,15 @@ pub(super) async fn imm_kill_core(
 }
 
 pub(super) async fn imm_kill(
+    Extension(user): Extension<AuthedUser>,
     Json(params): Json<KillParams>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    Ok(Json(imm_kill_core(params).await?))
+    Ok(Json(imm_kill_core(params, &user).await?))
 }
 
 pub(super) async fn imm_revive_core(
     params: ReviveParams,
+    user: &AuthedUser,
 ) -> Result<serde_json::Value, (StatusCode, String)> {
     let world_lock = crate::get_world().ok_or((
         StatusCode::INTERNAL_SERVER_ERROR,
@@ -1289,6 +1423,13 @@ pub(super) async fn imm_revive_core(
     }
     let _ = world.insert(entity, (oxide_core::Dirty,));
 
+    tracing::info!(
+        target: "audit",
+        user = %user.username,
+        target = %params.target_name,
+        "API imm.revive executed"
+    );
+
     Ok(serde_json::json!({
         "success": true,
         "message": format!("Revived target '{}'.", params.target_name)
@@ -1296,13 +1437,15 @@ pub(super) async fn imm_revive_core(
 }
 
 pub(super) async fn imm_revive(
+    Extension(user): Extension<AuthedUser>,
     Json(params): Json<ReviveParams>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    Ok(Json(imm_revive_core(params).await?))
+    Ok(Json(imm_revive_core(params, &user).await?))
 }
 
 pub(super) async fn imm_set_alignment_core(
     params: SetAlignmentParams,
+    user: &AuthedUser,
 ) -> Result<serde_json::Value, (StatusCode, String)> {
     let world_lock = crate::get_world().ok_or((
         StatusCode::INTERNAL_SERVER_ERROR,
@@ -1341,6 +1484,14 @@ pub(super) async fn imm_set_alignment_core(
     }
     let _ = world.insert(entity, (oxide_core::Dirty,));
 
+    tracing::info!(
+        target: "audit",
+        user = %user.username,
+        player = %params.player_name,
+        alignment = %params.alignment,
+        "API imm.set_alignment executed"
+    );
+
     Ok(serde_json::json!({
         "success": true,
         "message": format!("Set alignment of {} to '{}'.", params.player_name, params.alignment)
@@ -1348,13 +1499,15 @@ pub(super) async fn imm_set_alignment_core(
 }
 
 pub(super) async fn imm_set_alignment(
+    Extension(user): Extension<AuthedUser>,
     Json(params): Json<SetAlignmentParams>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    Ok(Json(imm_set_alignment_core(params).await?))
+    Ok(Json(imm_set_alignment_core(params, &user).await?))
 }
 
 pub(super) async fn imm_set_faction_core(
     params: SetFactionParams,
+    user: &AuthedUser,
 ) -> Result<serde_json::Value, (StatusCode, String)> {
     let world_lock = crate::get_world().ok_or((
         StatusCode::INTERNAL_SERVER_ERROR,
@@ -1383,6 +1536,15 @@ pub(super) async fn imm_set_faction_core(
     }
     let _ = world.insert(entity, (oxide_core::Dirty,));
 
+    tracing::info!(
+        target: "audit",
+        user = %user.username,
+        player = %params.player_name,
+        faction_id = %params.faction_id,
+        standing = params.standing,
+        "API imm.set_faction executed"
+    );
+
     Ok(serde_json::json!({
         "success": true,
         "message": format!("Set {}'s faction standing with '{}' to {}.", params.player_name, params.faction_id, params.standing)
@@ -1390,13 +1552,15 @@ pub(super) async fn imm_set_faction_core(
 }
 
 pub(super) async fn imm_set_faction(
+    Extension(user): Extension<AuthedUser>,
     Json(params): Json<SetFactionParams>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    Ok(Json(imm_set_faction_core(params).await?))
+    Ok(Json(imm_set_faction_core(params, &user).await?))
 }
 
 pub(super) async fn imm_purge_room_core(
     params: PurgeRoomParams,
+    user: &AuthedUser,
 ) -> Result<serde_json::Value, (StatusCode, String)> {
     if !params.confirm {
         return Err((
@@ -1454,6 +1618,14 @@ pub(super) async fn imm_purge_room_core(
         let _ = world.despawn(*e);
     }
 
+    tracing::warn!(
+        target: "audit",
+        user = %user.username,
+        room_key = %params.room_key,
+        count,
+        "API imm.purge_room executed"
+    );
+
     Ok(serde_json::json!({
         "success": true,
         "message": format!("Purged {} NPC(s) from room '{}'.", count, params.room_key)
@@ -1461,9 +1633,10 @@ pub(super) async fn imm_purge_room_core(
 }
 
 pub(super) async fn imm_purge_room(
+    Extension(user): Extension<AuthedUser>,
     Json(params): Json<PurgeRoomParams>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    Ok(Json(imm_purge_room_core(params).await?))
+    Ok(Json(imm_purge_room_core(params, &user).await?))
 }
 
 pub(super) async fn imm_shutdown_core(
@@ -1484,7 +1657,9 @@ pub(super) async fn imm_shutdown_core(
             format!("Failed to request shutdown: {e}"),
         )
     })?;
-    tracing::info!(
+    tracing::warn!(
+        target: "audit",
+        user = %user.username,
         delay_secs = delay.as_secs(),
         "Server shutdown requested via API"
     );

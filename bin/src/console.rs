@@ -847,6 +847,14 @@ async fn cmd_apikey_generate(
         &scope_refs,
     ) {
         Ok(()) => {
+            tracing::warn!(
+                target: "audit",
+                action = "apikey_generate",
+                username = %account.username,
+                scopes = %scopes.join(","),
+                expires = ?expires_at,
+                "Console generated API key"
+            );
             println!("New API key generated successfully:");
             println!("  User:        {}", account.username);
             println!("  Access Tier: {}", account.access_level);
@@ -949,7 +957,15 @@ async fn cmd_apikey_revoke(key: &str) {
     let conn = db.lock().await;
     match oxide_data::revoke_api_key(conn.conn(), key) {
         Ok(0) => println!("API key not found."),
-        Ok(n) => println!("Revoked {n} API key(s)."),
+        Ok(n) => {
+            tracing::warn!(
+                target: "audit",
+                action = "apikey_revoke",
+                count = n,
+                "Console revoked API key(s)"
+            );
+            println!("Revoked {n} API key(s).");
+        }
         Err(e) => println!("Database error: {e}"),
     }
 }
@@ -969,7 +985,15 @@ async fn cmd_apikey_scope_add(key: &str, scope: &str) {
 
     let conn = db.lock().await;
     match oxide_data::add_api_key_scope(conn.conn(), key, scope) {
-        Ok(()) => println!("Added scope '{scope}' to key."),
+        Ok(()) => {
+            tracing::warn!(
+                target: "audit",
+                action = "apikey_scope_add",
+                scope = scope,
+                "Console added API key scope"
+            );
+            println!("Added scope '{scope}' to key.");
+        }
         Err(e) => println!("Database error: {e}"),
     }
 }
@@ -985,7 +1009,15 @@ async fn cmd_apikey_scope_remove(key: &str, scope: &str) {
 
     let conn = db.lock().await;
     match oxide_data::remove_api_key_scope(conn.conn(), key, scope) {
-        Ok(()) => println!("Removed scope '{scope}' from key."),
+        Ok(()) => {
+            tracing::warn!(
+                target: "audit",
+                action = "apikey_scope_remove",
+                scope = scope,
+                "Console removed API key scope"
+            );
+            println!("Removed scope '{scope}' from key.");
+        }
         Err(e) => println!("Database error: {e}"),
     }
 }
@@ -1117,6 +1149,13 @@ async fn cmd_account_create(args: &str) {
                     return;
                 }
             }
+            tracing::warn!(
+                target: "audit",
+                action = "account_create",
+                username = username,
+                access_level = normalized_level,
+                "Console created account"
+            );
             println!(
                 "Account '{username}' created successfully with access level '{normalized_level}'."
             );
@@ -1267,6 +1306,12 @@ async fn cmd_kick(args: &str) {
     if let Some(entity) = target_entity {
         if let Some(tx) = registry.sender(entity) {
             let _ = tx.send(b"\x00\xFFKICK\x00".to_vec());
+            tracing::warn!(
+                target: "audit",
+                action = "kick",
+                target = %target_char_name,
+                "Console kicked player"
+            );
             println!("Kicked online player/character '{target_char_name}'.");
             let _ = world.insert(entity, (Dirty,));
         } else {

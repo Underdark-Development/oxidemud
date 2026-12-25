@@ -626,6 +626,9 @@ pub(super) fn try_parse_category(
         >(content)
         .map(|_| ()),
         "weather" => toml::from_str::<oxide_core::templates::WeatherConfig>(content).map(|_| ()),
+        "reserved_names" => {
+            toml::from_str::<oxide_core::templates::ReservedNamesConfig>(content).map(|_| ())
+        }
         _ => return None,
     };
     Some(parsed)
@@ -689,6 +692,10 @@ pub(super) fn try_parse_category_versioned(
             parse_versioned_toml::<oxide_core::templates::WeatherConfig>(category, content)
                 .map(|_| ())
         }
+        "reserved_names" => {
+            parse_versioned_toml::<oxide_core::templates::ReservedNamesConfig>(category, content)
+                .map(|_| ())
+        }
         _ => return None,
     };
     Some(parsed)
@@ -715,6 +722,7 @@ pub(super) fn category_type_label(category: &str) -> Option<&'static str> {
         "deities" => Some("DeityTemplate"),
         "socials" => Some("socials.toml"),
         "weather" => Some("WeatherConfig"),
+        "reserved_names" => Some("ReservedNamesConfig"),
         _ => None,
     }
 }

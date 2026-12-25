@@ -27,6 +27,11 @@ pub(super) fn reject_final_symlink(resolved: &FsPath, rel: &str) -> Result<(), R
         .map(|m| m.file_type().is_symlink())
         .unwrap_or(false)
     {
+        tracing::warn!(
+            target: "security",
+            path = %rel,
+            "Blocked symlink escape in content path"
+        );
         return Err(rpc_error(
             ERR_CONTENT_VALIDATION,
             format!("refusing to operate through a symlink: {rel}"),
@@ -85,6 +90,7 @@ pub(super) async fn content_snapshot_method(
         tokio::task::spawn_blocking(move || super::staging::snapshot_merged_sync(&content_dir))
             .await
             .map_err(|e| {
+                tracing::error!(error = %e, "content.snapshot task failed");
                 rpc_error(
                     ERR_INTERNAL,
                     format!("content snapshot task failed: {e}"),
@@ -117,6 +123,7 @@ pub(super) async fn content_status_method(
     let mut val = tokio::task::spawn_blocking(move || super::staging::status_sync(&content_dir))
         .await
         .map_err(|e| {
+            tracing::error!(error = %e, "content.status task failed");
             rpc_error(
                 ERR_INTERNAL,
                 format!("content status task failed: {e}"),
@@ -182,6 +189,7 @@ pub(super) async fn content_discard_method(
     tokio::task::spawn_blocking(move || super::staging::discard_staged_sync(&content_dir))
         .await
         .map_err(|e| {
+            tracing::error!(error = %e, "content.discard task failed");
             rpc_error(
                 ERR_INTERNAL,
                 format!("content discard task failed: {e}"),
@@ -206,6 +214,11 @@ pub(super) fn resolve_content_path(
     }
     let p = FsPath::new(rel);
     if p.is_absolute() {
+        tracing::warn!(
+            target: "security",
+            path = %rel,
+            "Blocked invalid or traversing content path"
+        );
         return Err(rpc_error(
             ERR_INVALID_PARAMS,
             "path must be relative to the content directory",
@@ -215,6 +228,11 @@ pub(super) fn resolve_content_path(
     if p.components()
         .any(|c| matches!(c, std::path::Component::ParentDir))
     {
+        tracing::warn!(
+            target: "security",
+            path = %rel,
+            "Blocked invalid or traversing content path"
+        );
         return Err(rpc_error(
             ERR_INVALID_PARAMS,
             "path traversal is not allowed",
@@ -318,7 +336,10 @@ pub(super) async fn content_read_method(
     let rel_owned = rel.to_string();
     tokio::task::spawn_blocking(move || super::staging::read_merged_sync(&content_dir, &rel_owned))
         .await
-        .map_err(|e| rpc_error(ERR_INTERNAL, format!("content read task failed: {e}"), None))?
+        .map_err(|e| {
+            tracing::error!(error = %e, "content.read task failed");
+            rpc_error(ERR_INTERNAL, format!("content read task failed: {e}"), None)
+        })?
 }
 
 /// `content.list` — params `{ category?, include_content? }`. Recursively lists template and script files
@@ -364,16 +385,23 @@ pub(super) async fn content_list_method(
         super::staging::list_merged_sync(&content_dir, category.as_deref(), include_content)
     })
     .await
-    .map_err(|e| rpc_error(ERR_INTERNAL, format!("content list task failed: {e}"), None))?
+    .map_err(|e| {
+        tracing::error!(error = %e, "content.list task failed");
+        rpc_error(ERR_INTERNAL, format!("content list task failed: {e}"), None)
+    })?
 }
 
 /// `content.write` — params `{ path, content }`. Validates against the merged
 /// `committed + .staging` tree and writes to the staging overlay.
 pub(super) async fn content_write_method(
-    _user: &AuthedUser,
+    user: &AuthedUser,
     req: &RpcRequest,
 ) -> Result<serde_json::Value, RpcErrorBody> {
     if crate::memory::is_under_memory_pressure() {
+        tracing::warn!(
+            user = %user.username,
+            "Rejected content.write: memory pressure active"
+        );
         return Err(rpc_error(
             ERR_SIM_BUSY,
             "server temporarily low on memory; staging writes paused",
@@ -423,6 +451,7 @@ pub(super) async fn content_write_method(
     })
     .await
     .map_err(|e| {
+        tracing::error!(error = %e, "content.write task failed");
         rpc_error(
             ERR_INTERNAL,
             format!("content write task failed: {e}"),
@@ -463,6 +492,7 @@ pub(super) async fn content_delete_method(
     tokio::task::spawn_blocking(move || super::staging::stage_delete_sync(&content_dir, &rel))
         .await
         .map_err(|e| {
+            tracing::error!(error = %e, "content.delete task failed");
             rpc_error(
                 ERR_INTERNAL,
                 format!("content delete task failed: {e}"),
@@ -540,6 +570,7 @@ pub(super) async fn content_delete_batch_method(
     })
     .await
     .map_err(|e| {
+        tracing::error!(error = %e, "content.delete_batch task failed");
         rpc_error(
             ERR_INTERNAL,
             format!("content delete_batch task failed: {e}"),

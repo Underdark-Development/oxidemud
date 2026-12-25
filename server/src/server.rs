@@ -12,6 +12,7 @@ use tokio::sync::{Mutex, Notify};
 const LOGIN_READ_TIMEOUT: Duration = Duration::from_secs(60);
 const POST_AUTH_LOGIN_READ_TIMEOUT: Duration = Duration::from_secs(600);
 const MAX_LOGIN_LINE_LENGTH: usize = 256;
+const MAX_POST_AUTH_LOGIN_LINE_LENGTH: usize = 1024;
 
 use crate::cmd::{Command, CommandDispatch};
 use crate::connection::{Connection, TelnetConnection};
@@ -363,8 +364,8 @@ impl Server {
             std::thread::spawn(move || {
                 use notify::{Config, RecommendedWatcher, RecursiveMode, Watcher};
 
-                let event_handler = move |res: Result<notify::Event, notify::Error>| {
-                    if let Ok(event) = res {
+                let event_handler = move |res: Result<notify::Event, notify::Error>| match res {
+                    Ok(event) => {
                         for path in event.paths {
                             if path
                                 .extension()
@@ -374,19 +375,27 @@ impl Server {
                             }
                         }
                     }
+                    Err(e) => {
+                        tracing::warn!(error = %e, "Content file watcher error");
+                    }
                 };
 
-                if let Ok(mut watcher) = RecommendedWatcher::new(event_handler, Config::default()) {
-                    if let Err(e) = watcher.watch(&watcher_path, RecursiveMode::Recursive) {
-                        tracing::error!(
-                            "Failed to start RecommendedWatcher on {:?}: {}",
-                            watcher_path,
-                            e
-                        );
-                    } else {
-                        loop {
-                            std::thread::sleep(Duration::from_secs(3600));
+                match RecommendedWatcher::new(event_handler, Config::default()) {
+                    Ok(mut watcher) => {
+                        if let Err(e) = watcher.watch(&watcher_path, RecursiveMode::Recursive) {
+                            tracing::error!(
+                                "Failed to start RecommendedWatcher on {:?}: {}",
+                                watcher_path,
+                                e
+                            );
+                        } else {
+                            loop {
+                                std::thread::sleep(Duration::from_secs(3600));
+                            }
                         }
+                    }
+                    Err(e) => {
+                        tracing::error!(error = %e, "Failed to initialize content file watcher");
                     }
                 }
             });
@@ -735,6 +744,8 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
     let _cleanup_guard = CleanupDoneGuard(cleanup_done.clone());
     let mut authenticated_account_id: Option<i64> = None;
     let mut active_editor: Option<crate::LineEditorSession> = None;
+    let mut last_echo_hidden = false;
+    let mut naws_received = false;
 
     let conn_id_clone = conn_id.clone();
     let output_handle = tokio::spawn(async move {
@@ -813,10 +824,25 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
         send_server_greeting(&mut conn, &reg, &w);
     }
     let prompt_msgs = login_flow
-        .show_state_prompt(db.as_deref(), templates.as_deref(), conn.screen_width())
+        .show_state_prompt(
+            db.as_deref(),
+            templates.as_deref(),
+            Some(&world),
+            conn.screen_width(),
+        )
         .await;
-    for msg in &prompt_msgs {
-        conn.send_line(msg);
+    send_login_lines(&mut conn, &prompt_msgs);
+    let desired_echo = login_flow.expects_hidden_input();
+    if desired_echo != last_echo_hidden {
+        conn.set_echo(desired_echo);
+        last_echo_hidden = desired_echo;
+    }
+    if login_flow.take_disconnect() {
+        tracing::info!("Connection ({conn_id}) dropped: login flow requested disconnect");
+        conn.disconnect();
+        drop(output_tx);
+        let _ = output_handle.await;
+        return;
     }
 
     let telnet_reader = TelnetReader::new(reader_half);
@@ -843,17 +869,22 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
                 break;
             }
             _ = slow_disconnect.notified() => {
-                tracing::warn!("Connection ({conn_id}) disconnected: outbound queue overflow (slow consumer)");
+                tracing::warn!(conn_id, ip = ?peer_ip, "Connection disconnected: outbound queue overflow (slow consumer)");
                 conn.disconnect();
                 break;
             }
             res = async {
                 if is_login_state {
+                    let max_len = if is_pre_auth {
+                        MAX_LOGIN_LINE_LENGTH + 2
+                    } else {
+                        MAX_POST_AUTH_LOGIN_LINE_LENGTH + 2
+                    };
                     let bounded_future = read_line_bounded(
                         &mut buf_reader,
                         &mut raw_line,
                         &mut line,
-                        MAX_LOGIN_LINE_LENGTH + 2,
+                        max_len,
                     );
                     let timeout_dur = if is_pre_auth {
                         LOGIN_READ_TIMEOUT
@@ -906,7 +937,6 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
         }
         match read_result {
             Ok(0) => {
-                tracing::info!("Connection ({conn_id}) closed");
                 break;
             }
             Ok(_) => {
@@ -920,6 +950,8 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
                             if opt == crate::telnet::constants::NAWS && params.len() >= 4 {
                                 let width = ((params[0] as u16) << 8) | (params[1] as u16);
                                 conn.set_screen_width(width);
+                                login_flow.client_screen_width = width;
+                                naws_received = true;
                                 if let Some(entity) = conn.entity() {
                                     if world_lock.is_none() {
                                         world_lock = Some(world.lock().await);
@@ -947,18 +979,30 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
                     line.trim_end_matches(&['\r', '\n'][..]),
                 );
                 let trimmed = sanitized_line.as_str();
-                if is_login_state
-                    && (line_too_long.is_some() || trimmed.len() > MAX_LOGIN_LINE_LENGTH)
+                if is_pre_auth && (line_too_long.is_some() || trimmed.len() > MAX_LOGIN_LINE_LENGTH)
                 {
                     conn.send_line("\r\nInput too long.");
                     login_flow.strikes += 1;
                     let saw_newline = line_too_long.unwrap_or(true);
                     if !saw_newline || login_flow.strikes >= 3 {
                         conn.send_line("Too many failed attempts. Disconnecting.");
-                        tracing::info!("Connection ({conn_id}) dropped: too many failed attempts (input too long)");
+                        tracing::warn!(
+                            target: "security",
+                            conn_id,
+                            ip = ?peer_ip,
+                            "Connection dropped: too many failed attempts (input too long)"
+                        );
                         conn.disconnect();
                         break;
                     }
+                    continue;
+                }
+
+                if is_login_state
+                    && !is_pre_auth
+                    && (line_too_long.is_some() || trimmed.len() > MAX_POST_AUTH_LOGIN_LINE_LENGTH)
+                {
+                    conn.send_line("\r\nInput too long (max 1024 bytes per line).");
                     continue;
                 }
 
@@ -968,8 +1012,12 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
                     let saw_newline = line_too_long.unwrap_or(true);
                     if !saw_newline {
                         conn.send_line("\r\nInput too long. Disconnecting.");
-                        tracing::info!(
-                            "Connection ({conn_id}) dropped: unbounded playing line exceeded {MAX_PLAYING_LINE_LENGTH} bytes"
+                        tracing::warn!(
+                            target: "security",
+                            conn_id,
+                            ip = ?peer_ip,
+                            max_bytes = MAX_PLAYING_LINE_LENGTH,
+                            "Connection dropped: unbounded playing line exceeded limit"
                         );
                         conn.disconnect();
                         break;
@@ -990,7 +1038,10 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
                         if should_disconnect {
                             conn.send_line("Flooding detected. Disconnecting.");
                             tracing::warn!(
-                                "Connection ({conn_id}) disconnected for command flooding"
+                                target: "security",
+                                conn_id,
+                                ip = ?peer_ip,
+                                "Connection disconnected for command flooding"
                             );
                             conn.disconnect();
                             break;
@@ -1117,11 +1168,15 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
                             .show_state_prompt(
                                 db.as_deref(),
                                 templates.as_deref(),
+                                Some(&world),
                                 conn.screen_width(),
                             )
                             .await;
-                        for msg in &prompt_msgs {
-                            conn.send_line(msg);
+                        send_login_lines(&mut conn, &prompt_msgs);
+                        let desired_echo = login_flow.expects_hidden_input();
+                        if desired_echo != last_echo_hidden {
+                            conn.set_echo(desired_echo);
+                            last_echo_hidden = desired_echo;
                         }
                         continue;
                     }
@@ -1226,16 +1281,7 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
                         )
                         .await;
 
-                    let echo = login_flow.take_echo();
-                    if echo {
-                        conn.set_echo(true);
-                    } else {
-                        conn.set_echo(false);
-                    }
-
-                    for msg in &msgs {
-                        conn.send_line(msg);
-                    }
+                    send_login_lines(&mut conn, &msgs);
 
                     if login_flow.take_entity_just_spawned() {
                         let mut w = world.lock().await;
@@ -1261,9 +1307,15 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
                                 &player_name,
                             );
 
-                            if let Ok(mut q) = w.query_one::<&Player>(entity) {
+                            if !naws_received {
+                                if let Ok(mut q) = w.query_one::<&Player>(entity) {
+                                    if let Some(player) = q.get() {
+                                        conn.set_screen_width(player.screen_width);
+                                    }
+                                }
+                            } else if let Ok(mut q) = w.query_one::<&mut Player>(entity) {
                                 if let Some(player) = q.get() {
-                                    conn.set_screen_width(player.screen_width);
+                                    player.screen_width = conn.screen_width();
                                 }
                             }
                             if let Ok(mut q) = w.query_one::<&oxide_core::AccessLevel>(entity) {
@@ -1291,10 +1343,23 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
                                 let db_guard = db.lock().await;
                                 let conn_db = db_guard.conn();
                                 match oxide_data::load_channel_prefs(conn_db, player_db_id) {
-                                    Ok(Some(json)) => {
-                                        serde_json::from_str(&json).unwrap_or_default()
+                                    Ok(Some(json)) => serde_json::from_str(&json).unwrap_or_else(|e| {
+                                        tracing::warn!(
+                                            player_db_id,
+                                            error = %e,
+                                            "Failed to deserialize channel_prefs JSON; using defaults"
+                                        );
+                                        oxide_core::ChannelPrefs::default()
+                                    }),
+                                    Ok(None) => oxide_core::ChannelPrefs::default(),
+                                    Err(e) => {
+                                        tracing::warn!(
+                                            player_db_id,
+                                            error = %e,
+                                            "Failed to load channel_prefs from DB; using defaults"
+                                        );
+                                        oxide_core::ChannelPrefs::default()
                                     }
-                                    _ => oxide_core::ChannelPrefs::default(),
                                 }
                             } else {
                                 oxide_core::ChannelPrefs::default()
@@ -1306,10 +1371,23 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
                                 let db_guard = db.lock().await;
                                 let conn_db = db_guard.conn();
                                 match oxide_data::load_player_aliases(conn_db, player_db_id) {
-                                    Ok(Some(json)) => {
-                                        serde_json::from_str(&json).unwrap_or_default()
+                                    Ok(Some(json)) => serde_json::from_str(&json).unwrap_or_else(|e| {
+                                        tracing::warn!(
+                                            player_db_id,
+                                            error = %e,
+                                            "Failed to deserialize player aliases JSON; using defaults"
+                                        );
+                                        oxide_core::Aliases::default()
+                                    }),
+                                    Ok(None) => oxide_core::Aliases::default(),
+                                    Err(e) => {
+                                        tracing::warn!(
+                                            player_db_id,
+                                            error = %e,
+                                            "Failed to load player aliases from DB; using defaults"
+                                        );
+                                        oxide_core::Aliases::default()
                                     }
-                                    _ => oxide_core::Aliases::default(),
                                 }
                             } else {
                                 oxide_core::Aliases::default()
@@ -1354,6 +1432,9 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
                             let mut reg = registry.lock().await;
                             reg.remove_account_session(old_aid, &conn_id);
                         }
+                        if login_flow.account_id.is_none() {
+                            conn.set_access_level(oxide_core::AccessLevel::Player);
+                        }
                         if let Some(new_aid) = login_flow.account_id {
                             let account_access = if let Some(ref db_arc) = db {
                                 let db_guard = db_arc.lock().await;
@@ -1388,15 +1469,29 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
                                 authenticated_account_id = Some(new_aid);
                                 if !replaced.is_empty() {
                                     for old in replaced {
+                                        tracing::info!(
+                                            account_id = new_aid,
+                                            new_conn_id = %conn_id,
+                                            old_conn_id = %old.conn_id,
+                                            "Account session replaced by new login"
+                                        );
                                         let _ = old.tx.send(
                                             b"\x00\xFFCLOSE:Your account has been logged in from another location."
                                                 .to_vec(),
                                         );
-                                        let _ = tokio::time::timeout(
+                                        if tokio::time::timeout(
                                             Duration::from_secs(3),
                                             old.cleanup_done.notified(),
                                         )
-                                        .await;
+                                        .await
+                                        .is_err()
+                                        {
+                                            tracing::warn!(
+                                                account_id = new_aid,
+                                                old_conn_id = %old.conn_id,
+                                                "Timed out waiting for replaced account session cleanup"
+                                            );
+                                        }
                                     }
                                     conn.send_line("Your previous session was disconnected.");
                                 }
@@ -1408,11 +1503,25 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
                         .show_state_prompt(
                             db_clone.as_deref(),
                             templates.as_deref(),
+                            Some(&world),
                             conn.screen_width(),
                         )
                         .await;
-                    for msg in &prompt_msgs {
-                        conn.send_line(msg);
+                    send_login_lines(&mut conn, &prompt_msgs);
+
+                    let desired_echo =
+                        !login_flow.state().is_playing() && login_flow.expects_hidden_input();
+                    if desired_echo != last_echo_hidden {
+                        conn.set_echo(desired_echo);
+                        last_echo_hidden = desired_echo;
+                    }
+
+                    if login_flow.take_disconnect() {
+                        tracing::info!(
+                            "Connection ({conn_id}) dropped: login flow requested disconnect"
+                        );
+                        conn.disconnect();
+                        break;
                     }
                 }
             }
@@ -1501,12 +1610,26 @@ pub(crate) async fn despawn_saved_player_entity(
                 .ok()
                 .and_then(|mut q| q.get().map(|sk| sk.0.clone()))
             {
-                let _ = oxide_data::update_character_current_room_key(
+                if let Err(e) = oxide_data::update_character_current_room_key(
                     db_guard.conn(),
                     db_id.0,
                     &room_key,
-                );
-                let _ = oxide_data::update_character_last_seen(db_guard.conn(), db_id.0);
+                ) {
+                    tracing::error!(
+                        reason_tag,
+                        db_id = db_id.0,
+                        error = %e,
+                        "Failed to update character current_room_key on disconnect"
+                    );
+                }
+                if let Err(e) = oxide_data::update_character_last_seen(db_guard.conn(), db_id.0) {
+                    tracing::error!(
+                        reason_tag,
+                        db_id = db_id.0,
+                        error = %e,
+                        "Failed to update character last_seen on disconnect"
+                    );
+                }
             }
         }
     }
@@ -1763,6 +1886,26 @@ fn format_uptime() -> String {
     format!("Uptime: {days}d {hours}h {minutes}m {seconds}s")
 }
 
+fn send_login_lines(conn: &mut dyn Connection, lines: &[String]) {
+    let ansi = conn.flags().has(crate::connection::ConnectionFlag::Ansi);
+    let allow_blink = conn.flags().has(crate::connection::ConnectionFlag::Blink);
+    for line in lines {
+        let rich = oxide_core::format::parse_tags(line);
+        conn.send_line(&rich.render(ansi, allow_blink));
+    }
+}
+
+/// Check whether `name` collides with a built-in engine command or alias.
+pub(crate) fn is_registered_command_name(name: &str) -> bool {
+    let Some(dispatch) = COMMANDS.get() else {
+        return false;
+    };
+    dispatch.commands.iter().any(|cmd| {
+        cmd.name.eq_ignore_ascii_case(name)
+            || cmd.aliases.iter().any(|a| a.eq_ignore_ascii_case(name))
+    })
+}
+
 fn send_server_greeting(conn: &mut dyn Connection, registry: &ConnectionRegistry, world: &World) {
     let ansi = conn.flags().has(crate::connection::ConnectionFlag::Ansi);
     let allow_blink = conn.flags().has(crate::connection::ConnectionFlag::Blink);
@@ -1796,7 +1939,8 @@ fn send_server_greeting(conn: &mut dyn Connection, registry: &ConnectionRegistry
     conn.send_line(&format!("{} - powered by OxideMUD {}", realm_id, version));
 
     let uptime = format_uptime();
-    let current_conns = registry.player_count();
+    let current_conns =
+        registry.visible_player_count(world, oxide_core::AccessLevel::Player, false);
     let max_conns = config.max_clients;
     let room_count = world
         .query::<&oxide_core::RoomKey>()
@@ -1936,8 +2080,26 @@ pub fn award_xp(world: &mut World, entity: Entity) -> Vec<String> {
         if let Some(conn_db) = conn_db {
             if let Ok(mut q) = world.query_one::<&oxide_core::DbId>(entity) {
                 if let Some(db_id) = q.get() {
-                    let _ = oxide_data::save_level_component(conn_db, db_id.0, new_level as i64);
-                    let _ = oxide_data::save_experience_component(conn_db, db_id.0, excess as i64);
+                    if let Err(e) =
+                        oxide_data::save_level_component(conn_db, db_id.0, new_level as i64)
+                    {
+                        tracing::error!(
+                            db_id = db_id.0,
+                            new_level,
+                            error = %e,
+                            "Failed to persist level-up level component"
+                        );
+                    }
+                    if let Err(e) =
+                        oxide_data::save_experience_component(conn_db, db_id.0, excess as i64)
+                    {
+                        tracing::error!(
+                            db_id = db_id.0,
+                            excess,
+                            error = %e,
+                            "Failed to persist level-up experience component"
+                        );
+                    }
                 }
             }
         }

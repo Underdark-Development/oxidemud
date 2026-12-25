@@ -4,10 +4,20 @@ use std::sync::Arc;
 pub enum LoginSubstate {
     Connected,
     Username,
-    Password { username: Arc<str>, attempts: u8 },
-    AccountCreateConfirm { username: Arc<str> },
-    AccountCreatePassword,
-    AccountCreateConfirmPassword,
+    Password {
+        username: Arc<str>,
+        attempts: u8,
+    },
+    AccountCreateConfirm {
+        username: Arc<str>,
+    },
+    AccountCreatePassword {
+        username: Arc<str>,
+    },
+    AccountCreateConfirmPassword {
+        username: Arc<str>,
+        password: Arc<str>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,6 +47,7 @@ pub enum CharacterCreateSubstate {
         rolls: [u8; 6],
         assign_idx: usize,
         attrs: [u8; 6],
+        assign_order: [usize; 6],
         rerolls: u8,
     },
     Alignment,
@@ -46,6 +57,7 @@ pub enum CharacterCreateSubstate {
         selected: Vec<String>,
         slots: u8,
     },
+    AppearanceMenu,
     AppearanceHeight,
     AppearanceWeight,
     AppearanceBuild(Vec<String>),
@@ -56,6 +68,7 @@ pub enum CharacterCreateSubstate {
     Age,
     Description {
         lines: Vec<String>,
+        banner_shown: bool,
     },
     Spawn,
     Confirm,
@@ -84,5 +97,21 @@ impl LoginState {
 
     pub fn is_pre_auth(&self) -> bool {
         matches!(self, LoginState::Login(_))
+    }
+
+    /// Whether the current state accepts secret input (password) and requires
+    /// server-side echo (`IAC WILL ECHO`) to hide client-side typing.
+    pub fn expects_hidden_input(&self) -> bool {
+        matches!(
+            self,
+            LoginState::Login(
+                LoginSubstate::Password { .. }
+                    | LoginSubstate::AccountCreatePassword { .. }
+                    | LoginSubstate::AccountCreateConfirmPassword { .. }
+            ) | LoginState::CharacterSelect(
+                CharacterSelectSubstate::ChangePassword(_)
+                    | CharacterSelectSubstate::AccountDeleteConfirm
+            )
+        )
     }
 }

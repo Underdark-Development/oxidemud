@@ -1,6 +1,6 @@
 id = "dwarven_resilience"
 name = "Dwarven Resilience"
-description = "Dwarves are stout and hard to fell, gaining +1 AC and +1 Constitution."
+description = "Dwarves are stout and hard to fell, naturally tougher and harder to strike in battle."
 
 [[effects]]
 effect_type = "stat"

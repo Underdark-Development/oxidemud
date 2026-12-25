@@ -7,30 +7,264 @@ use super::super::super::super::LoginFlow;
 use super::super::helpers::*;
 use super::*;
 
+fn cancel_creation(flow: &mut LoginFlow) -> Vec<String> {
+    clear_create_buffer(flow);
+    flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::List);
+    vec!["Character creation cancelled.".to_string()]
+}
+
+fn fill_remaining_defaults(flow: &mut LoginFlow, templates: Option<&TemplateRegistry>) {
+    let bounds = get_race_appearance_bounds(flow, templates);
+    let (age_default, _) = race_age_bounds(flow, templates);
+    let (h, w, build, hs, hc, ec, st, age) = default_appearance_for_race(&bounds, age_default);
+    if flow.create_buffer.appearance_height.is_none() {
+        flow.create_buffer.appearance_height = Some(h);
+    }
+    if flow.create_buffer.appearance_weight.is_none() {
+        flow.create_buffer.appearance_weight = Some(w);
+    }
+    if flow.create_buffer.appearance_build.is_none() {
+        flow.create_buffer.appearance_build = Some(build);
+    }
+    if flow.create_buffer.appearance_hair_style.is_none() {
+        flow.create_buffer.appearance_hair_style = Some(hs);
+    }
+    if flow.create_buffer.appearance_hair_color.is_none() {
+        flow.create_buffer.appearance_hair_color = Some(hc);
+    }
+    if flow.create_buffer.appearance_eye_color.is_none() {
+        flow.create_buffer.appearance_eye_color = Some(ec);
+    }
+    if flow.create_buffer.appearance_skin_tone.is_none() {
+        flow.create_buffer.appearance_skin_tone = Some(st);
+    }
+    if flow.create_buffer.age.is_none() {
+        flow.create_buffer.age = Some(age);
+    }
+}
+
+fn race_age_bounds(flow: &LoginFlow, templates: Option<&TemplateRegistry>) -> (u16, u16) {
+    flow.create_buffer
+        .race
+        .as_deref()
+        .and_then(|r_id| templates.and_then(|t| t.get_race(r_id)))
+        .map(|r| (r.age_default, r.age_max))
+        .unwrap_or((20, 100))
+}
+
+fn finish_appearance(flow: &mut LoginFlow, templates: Option<&TemplateRegistry>) -> Vec<String> {
+    if flow.return_to_confirm {
+        flow.return_to_confirm = false;
+        flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+            CharacterCreateSubstate::Confirm,
+        ));
+        Vec::new()
+    } else {
+        transition_to_description(flow);
+        let _ = templates;
+        Vec::new()
+    }
+}
+
+fn skip_to_end_of_appearance(
+    flow: &mut LoginFlow,
+    templates: Option<&TemplateRegistry>,
+) -> Vec<String> {
+    fill_remaining_defaults(flow, templates);
+    let mut lines = vec!["Remaining appearance fields set to defaults.".to_string()];
+    lines.extend(finish_appearance(flow, templates));
+    lines
+}
+
+fn advance_to_build(flow: &mut LoginFlow, templates: Option<&TemplateRegistry>) -> Vec<String> {
+    let bounds = get_race_appearance_bounds(flow, templates);
+    if bounds.allowed_builds.is_empty() {
+        flow.create_buffer.appearance_build = Some("average".to_string());
+        flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+            CharacterCreateSubstate::AppearanceHairStyle,
+        ));
+    } else {
+        flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+            CharacterCreateSubstate::AppearanceBuild(bounds.allowed_builds),
+        ));
+    }
+    Vec::new()
+}
+
+fn advance_to_hair_color(
+    flow: &mut LoginFlow,
+    templates: Option<&TemplateRegistry>,
+) -> Vec<String> {
+    let bounds = get_race_appearance_bounds(flow, templates);
+    if bounds.allowed_hair_colors.is_empty() {
+        flow.create_buffer.appearance_hair_color = Some("brown".to_string());
+        advance_to_eye_color(flow, templates)
+    } else {
+        flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+            CharacterCreateSubstate::AppearanceHairColor(bounds.allowed_hair_colors),
+        ));
+        Vec::new()
+    }
+}
+
+fn advance_to_eye_color(flow: &mut LoginFlow, templates: Option<&TemplateRegistry>) -> Vec<String> {
+    let bounds = get_race_appearance_bounds(flow, templates);
+    if bounds.allowed_eye_colors.is_empty() {
+        flow.create_buffer.appearance_eye_color = Some("brown".to_string());
+        advance_to_skin_tone(flow, templates)
+    } else {
+        flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+            CharacterCreateSubstate::AppearanceEyeColor(bounds.allowed_eye_colors),
+        ));
+        Vec::new()
+    }
+}
+
+fn advance_to_skin_tone(flow: &mut LoginFlow, templates: Option<&TemplateRegistry>) -> Vec<String> {
+    let bounds = get_race_appearance_bounds(flow, templates);
+    if bounds.allowed_skin_tones.is_empty() {
+        flow.create_buffer.appearance_skin_tone = Some("fair".to_string());
+        flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+            CharacterCreateSubstate::Age,
+        ));
+    } else {
+        flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+            CharacterCreateSubstate::AppearanceSkinTone(bounds.allowed_skin_tones),
+        ));
+    }
+    Vec::new()
+}
+
+// ---------------------------------------------------------------------------
+// Appearance Menu (Customize / Accept Defaults / Randomize)
+// ---------------------------------------------------------------------------
+
+pub fn handle_appearance_menu_state(
+    flow: &mut LoginFlow,
+    input: &str,
+    templates: Option<&TemplateRegistry>,
+) -> Vec<String> {
+    let lower = input.trim().to_ascii_lowercase();
+    if lower == "cancel" {
+        return cancel_creation(flow);
+    }
+    if lower == "back" {
+        if flow.return_to_confirm {
+            flow.return_to_confirm = false;
+            flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+                CharacterCreateSubstate::Confirm,
+            ));
+        } else {
+            let class = flow
+                .create_buffer
+                .class
+                .as_deref()
+                .and_then(|cid| templates.and_then(|t| t.get_class(cid)));
+            if let Some(c) =
+                class.filter(|c| !c.skill_pool.is_empty() && c.starting_skill_slots > 0)
+            {
+                flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+                    CharacterCreateSubstate::SkillSelection {
+                        pool: c.skill_pool.clone(),
+                        selected: flow.create_buffer.selected_skills.clone(),
+                        slots: c.starting_skill_slots,
+                    },
+                ));
+            } else {
+                flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+                    CharacterCreateSubstate::Alignment,
+                ));
+            }
+        }
+        return Vec::new();
+    }
+
+    match lower.as_str() {
+        "1" | "customize" | "custom" | "c" => {
+            flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+                CharacterCreateSubstate::AppearanceHeight,
+            ));
+            Vec::new()
+        }
+        "2" | "accept" | "keep" | "default" | "defaults" | "d" | "" => {
+            fill_remaining_defaults(flow, templates);
+            finish_appearance(flow, templates)
+        }
+        "3" | "random" | "randomize" | "r" => {
+            let bounds = get_race_appearance_bounds(flow, templates);
+            let (age_default, age_max) = race_age_bounds(flow, templates);
+            let (h, w, build, hs, hc, ec, st, age) =
+                randomize_appearance_for_race(&bounds, age_default, age_max);
+            flow.create_buffer.appearance_height = Some(h);
+            flow.create_buffer.appearance_weight = Some(w);
+            flow.create_buffer.appearance_build = Some(build);
+            flow.create_buffer.appearance_hair_style = Some(hs);
+            flow.create_buffer.appearance_hair_color = Some(hc);
+            flow.create_buffer.appearance_eye_color = Some(ec);
+            flow.create_buffer.appearance_skin_tone = Some(st);
+            flow.create_buffer.age = Some(age);
+            vec!["Appearance randomized.".to_string()]
+        }
+        _ => vec![
+            "{yellow}Pick 1 (Customize), 2 (Accept), 3 (Randomize), 'back', or 'cancel'.{/}"
+                .to_string(),
+        ],
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Step-by-step appearance handlers
+// ---------------------------------------------------------------------------
+
 pub fn handle_appearance_height_state(
     flow: &mut LoginFlow,
     input: &str,
     templates: Option<&TemplateRegistry>,
 ) -> Vec<String> {
-    let mut lines = Vec::new();
-    let input = input.trim();
-    let bounds = get_race_appearance_bounds(flow, templates);
+    let trimmed = input.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if lower == "cancel" {
+        return cancel_creation(flow);
+    }
+    if lower == "back" {
+        flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+            CharacterCreateSubstate::AppearanceMenu,
+        ));
+        return Vec::new();
+    }
+    if lower == "skip" {
+        return skip_to_end_of_appearance(flow, templates);
+    }
 
-    match input.parse::<u8>() {
-        Ok(height) if height >= bounds.height_min && height <= bounds.height_max => {
+    let bounds = get_race_appearance_bounds(flow, templates);
+    if trimmed.is_empty() {
+        let default_h = flow
+            .create_buffer
+            .appearance_height
+            .unwrap_or(((bounds.height_min as u16 + bounds.height_max as u16) / 2) as u8);
+        flow.create_buffer.appearance_height = Some(default_h);
+        flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+            CharacterCreateSubstate::AppearanceWeight,
+        ));
+        return Vec::new();
+    }
+
+    match parse_height_input(trimmed) {
+        Some(height) if height >= bounds.height_min && height <= bounds.height_max => {
             flow.create_buffer.appearance_height = Some(height);
             flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
                 CharacterCreateSubstate::AppearanceWeight,
             ));
+            Vec::new()
         }
-        _ => {
-            lines.push(format!(
-                "Invalid height. Must be a number between {} and {}.",
-                bounds.height_min, bounds.height_max
-            ));
-        }
+        _ => vec![format!(
+            "{{red}}Invalid height.{{/}} Enter between {} ({}\") and {} ({}\"), e.g. 5'10\" or 70.",
+            format_height(bounds.height_min),
+            bounds.height_min,
+            format_height(bounds.height_max),
+            bounds.height_max
+        )],
     }
-    lines
 }
 
 pub fn handle_appearance_weight_state(
@@ -38,59 +272,113 @@ pub fn handle_appearance_weight_state(
     input: &str,
     templates: Option<&TemplateRegistry>,
 ) -> Vec<String> {
-    let mut lines = Vec::new();
-    let input = input.trim();
-    let bounds = get_race_appearance_bounds(flow, templates);
+    let trimmed = input.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if lower == "cancel" {
+        return cancel_creation(flow);
+    }
+    if lower == "back" {
+        flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+            CharacterCreateSubstate::AppearanceHeight,
+        ));
+        return Vec::new();
+    }
+    if lower == "skip" {
+        return skip_to_end_of_appearance(flow, templates);
+    }
 
-    match input.parse::<u16>() {
+    let bounds = get_race_appearance_bounds(flow, templates);
+    if trimmed.is_empty() {
+        let default_w = flow
+            .create_buffer
+            .appearance_weight
+            .unwrap_or(((bounds.weight_min as u32 + bounds.weight_max as u32) / 2) as u16);
+        flow.create_buffer.appearance_weight = Some(default_w);
+        return advance_to_build(flow, templates);
+    }
+
+    match trimmed
+        .strip_suffix("lbs")
+        .or_else(|| trimmed.strip_suffix("lb"))
+        .unwrap_or(trimmed)
+        .trim()
+        .parse::<u16>()
+    {
         Ok(weight) if weight >= bounds.weight_min && weight <= bounds.weight_max => {
             flow.create_buffer.appearance_weight = Some(weight);
-            flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
-                CharacterCreateSubstate::AppearanceBuild(bounds.allowed_builds.clone()),
-            ));
+            advance_to_build(flow, templates)
         }
-        _ => {
-            lines.push(format!(
-                "Invalid weight. Must be a number between {} and {}.",
-                bounds.weight_min, bounds.weight_max
-            ));
-        }
+        _ => vec![format!(
+            "{{red}}Invalid weight.{{/}} Must be a number between {} and {} lbs.",
+            bounds.weight_min, bounds.weight_max
+        )],
     }
-    lines
 }
 
 pub fn handle_appearance_build_state(
     flow: &mut LoginFlow,
     input: &str,
-    _templates: Option<&TemplateRegistry>,
+    templates: Option<&TemplateRegistry>,
 ) -> Vec<String> {
-    let mut lines = Vec::new();
-    let input = input.trim();
-    let input_lower = input.to_lowercase();
+    let trimmed = input.trim();
+    let input_lower = trimmed.to_ascii_lowercase();
+    if input_lower == "cancel" {
+        return cancel_creation(flow);
+    }
+    if input_lower == "back" {
+        flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+            CharacterCreateSubstate::AppearanceWeight,
+        ));
+        return Vec::new();
+    }
+    if input_lower == "skip" {
+        return skip_to_end_of_appearance(flow, templates);
+    }
 
     let options = match &flow.state {
         LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
             CharacterCreateSubstate::AppearanceBuild(opts),
         )) => opts.clone(),
         _ => {
-            lines.push("Session error. Starting over.".to_string());
             flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
-                CharacterCreateSubstate::Name,
+                CharacterCreateSubstate::AppearanceMenu,
             ));
-            return lines;
+            return vec!["{red}Session error. Returning to appearance menu.{/}".to_string()];
         }
     };
 
-    let matched = match_option_index_or_name(&input_lower, &options);
-    if let Some(build) = matched {
+    if trimmed.is_empty() || options.is_empty() {
+        let default_build = flow
+            .create_buffer
+            .appearance_build
+            .clone()
+            .or_else(|| {
+                options
+                    .iter()
+                    .find(|b| b.eq_ignore_ascii_case("average"))
+                    .cloned()
+            })
+            .or_else(|| options.first().cloned())
+            .unwrap_or_else(|| "average".to_string());
+        flow.create_buffer.appearance_build = Some(default_build);
+        flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+            CharacterCreateSubstate::AppearanceHairStyle,
+        ));
+        return Vec::new();
+    }
+
+    if let Some(build) = match_option_index_or_name(&input_lower, &options) {
         flow.create_buffer.appearance_build = Some(build.clone());
         flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
             CharacterCreateSubstate::AppearanceHairStyle,
         ));
+        Vec::new()
     } else {
-        lines.push(format!("'{}' is not a valid build option.", input));
+        vec![format!(
+            "{{red}}'{}' is not a valid build option.{{/}}",
+            escape_tags(trimmed)
+        )]
     }
-    lines
 }
 
 pub fn handle_appearance_hair_style_state(
@@ -98,18 +386,43 @@ pub fn handle_appearance_hair_style_state(
     input: &str,
     templates: Option<&TemplateRegistry>,
 ) -> Vec<String> {
-    let mut lines = Vec::new();
-    let input = input.trim();
-    if input.is_empty() {
-        lines.push("Hair style cannot be empty.".to_string());
-        return lines;
+    let trimmed = input.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if lower == "cancel" {
+        return cancel_creation(flow);
     }
-    flow.create_buffer.appearance_hair_style = Some(input.to_string());
-    let bounds = get_race_appearance_bounds(flow, templates);
-    flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
-        CharacterCreateSubstate::AppearanceHairColor(bounds.allowed_hair_colors.clone()),
-    ));
-    lines
+    if lower == "back" {
+        advance_to_build(flow, templates);
+        return Vec::new();
+    }
+    if lower == "skip" {
+        return skip_to_end_of_appearance(flow, templates);
+    }
+
+    let style = if trimmed.is_empty() {
+        flow.create_buffer
+            .appearance_hair_style
+            .clone()
+            .unwrap_or_else(|| "short".to_string())
+    } else if !is_valid_hair_style(trimmed) {
+        return vec![
+            "{red}Invalid hair style.{/} Use 1-32 printable characters (no braces).".to_string(),
+        ];
+    } else {
+        trimmed.to_string()
+    };
+
+    let is_bald = matches!(
+        style.to_ascii_lowercase().as_str(),
+        "bald" | "none" | "shaved"
+    );
+    flow.create_buffer.appearance_hair_style = Some(style);
+    if is_bald {
+        flow.create_buffer.appearance_hair_color = Some("none".to_string());
+        advance_to_eye_color(flow, templates)
+    } else {
+        advance_to_hair_color(flow, templates)
+    }
 }
 
 pub fn handle_appearance_hair_color_state(
@@ -117,34 +430,54 @@ pub fn handle_appearance_hair_color_state(
     input: &str,
     templates: Option<&TemplateRegistry>,
 ) -> Vec<String> {
-    let mut lines = Vec::new();
-    let input = input.trim();
-    let input_lower = input.to_lowercase();
+    let trimmed = input.trim();
+    let input_lower = trimmed.to_ascii_lowercase();
+    if input_lower == "cancel" {
+        return cancel_creation(flow);
+    }
+    if input_lower == "back" {
+        flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+            CharacterCreateSubstate::AppearanceHairStyle,
+        ));
+        return Vec::new();
+    }
+    if input_lower == "skip" {
+        return skip_to_end_of_appearance(flow, templates);
+    }
 
     let options = match &flow.state {
         LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
             CharacterCreateSubstate::AppearanceHairColor(opts),
         )) => opts.clone(),
         _ => {
-            lines.push("Session error. Starting over.".to_string());
             flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
-                CharacterCreateSubstate::Name,
+                CharacterCreateSubstate::AppearanceMenu,
             ));
-            return lines;
+            return vec!["{red}Session error. Returning to appearance menu.{/}".to_string()];
         }
     };
 
-    let matched = match_option_index_or_name(&input_lower, &options);
-    if let Some(color) = matched {
-        flow.create_buffer.appearance_hair_color = Some(color.clone());
-        let bounds = get_race_appearance_bounds(flow, templates);
-        flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
-            CharacterCreateSubstate::AppearanceEyeColor(bounds.allowed_eye_colors.clone()),
-        ));
-    } else {
-        lines.push(format!("'{}' is not a valid hair color option.", input));
+    if trimmed.is_empty() || options.is_empty() {
+        let default_color = flow
+            .create_buffer
+            .appearance_hair_color
+            .clone()
+            .filter(|c| c != "none")
+            .or_else(|| options.first().cloned())
+            .unwrap_or_else(|| "brown".to_string());
+        flow.create_buffer.appearance_hair_color = Some(default_color);
+        return advance_to_eye_color(flow, templates);
     }
-    lines
+
+    if let Some(color) = match_option_index_or_name(&input_lower, &options) {
+        flow.create_buffer.appearance_hair_color = Some(color.clone());
+        advance_to_eye_color(flow, templates)
+    } else {
+        vec![format!(
+            "{{red}}'{}' is not a valid hair color option.{{/}}",
+            escape_tags(trimmed)
+        )]
+    }
 }
 
 pub fn handle_appearance_eye_color_state(
@@ -152,68 +485,120 @@ pub fn handle_appearance_eye_color_state(
     input: &str,
     templates: Option<&TemplateRegistry>,
 ) -> Vec<String> {
-    let mut lines = Vec::new();
-    let input = input.trim();
-    let input_lower = input.to_lowercase();
+    let trimmed = input.trim();
+    let input_lower = trimmed.to_ascii_lowercase();
+    if input_lower == "cancel" {
+        return cancel_creation(flow);
+    }
+    if input_lower == "back" {
+        let is_bald = flow
+            .create_buffer
+            .appearance_hair_style
+            .as_deref()
+            .is_some_and(|s| matches!(s.to_ascii_lowercase().as_str(), "bald" | "none" | "shaved"));
+        if is_bald {
+            flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+                CharacterCreateSubstate::AppearanceHairStyle,
+            ));
+        } else {
+            advance_to_hair_color(flow, templates);
+        }
+        return Vec::new();
+    }
+    if input_lower == "skip" {
+        return skip_to_end_of_appearance(flow, templates);
+    }
 
     let options = match &flow.state {
         LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
             CharacterCreateSubstate::AppearanceEyeColor(opts),
         )) => opts.clone(),
         _ => {
-            lines.push("Session error. Starting over.".to_string());
             flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
-                CharacterCreateSubstate::Name,
+                CharacterCreateSubstate::AppearanceMenu,
             ));
-            return lines;
+            return vec!["{red}Session error. Returning to appearance menu.{/}".to_string()];
         }
     };
 
-    let matched = match_option_index_or_name(&input_lower, &options);
-    if let Some(color) = matched {
-        flow.create_buffer.appearance_eye_color = Some(color.clone());
-        let bounds = get_race_appearance_bounds(flow, templates);
-        flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
-            CharacterCreateSubstate::AppearanceSkinTone(bounds.allowed_skin_tones.clone()),
-        ));
-    } else {
-        lines.push(format!("'{}' is not a valid eye color option.", input));
+    if trimmed.is_empty() || options.is_empty() {
+        let default_color = flow
+            .create_buffer
+            .appearance_eye_color
+            .clone()
+            .or_else(|| options.first().cloned())
+            .unwrap_or_else(|| "brown".to_string());
+        flow.create_buffer.appearance_eye_color = Some(default_color);
+        return advance_to_skin_tone(flow, templates);
     }
-    lines
+
+    if let Some(color) = match_option_index_or_name(&input_lower, &options) {
+        flow.create_buffer.appearance_eye_color = Some(color.clone());
+        advance_to_skin_tone(flow, templates)
+    } else {
+        vec![format!(
+            "{{red}}'{}' is not a valid eye color option.{{/}}",
+            escape_tags(trimmed)
+        )]
+    }
 }
 
 pub fn handle_appearance_skin_tone_state(
     flow: &mut LoginFlow,
     input: &str,
-    _templates: Option<&TemplateRegistry>,
+    templates: Option<&TemplateRegistry>,
 ) -> Vec<String> {
-    let mut lines = Vec::new();
-    let input = input.trim();
-    let input_lower = input.to_lowercase();
+    let trimmed = input.trim();
+    let input_lower = trimmed.to_ascii_lowercase();
+    if input_lower == "cancel" {
+        return cancel_creation(flow);
+    }
+    if input_lower == "back" {
+        advance_to_eye_color(flow, templates);
+        return Vec::new();
+    }
+    if input_lower == "skip" {
+        return skip_to_end_of_appearance(flow, templates);
+    }
 
     let options = match &flow.state {
         LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
             CharacterCreateSubstate::AppearanceSkinTone(opts),
         )) => opts.clone(),
         _ => {
-            lines.push("Session error. Starting over.".to_string());
             flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
-                CharacterCreateSubstate::Name,
+                CharacterCreateSubstate::AppearanceMenu,
             ));
-            return lines;
+            return vec!["{red}Session error. Returning to appearance menu.{/}".to_string()];
         }
     };
 
-    let matched = match_option_index_or_name(&input_lower, &options);
-    if let Some(tone) = matched {
+    if trimmed.is_empty() || options.is_empty() {
+        let default_tone = flow
+            .create_buffer
+            .appearance_skin_tone
+            .clone()
+            .or_else(|| options.first().cloned())
+            .unwrap_or_else(|| "fair".to_string());
+        flow.create_buffer.appearance_skin_tone = Some(default_tone);
+        flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+            CharacterCreateSubstate::Age,
+        ));
+        return Vec::new();
+    }
+
+    if let Some(tone) = match_option_index_or_name(&input_lower, &options) {
         flow.create_buffer.appearance_skin_tone = Some(tone.clone());
         flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
             CharacterCreateSubstate::Age,
         ));
+        Vec::new()
     } else {
-        lines.push(format!("'{}' is not a valid skin tone option.", input));
+        vec![format!(
+            "{{red}}'{}' is not a valid skin tone option.{{/}}",
+            escape_tags(trimmed)
+        )]
     }
-    lines
 }
 
 pub fn handle_age_state(
@@ -221,95 +606,191 @@ pub fn handle_age_state(
     input: &str,
     templates: Option<&TemplateRegistry>,
 ) -> Vec<String> {
-    let mut lines = Vec::new();
-    let input = input.trim();
-
-    let race = flow
-        .create_buffer
-        .race
-        .as_deref()
-        .and_then(|r_id| templates.and_then(|t| t.get_race(r_id)));
-
-    let (age_default, age_max) = match race {
-        Some(r) => (r.age_default, r.age_max),
-        None => (20, 100),
-    };
-
-    if input.is_empty() {
-        flow.create_buffer.age = Some(age_default);
-        flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
-            CharacterCreateSubstate::Description { lines: Vec::new() },
-        ));
-        return lines;
+    let trimmed = input.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if lower == "cancel" {
+        return cancel_creation(flow);
+    }
+    if lower == "back" {
+        advance_to_skin_tone(flow, templates);
+        return Vec::new();
+    }
+    if lower == "skip" {
+        return skip_to_end_of_appearance(flow, templates);
     }
 
-    match input.parse::<u16>() {
+    let (age_default, age_max) = race_age_bounds(flow, templates);
+    if trimmed.is_empty() {
+        flow.create_buffer.age = Some(flow.create_buffer.age.unwrap_or(age_default));
+        return finish_appearance(flow, templates);
+    }
+
+    match trimmed.parse::<u16>() {
         Ok(age) if age >= age_default && age <= age_max => {
             flow.create_buffer.age = Some(age);
-            flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
-                CharacterCreateSubstate::Description { lines: Vec::new() },
-            ));
+            finish_appearance(flow, templates)
         }
-        _ => {
-            lines.push(format!(
-                "Invalid age. Must be a number between {} and {}.",
-                age_default, age_max
-            ));
-        }
+        _ => vec![format!(
+            "{{red}}Invalid age.{{/}} Must be a number between {} and {} (Enter for {}).",
+            age_default, age_max, age_default
+        )],
     }
-    lines
 }
 
 // ---------------------------------------------------------------------------
-// Skill Selection
+// Multi-line Description Editor
 // ---------------------------------------------------------------------------
 
 const MAX_DESC_LINES: usize = 20;
+const MAX_DESC_BYTES: usize = 4096;
 
-pub fn handle_description_state(flow: &mut LoginFlow, input: &str) -> Vec<String> {
-    let mut lines = Vec::new();
-
-    let state_lines = match &flow.state {
+pub fn handle_description_state(
+    flow: &mut LoginFlow,
+    input: &str,
+    templates: Option<&TemplateRegistry>,
+) -> Vec<String> {
+    let mut state_lines = match &flow.state {
         LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
-            CharacterCreateSubstate::Description { lines },
+            CharacterCreateSubstate::Description { lines, .. },
         )) => lines.clone(),
-        _ => return lines,
+        _ => return Vec::new(),
     };
 
-    let trimmed = input.trim_end();
+    let trimmed = input.trim();
 
-    if trimmed == "." && state_lines.is_empty() {
-        flow.create_buffer.description = Some(String::new());
+    if trimmed == "/cancel" {
+        return cancel_creation(flow);
+    }
+    if trimmed == "/back" {
+        if flow.return_to_confirm {
+            flow.return_to_confirm = false;
+            flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+                CharacterCreateSubstate::Confirm,
+            ));
+        } else {
+            transition_to_appearance_menu(flow);
+        }
+        return Vec::new();
+    }
+    if trimmed.eq_ignore_ascii_case("/h") || trimmed.eq_ignore_ascii_case("/help") {
+        return vec![
+            "Description editor commands:".to_string(),
+            "  .        Save description and continue (blank to skip)".to_string(),
+            "  /l       List current lines".to_string(),
+            "  /r       Preview rendered description".to_string(),
+            "  /d [n]   Delete last line, or line number n".to_string(),
+            "  /c       Clear all lines".to_string(),
+            "  /back    Go back".to_string(),
+            "  /cancel  Cancel character creation".to_string(),
+        ];
+    }
+    if trimmed.eq_ignore_ascii_case("/l") {
+        if state_lines.is_empty() {
+            return vec!["(description is empty)".to_string()];
+        }
+        return state_lines
+            .iter()
+            .enumerate()
+            .map(|(i, l)| format!("{:>2}: {}", i + 1, escape_tags(l)))
+            .collect();
+    }
+    if trimmed.eq_ignore_ascii_case("/r") {
+        if state_lines.is_empty() {
+            return vec!["(description is empty)".to_string()];
+        }
+        let mut out = vec!["{bold}{cyan}--- Description Preview ---{/}".to_string()];
+        for l in &state_lines {
+            out.push(oxide_core::format::sanitize_player_markup(l));
+        }
+        out.push("{cyan}---------------------------{/}".to_string());
+        return out;
+    }
+    if trimmed.eq_ignore_ascii_case("/c") {
+        state_lines.clear();
         flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
-            CharacterCreateSubstate::Spawn,
+            CharacterCreateSubstate::Description {
+                lines: state_lines,
+                banner_shown: true,
+            },
         ));
-        return lines;
+        return vec!["Description cleared.".to_string()];
+    }
+    if trimmed.eq_ignore_ascii_case("/d") {
+        let msg = if state_lines.pop().is_some() {
+            format!(
+                "Last line deleted ({} line(s) remaining).",
+                state_lines.len()
+            )
+        } else {
+            "Description is already empty.".to_string()
+        };
+        flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+            CharacterCreateSubstate::Description {
+                lines: state_lines,
+                banner_shown: true,
+            },
+        ));
+        return vec![msg];
+    }
+    if let Some(rest) = trimmed
+        .strip_prefix("/d ")
+        .or_else(|| trimmed.strip_prefix("/D "))
+    {
+        return match rest.trim().parse::<usize>() {
+            Ok(n) if n >= 1 && n <= state_lines.len() => {
+                state_lines.remove(n - 1);
+                let remaining = state_lines.len();
+                flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+                    CharacterCreateSubstate::Description {
+                        lines: state_lines,
+                        banner_shown: true,
+                    },
+                ));
+                vec![format!("Deleted line {n} ({remaining} line(s) remaining).")]
+            }
+            _ => vec![format!(
+                "{{red}}Invalid line number.{{/}} Use 1..={}.",
+                state_lines.len()
+            )],
+        };
     }
 
     if trimmed == "." {
-        let desc = state_lines.join("\n");
+        let desc = state_lines
+            .iter()
+            .map(|l| oxide_core::format::sanitize_player_markup(l))
+            .collect::<Vec<_>>()
+            .join("\n");
         flow.create_buffer.description = Some(desc);
-        flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
-            CharacterCreateSubstate::Spawn,
-        ));
-        return lines;
+        if flow.return_to_confirm {
+            flow.return_to_confirm = false;
+            flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+                CharacterCreateSubstate::Confirm,
+            ));
+            return Vec::new();
+        }
+        return transition_to_spawn(flow, templates);
     }
 
     if state_lines.len() >= MAX_DESC_LINES {
-        lines.push(format!(
-            "Description cannot exceed {MAX_DESC_LINES} lines. Enter '.' on a blank line to finish."
-        ));
-        return lines;
+        return vec![format!(
+            "{{yellow}}Description cannot exceed {MAX_DESC_LINES} lines.{{/}} Enter '.' to finish or '/d' to remove a line."
+        )];
     }
 
-    let mut new_lines = state_lines;
-    new_lines.push(input.to_string());
-    flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
-        CharacterCreateSubstate::Description { lines: new_lines },
-    ));
-    lines
-}
+    let current_bytes: usize = state_lines.iter().map(|l| l.len() + 1).sum();
+    if current_bytes + input.len() + 1 > MAX_DESC_BYTES {
+        return vec![format!(
+            "{{yellow}}Description cannot exceed {MAX_DESC_BYTES} bytes.{{/}} Enter '.' to finish or '/d' to remove a line."
+        )];
+    }
 
-// ---------------------------------------------------------------------------
-// Spawn Selection
-// ---------------------------------------------------------------------------
+    state_lines.push(input.to_string());
+    flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+        CharacterCreateSubstate::Description {
+            lines: state_lines,
+            banner_shown: true,
+        },
+    ));
+    Vec::new()
+}

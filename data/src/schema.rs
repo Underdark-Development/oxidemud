@@ -253,6 +253,8 @@ CREATE TABLE IF NOT EXISTS characters (
 );
 
 CREATE INDEX IF NOT EXISTS idx_characters_account ON characters(account_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_accounts_username_nocase ON accounts(LOWER(username));
+CREATE UNIQUE INDEX IF NOT EXISTS idx_characters_name_nocase ON characters(LOWER(name));
 
 CREATE TABLE IF NOT EXISTS api_keys (
     key TEXT PRIMARY KEY NOT NULL,
@@ -340,7 +342,7 @@ CREATE INDEX IF NOT EXISTS idx_reports_reporter ON reports(reporter_name);
 CREATE INDEX IF NOT EXISTS idx_report_replies_report ON report_replies(report_id);
 ";
 
-pub const VERSION: i64 = 32;
+pub const VERSION: i64 = 33;
 
 #[cfg(test)]
 mod tests {

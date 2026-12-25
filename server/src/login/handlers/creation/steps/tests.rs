@@ -1,3 +1,4 @@
+use super::super::helpers::*;
 use super::*;
 use crate::login::state::{CharacterCreateSubstate, CharacterSelectSubstate, LoginState};
 use crate::login::LoginFlow;
@@ -785,4 +786,203 @@ async fn test_finalize_character_attaches_all_expected_components() {
     assert!(world
         .query_one::<&oxide_core::LearnedRecipes>(player)
         .is_ok());
+}
+
+#[test]
+fn test_name_and_height_helpers() {
+    assert!(is_valid_character_name("Aragorn"));
+    assert!(is_valid_character_name("Kael'thas"));
+    assert!(is_valid_character_name("Anne-Marie"));
+    assert!(!is_valid_character_name("A--B"));
+    assert!(!is_valid_character_name("A''B"));
+    assert!(!is_valid_character_name("A-'B"));
+    assert!(!is_valid_character_name("-Aragorn"));
+    assert!(!is_valid_character_name("Aragorn-"));
+
+    assert_eq!(parse_height_input("70"), Some(70));
+    assert_eq!(parse_height_input("70in"), Some(70));
+    assert_eq!(parse_height_input("70\""), Some(70));
+    assert_eq!(parse_height_input("5'10\""), Some(70));
+    assert_eq!(parse_height_input("5'10"), Some(70));
+    assert_eq!(parse_height_input("5ft 10in"), Some(70));
+    assert_eq!(parse_height_input("5'12\""), None);
+    assert_eq!(parse_height_input("abc"), None);
+    assert_eq!(format_height(70), "5'10\"");
+}
+
+#[test]
+fn test_point_buy_overflow_and_spacing() {
+    let mut flow = LoginFlow::new();
+    flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+        CharacterCreateSubstate::AttributesPointBuy {
+            remaining: MAX_POINT_BUY_POINTS,
+            attrs: [8u8; 6],
+        },
+    ));
+
+    // Overflow inputs must never panic or wrap
+    let lines = handle_point_buy_state(&mut flow, "str+250", None);
+    assert!(lines.iter().any(|l| l.contains("Invalid adjustment")));
+    let lines = handle_point_buy_state(&mut flow, "str-250", None);
+    assert!(lines.iter().any(|l| l.contains("Invalid adjustment")));
+
+    // Space before + parses cleanly as +1
+    let lines = handle_point_buy_state(&mut flow, "str +1", None);
+    assert!(lines.is_empty());
+    match &flow.state {
+        LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+            CharacterCreateSubstate::AttributesPointBuy { remaining, attrs },
+        )) => {
+            assert_eq!(attrs[0], 9);
+            assert_eq!(*remaining, MAX_POINT_BUY_POINTS - 1);
+        }
+        _ => panic!("Expected AttributesPointBuy"),
+    }
+}
+
+#[test]
+fn test_standard_array_case_insensitive_and_undo() {
+    let mut flow = LoginFlow::new();
+    flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+        CharacterCreateSubstate::AttributesArray {
+            values: STANDARD_ARRAY,
+            assign_idx: 0,
+            attrs: [0u8; 6],
+        },
+    ));
+
+    let lines = handle_standard_array_state(&mut flow, "STR", None);
+    assert!(lines.is_empty());
+    match &flow.state {
+        LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+            CharacterCreateSubstate::AttributesArray {
+                assign_idx, attrs, ..
+            },
+        )) => {
+            assert_eq!(*assign_idx, 1);
+            assert_eq!(attrs[0], 15);
+        }
+        _ => panic!("Expected AttributesArray"),
+    }
+
+    let lines = handle_standard_array_state(&mut flow, "UNDO", None);
+    assert!(lines.is_empty());
+    match &flow.state {
+        LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+            CharacterCreateSubstate::AttributesArray {
+                assign_idx, attrs, ..
+            },
+        )) => {
+            assert_eq!(*assign_idx, 0);
+            assert_eq!(attrs[0], 0);
+        }
+        _ => panic!("Expected AttributesArray"),
+    }
+}
+
+#[test]
+fn test_gender_rejects_custom_pronouns() {
+    let mut registry = TemplateRegistry::new();
+    let mut race = oxide_core::templates::RaceTemplate {
+        id: "human".into(),
+        name: "Human".into(),
+        description: String::new(),
+        attributes: Default::default(),
+        allowed_classes: vec![],
+        allowed_alignments: vec![],
+        racial_abilities: vec![],
+        allowed_genders: HashMap::new(),
+        appearance_bounds: Default::default(),
+        age_default: 20,
+        age_max: 100,
+        unarmed_attack: None,
+        params: HashMap::new(),
+    };
+    race.allowed_genders.insert(
+        "male".into(),
+        oxide_core::templates::GenderPronouns {
+            subject: "he".into(),
+            object: "him".into(),
+            possessive: "his".into(),
+        },
+    );
+    registry.races.insert("human".into(), race);
+
+    let mut flow = LoginFlow::new();
+    flow.create_buffer.race = Some("human".into());
+    flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+        CharacterCreateSubstate::Gender,
+    ));
+
+    let lines =
+        handle_character_create_gender_state(&mut flow, "other:xe/xem/xyr", Some(&registry));
+    assert!(lines.iter().any(|l| l.contains("Invalid selection")));
+    assert!(flow.create_buffer.gender.is_none());
+
+    let lines = handle_character_create_gender_state(&mut flow, "male", Some(&registry));
+    assert!(lines.is_empty());
+    assert_eq!(flow.create_buffer.gender.as_deref(), Some("male"));
+    assert_eq!(flow.create_buffer.pronoun_subject.as_deref(), Some("he"));
+}
+
+#[test]
+fn test_appearance_menu_and_bald_skips_hair_color() {
+    let mut flow = LoginFlow::new();
+    flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+        CharacterCreateSubstate::AppearanceMenu,
+    ));
+    let lines = handle_appearance_menu_state(&mut flow, "3", None);
+    assert!(lines.iter().any(|l| l.contains("randomized")));
+    assert!(flow.create_buffer.appearance_height.is_some());
+
+    flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+        CharacterCreateSubstate::AppearanceHairStyle,
+    ));
+    let lines = handle_appearance_hair_style_state(&mut flow, "bald", None);
+    assert!(lines.is_empty());
+    assert_eq!(
+        flow.create_buffer.appearance_hair_color.as_deref(),
+        Some("none")
+    );
+    assert!(matches!(
+        flow.state,
+        LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+            CharacterCreateSubstate::AppearanceEyeColor(_)
+        ))
+    ));
+}
+
+#[test]
+fn test_description_editor_commands_and_single_banner() {
+    let mut flow = LoginFlow::new();
+    flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+        CharacterCreateSubstate::Description {
+            lines: Vec::new(),
+            banner_shown: false,
+        },
+    ));
+
+    let first_prompt = crate::login::prompt::show_description_prompt(&flow);
+    assert!(first_prompt
+        .iter()
+        .any(|l| l.contains("Character Description")));
+
+    let _ = handle_description_state(&mut flow, "Tall and quiet.", None);
+    let _ = handle_description_state(&mut flow, "Wears a dark cloak.", None);
+
+    let second_prompt = crate::login::prompt::show_description_prompt(&flow);
+    assert!(!second_prompt
+        .iter()
+        .any(|l| l.contains("Character Description")));
+    assert!(second_prompt.iter().any(|l| l.contains("3>")));
+
+    let list_out = handle_description_state(&mut flow, "/l", None);
+    assert_eq!(list_out.len(), 2);
+
+    let _ = handle_description_state(&mut flow, "/d 1", None);
+    let _ = handle_description_state(&mut flow, ".", None);
+    assert_eq!(
+        flow.create_buffer.description.as_deref(),
+        Some("Wears a dark cloak.")
+    );
 }

@@ -226,13 +226,24 @@ pub struct AccountRow {
     pub last_login: Option<String>,
 }
 
+/// Returns `true` if `err` represents a SQLite `UNIQUE` constraint violation.
+pub fn is_unique_constraint_error(err: &rusqlite::Error) -> bool {
+    matches!(
+        err,
+        rusqlite::Error::SqliteFailure(f, _)
+            if f.code == rusqlite::ErrorCode::ConstraintViolation
+                && (f.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE
+                    || f.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_PRIMARYKEY)
+    )
+}
+
 pub fn get_account_by_username(
     conn: &Connection,
     username: &str,
 ) -> Result<Option<AccountRow>, rusqlite::Error> {
     let mut stmt = conn.prepare(
         "SELECT id, username, password_hash, access_level, created_at, last_login \
-         FROM accounts WHERE username = ?1",
+         FROM accounts WHERE LOWER(username) = LOWER(?1)",
     )?;
     let mut rows = stmt.query(params![username])?;
     match rows.next()? {
@@ -345,7 +356,7 @@ pub fn get_character_by_name(
 ) -> Result<Option<CharacterRow>, rusqlite::Error> {
     let mut stmt = conn.prepare(
         "SELECT id, account_id, name, race, class, gender, pronoun_subject, pronoun_object, pronoun_possessive, level, experience, entity_id, spawn_key, current_room_key, recall_room_key, created_at, last_seen \
-         FROM characters WHERE name = ?1",
+         FROM characters WHERE LOWER(name) = LOWER(?1)",
     )?;
     let mut rows = stmt.query(params![name])?;
     match rows.next()? {
@@ -2992,5 +3003,52 @@ mod tests {
         delete_character(&conn, char_id).unwrap();
         assert!(load_item_component(&conn, bag_eid).unwrap().is_none());
         assert!(load_item_component(&conn, potion_eid).unwrap().is_none());
+    }
+
+    #[test]
+    fn test_case_insensitive_account_and_character_names() {
+        let conn = setup();
+        let aid = create_account(&conn, "Alice", "hash1").unwrap();
+
+        let found = get_account_by_username(&conn, "aLiCe").unwrap().unwrap();
+        assert_eq!(found.id, aid);
+        assert_eq!(found.username, "Alice");
+
+        let dup_err = create_account(&conn, "alice", "hash2").unwrap_err();
+        assert!(is_unique_constraint_error(&dup_err));
+
+        let eid1 = insert_entity(&conn, "player").unwrap();
+        create_character(
+            &conn,
+            &CreateCharacterParams {
+                account_id: aid,
+                name: "Aragorn".into(),
+                race: "human".into(),
+                class: "warrior".into(),
+                entity_id: eid1,
+                spawn_key: None,
+                current_room_key: None,
+            },
+        )
+        .unwrap();
+
+        let ch = get_character_by_name(&conn, "ARAGORN").unwrap().unwrap();
+        assert_eq!(ch.name, "Aragorn");
+
+        let eid2 = insert_entity(&conn, "player").unwrap();
+        let char_dup_err = create_character(
+            &conn,
+            &CreateCharacterParams {
+                account_id: aid,
+                name: "aragorn".into(),
+                race: "elf".into(),
+                class: "mage".into(),
+                entity_id: eid2,
+                spawn_key: None,
+                current_room_key: None,
+            },
+        )
+        .unwrap_err();
+        assert!(is_unique_constraint_error(&char_dup_err));
     }
 }

@@ -69,8 +69,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or_else(|e| panic!("Failed to create log dir {}: {e}", log_dir.display()));
     oxide_server::config::set_log_dir(log_dir.clone());
     oxide_server::config::set_backup_dir(config.backup_dir());
-    let rolling_writer =
-        std::sync::Arc::new(std::sync::Mutex::new(RollingFileWriter::new(&log_dir)?));
+    let rolling_writer = std::sync::Arc::new(std::sync::Mutex::new(RollingFileWriter::new(
+        &log_dir,
+        oxide_server::config::get().logging.rotation,
+    )?));
     let file_writer = TracingWriter {
         writer: rolling_writer.clone(),
     };
@@ -103,6 +105,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with(file_layer)
         .with(broadcast_layer)
         .init();
+
+    for warning in oxide_server::config::take_init_warnings() {
+        tracing::warn!("{warning}");
+    }
 
     // Initial prune of old logs
     let retention_days = oxide_server::config::get().logging.retention_days;
@@ -315,24 +321,47 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     std::process::exit(0);
 }
 
+fn rotation_bucket(
+    rotation: oxide_server::config::LogRotation,
+    now: chrono::DateTime<chrono::Local>,
+) -> Option<(i32, u32, u32)> {
+    use chrono::{Datelike, Timelike};
+    match rotation {
+        oxide_server::config::LogRotation::Daily => Some((now.year(), now.ordinal(), 0)),
+        oxide_server::config::LogRotation::Hourly => Some((now.year(), now.ordinal(), now.hour())),
+        oxide_server::config::LogRotation::Never => None,
+    }
+}
+
 struct RollingFileWriter {
-    current_day: u32,
+    rotation: oxide_server::config::LogRotation,
+    current_bucket: Option<(i32, u32, u32)>,
     file: std::fs::File,
     temp_dir: std::path::PathBuf,
     pub current_path: std::path::PathBuf,
 }
 
 impl RollingFileWriter {
-    pub fn new(log_dir: &std::path::Path) -> std::io::Result<Self> {
-        use chrono::Datelike;
+    pub fn new(
+        log_dir: &std::path::Path,
+        rotation: oxide_server::config::LogRotation,
+    ) -> std::io::Result<Self> {
+        Self::new_at(log_dir, rotation, chrono::Local::now())
+    }
+
+    fn new_at(
+        log_dir: &std::path::Path,
+        rotation: oxide_server::config::LogRotation,
+        now: chrono::DateTime<chrono::Local>,
+    ) -> std::io::Result<Self> {
         let temp_dir = log_dir.to_path_buf();
-        let now = chrono::Local::now();
         let timestamp = now.format("%Y%m%d_%H%M%S").to_string();
         let filename = format!("oxide_server_log_{}.log", timestamp);
         let path = temp_dir.join(filename);
         let file = std::fs::File::create(&path)?;
         Ok(Self {
-            current_day: now.day(),
+            rotation,
+            current_bucket: rotation_bucket(rotation, now),
             file,
             temp_dir,
             current_path: path,
@@ -340,17 +369,23 @@ impl RollingFileWriter {
     }
 
     pub fn write_log(&mut self, buf: &[u8]) -> std::io::Result<()> {
-        use chrono::Datelike;
+        self.write_log_at(buf, chrono::Local::now())
+    }
+
+    fn write_log_at(
+        &mut self,
+        buf: &[u8],
+        now: chrono::DateTime<chrono::Local>,
+    ) -> std::io::Result<()> {
         use std::io::Write;
-        let now = chrono::Local::now();
-        let day = now.day();
-        if day != self.current_day {
+        let bucket = rotation_bucket(self.rotation, now);
+        if bucket.is_some() && bucket != self.current_bucket {
             let timestamp = now.format("%Y%m%d_%H%M%S").to_string();
             let filename = format!("oxide_server_log_{}.log", timestamp);
             let path = self.temp_dir.join(filename);
             self.file = std::fs::File::create(&path)?;
             self.current_path = path;
-            self.current_day = day;
+            self.current_bucket = bucket;
         }
         self.file.write_all(buf)?;
         self.file.flush()?;
@@ -408,5 +443,106 @@ impl std::io::Write for LogBroadcastWriter {
             b.clear();
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod rolling_file_writer_tests {
+    use super::*;
+    use chrono::TimeZone;
+    use oxide_server::config::LogRotation;
+
+    fn local_dt(
+        y: i32,
+        m: u32,
+        d: u32,
+        h: u32,
+        min: u32,
+        s: u32,
+    ) -> chrono::DateTime<chrono::Local> {
+        chrono::Local
+            .with_ymd_and_hms(y, m, d, h, min, s)
+            .single()
+            .expect("valid local datetime")
+    }
+
+    fn temp_log_dir(label: &str) -> std::path::PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "oxide_rolling_writer_{label}_{}_{}",
+            std::process::id(),
+            nanos
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn daily_rotation_rolls_on_new_day_and_same_day_next_month() {
+        let dir = temp_log_dir("daily");
+        let t0 = local_dt(2026, 3, 15, 10, 0, 0);
+        let mut writer = RollingFileWriter::new_at(&dir, LogRotation::Daily, t0).unwrap();
+        let p0 = writer.current_path.clone();
+
+        writer
+            .write_log_at(b"same day\n", local_dt(2026, 3, 15, 23, 59, 59))
+            .unwrap();
+        assert_eq!(writer.current_path, p0);
+
+        writer
+            .write_log_at(b"next day\n", local_dt(2026, 3, 16, 0, 0, 1))
+            .unwrap();
+        let p1 = writer.current_path.clone();
+        assert_ne!(p1, p0);
+
+        writer
+            .write_log_at(b"next month same day\n", local_dt(2026, 4, 16, 8, 0, 0))
+            .unwrap();
+        let p2 = writer.current_path.clone();
+        assert_ne!(p2, p1);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn hourly_rotation_rolls_on_new_hour() {
+        let dir = temp_log_dir("hourly");
+        let t0 = local_dt(2026, 3, 15, 10, 5, 0);
+        let mut writer = RollingFileWriter::new_at(&dir, LogRotation::Hourly, t0).unwrap();
+        let p0 = writer.current_path.clone();
+
+        writer
+            .write_log_at(b"same hour\n", local_dt(2026, 3, 15, 10, 59, 59))
+            .unwrap();
+        assert_eq!(writer.current_path, p0);
+
+        writer
+            .write_log_at(b"next hour\n", local_dt(2026, 3, 15, 11, 0, 0))
+            .unwrap();
+        let p1 = writer.current_path.clone();
+        assert_ne!(p1, p0);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn never_rotation_keeps_single_file() {
+        let dir = temp_log_dir("never");
+        let t0 = local_dt(2026, 3, 15, 10, 0, 0);
+        let mut writer = RollingFileWriter::new_at(&dir, LogRotation::Never, t0).unwrap();
+        let p0 = writer.current_path.clone();
+
+        writer
+            .write_log_at(b"later hour\n", local_dt(2026, 3, 15, 18, 0, 0))
+            .unwrap();
+        writer
+            .write_log_at(b"next year\n", local_dt(2027, 4, 20, 9, 0, 0))
+            .unwrap();
+        assert_eq!(writer.current_path, p0);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -2,7 +2,6 @@ use std::collections::HashMap;
 
 use crate::templates::SetDef;
 use crate::{ActiveEffect, Entity, Equipment, SetMembership, SetTracker, World};
-use tracing::warn;
 
 /// Describes a change in set bonus state for an entity.
 #[derive(Debug, Clone)]
@@ -84,7 +83,7 @@ pub fn evaluate_set_bonuses(
                         .all(|c| {
                             let found = piece_counts.get(c.piece_type.as_str()).copied().unwrap_or(0);
                             if found == 0 && c.min > 0 {
-                                warn!(
+                                tracing::debug!(
                                     "Set '{}' bonus requires piece_type '{}' (min {}) but 0 pieces of that type are equipped from this set",
                                     set_id, c.piece_type, c.min
                                 );

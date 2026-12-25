@@ -118,6 +118,12 @@ pub fn record_failed_login(ip: Option<IpAddr>) {
         if s.failed_login_times.len() >= MAX_FAILED_LOGINS_BEFORE_COOLDOWN {
             s.login_blocked_until = Some(now + FAILED_LOGIN_COOLDOWN);
             s.failed_login_times.clear();
+            tracing::warn!(
+                target: "security",
+                %ip,
+                cooldown_secs = FAILED_LOGIN_COOLDOWN.as_secs(),
+                "IP placed on login cooldown after repeated failed logins"
+            );
         }
     });
 }
@@ -168,6 +174,12 @@ pub fn record_api_auth_failure(ip: Option<IpAddr>) {
         if s.api_fail_times.len() >= MAX_API_AUTH_FAILS_PER_MIN {
             s.api_blocked_until = Some(now + API_AUTH_COOLDOWN);
             s.api_fail_times.clear();
+            tracing::warn!(
+                target: "security",
+                %ip,
+                cooldown_secs = API_AUTH_COOLDOWN.as_secs(),
+                "IP placed on API auth cooldown after repeated failures"
+            );
         }
     });
 }

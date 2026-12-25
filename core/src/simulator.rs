@@ -397,21 +397,17 @@ pub fn simulate_progression(
         .get(class_id)
         .ok_or_else(|| format!("Class template '{}' not found", class_id))?;
 
-    let base_str = (10 + race.attributes.strength as i16 + class.attribute_mods.strength as i16 - 8)
-        .clamp(3, 50) as u8;
-    let base_dex = (10 + race.attributes.dexterity as i16 + class.attribute_mods.dexterity as i16
-        - 8)
-    .clamp(3, 50) as u8;
-    let base_int =
-        (10 + race.attributes.intelligence as i16 + class.attribute_mods.intelligence as i16 - 8)
-            .clamp(3, 50) as u8;
-    let base_wis = (10 + race.attributes.wisdom as i16 + class.attribute_mods.wisdom as i16 - 8)
-        .clamp(3, 50) as u8;
-    let base_con =
-        (10 + race.attributes.constitution as i16 + class.attribute_mods.constitution as i16 - 8)
-            .clamp(3, 50) as u8;
-    let base_cha = (10 + race.attributes.charisma as i16 + class.attribute_mods.charisma as i16 - 8)
-        .clamp(3, 50) as u8;
+    let base_attrs = crate::templates::compute_character_attributes(
+        Some(race),
+        Some(class),
+        &Attributes::new(10, 10, 10, 10, 10, 10),
+    );
+    let base_str = base_attrs.strength;
+    let base_dex = base_attrs.dexterity;
+    let base_int = base_attrs.intelligence;
+    let base_wis = base_attrs.wisdom;
+    let base_con = base_attrs.constitution;
+    let base_cha = base_attrs.charisma;
 
     let mut out = format!(
         "### Progression Simulation for `{} {}`\n\n",
@@ -487,23 +483,16 @@ pub fn simulate_gear_loadout(
         .get(class_id)
         .ok_or_else(|| format!("Class template '{}' not found", class_id))?;
 
-    let base_str = (10 + race.attributes.strength as i16 + class.attribute_mods.strength as i16 - 8)
-        .clamp(3, 50) as u8;
-    let base_dex = (10 + race.attributes.dexterity as i16 + class.attribute_mods.dexterity as i16
-        - 8)
-    .clamp(3, 50) as u8;
-    let base_int =
-        (10 + race.attributes.intelligence as i16 + class.attribute_mods.intelligence as i16 - 8)
-            .clamp(3, 50) as u8;
-    let base_wis = (10 + race.attributes.wisdom as i16 + class.attribute_mods.wisdom as i16 - 8)
-        .clamp(3, 50) as u8;
-    let base_con =
-        (10 + race.attributes.constitution as i16 + class.attribute_mods.constitution as i16 - 8)
-            .clamp(3, 50) as u8;
-    let base_cha = (10 + race.attributes.charisma as i16 + class.attribute_mods.charisma as i16 - 8)
-        .clamp(3, 50) as u8;
-
-    let attrs = Attributes::new(base_str, base_dex, base_int, base_wis, base_con, base_cha);
+    let attrs = crate::templates::compute_character_attributes(
+        Some(race),
+        Some(class),
+        &Attributes::new(10, 10, 10, 10, 10, 10),
+    );
+    let base_str = attrs.strength;
+    let base_dex = attrs.dexterity;
+    let base_int = attrs.intelligence;
+    let base_wis = attrs.wisdom;
+    let base_con = attrs.constitution;
 
     let con_mod = (base_con as i32 - 10) / 2;
     let mut hp_val = class.hit_die as i32 + con_mod;
@@ -1070,27 +1059,25 @@ pub fn simulate_character_creation(
         return Err("Attributes must match either Standard Array [15, 14, 13, 12, 10, 8] or Point-Buy (27 points spent, max 18 per stat)".to_string());
     }
 
-    // Compute final attributes (race base + class mods + chosen - 8)
-    let base_str = race.attributes.strength as i16;
-    let base_dex = race.attributes.dexterity as i16;
-    let base_int = race.attributes.intelligence as i16;
-    let base_wis = race.attributes.wisdom as i16;
-    let base_con = race.attributes.constitution as i16;
-    let base_cha = race.attributes.charisma as i16;
-
-    let mod_str = class.attribute_mods.strength as i16;
-    let mod_dex = class.attribute_mods.dexterity as i16;
-    let mod_int = class.attribute_mods.intelligence as i16;
-    let mod_wis = class.attribute_mods.wisdom as i16;
-    let mod_con = class.attribute_mods.constitution as i16;
-    let mod_cha = class.attribute_mods.charisma as i16;
-
-    let final_str = (base_str + mod_str + params.strength as i16 - 8).clamp(3, 50) as u8;
-    let final_dex = (base_dex + mod_dex + params.dexterity as i16 - 8).clamp(3, 50) as u8;
-    let final_int = (base_int + mod_int + params.intelligence as i16 - 8).clamp(3, 50) as u8;
-    let final_wis = (base_wis + mod_wis + params.wisdom as i16 - 8).clamp(3, 50) as u8;
-    let final_con = (base_con + mod_con + params.constitution as i16 - 8).clamp(3, 50) as u8;
-    let final_cha = (base_cha + mod_cha + params.charisma as i16 - 8).clamp(3, 50) as u8;
+    // Compute final attributes (race offset from 10 + class mods + chosen)
+    let final_attrs = crate::templates::compute_character_attributes(
+        Some(race),
+        Some(class),
+        &Attributes::new(
+            params.strength,
+            params.dexterity,
+            params.intelligence,
+            params.wisdom,
+            params.constitution,
+            params.charisma,
+        ),
+    );
+    let final_str = final_attrs.strength;
+    let final_dex = final_attrs.dexterity;
+    let final_int = final_attrs.intelligence;
+    let final_wis = final_attrs.wisdom;
+    let final_con = final_attrs.constitution;
+    let final_cha = final_attrs.charisma;
 
     let hp = class.hit_die as i32 + (final_con as i32 - 10) / 2;
     let hp = hp.max(1);
@@ -2173,9 +2160,9 @@ mod tests {
 
         assert!(res.contains("Character Creation Simulation: Race = `human`, Class = `warrior`"));
         assert!(res.contains("Final Attributes:"));
-        assert!(res.contains("Str: 19")); // 10 (race) + 2 (class) + 15 (chosen) - 8 = 19
-        assert!(res.contains("Con: 13")); // 10 (race) + 1 (class) + 10 (chosen) - 8 = 13
-        assert!(res.contains("Hit Points (HP)**: 11")); // 10 (hit die) + (13-10)/2 = 11
+        assert!(res.contains("Str: 17")); // (10 - 10) (race) + 2 (class) + 15 (chosen) = 17
+        assert!(res.contains("Con: 11")); // (10 - 10) (race) + 1 (class) + 10 (chosen) = 11
+        assert!(res.contains("Hit Points (HP)**: 10")); // 10 (hit die) + (11-10)/2 = 10
         assert!(res.contains("swordplay"));
         assert!(res.contains("human_versatility"));
         assert!(res.contains("shield_bash"));

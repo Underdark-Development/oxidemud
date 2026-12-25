@@ -7,14 +7,15 @@ pub const HELP_HELP: &str = "Usage: help [topic|command]";
 pub const HELP_WIDTH: &str = "Usage: width [columns]\n  0 = unlimited (default)";
 
 pub const HELP_PROMPT: &str = r#"Usage: prompt [template|reset]
-  %h/%H  HP current/max    %m/%M  Mana current/max
-  %s/%S  Stamina curr/max  %e/%E  Energy current/max
-  %p/%P  Psi current/max   %x/%X  XP current/to-next
-  %l  Level                %n  Character name
-  %v  Room name            %V  Room key
-  %R  Rest state           %C  Combat target
-  %t  Time of day          %w  Weather
-  %%  Literal '%'"#;
+  %h/%H  HP current/max      %m/%M  Mana current/max
+  %v/%V  Stamina curr/max    %x/%X  XP current/to-next
+  %l     Level               %n     Character name
+  %g     Gold                %a     Alignment
+  %r     Room name           %e     Room exits
+  %s/%d/%i/%W/%o/%u  STR/DEX/INT/WIS/CON/CHA
+  %R     Rest state          %C     Combat state
+  %t     Time of day         %w     Weather
+  %c     Newline             %%     Literal '%'"#;
 
 pub fn register(server: &mut Server) {
     server.register_command(Command {

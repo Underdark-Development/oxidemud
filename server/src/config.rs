@@ -58,9 +58,61 @@ impl LogLevel {
     }
 }
 
+/// Server log file rotation policy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LogRotation {
+    #[default]
+    Daily,
+    Hourly,
+    Never,
+}
+
+impl FromStr for LogRotation {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.to_ascii_lowercase().as_str() {
+            "daily" => Ok(Self::Daily),
+            "hourly" => Ok(Self::Hourly),
+            "never" => Ok(Self::Never),
+            other => Err(format!(
+                "invalid log rotation `{other}` (expected daily, hourly, or never)"
+            )),
+        }
+    }
+}
+
+impl LogRotation {
+    /// Canonical config spelling for this rotation policy.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Daily => "daily",
+            Self::Hourly => "hourly",
+            Self::Never => "never",
+        }
+    }
+}
+
 static CONFIG: OnceLock<ServerConfig> = OnceLock::new();
+static INIT_WARNINGS: OnceLock<std::sync::Mutex<Vec<String>>> = OnceLock::new();
 static LOG_DIR: OnceLock<PathBuf> = OnceLock::new();
 static BACKUP_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+fn record_init_warning(msg: String) {
+    let lock = INIT_WARNINGS.get_or_init(|| std::sync::Mutex::new(Vec::new()));
+    let mut warnings = lock.lock().unwrap_or_else(|e| e.into_inner());
+    warnings.push(msg);
+}
+
+/// Drain warnings buffered during [`init`] before the tracing subscriber is ready.
+pub fn take_init_warnings() -> Vec<String> {
+    let Some(lock) = INIT_WARNINGS.get() else {
+        return Vec::new();
+    };
+    let mut warnings = lock.lock().unwrap_or_else(|e| e.into_inner());
+    std::mem::take(&mut *warnings)
+}
 
 /// Set the resolved log directory (called once from the server binary entrypoint).
 pub fn set_log_dir(dir: PathBuf) {
@@ -89,8 +141,8 @@ pub fn backup_dir() -> PathBuf {
 pub struct LoggingConfig {
     #[serde(default = "default_log_retention_days")]
     pub retention_days: u32,
-    #[serde(default = "default_log_rotation")]
-    pub rotation: String, // "daily", "hourly", "never"
+    #[serde(default)]
+    pub rotation: LogRotation,
     #[serde(default = "default_log_level")]
     pub log_level: LogLevel,
 }
@@ -99,7 +151,7 @@ impl Default for LoggingConfig {
     fn default() -> Self {
         Self {
             retention_days: 5,
-            rotation: "daily".to_string(),
+            rotation: LogRotation::Daily,
             log_level: LogLevel::Info,
         }
     }
@@ -107,10 +159,6 @@ impl Default for LoggingConfig {
 
 fn default_log_retention_days() -> u32 {
     5
-}
-
-fn default_log_rotation() -> String {
-    "daily".to_string()
 }
 
 fn default_log_level() -> LogLevel {
@@ -240,7 +288,7 @@ fn default_prompt() -> String {
 
 fn sanitize_config(mut config: ServerConfig) -> ServerConfig {
     if config.max_clients == 0 {
-        tracing::warn!("max_clients cannot be 0; falling back to default (256)");
+        record_init_warning("max_clients cannot be 0; falling back to default (256)".to_string());
         config.max_clients = 256;
     }
     config
@@ -250,10 +298,10 @@ pub fn init(path: &Path) {
     let content = match std::fs::read_to_string(path) {
         Ok(s) => s,
         Err(e) => {
-            tracing::warn!(
+            record_init_warning(format!(
                 "Failed to read config at {}: {e}; using defaults",
                 path.display()
-            );
+            ));
             String::new()
         }
     };
@@ -262,11 +310,14 @@ pub fn init(path: &Path) {
         match check_config_table(&content) {
             Ok(warnings) => {
                 for w in warnings {
-                    tracing::warn!("{}: {w}", path.display());
+                    record_init_warning(format!("{}: {w}", path.display()));
                 }
             }
             Err(e) => {
-                tracing::warn!("Config validation error in {}: {e}", path.display());
+                record_init_warning(format!(
+                    "Config validation error in {}: {e}",
+                    path.display()
+                ));
             }
         }
     }
@@ -287,10 +338,10 @@ pub fn init(path: &Path) {
         }
     } else {
         toml::from_str(&content).unwrap_or_else(|e| {
-            tracing::warn!(
+            record_init_warning(format!(
                 "Failed to parse config at {}: {e}; using defaults",
                 path.display()
-            );
+            ));
             ServerConfig {
                 config_version: Some(CURRENT_CONFIG_VERSION),
                 realm_name: "Oxide MUD".to_string(),
@@ -310,7 +361,7 @@ pub fn init(path: &Path) {
     let config = sanitize_config(config);
 
     CONFIG.set(config).unwrap_or_else(|_| {
-        tracing::warn!("Config already initialized");
+        record_init_warning("Config already initialized".to_string());
     });
 }
 
@@ -422,7 +473,16 @@ pub fn validate_file(path: &Path) -> Result<ConfigValidation, String> {
 pub fn prune_old_logs(retention_days: u32, log_dir: &Path) {
     let entries = match std::fs::read_dir(log_dir) {
         Ok(e) => e,
-        Err(_) => return,
+        Err(e) => {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                tracing::warn!(
+                    dir = %log_dir.display(),
+                    error = %e,
+                    "Failed to read log directory for pruning"
+                );
+            }
+            return;
+        }
     };
     let now = std::time::SystemTime::now();
     let max_age = std::time::Duration::from_secs(retention_days as u64 * 24 * 60 * 60);
@@ -438,8 +498,21 @@ pub fn prune_old_logs(retention_days: u32, log_dir: &Path) {
                         if let Ok(modified) = metadata.modified() {
                             if let Ok(age) = now.duration_since(modified) {
                                 if age >= max_age {
-                                    let _ = std::fs::remove_file(&path);
-                                    tracing::info!("Pruned expired server log: {}", path.display());
+                                    match std::fs::remove_file(&path) {
+                                        Ok(()) => {
+                                            tracing::info!(
+                                                "Pruned expired server log: {}",
+                                                path.display()
+                                            );
+                                        }
+                                        Err(e) => {
+                                            tracing::warn!(
+                                                path = %path.display(),
+                                                error = %e,
+                                                "Failed to prune expired server log"
+                                            );
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -561,5 +634,42 @@ max_clients = 64
             toml::from_str("realm_name = \"Test\"\nmax_clients = 64\n").unwrap();
         let kept = sanitize_config(nonzero);
         assert_eq!(kept.max_clients, 64);
+    }
+
+    #[test]
+    fn test_log_rotation_parsing() {
+        let default_cfg: ServerConfig =
+            toml::from_str("realm_name = \"Test\"\nmax_clients = 64\n").unwrap();
+        assert_eq!(default_cfg.logging.rotation, LogRotation::Daily);
+
+        for (raw, expected) in [
+            ("daily", LogRotation::Daily),
+            ("hourly", LogRotation::Hourly),
+            ("never", LogRotation::Never),
+        ] {
+            let cfg: ServerConfig = toml::from_str(&format!(
+                "realm_name = \"Test\"\nmax_clients = 64\n[logging]\nrotation = \"{raw}\"\n"
+            ))
+            .unwrap();
+            assert_eq!(cfg.logging.rotation, expected);
+            assert_eq!(cfg.logging.rotation.as_str(), raw);
+            assert_eq!(LogRotation::from_str(raw).unwrap(), expected);
+        }
+
+        let err = toml::from_str::<ServerConfig>(
+            "realm_name = \"Test\"\nmax_clients = 64\n[logging]\nrotation = \"weekly\"\n",
+        );
+        assert!(err.is_err());
+
+        let dir = std::env::temp_dir().join(format!("oxide_rot_val_{}", fastrand::u64(..)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("server.toml");
+        std::fs::write(
+            &path,
+            "realm_name = \"Test\"\nmax_clients = 64\n[logging]\nrotation = \"weekly\"\n",
+        )
+        .unwrap();
+        assert!(validate_file(&path).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

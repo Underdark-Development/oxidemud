@@ -32,6 +32,16 @@ impl EntityInspectorScreen {
                 Self::add_field(table, "zones", zones);
                 Self::add_field(table, "edit_mode", "shared weather.toml (Raw TOML)");
             }
+            "reserved_names" => {
+                let rn = &self.registry.reserved_names;
+                Self::add_field(table, "category", "reserved_names");
+                Self::add_field(table, "system", rn.system.len());
+                Self::add_field(table, "imm_only", rn.imm_only.len());
+                Self::add_field(table, "blocked_prefixes", rn.blocked_prefixes.len());
+                Self::add_field(table, "creatures", rn.creatures.len());
+                Self::add_field(table, "custom", rn.custom.len());
+                Self::add_field(table, "edit_mode", "shared reserved_names.toml (Raw TOML)");
+            }
             "motd" => {
                 Self::add_field(table, "category", "motd");
                 Self::add_field(table, "edit_mode", "motd.txt (plain text)");

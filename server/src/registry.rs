@@ -312,6 +312,23 @@ impl ConnectionRegistry {
         self.map.len()
     }
 
+    /// Number of currently connected players visible to an observer of
+    /// `observer_access` (honoring `Wizin` and Admin `HolyLight`).
+    pub fn visible_player_count(
+        &self,
+        world: &World,
+        observer_access: oxide_core::AccessLevel,
+        observer_has_holylight: bool,
+    ) -> usize {
+        self.map
+            .keys()
+            .filter(|&&entity| {
+                let orig = oxide_core::resolve_original_entity(world, entity);
+                oxide_core::can_see_wizin(world, observer_access, observer_has_holylight, orig)
+            })
+            .count()
+    }
+
     /// Return all connected player entities in the given room.
     pub fn occupants(&self, world: &World, room: Entity) -> Vec<Entity> {
         let mut q = world.query::<(&oxide_core::Position,)>();

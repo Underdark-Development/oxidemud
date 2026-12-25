@@ -563,6 +563,20 @@ pub(crate) struct UpdateWeatherConditionParams {
     pub(crate) effects: Option<serde_json::Map<String, serde_json::Value>>,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct UpdateReservedNamesParams {
+    #[schemars(description = "System/targeting keywords blocked for everyone")]
+    pub(crate) system: Option<Vec<String>>,
+    #[schemars(description = "Names reserved exclusively for Immortal+ staff accounts")]
+    pub(crate) imm_only: Option<Vec<String>>,
+    #[schemars(description = "Lowercase prefixes reserved exclusively for Immortal+ staff")]
+    pub(crate) blocked_prefixes: Option<Vec<String>>,
+    #[schemars(description = "Generic creature/NPC/archetype names blocked for everyone")]
+    pub(crate) creatures: Option<Vec<String>>,
+    #[schemars(description = "Realm-specific custom reserved names blocked for everyone")]
+    pub(crate) custom: Option<Vec<String>>,
+}
+
 #[derive(Debug, Deserialize)]
 pub(crate) struct LoadedAttributes {
     pub(crate) strength: u8,

@@ -1470,3 +1470,91 @@ impl std::fmt::Display for SkillResolveError {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Reserved character names configuration (content/reserved_names.toml)
+// ---------------------------------------------------------------------------
+
+/// Configurable reserved character names loaded from `content/reserved_names.toml`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ReservedNamesConfig {
+    /// Engine, targeting, and menu keywords blocked for everyone.
+    #[serde(default)]
+    pub system: Vec<String>,
+    /// Staff and authority names reserved exclusively for Immortal+ accounts.
+    #[serde(default)]
+    pub imm_only: Vec<String>,
+    /// Lowercase prefixes reserved exclusively for Immortal+ accounts.
+    #[serde(default)]
+    pub blocked_prefixes: Vec<String>,
+    /// Generic creatures, fantasy races/classes, and NPC archetypes blocked for everyone.
+    #[serde(default)]
+    pub creatures: Vec<String>,
+    /// Realm-specific custom reserved names blocked for everyone.
+    #[serde(default)]
+    pub custom: Vec<String>,
+}
+
+// ---------------------------------------------------------------------------
+// Shared character attribute computation
+// ---------------------------------------------------------------------------
+
+/// Compute signed `[STR, DEX, INT, WIS, CON, CHA]` offsets contributed by a
+/// character's race (relative to baseline `10`) and class `attribute_mods`.
+pub fn compute_character_attr_offsets(
+    race: Option<&RaceTemplate>,
+    class: Option<&ClassTemplate>,
+) -> [i16; 6] {
+    let (r_str, r_dex, r_int, r_wis, r_con, r_cha) = race
+        .map(|r| {
+            (
+                r.attributes.strength as i16 - 10,
+                r.attributes.dexterity as i16 - 10,
+                r.attributes.intelligence as i16 - 10,
+                r.attributes.wisdom as i16 - 10,
+                r.attributes.constitution as i16 - 10,
+                r.attributes.charisma as i16 - 10,
+            )
+        })
+        .unwrap_or((0, 0, 0, 0, 0, 0));
+
+    let (c_str, c_dex, c_int, c_wis, c_con, c_cha) = class
+        .map(|c| {
+            (
+                c.attribute_mods.strength as i16,
+                c.attribute_mods.dexterity as i16,
+                c.attribute_mods.intelligence as i16,
+                c.attribute_mods.wisdom as i16,
+                c.attribute_mods.constitution as i16,
+                c.attribute_mods.charisma as i16,
+            )
+        })
+        .unwrap_or((0, 0, 0, 0, 0, 0));
+
+    [
+        r_str + c_str,
+        r_dex + c_dex,
+        r_int + c_int,
+        r_wis + c_wis,
+        r_con + c_con,
+        r_cha + c_cha,
+    ]
+}
+
+/// Compute a character's final attributes from race baseline (offset from `10`),
+/// class `attribute_mods`, and the player's allocated base attributes, clamped to `3..=50`.
+pub fn compute_character_attributes(
+    race: Option<&RaceTemplate>,
+    class: Option<&ClassTemplate>,
+    player_base: &crate::Attributes,
+) -> crate::Attributes {
+    let o = compute_character_attr_offsets(race, class);
+    crate::Attributes::new(
+        (player_base.strength as i16 + o[0]).clamp(3, 50) as u8,
+        (player_base.dexterity as i16 + o[1]).clamp(3, 50) as u8,
+        (player_base.intelligence as i16 + o[2]).clamp(3, 50) as u8,
+        (player_base.wisdom as i16 + o[3]).clamp(3, 50) as u8,
+        (player_base.constitution as i16 + o[4]).clamp(3, 50) as u8,
+        (player_base.charisma as i16 + o[5]).clamp(3, 50) as u8,
+    )
+}

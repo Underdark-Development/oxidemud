@@ -465,13 +465,10 @@ pub fn cmd_use(
         if !script.is_empty() {
             if let Some(bridge) = core::get_scripting_bridge() {
                 if is_aoe {
-                    if let Err(e) = bridge.execute_use_skill(script, entity, target_entity, world) {
-                        tracing::warn!(
-                            skill = %skill_def.id,
-                            script = %script,
-                            error = %e,
-                            "Skill script execution failed"
-                        );
+                    if bridge
+                        .execute_use_skill(script, entity, target_entity, world)
+                        .is_err()
+                    {
                         conn.send_line(&format!("{} failed to take effect.", skill_def.name));
                     }
                 } else {
@@ -482,14 +479,10 @@ pub fn cmd_use(
                             } else {
                                 Some(target_ent)
                             };
-                        if let Err(e) = bridge.execute_use_skill(script, entity, eff_target, world)
+                        if bridge
+                            .execute_use_skill(script, entity, eff_target, world)
+                            .is_err()
                         {
-                            tracing::warn!(
-                                skill = %skill_def.id,
-                                script = %script,
-                                error = %e,
-                                "Skill script execution failed"
-                            );
                             conn.send_line(&format!("{} failed to take effect.", skill_def.name));
                         }
                     }
@@ -718,9 +711,7 @@ fn consume_item_effects(
     if let Some(ref script) = consumable.effect_script {
         if !script.is_empty() {
             if let Some(bridge) = core::get_scripting_bridge() {
-                if let Err(e) = bridge.execute_use_skill(script, entity, target_entity, world) {
-                    tracing::warn!(script = %script, error = %e, "Consumable script execution failed");
-                }
+                let _ = bridge.execute_use_skill(script, entity, target_entity, world);
             }
         }
     }

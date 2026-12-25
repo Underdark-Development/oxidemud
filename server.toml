@@ -25,8 +25,9 @@ enabled = true
 bind_addr = "0.0.0.0:8080"
 
 [api.tls]
-# Primary Option A: Automatic Let's Encrypt (Recommended for public production servers)
-# OxideMUD will automatically request and renew TLS certificates for your domain.
+# NOTE: Native TLS serving is not yet enabled on the HTTP/WS listener.
+# Terminate TLS at a reverse proxy (Cloudflare Tunnel, Caddy, Nginx) for public deployments.
+# Primary Option A: Automatic Let's Encrypt (planned)
 # acme_domain = "mud.example.com"
 # acme_email = "admin@example.com"
 

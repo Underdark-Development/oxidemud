@@ -460,10 +460,7 @@ pub fn check_command_restrictions(
                         .clone()
                         .unwrap_or_else(|| "You cannot use that ability right now.".to_string()));
                 }
-                Err(e) => {
-                    tracing::warn!(
-                        "Script predicate '{pred_script}' failed for command restriction: {e}"
-                    );
+                Err(_) => {
                     return Err(restr
                         .rejection_message
                         .clone()

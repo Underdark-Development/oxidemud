@@ -21,21 +21,123 @@ pub async fn handle_character_create_confirm_state(
     world: &mut World,
     templates: Option<&TemplateRegistry>,
 ) -> Vec<String> {
-    let mut lines = Vec::new();
-    match input.trim().to_lowercase().as_str() {
-        "y" | "yes" => {
-            lines.extend(finalize_character(flow, db, world, templates).await);
-        }
-        "n" | "no" => {
+    let trimmed = input.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    match lower.as_str() {
+        "y" | "yes" | "accept" => finalize_character(flow, db, world, templates).await,
+        "n" | "no" | "cancel" => {
             clear_create_buffer(flow);
-            lines.push("Character creation cancelled.".to_string());
             flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::List);
+            vec!["Character creation cancelled.".to_string()]
         }
+        "e" | "edit" => vec![
+            "{yellow}Edit which section?{/} e <name|race|class|gender|stats|alignment|deity|skills|appearance|desc|spawn}"
+                .to_string(),
+        ],
         _ => {
-            lines.push("Type 'y' or 'n'.".to_string());
+            let target = lower
+                .strip_prefix("edit ")
+                .or_else(|| lower.strip_prefix("e "))
+                .map(str::trim);
+            let Some(field) = target else {
+                return vec![
+                    "{yellow}Type 'y' to create, 'e <section>' to edit, or 'n' to cancel.{/}"
+                        .to_string(),
+                ];
+            };
+            jump_to_edit_section(flow, field, templates)
         }
     }
-    lines
+}
+
+fn jump_to_edit_section(
+    flow: &mut LoginFlow,
+    field: &str,
+    templates: Option<&TemplateRegistry>,
+) -> Vec<String> {
+    flow.return_to_confirm = true;
+    match field {
+        "name" => {
+            flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+                CharacterCreateSubstate::Name,
+            ));
+        }
+        "race" => {
+            flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+                CharacterCreateSubstate::Race(Vec::new()),
+            ));
+        }
+        "class" => {
+            flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+                CharacterCreateSubstate::Class(Vec::new()),
+            ));
+        }
+        "gender" | "pronouns" => {
+            flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+                CharacterCreateSubstate::Gender,
+            ));
+        }
+        "stats" | "attributes" | "attr" => {
+            flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+                CharacterCreateSubstate::AttributesPickMethod,
+            ));
+        }
+        "alignment" | "align" => {
+            flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+                CharacterCreateSubstate::Alignment,
+            ));
+        }
+        "deity" | "god" | "faith" => {
+            let options = get_allowed_deities(flow, templates);
+            if options.is_empty() {
+                flow.return_to_confirm = false;
+                return vec![
+                    "No deities are available for your race, class, and alignment.".to_string(),
+                ];
+            }
+            flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+                CharacterCreateSubstate::Deity(options),
+            ));
+        }
+        "skills" | "skill" => {
+            let class = flow
+                .create_buffer
+                .class
+                .as_deref()
+                .and_then(|cid| templates.and_then(|t| t.get_class(cid)));
+            if let Some(c) =
+                class.filter(|c| !c.skill_pool.is_empty() && c.starting_skill_slots > 0)
+            {
+                flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+                    CharacterCreateSubstate::SkillSelection {
+                        pool: c.skill_pool.clone(),
+                        selected: flow.create_buffer.selected_skills.clone(),
+                        slots: c.starting_skill_slots,
+                    },
+                ));
+            } else {
+                flow.return_to_confirm = false;
+                return vec!["Your class has no optional starting skills to choose.".to_string()];
+            }
+        }
+        "appearance" | "look" | "age" => {
+            transition_to_appearance_menu(flow);
+        }
+        "desc" | "description" => {
+            transition_to_description(flow);
+        }
+        "spawn" | "location" | "start" => {
+            return transition_to_spawn(flow, templates);
+        }
+        _ => {
+            flow.return_to_confirm = false;
+            return vec![
+                "{red}Unknown section.{/} Choose: name, race, class, gender, stats, alignment, deity, skills, appearance, desc, spawn."
+                    .to_string(),
+            ];
+        }
+    }
+    Vec::new()
 }
 
 // ---------------------------------------------------------------------------
@@ -202,9 +304,30 @@ async fn finalize_character(
         .clone()
         .unwrap_or_else(|| "their".into());
 
+    let screen_width = if flow.client_screen_width > 0 {
+        flow.client_screen_width
+    } else {
+        80
+    };
     let tx_result = db_guard.with_transaction(|conn_db| {
+        const MAX_PLAYER_CHARACTERS: usize = 10;
+        let access_level = oxide_data::get_account_by_id(conn_db, account_id)?
+            .map(|a| a.access_level)
+            .unwrap_or_else(|| "player".to_string());
+        let is_staff = matches!(
+            access_level.to_lowercase().as_str(),
+            "immortal" | "god" | "admin"
+        );
+        if !is_staff {
+            let count = oxide_data::get_characters_by_account(conn_db, account_id)?.len();
+            if count >= MAX_PLAYER_CHARACTERS {
+                return Err(oxide_data::DbError::InvalidParameterName(format!(
+                    "MAX_CHARACTERS:{MAX_PLAYER_CHARACTERS}"
+                )));
+            }
+        }
         let entity_id = oxide_data::insert_entity(conn_db, "player")?;
-        oxide_data::save_player_component(conn_db, entity_id, account_id, None, 80)?;
+        oxide_data::save_player_component(conn_db, entity_id, account_id, None, screen_width)?;
         oxide_data::save_practice_points(conn_db, entity_id, 0)?;
         oxide_data::save_attributes_component(
             conn_db,
@@ -265,19 +388,53 @@ async fn finalize_character(
         oxide_data::update_character_gender(
             conn_db, char_id, &gender_id, &pronoun_s, &pronoun_o, &pronoun_p,
         )?;
-        let access_level = oxide_data::get_account_by_id(conn_db, account_id)?
-            .map(|a| a.access_level)
-            .unwrap_or_else(|| "player".to_string());
         Ok((entity_id, access_level))
     });
 
     let (entity_id, access_level) = match tx_result {
         Ok(res) => res,
+        Err(e) if oxide_data::is_unique_constraint_error(&e) => {
+            lines.push(
+                "{red}Someone just took that character name!{/} Please choose another name:"
+                    .to_string(),
+            );
+            flow.return_to_confirm = true;
+            flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+                CharacterCreateSubstate::Name,
+            ));
+            return lines;
+        }
+        Err(oxide_data::DbError::InvalidParameterName(ref msg))
+            if msg.starts_with("MAX_CHARACTERS:") =>
+        {
+            lines.push(
+                "{red}You have reached the maximum number of characters per account.{/}"
+                    .to_string(),
+            );
+            clear_create_buffer(flow);
+            flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::List);
+            return lines;
+        }
         Err(e) => {
-            lines.push(format!("Error creating character: {e}"));
+            tracing::error!(
+                account_id,
+                character = %name,
+                error = %e,
+                "Failed to create character in database"
+            );
+            lines.push(format!("{{red}}Error creating character: {e}{{/}}"));
             return lines;
         }
     };
+
+    tracing::info!(
+        account_id,
+        entity_id,
+        character = %name,
+        race = %race_id,
+        class = %class_id,
+        "Created new character"
+    );
 
     let level_enum = match access_level.to_lowercase().as_str() {
         "builder" => oxide_core::AccessLevel::Builder,
@@ -366,9 +523,13 @@ async fn finalize_character(
 
     flow.entity = Some(player);
     flow.entity_just_spawned = true;
+    clear_create_buffer(flow);
 
     lines.push(String::new());
-    lines.push(format!("Welcome, {name}! Your adventure begins."));
+    lines.push(format!(
+        "{{green}}Welcome, {}! Your adventure begins.{{/}}",
+        escape_tags(&name)
+    ));
     flow.state = LoginState::Playing;
     lines
 }
@@ -559,26 +720,66 @@ pub async fn load_character(
     let quest_log = oxide_data::load_quest_log_component(conn_db, entity_id)
         .ok()
         .flatten()
-        .map(|json| serde_json::from_str::<oxide_core::QuestLog>(&json).unwrap_or_default())
+        .map(|json| {
+            serde_json::from_str::<oxide_core::QuestLog>(&json).unwrap_or_else(|e| {
+                tracing::warn!(
+                    entity_id,
+                    component = "quest_log",
+                    error = %e,
+                    "Failed to deserialize character component JSON; using default"
+                );
+                oxide_core::QuestLog::default()
+            })
+        })
         .unwrap_or_default();
 
     let faction_standing = oxide_data::load_faction_standing_component(conn_db, entity_id)
         .ok()
         .flatten()
-        .map(|json| serde_json::from_str::<oxide_core::FactionStanding>(&json).unwrap_or_default())
+        .map(|json| {
+            serde_json::from_str::<oxide_core::FactionStanding>(&json).unwrap_or_else(|e| {
+                tracing::warn!(
+                    entity_id,
+                    component = "faction_standing",
+                    error = %e,
+                    "Failed to deserialize character component JSON; using default"
+                );
+                oxide_core::FactionStanding::default()
+            })
+        })
         .unwrap_or_default();
 
     let learned_recipes = oxide_data::load_learned_recipes_component(conn_db, entity_id)
         .ok()
         .flatten()
-        .map(|json| serde_json::from_str::<oxide_core::LearnedRecipes>(&json).unwrap_or_default())
+        .map(|json| {
+            serde_json::from_str::<oxide_core::LearnedRecipes>(&json).unwrap_or_else(|e| {
+                tracing::warn!(
+                    entity_id,
+                    component = "learned_recipes",
+                    error = %e,
+                    "Failed to deserialize character component JSON; using default"
+                );
+                oxide_core::LearnedRecipes::default()
+            })
+        })
         .unwrap_or_default();
 
     let multiclass_json = oxide_data::load_multiclass_component(conn_db, entity_id)
         .ok()
         .flatten();
     let multiclass_info = multiclass_json
-        .map(|json| serde_json::from_str::<oxide_core::MultiClassInfo>(&json).unwrap_or_default())
+        .map(|json| {
+            serde_json::from_str::<oxide_core::MultiClassInfo>(&json).unwrap_or_else(|e| {
+                tracing::warn!(
+                    entity_id,
+                    component = "multiclass_info",
+                    error = %e,
+                    "Failed to deserialize character component JSON; using default"
+                );
+                oxide_core::MultiClassInfo::default()
+            })
+        })
         .unwrap_or_else(|| {
             let mut mc = oxide_core::MultiClassInfo::default();
             mc.add_class(char_row.class.clone(), char_row.level as u8, true);
@@ -594,6 +795,13 @@ pub async fn load_character(
                     let item_entity =
                         spawn_loaded_item(world, &db_guard, item_db_id, item_tmpl, templates, 0);
                     inventory.0.push(item_entity);
+                } else {
+                    tracing::warn!(
+                        entity_id,
+                        item_db_id,
+                        template_id = %template_id,
+                        "Missing item template while loading character inventory; item skipped"
+                    );
                 }
             }
         }
@@ -611,6 +819,13 @@ pub async fn load_character(
                             world, &db_guard, item_db_id, item_tmpl, templates, 0,
                         );
                         equipment.equip(slot, item_entity);
+                    } else {
+                        tracing::warn!(
+                            entity_id,
+                            item_db_id,
+                            template_id = %template_id,
+                            "Missing item template while loading character equipment; item skipped"
+                        );
                     }
                 }
             }
@@ -698,7 +913,14 @@ pub async fn load_character(
                 new_spawn_key = healed_key,
                 "Healing corrupted/missing character spawn_key in database"
             );
-            let _ = oxide_data::update_character_spawn_key(conn_db, entity_id, healed_key);
+            if let Err(e) = oxide_data::update_character_spawn_key(conn_db, entity_id, healed_key) {
+                tracing::warn!(
+                    entity_id,
+                    new_spawn_key = healed_key,
+                    error = %e,
+                    "Failed to persist healed character spawn_key"
+                );
+            }
         }
     }
 

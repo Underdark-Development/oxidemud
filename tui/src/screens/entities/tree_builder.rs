@@ -404,7 +404,7 @@ fn add_config_assets(
     unsaved: &HashSet<(String, String)>,
 ) {
     let mut names: Vec<(&str, &str)> = Vec::new();
-    for cat in ["socials", "weather", "motd", "banner"] {
+    for cat in ["socials", "weather", "reserved_names", "motd", "banner"] {
         if file_map.contains_key(cat) {
             names.push((cat, cat));
         }

@@ -567,7 +567,14 @@ pub(super) async fn ws_spade_handler(
                                     break;
                                 }
                             }
-                            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                            Err(tokio::sync::broadcast::error::RecvError::Lagged(dropped)) => {
+                                tracing::warn!(
+                                    user = %user.username,
+                                    dropped,
+                                    "Spade log stream lagged; dropped log lines"
+                                );
+                                continue;
+                            }
                             Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                         }
                     }
@@ -741,5 +748,6 @@ pub(super) async fn ws_spade_handler(
                     }
                 }
             }
+            tracing::info!(user = %user.username, "Spade WebSocket session closed");
         })
 }

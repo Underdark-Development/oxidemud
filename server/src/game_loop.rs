@@ -76,11 +76,11 @@ pub fn spawn_game_loop(
                     for event in events {
                         match event {
                             oxide_core::TimeEvent::PeriodChanged { old_period, new_period } => {
-                                tracing::info!("Time period changed from {} to {}", old_period.name(), new_period.name());
+                                tracing::debug!("Time period changed from {} to {}", old_period.name(), new_period.name());
                                 broadcasts.push(time_period_flavor(new_period));
                             }
                             oxide_core::TimeEvent::SeasonChanged { old_season, new_season } => {
-                                tracing::info!("Season changed from {} to {}", old_season.name(), new_season.name());
+                                tracing::debug!("Season changed from {} to {}", old_season.name(), new_season.name());
                                 broadcasts.push(format!("The seasons turn — {} has arrived.\r\n", new_season.name()));
                             }
                             _ => {}

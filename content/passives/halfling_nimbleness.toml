@@ -1,6 +1,6 @@
 id = "halfling_nimbleness"
 name = "Halfling Nimbleness"
-description = "Halflings are small and quick on their feet, gaining +2 dodge."
+description = "Halflings are small and quick on their feet, naturally nimble and quick to evade blows."
 
 [[effects]]
 effect_type = "stat"

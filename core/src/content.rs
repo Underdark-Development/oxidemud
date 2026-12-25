@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use crate::components::SkillDef;
 use crate::templates::{
     AffixDef, AreaTemplate, ClassTemplate, DeityTemplate, FactionDef, ItemTemplate, MobTemplate,
-    PassiveDef, QuestDef, RaceTemplate, RecipeDef, RoomTemplate, SetDef, ShopTemplate, SocialDef,
-    StanceDef, TemplateRegistry, WeatherConfig,
+    PassiveDef, QuestDef, RaceTemplate, RecipeDef, ReservedNamesConfig, RoomTemplate, SetDef,
+    ShopTemplate, SocialDef, StanceDef, TemplateRegistry, WeatherConfig,
 };
 
 pub type FileMap = HashMap<String, HashMap<String, PathBuf>>;
@@ -63,6 +63,16 @@ pub fn load_registry_report(content_path: &Path) -> ContentLoad {
     registry.socials =
         load_standalone_toml(content_path, "socials.toml", &mut errors).unwrap_or_default();
     insert_standalone_file_map(&mut file_map, "socials", content_path, "socials.toml");
+
+    // Load standalone reserved_names.toml
+    registry.reserved_names =
+        load_standalone_toml(content_path, "reserved_names.toml", &mut errors).unwrap_or_default();
+    insert_standalone_file_map(
+        &mut file_map,
+        "reserved_names",
+        content_path,
+        "reserved_names.toml",
+    );
 
     // Raw text assets (path-only registration for edit/save path resolution).
     insert_standalone_file_map(&mut file_map, "motd", content_path, "motd.txt");
@@ -163,6 +173,24 @@ pub fn load_registry_from_memory(files: &[(String, String)]) -> ContentLoad {
                 }
                 Err(e) => errors.push(ContentLoadError {
                     category: "socials".into(),
+                    path: PathBuf::from(rel_path),
+                    message: e,
+                }),
+            }
+        } else if first == "reserved_names.toml" {
+            match crate::content_version::parse_versioned_toml::<ReservedNamesConfig>(
+                "reserved_names",
+                content,
+            ) {
+                Ok(r) => {
+                    registry.reserved_names = r;
+                    file_map
+                        .entry("reserved_names".to_string())
+                        .or_default()
+                        .insert("reserved_names".to_string(), PathBuf::from(rel_path));
+                }
+                Err(e) => errors.push(ContentLoadError {
+                    category: "reserved_names".into(),
                     path: PathBuf::from(rel_path),
                     message: e,
                 }),

@@ -1,18 +1,187 @@
 use tokio::sync::Mutex;
 
 use oxide_core::templates::TemplateRegistry;
-use oxide_core::{Alignment, World};
+use oxide_core::{AccessLevel, Alignment, World};
 
 use crate::login::prompt;
 use crate::registry::ConnectionRegistry;
 
 use super::super::super::super::state::{
     ChangePasswordSubstate, CharacterCreateSubstate, CharacterSelectSubstate, LoginState,
-    LoginSubstate,
 };
 use super::super::super::super::LoginFlow;
 use super::super::helpers::*;
 use super::*;
+
+fn cancel_creation(flow: &mut LoginFlow) -> Vec<String> {
+    clear_create_buffer(flow);
+    flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::List);
+    vec!["Character creation cancelled.".to_string()]
+}
+
+fn return_to_confirm_state(flow: &mut LoginFlow) {
+    flow.return_to_confirm = false;
+    flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+        CharacterCreateSubstate::Confirm,
+    ));
+}
+
+pub(super) fn transition_to_appearance_menu(flow: &mut LoginFlow) {
+    flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+        CharacterCreateSubstate::AppearanceMenu,
+    ));
+}
+
+pub(super) fn transition_to_description(flow: &mut LoginFlow) {
+    let existing_lines = flow
+        .create_buffer
+        .description
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .map(|s| s.lines().map(str::to_string).collect())
+        .unwrap_or_default();
+    flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+        CharacterCreateSubstate::Description {
+            lines: existing_lines,
+            banner_shown: false,
+        },
+    ));
+}
+
+pub(super) fn transition_to_spawn(
+    flow: &mut LoginFlow,
+    templates: Option<&TemplateRegistry>,
+) -> Vec<String> {
+    let Some(t) = templates else {
+        flow.create_buffer.spawn_key = Some(oxide_core::VOID_ROOM_KEY.to_string());
+        flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+            CharacterCreateSubstate::Confirm,
+        ));
+        return Vec::new();
+    };
+    let race_id = flow.create_buffer.race.as_deref().unwrap_or("unknown");
+    let class_id = flow.create_buffer.class.as_deref().unwrap_or("unknown");
+    let alignment = flow
+        .create_buffer
+        .alignment
+        .as_deref()
+        .unwrap_or("true_neutral");
+    let available = t.available_spawns(race_id, class_id, alignment);
+    if available.is_empty() {
+        flow.create_buffer.spawn_key = Some(oxide_core::VOID_ROOM_KEY.to_string());
+        flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+            CharacterCreateSubstate::Confirm,
+        ));
+        return vec![
+            "No starting locations are configured yet; you will start in the Void.".to_string(),
+        ];
+    }
+    if available.len() == 1 && !flow.return_to_confirm {
+        let (area_id, spawn) = available[0];
+        flow.create_buffer.spawn_key = Some(format!("{area_id}:{}", spawn.room));
+        flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+            CharacterCreateSubstate::Confirm,
+        ));
+        return vec![format!("Starting location set to: {}.", spawn.label)];
+    }
+    flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+        CharacterCreateSubstate::Spawn,
+    ));
+    Vec::new()
+}
+
+pub(crate) fn allowed_alignments_for_flow(
+    flow: &LoginFlow,
+    templates: Option<&TemplateRegistry>,
+) -> Vec<&'static str> {
+    let class_allowed: Vec<&str> = flow
+        .create_buffer
+        .class
+        .as_deref()
+        .and_then(|class_id| templates.and_then(|t| t.get_class(class_id)))
+        .map(|class| {
+            if class.allowed_alignments.is_empty() {
+                Alignment::ALL.to_vec()
+            } else {
+                class
+                    .allowed_alignments
+                    .iter()
+                    .map(|s| s.as_str())
+                    .collect()
+            }
+        })
+        .unwrap_or_else(|| Alignment::ALL.to_vec());
+
+    let race_allowed: Vec<&str> = flow
+        .create_buffer
+        .race
+        .as_deref()
+        .and_then(|race_id| templates.and_then(|t| t.get_race(race_id)))
+        .map(|race| {
+            if race.allowed_alignments.is_empty() {
+                Alignment::ALL.to_vec()
+            } else {
+                race.allowed_alignments.iter().map(|s| s.as_str()).collect()
+            }
+        })
+        .unwrap_or_else(|| Alignment::ALL.to_vec());
+
+    Alignment::ALL
+        .iter()
+        .copied()
+        .filter(|a| class_allowed.contains(a) && race_allowed.contains(a))
+        .collect()
+}
+
+pub(super) fn transition_from_attributes(
+    flow: &mut LoginFlow,
+    templates: Option<&TemplateRegistry>,
+) -> Vec<String> {
+    let allowed = allowed_alignments_for_flow(flow, templates);
+    if allowed.len() == 1 {
+        let only = allowed[0];
+        flow.create_buffer.alignment = Some(only.to_string());
+        let mut lines = vec![format!(
+            "Alignment set to: {} (only option for your race/class).",
+            only.replace('_', " ")
+        )];
+        lines.extend(transition_to_deity(flow, templates));
+        return lines;
+    }
+    flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+        CharacterCreateSubstate::Alignment,
+    ));
+    Vec::new()
+}
+
+fn start_character_creation(
+    flow: &mut LoginFlow,
+    account_id: i64,
+    db_guard: &oxide_data::Database,
+    char_count: usize,
+) -> Vec<String> {
+    const MAX_PLAYER_CHARACTERS: usize = 10;
+    let is_staff = flow.account_access >= AccessLevel::Immortal
+        || oxide_data::get_account_by_id(db_guard.conn(), account_id)
+            .ok()
+            .flatten()
+            .is_some_and(|a| {
+                matches!(
+                    a.access_level.to_lowercase().as_str(),
+                    "immortal" | "god" | "admin"
+                )
+            });
+    if !is_staff && char_count >= MAX_PLAYER_CHARACTERS {
+        return vec![format!(
+            "{{yellow}}You have reached the maximum of {MAX_PLAYER_CHARACTERS} characters per account.{{/}}"
+        )];
+    }
+    clear_create_buffer(flow);
+    flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+        CharacterCreateSubstate::Name,
+    ));
+    vec!["{bold}{cyan}=== Create a New Character ==={/}".to_string()]
+}
 
 pub async fn handle_character_select_state(
     flow: &mut LoginFlow,
@@ -22,7 +191,7 @@ pub async fn handle_character_select_state(
     registry: &Mutex<ConnectionRegistry>,
 ) -> Vec<String> {
     let mut lines = Vec::new();
-    let input = input.trim();
+    let trimmed = input.trim();
 
     let db = match db {
         Some(d) => d,
@@ -32,8 +201,8 @@ pub async fn handle_character_select_state(
     let account_id = match flow.account_id {
         Some(id) => id,
         None => {
-            lines.push("Session error. Please log in again.".to_string());
-            flow.state = LoginState::Login(LoginSubstate::Username);
+            lines.push("{red}Session error.{/} Please log in again.".to_string());
+            flow.logout_to_username();
             return lines;
         }
     };
@@ -42,142 +211,71 @@ pub async fn handle_character_select_state(
     let chars = match oxide_data::get_characters_by_account(db_guard.conn(), account_id) {
         Ok(c) => c,
         Err(e) => {
-            lines.push(format!("DB error: {e}"));
+            tracing::error!(account_id, error = %e, "Database error listing characters for account");
+            lines.push(format!("{{red}}Database error: {e}{{/}}"));
             return lines;
         }
     };
 
-    if chars.is_empty() {
-        if flow.create_dismissed {
-            drop(db_guard);
-            match input.to_lowercase().as_str() {
-                "c" => {
-                    clear_create_buffer(flow);
-                    lines.push(String::new());
-                    lines.push("--- Create a New Character ---".to_string());
-                    flow.state = LoginState::CharacterSelect(
-                        CharacterSelectSubstate::CharacterCreate(CharacterCreateSubstate::Name),
-                    );
-                }
-                "who" => {
-                    let w = world.lock().await;
-                    let reg = registry.lock().await;
-                    lines.extend(prompt::list_who(&w, &reg));
-                }
-                "p" => {
-                    flow.echo_on = true;
-                    flow.state = LoginState::CharacterSelect(
-                        CharacterSelectSubstate::ChangePassword(ChangePasswordSubstate::Old),
-                    );
-                }
-                "da" => {
-                    flow.echo_on = true;
-                    flow.state =
-                        LoginState::CharacterSelect(CharacterSelectSubstate::AccountDeleteConfirm);
-                }
-                "d" | "del" | "delete" => {
-                    lines.push("You have no characters to delete.".to_string());
-                }
-                "q" | "quit" => {
-                    lines.push("Goodbye!".to_string());
-                    flow.disconnect_requested = true;
-                }
-                _ => {
-                    lines.push(
-                        "Type 'c' to create a character, 'p' to change password, 'da' to delete account, 'who' to see who's online, or 'q' to quit.".to_string(),
-                    );
-                }
-            }
-            return lines;
-        }
-
-        drop(db_guard);
-        match input.to_lowercase().as_str() {
-            "y" | "yes" | "c" => {
-                clear_create_buffer(flow);
-                lines.push(String::new());
-                lines.push("--- Create a New Character ---".to_string());
-                flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
-                    CharacterCreateSubstate::Name,
-                ));
-            }
-            "n" | "no" => {
-                flow.create_dismissed = true;
-            }
-            "who" => {
-                let w = world.lock().await;
-                let reg = registry.lock().await;
-                lines.extend(prompt::list_who(&w, &reg));
-            }
-            "p" => {
-                flow.echo_on = true;
-                flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::ChangePassword(
-                    ChangePasswordSubstate::Old,
-                ));
-            }
-            "da" => {
-                flow.echo_on = true;
-                flow.state =
-                    LoginState::CharacterSelect(CharacterSelectSubstate::AccountDeleteConfirm);
-            }
-            "q" | "quit" => {
-                lines.push("Goodbye!".to_string());
-                flow.disconnect_requested = true;
-            }
-            _ => {
-                lines.push("You have no characters yet. Create one now? (y/n)".to_string());
-            }
-        }
-        return lines;
-    }
-
-    let trimmed = input.trim();
     let parts: Vec<&str> = trimmed.split_whitespace().collect();
-    let cmd = parts.first().copied().unwrap_or("");
+    let cmd = parts.first().copied().unwrap_or("").to_ascii_lowercase();
 
-    match cmd.to_lowercase().as_str() {
-        "c" => {
-            const MAX_PLAYER_CHARACTERS: usize = 10;
-            let access_level = oxide_data::get_account_by_id(db_guard.conn(), account_id)
-                .ok()
-                .flatten()
-                .map(|a| a.access_level)
-                .unwrap_or_default();
-            let is_staff = matches!(
-                access_level.to_lowercase().as_str(),
-                "immortal" | "god" | "admin"
-            );
+    match cmd.as_str() {
+        "c" | "create" => {
+            let out = start_character_creation(flow, account_id, &db_guard, chars.len());
             drop(db_guard);
-            if !is_staff && chars.len() >= MAX_PLAYER_CHARACTERS {
-                lines.push(format!(
-                    "You have reached the maximum of {MAX_PLAYER_CHARACTERS} characters per account."
-                ));
-                return lines;
-            }
-            clear_create_buffer(flow);
-            lines.push(String::new());
-            lines.push("--- Create a New Character ---".to_string());
-            flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
-                CharacterCreateSubstate::Name,
-            ));
+            lines.extend(out);
+        }
+        "y" | "yes" if chars.is_empty() => {
+            let out = start_character_creation(flow, account_id, &db_guard, chars.len());
+            drop(db_guard);
+            lines.extend(out);
         }
         "who" => {
             drop(db_guard);
             let w = world.lock().await;
             let reg = registry.lock().await;
-            lines.extend(prompt::list_who(&w, &reg));
+            let who_lines = prompt::list_who_for(&w, &reg, flow.account_access);
+            for l in who_lines {
+                lines.push(escape_tags(&l));
+            }
         }
-        "p" => {
+        "m" | "motd" => {
             drop(db_guard);
-            flow.echo_on = true;
+            if let Some(motd) = crate::get_motd() {
+                lines.push("{bold}{cyan}=== Message of the Day ==={/}".to_string());
+                lines.push(motd);
+            } else {
+                lines.push("No message of the day is currently set.".to_string());
+            }
+        }
+        "p" | "password" => {
+            drop(db_guard);
             flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::ChangePassword(
                 ChangePasswordSubstate::Old,
             ));
         }
-        "da" => {
+        "l" | "logout" => {
             drop(db_guard);
-            flow.echo_on = true;
+            flow.logout_to_username();
+            lines.push("Logged out.".to_string());
+        }
+        "da" | "delaccount" => {
+            drop(db_guard);
             flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::AccountDeleteConfirm);
+        }
+        "h" | "help" | "?" => {
+            drop(db_guard);
+            lines.push("{bold}{cyan}=== Character Selection Commands ==={/}".to_string());
+            lines.push("  <num> / play <num>   Enter the world with that character".to_string());
+            lines.push("  c / create           Create a new character".to_string());
+            lines.push("  d / delete <num>     Permanently delete a character".to_string());
+            lines.push("  p / password         Change your account password".to_string());
+            lines.push("  m / motd             View the message of the day".to_string());
+            lines.push("  who                  List online players".to_string());
+            lines.push("  l / logout           Log out to the username prompt".to_string());
+            lines.push("  da / delaccount      Permanently delete your account".to_string());
+            lines.push("  q / quit             Disconnect".to_string());
         }
         "q" | "quit" => {
             drop(db_guard);
@@ -185,92 +283,145 @@ pub async fn handle_character_select_state(
             flow.disconnect_requested = true;
         }
         "d" | "del" | "delete" => {
-            if parts.len() < 2 {
-                drop(db_guard);
-                lines.push(
-                    "Usage: d [number] (e.g., d 1 to delete the first character)".to_string(),
-                );
+            drop(db_guard);
+            if chars.is_empty() {
+                lines.push("You have no characters to delete.".to_string());
+            } else if parts.len() < 2 {
+                lines.push("{yellow}Usage:{/} delete <number> (e.g. 'd 1')".to_string());
             } else if let Ok(idx) = parts[1].parse::<usize>() {
                 if idx == 0 || idx > chars.len() {
-                    drop(db_guard);
                     lines.push(
-                        "Invalid character selection. Pick a number from the list.".to_string(),
+                        "{red}Invalid character selection.{/} Pick a number from the list."
+                            .to_string(),
                     );
                 } else {
                     let char_row = &chars[idx - 1];
-                    let char_id = char_row.id;
-                    let name = std::sync::Arc::from(char_row.name.as_str());
-                    drop(db_guard);
                     flow.state = LoginState::CharacterSelect(
                         CharacterSelectSubstate::CharacterDeleteConfirm {
-                            character_id: char_id,
-                            name,
+                            character_id: char_row.id,
+                            name: std::sync::Arc::from(char_row.name.as_str()),
                         },
                     );
                 }
             } else {
-                drop(db_guard);
-                lines.push("Invalid character number. Usage: d [number] (e.g., d 1)".to_string());
+                lines.push("{yellow}Usage:{/} delete <number> (e.g. 'd 1')".to_string());
             }
         }
+        "play" => {
+            drop(db_guard);
+            if chars.is_empty() {
+                lines.push("You have no characters yet. Type 'c' to create one.".to_string());
+            } else if let Some(idx) = parts.get(1).and_then(|s| s.parse::<usize>().ok()) {
+                lines
+                    .extend(enter_character_by_index(flow, idx, &chars, db, world, registry).await);
+            } else {
+                lines.push("{yellow}Usage:{/} play <number> (or just type the number)".to_string());
+            }
+        }
+        "" => {
+            drop(db_guard);
+        }
         _ => {
+            drop(db_guard);
             if let Ok(idx) = trimmed.parse::<usize>() {
-                if idx == 0 || idx > chars.len() {
-                    drop(db_guard);
-                    lines.push("Invalid selection. Pick a number from the list, or type 'c' to create a new character.".to_string());
+                if chars.is_empty() {
+                    lines.push("You have no characters yet. Type 'c' to create one.".to_string());
                 } else {
-                    let char_row = chars[idx - 1].clone();
-                    drop(db_guard);
-                    // Character-level session takeover: if this exact character is already
-                    // online (e.g., Imm+ logged in on multiple clients), disconnect the old
-                    // session and await its cleanup before loading & spawning.
-                    let prev_session = {
-                        let mut reg = registry.lock().await;
-                        reg.take_character_session(char_row.entity_id)
-                    };
-                    if let Some(old) = prev_session {
-                        let _ = old.tx.send(
-                            b"\x00\xFFCLOSE:Your character has been logged in from another location."
-                                .to_vec(),
-                        );
-                        let _ = tokio::time::timeout(
-                            std::time::Duration::from_secs(3),
-                            old.cleanup_done.notified(),
-                        )
-                        .await;
-                        lines.push(format!(
-                            "Previous session for {} disconnected.",
-                            char_row.name
-                        ));
-                    }
-                    let mut w = world.lock().await;
-                    let linkdead_ent = w
-                        .query::<(&oxide_core::DbId, &oxide_core::Linkdead)>()
-                        .iter()
-                        .find_map(|(ent, (db_id, _))| {
-                            if db_id.0 == char_row.entity_id {
-                                Some(ent)
-                            } else {
-                                None
-                            }
-                        });
-                    if let Some(existing_ent) = linkdead_ent {
-                        let _ = w.remove_one::<oxide_core::Linkdead>(existing_ent);
-                        flow.entity = Some(existing_ent);
-                        flow.entity_just_spawned = true;
-                        flow.state = LoginState::Playing;
-                        lines.push(format!("Reconnecting to your body as {}...", char_row.name));
-                    } else {
-                        lines.extend(load_character(flow, &mut w, &char_row, db).await);
-                    }
+                    lines.extend(
+                        enter_character_by_index(flow, idx, &chars, db, world, registry).await,
+                    );
                 }
             } else {
-                drop(db_guard);
                 lines.push(
-                    "Invalid input. Choose a character number, or enter a menu option.".to_string(),
+                    "{yellow}Invalid input.{/} Pick a character number, or type 'help' for commands."
+                        .to_string(),
                 );
             }
         }
+    }
+    lines
+}
+
+async fn enter_character_by_index(
+    flow: &mut LoginFlow,
+    idx: usize,
+    chars: &[oxide_data::CharacterRow],
+    db: &Mutex<oxide_data::Database>,
+    world: &Mutex<World>,
+    registry: &Mutex<ConnectionRegistry>,
+) -> Vec<String> {
+    let mut lines = Vec::new();
+    if idx == 0 || idx > chars.len() {
+        lines.push(
+            "{red}Invalid selection.{/} Pick a number from the list, or type 'c' to create a new character."
+                .to_string(),
+        );
+        return lines;
+    }
+
+    let char_row = chars[idx - 1].clone();
+    // Character-level session takeover: if this exact character is already
+    // online (e.g., Imm+ logged in on multiple clients), disconnect the old
+    // session and await its cleanup before loading & spawning.
+    let prev_session = {
+        let mut reg = registry.lock().await;
+        reg.take_character_session(char_row.entity_id)
+    };
+    if let Some(old) = prev_session {
+        tracing::info!(
+            character = %char_row.name,
+            old_conn_id = %old.conn_id,
+            "Character session replaced by new login"
+        );
+        let _ = old.tx.send(
+            b"\x00\xFFCLOSE:Your character has been logged in from another location.".to_vec(),
+        );
+        if tokio::time::timeout(
+            std::time::Duration::from_secs(3),
+            old.cleanup_done.notified(),
+        )
+        .await
+        .is_err()
+        {
+            tracing::warn!(
+                character = %char_row.name,
+                old_conn_id = %old.conn_id,
+                "Timed out waiting for replaced character session cleanup"
+            );
+        }
+        lines.push(format!(
+            "Previous session for {} disconnected.",
+            escape_tags(&char_row.name)
+        ));
+    }
+
+    let mut w = world.lock().await;
+    let linkdead_ent = w
+        .query::<(&oxide_core::DbId, &oxide_core::Linkdead)>()
+        .iter()
+        .find_map(|(ent, (db_id, _))| {
+            if db_id.0 == char_row.entity_id {
+                Some(ent)
+            } else {
+                None
+            }
+        });
+    if let Some(existing_ent) = linkdead_ent {
+        let _ = w.remove_one::<oxide_core::Linkdead>(existing_ent);
+        flow.entity = Some(existing_ent);
+        flow.entity_just_spawned = true;
+        flow.state = LoginState::Playing;
+        tracing::info!(
+            character = %char_row.name,
+            entity_id = char_row.entity_id,
+            "Player reconnected to linkdead character"
+        );
+        lines.push(format!(
+            "{{green}}Reconnecting to your body as {}...{{/}}",
+            escape_tags(&char_row.name)
+        ));
+    } else {
+        lines.extend(load_character(flow, &mut w, &char_row, db).await);
     }
     lines
 }
@@ -283,115 +434,573 @@ pub async fn handle_character_create_name_state(
     flow: &mut LoginFlow,
     input: &str,
     db: Option<&Mutex<oxide_data::Database>>,
+    templates: Option<&TemplateRegistry>,
+    world: &Mutex<World>,
 ) -> Vec<String> {
-    let mut lines = Vec::new();
     let name = input.trim();
+    let lower = name.to_ascii_lowercase();
+    if lower == "cancel" || lower == "back" {
+        if flow.return_to_confirm {
+            return_to_confirm_state(flow);
+            return Vec::new();
+        }
+        return cancel_creation(flow);
+    }
+
     if !is_valid_character_name(name) {
-        lines.push("Invalid name. Use 3-16 letters, hyphens, or apostrophes.".to_string());
-        return lines;
+        return vec![
+            "{red}Invalid name.{/} Use 3-16 letters, hyphens, or apostrophes (must start and end with a letter, no consecutive punctuation)."
+                .to_string(),
+        ];
+    }
+
+    // Check reserved names (configured TOML + auto-extracted templates + dynamic script commands).
+    let is_reserved_template = match templates {
+        Some(t) => t.is_reserved_character_name(name, flow.account_access),
+        None => oxide_core::templates::is_builtin_reserved_name(name, flow.account_access),
+    };
+    if is_reserved_template || crate::server::is_registered_command_name(name) {
+        return vec![
+            "{red}That name is reserved and cannot be used.{/} Please choose another.".to_string(),
+        ];
+    }
+
+    // Check live contextual entity commands registered on rooms/mobs/items by scripts.
+    {
+        let w = world.lock().await;
+        let hits_entity_cmd = w
+            .query::<&oxide_core::EntityCommands>()
+            .iter()
+            .any(|(_, ec)| {
+                ec.commands
+                    .iter()
+                    .any(|c| c.command_name.eq_ignore_ascii_case(name))
+            });
+        if hits_entity_cmd {
+            return vec![
+                "{red}That name is reserved and cannot be used.{/} Please choose another."
+                    .to_string(),
+            ];
+        }
     }
 
     let db = match db {
         Some(d) => d,
-        None => return lines,
+        None => return Vec::new(),
     };
 
-    let db_guard = db.lock().await;
-    let existing = match oxide_data::get_character_by_name(db_guard.conn(), name) {
-        Ok(e) => e,
-        Err(e) => {
-            lines.push(format!("DB error: {e}"));
-            return lines;
+    let existing = {
+        let db_guard = db.lock().await;
+        match oxide_data::get_character_by_name(db_guard.conn(), name) {
+            Ok(e) => e,
+            Err(e) => {
+                tracing::error!(character = %name, error = %e, "Database error checking character name availability");
+                return vec![format!("{{red}}Database error: {e}{{/}}")];
+            }
         }
     };
-    drop(db_guard);
 
     if existing.is_some() {
-        lines.push("That name is already taken. Please choose another.".to_string());
-        return lines;
+        return vec!["{red}That name is already taken.{/} Please choose another.".to_string()];
     }
 
     flow.create_buffer.name = Some(name.to_string());
-    flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
-        CharacterCreateSubstate::Race(Vec::new()),
-    ));
-    lines
+    if flow.return_to_confirm {
+        return_to_confirm_state(flow);
+    } else {
+        flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+            CharacterCreateSubstate::Race(Vec::new()),
+        ));
+    }
+    Vec::new()
 }
 
 pub fn handle_character_create_race_state(
     flow: &mut LoginFlow,
     input: &str,
-    _templates: Option<&TemplateRegistry>,
+    templates: Option<&TemplateRegistry>,
 ) -> Vec<String> {
-    let mut lines = Vec::new();
     let input = input.trim();
+    let lower = input.to_ascii_lowercase();
+    if lower == "cancel" {
+        return cancel_creation(flow);
+    }
+    if lower == "back" {
+        if flow.return_to_confirm {
+            return_to_confirm_state(flow);
+        } else {
+            flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+                CharacterCreateSubstate::Name,
+            ));
+        }
+        return Vec::new();
+    }
 
     let ordered_races = match &flow.state {
         LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
             CharacterCreateSubstate::Race(ids),
         )) => ids.clone(),
         _ => {
-            lines.push("Session error. Starting over.".to_string());
             flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
                 CharacterCreateSubstate::Name,
             ));
-            return lines;
+            return vec!["{red}Session error. Returning to name step.{/}".to_string()];
         }
     };
 
-    match input.parse::<usize>() {
-        Ok(idx) if idx > 0 && idx <= ordered_races.len() => {
-            let race_id = ordered_races[idx - 1].clone();
-            flow.create_buffer.race = Some(race_id);
-            flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
-                CharacterCreateSubstate::Class(Vec::new()),
-            ));
+    if let Some(target) = lower.strip_prefix("info ") {
+        let Some(race_id) = resolve_id_by_index_or_name(target.trim(), &ordered_races, |id| {
+            templates
+                .and_then(|t| t.get_race(id))
+                .map(|r| r.name.as_str())
+        }) else {
+            return vec!["{red}Unknown race.{/} Use 'info <number or name>'.".to_string()];
+        };
+        if let Some(race) = templates.and_then(|t| t.get_race(&race_id)) {
+            let mut out = vec![
+                format!("{{bold}}{{cyan}}{}{{/}}", race.name),
+                format!("  {}", race.description),
+            ];
+            if let Some(apt) = describe_race_aptitudes(race) {
+                out.push(format!("  {apt}"));
+            }
+            if !race.racial_abilities.is_empty() {
+                let trait_names: Vec<String> = race
+                    .racial_abilities
+                    .iter()
+                    .map(|ab| {
+                        templates
+                            .and_then(|t| t.get_passive(ab))
+                            .map(|p| p.name.clone())
+                            .unwrap_or_else(|| ab.replace('_', " "))
+                    })
+                    .collect();
+                out.push(format!("  Traits: {}", trait_names.join(", ")));
+            }
+            if let Some(t) = templates {
+                let classes: Vec<String> = t
+                    .available_classes_for_race(&race_id)
+                    .into_iter()
+                    .map(|c| c.name.clone())
+                    .collect();
+                if !classes.is_empty() {
+                    out.push(format!("  Classes: {}", classes.join(", ")));
+                }
+            }
+            if !race.allowed_alignments.is_empty() {
+                let aligns: Vec<String> = race
+                    .allowed_alignments
+                    .iter()
+                    .map(|a| a.replace('_', " "))
+                    .collect();
+                out.push(format!("  Alignments: {}", aligns.join(", ")));
+            }
+            return out;
         }
-        _ => {
-            lines.push("Invalid selection.".to_string());
+        return vec!["No details available for that race.".to_string()];
+    }
+
+    let Some(race_id) = resolve_id_by_index_or_name(&lower, &ordered_races, |id| {
+        templates
+            .and_then(|t| t.get_race(id))
+            .map(|r| r.name.as_str())
+    }) else {
+        return vec![
+            "{red}Invalid selection.{/} Pick a race by number or name, or type 'info <race>'."
+                .to_string(),
+        ];
+    };
+
+    // Guard against races that have zero non-prestige classes configured.
+    if let Some(t) = templates {
+        if t.available_classes_for_race(&race_id).is_empty() {
+            return vec![
+                "{red}That race currently has no playable classes available.{/} Please pick another."
+                    .to_string(),
+            ];
         }
     }
-    lines
+
+    let changed = flow.create_buffer.race.as_deref() != Some(race_id.as_str());
+    flow.create_buffer.race = Some(race_id.clone());
+
+    if flow.return_to_confirm && !changed {
+        return_to_confirm_state(flow);
+        return Vec::new();
+    }
+
+    if flow.return_to_confirm && changed {
+        // Re-validate downstream fields invalidated by the race change.
+        if let Some(t) = templates {
+            let class_ok = flow.create_buffer.class.as_deref().is_some_and(|cid| {
+                t.available_classes_for_race(&race_id)
+                    .iter()
+                    .any(|c| c.id == cid)
+            });
+            if !class_ok {
+                flow.create_buffer.class = None;
+                flow.create_buffer.selected_skills.clear();
+                flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+                    CharacterCreateSubstate::Class(Vec::new()),
+                ));
+                return vec!["Race changed; please choose a compatible class.".to_string()];
+            }
+            let gender_ok = flow.create_buffer.gender.as_deref().is_some_and(|gid| {
+                t.get_race(&race_id).is_some_and(|r| {
+                    r.allowed_genders.is_empty() || r.allowed_genders.contains_key(gid)
+                })
+            });
+            if !gender_ok {
+                flow.create_buffer.gender = None;
+                flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+                    CharacterCreateSubstate::Gender,
+                ));
+                return vec!["Race changed; please choose a compatible gender.".to_string()];
+            }
+            if let Some(r) = t.get_race(&race_id) {
+                let b = &r.appearance_bounds;
+                let (dh, dw, dbuild, _dhs, dhc, dec, dst, dage) =
+                    default_appearance_for_race(b, r.age_default);
+                if let Some(h) = flow.create_buffer.appearance_height {
+                    flow.create_buffer.appearance_height =
+                        Some(h.clamp(b.height_min, b.height_max));
+                } else {
+                    flow.create_buffer.appearance_height = Some(dh);
+                }
+                if let Some(w) = flow.create_buffer.appearance_weight {
+                    flow.create_buffer.appearance_weight =
+                        Some(w.clamp(b.weight_min, b.weight_max));
+                } else {
+                    flow.create_buffer.appearance_weight = Some(dw);
+                }
+                if let Some(age) = flow.create_buffer.age {
+                    flow.create_buffer.age = Some(age.clamp(r.age_default, r.age_max));
+                } else {
+                    flow.create_buffer.age = Some(dage);
+                }
+                if flow
+                    .create_buffer
+                    .appearance_build
+                    .as_deref()
+                    .is_some_and(|v| {
+                        !b.allowed_builds.is_empty() && !b.allowed_builds.iter().any(|x| x == v)
+                    })
+                {
+                    flow.create_buffer.appearance_build = Some(dbuild);
+                }
+                if flow
+                    .create_buffer
+                    .appearance_hair_color
+                    .as_deref()
+                    .is_some_and(|v| {
+                        v != "none"
+                            && !b.allowed_hair_colors.is_empty()
+                            && !b.allowed_hair_colors.iter().any(|x| x == v)
+                    })
+                {
+                    flow.create_buffer.appearance_hair_color = Some(dhc);
+                }
+                if flow
+                    .create_buffer
+                    .appearance_eye_color
+                    .as_deref()
+                    .is_some_and(|v| {
+                        !b.allowed_eye_colors.is_empty()
+                            && !b.allowed_eye_colors.iter().any(|x| x == v)
+                    })
+                {
+                    flow.create_buffer.appearance_eye_color = Some(dec);
+                }
+                if flow
+                    .create_buffer
+                    .appearance_skin_tone
+                    .as_deref()
+                    .is_some_and(|v| {
+                        !b.allowed_skin_tones.is_empty()
+                            && !b.allowed_skin_tones.iter().any(|x| x == v)
+                    })
+                {
+                    flow.create_buffer.appearance_skin_tone = Some(dst);
+                }
+            }
+            let allowed_aligns = allowed_alignments_for_flow(flow, Some(t));
+            let align_ok = flow
+                .create_buffer
+                .alignment
+                .as_deref()
+                .is_some_and(|a| allowed_aligns.contains(&a));
+            if let Some(r) = t.get_race(&race_id) {
+                let b = &r.appearance_bounds;
+                let (dh, dw, dbuild, _dhs, dhc, dec, dst, dage) =
+                    default_appearance_for_race(b, r.age_default);
+                if let Some(h) = flow.create_buffer.appearance_height {
+                    flow.create_buffer.appearance_height =
+                        Some(h.clamp(b.height_min, b.height_max));
+                } else {
+                    flow.create_buffer.appearance_height = Some(dh);
+                }
+                if let Some(w) = flow.create_buffer.appearance_weight {
+                    flow.create_buffer.appearance_weight =
+                        Some(w.clamp(b.weight_min, b.weight_max));
+                } else {
+                    flow.create_buffer.appearance_weight = Some(dw);
+                }
+                if let Some(age) = flow.create_buffer.age {
+                    flow.create_buffer.age = Some(age.clamp(r.age_default, r.age_max));
+                } else {
+                    flow.create_buffer.age = Some(dage);
+                }
+                if flow
+                    .create_buffer
+                    .appearance_build
+                    .as_deref()
+                    .is_some_and(|v| {
+                        !b.allowed_builds.is_empty() && !b.allowed_builds.iter().any(|x| x == v)
+                    })
+                {
+                    flow.create_buffer.appearance_build = Some(dbuild);
+                }
+                if flow
+                    .create_buffer
+                    .appearance_hair_color
+                    .as_deref()
+                    .is_some_and(|v| {
+                        v != "none"
+                            && !b.allowed_hair_colors.is_empty()
+                            && !b.allowed_hair_colors.iter().any(|x| x == v)
+                    })
+                {
+                    flow.create_buffer.appearance_hair_color = Some(dhc);
+                }
+                if flow
+                    .create_buffer
+                    .appearance_eye_color
+                    .as_deref()
+                    .is_some_and(|v| {
+                        !b.allowed_eye_colors.is_empty()
+                            && !b.allowed_eye_colors.iter().any(|x| x == v)
+                    })
+                {
+                    flow.create_buffer.appearance_eye_color = Some(dec);
+                }
+                if flow
+                    .create_buffer
+                    .appearance_skin_tone
+                    .as_deref()
+                    .is_some_and(|v| {
+                        !b.allowed_skin_tones.is_empty()
+                            && !b.allowed_skin_tones.iter().any(|x| x == v)
+                    })
+                {
+                    flow.create_buffer.appearance_skin_tone = Some(dst);
+                }
+            }
+            if !align_ok {
+                flow.create_buffer.alignment = None;
+                flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+                    CharacterCreateSubstate::Alignment,
+                ));
+                return vec!["Race changed; please choose a compatible alignment.".to_string()];
+            }
+        }
+        return_to_confirm_state(flow);
+        return vec!["Race updated.".to_string()];
+    }
+
+    flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+        CharacterCreateSubstate::Class(Vec::new()),
+    ));
+    Vec::new()
 }
 
 pub fn handle_character_create_class_state(
     flow: &mut LoginFlow,
     input: &str,
-    _templates: Option<&TemplateRegistry>,
+    templates: Option<&TemplateRegistry>,
 ) -> Vec<String> {
-    let mut lines = Vec::new();
     let input = input.trim();
+    let lower = input.to_ascii_lowercase();
+    if lower == "cancel" {
+        return cancel_creation(flow);
+    }
+    if lower == "back" {
+        if flow.return_to_confirm {
+            return_to_confirm_state(flow);
+        } else {
+            flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+                CharacterCreateSubstate::Race(Vec::new()),
+            ));
+        }
+        return Vec::new();
+    }
 
     let ordered_classes = match &flow.state {
         LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
             CharacterCreateSubstate::Class(ids),
         )) => ids.clone(),
         _ => {
-            lines.push("Session error. Starting over.".to_string());
             flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
                 CharacterCreateSubstate::Name,
             ));
-            return lines;
+            return vec!["{red}Session error. Returning to name step.{/}".to_string()];
         }
     };
 
-    match input.parse::<usize>() {
-        Ok(idx) if idx > 0 && idx <= ordered_classes.len() => {
-            let class_id = ordered_classes[idx - 1].clone();
-            flow.create_buffer.class = Some(class_id);
-            flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
-                CharacterCreateSubstate::Gender,
-            ));
+    if ordered_classes.is_empty() {
+        flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+            CharacterCreateSubstate::Race(Vec::new()),
+        ));
+        return vec![
+            "{red}No classes available for that race.{/} Please choose another race.".to_string(),
+        ];
+    }
+
+    if let Some(target) = lower.strip_prefix("info ") {
+        let Some(class_id) = resolve_id_by_index_or_name(target.trim(), &ordered_classes, |id| {
+            templates
+                .and_then(|t| t.get_class(id))
+                .map(|c| c.name.as_str())
+        }) else {
+            return vec!["{red}Unknown class.{/} Use 'info <number or name>'.".to_string()];
+        };
+        if let Some(class) = templates.and_then(|t| t.get_class(&class_id)) {
+            let mut out = vec![
+                format!("{{bold}}{{cyan}}{}{{/}}", class.name),
+                format!("  {}", class.description),
+                format!("  Profile: {}", describe_class_profile(class)),
+            ];
+            let favored = favored_attributes_for_class(class);
+            if !favored.is_empty() {
+                out.push(format!("  Favored attributes: {}", favored.join(", ")));
+            }
+            if let Some(policy_desc) = describe_deity_policy(&class.deity_policy) {
+                out.push(format!("  Faith: {policy_desc}"));
+            }
+            if !class.auto_skills.is_empty() {
+                let names: Vec<String> = class
+                    .auto_skills
+                    .iter()
+                    .map(|sid| {
+                        templates
+                            .and_then(|t| t.get_skill(sid))
+                            .map(|s| s.name.clone())
+                            .unwrap_or_else(|| sid.replace('_', " "))
+                    })
+                    .collect();
+                out.push(format!("  Core abilities: {}", names.join(", ")));
+            }
+            if !class.allowed_alignments.is_empty() {
+                let aligns: Vec<String> = class
+                    .allowed_alignments
+                    .iter()
+                    .map(|a| a.replace('_', " "))
+                    .collect();
+                out.push(format!("  Alignments: {}", aligns.join(", ")));
+            }
+            return out;
         }
-        _ => {
-            lines.push("Invalid selection.".to_string());
+        return vec!["No details available for that class.".to_string()];
+    }
+
+    let Some(class_id) = resolve_id_by_index_or_name(&lower, &ordered_classes, |id| {
+        templates
+            .and_then(|t| t.get_class(id))
+            .map(|c| c.name.as_str())
+    }) else {
+        return vec![
+            "{red}Invalid selection.{/} Pick a class by number or name, or type 'info <class>'."
+                .to_string(),
+        ];
+    };
+
+    let changed = flow.create_buffer.class.as_deref() != Some(class_id.as_str());
+    flow.create_buffer.class = Some(class_id.clone());
+
+    if flow.return_to_confirm && !changed {
+        return_to_confirm_state(flow);
+        return Vec::new();
+    }
+    if flow.return_to_confirm && changed {
+        flow.create_buffer.selected_skills.clear();
+        if let Some(t) = templates {
+            let allowed_aligns = allowed_alignments_for_flow(flow, Some(t));
+            let align_ok = flow
+                .create_buffer
+                .alignment
+                .as_deref()
+                .is_some_and(|a| allowed_aligns.contains(&a));
+            if !align_ok {
+                flow.create_buffer.alignment = None;
+                flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+                    CharacterCreateSubstate::Alignment,
+                ));
+                return vec!["Class changed; please choose a compatible alignment.".to_string()];
+            }
+            let allowed_deities = get_allowed_deities(flow, Some(t));
+            let deity_ok = match &flow.create_buffer.deity {
+                Some(d) => allowed_deities.contains(d),
+                None => {
+                    matches!(
+                        t.get_class(&class_id).map(|c| &c.deity_policy),
+                        Some(
+                            oxide_core::templates::DeityPolicy::Any
+                                | oxide_core::templates::DeityPolicy::None
+                        )
+                    ) || allowed_deities.is_empty()
+                }
+            };
+            if !deity_ok {
+                flow.create_buffer.deity = None;
+                flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+                    CharacterCreateSubstate::Deity(allowed_deities),
+                ));
+                return vec!["Class changed; please choose a compatible deity.".to_string()];
+            }
+        }
+        return_to_confirm_state(flow);
+        return vec![
+            "Class updated. (Remember to review your skills with 'edit skills'.)".to_string(),
+        ];
+    }
+
+    // Auto-skip gender if race defines 0 or 1 allowed gender.
+    if let Some(race_id) = flow.create_buffer.race.as_deref() {
+        let allowed_genders = templates
+            .and_then(|t| t.get_race(race_id))
+            .map(|r| r.allowed_genders.clone())
+            .unwrap_or_default();
+        if allowed_genders.is_empty() {
+            flow.create_buffer.gender = Some("neutral".into());
+            flow.create_buffer.pronoun_subject = Some("they".into());
+            flow.create_buffer.pronoun_object = Some("them".into());
+            flow.create_buffer.pronoun_possessive = Some("their".into());
+            flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+                CharacterCreateSubstate::AttributesPickMethod,
+            ));
+            return Vec::new();
+        }
+        if allowed_genders.len() == 1 {
+            if let Some((gid, pronouns)) = allowed_genders.into_iter().next() {
+                flow.create_buffer.gender = Some(gid.clone());
+                flow.create_buffer.pronoun_subject = Some(pronouns.subject);
+                flow.create_buffer.pronoun_object = Some(pronouns.object);
+                flow.create_buffer.pronoun_possessive = Some(pronouns.possessive);
+                flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+                    CharacterCreateSubstate::AttributesPickMethod,
+                ));
+                return vec![format!("Gender set to: {gid}.")];
+            }
         }
     }
-    lines
+
+    flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+        CharacterCreateSubstate::Gender,
+    ));
+    Vec::new()
 }
 
 // ---------------------------------------------------------------------------
-// Character Creation: Gender
+// Character Creation: Gender (strictly from race template; auto pronouns)
 // ---------------------------------------------------------------------------
 
 pub fn handle_character_create_gender_state(
@@ -399,138 +1008,155 @@ pub fn handle_character_create_gender_state(
     input: &str,
     templates: Option<&TemplateRegistry>,
 ) -> Vec<String> {
-    let mut lines = Vec::new();
-    let input = input.trim().to_lowercase();
-
-    let race_id = match flow.create_buffer.race.as_deref() {
-        Some(r) => r,
-        None => {
-            lines.push("Session error. Starting over.".to_string());
+    let input = input.trim().to_ascii_lowercase();
+    if input == "cancel" {
+        return cancel_creation(flow);
+    }
+    if input == "back" {
+        if flow.return_to_confirm {
+            return_to_confirm_state(flow);
+        } else {
             flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
-                CharacterCreateSubstate::Name,
+                CharacterCreateSubstate::Class(Vec::new()),
             ));
-            return lines;
         }
+        return Vec::new();
+    }
+
+    let Some(race_id) = flow.create_buffer.race.as_deref() else {
+        flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+            CharacterCreateSubstate::Name,
+        ));
+        return vec!["{red}Session error. Returning to name step.{/}".to_string()];
     };
 
     let allowed_genders = templates
         .and_then(|t| t.get_race(race_id))
-        .map(|r| &r.allowed_genders)
-        .cloned()
+        .map(|r| r.allowed_genders.clone())
         .unwrap_or_default();
 
-    // Parse input: number, or "other:<subject>/<object>/<possessive>"
-    let mut gender_ids: Vec<String> = allowed_genders.keys().cloned().collect();
-    gender_ids.sort();
-
-    // Handle "other" input — requires pronoun specification
-    if input.starts_with("other:") || input.starts_with("custom:") {
-        let pronoun_str = input.split(':').nth(1).unwrap_or("");
-        let parts: Vec<&str> = pronoun_str.split('/').collect();
-        if parts.len() != 3 {
-            lines.push("Invalid format. Use: other:subject/object/possessive".to_string());
-            return lines;
-        }
-        let subject = parts[0].trim();
-        let object = parts[1].trim();
-        let possessive = parts[2].trim();
-        if subject.is_empty() || object.is_empty() || possessive.is_empty() {
-            lines.push("Pronouns must not be empty.".to_string());
-            return lines;
-        }
-        flow.create_buffer.gender = Some("other".into());
-        flow.create_buffer.pronoun_subject = Some(subject.into());
-        flow.create_buffer.pronoun_object = Some(object.into());
-        flow.create_buffer.pronoun_possessive = Some(possessive.into());
-        flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
-            CharacterCreateSubstate::AttributesPickMethod,
-        ));
-        return lines;
-    }
-
-    // Number selection for standard genders
-    if let Ok(idx) = input.parse::<usize>() {
-        if idx > 0 && idx <= gender_ids.len() {
-            let gender_id = gender_ids[idx - 1].clone();
-            if gender_id == "other" {
-                lines.push("Enter pronouns using: other:subject/object/possessive".to_string());
-                return lines;
-            }
-            flow.create_buffer.gender = Some(gender_id.clone());
-            // Look up pronouns from template, or use defaults
-            if let Some(pronouns) = allowed_genders.get(&gender_id) {
-                flow.create_buffer.pronoun_subject = Some(pronouns.subject.clone());
-                flow.create_buffer.pronoun_object = Some(pronouns.object.clone());
-                flow.create_buffer.pronoun_possessive = Some(pronouns.possessive.clone());
-            }
+    if allowed_genders.is_empty() {
+        flow.create_buffer.gender = Some("neutral".into());
+        flow.create_buffer.pronoun_subject = Some("they".into());
+        flow.create_buffer.pronoun_object = Some("them".into());
+        flow.create_buffer.pronoun_possessive = Some("their".into());
+        if flow.return_to_confirm {
+            return_to_confirm_state(flow);
+        } else {
             flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
                 CharacterCreateSubstate::AttributesPickMethod,
             ));
-            return lines;
         }
+        return Vec::new();
     }
 
-    lines.push("Invalid selection.".to_string());
-    lines
+    let mut gender_ids: Vec<String> = allowed_genders.keys().cloned().collect();
+    gender_ids.sort();
+
+    if let Some(gender_id) = match_option_index_or_name(&input, &gender_ids) {
+        flow.create_buffer.gender = Some(gender_id.clone());
+        if let Some(pronouns) = allowed_genders.get(gender_id) {
+            flow.create_buffer.pronoun_subject = Some(pronouns.subject.clone());
+            flow.create_buffer.pronoun_object = Some(pronouns.object.clone());
+            flow.create_buffer.pronoun_possessive = Some(pronouns.possessive.clone());
+        }
+        if flow.return_to_confirm {
+            return_to_confirm_state(flow);
+        } else {
+            flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+                CharacterCreateSubstate::AttributesPickMethod,
+            ));
+        }
+        return Vec::new();
+    }
+
+    vec!["{red}Invalid selection.{/} Pick a gender by number or name.".to_string()]
 }
 
 // ---------------------------------------------------------------------------
-// Attribute Method Selection
+// Alignment
 // ---------------------------------------------------------------------------
+
+fn parse_alignment_input(input: &str) -> Option<&'static str> {
+    let lower = input.trim().to_ascii_lowercase().replace('-', "_");
+    if let Ok(idx) = lower.parse::<usize>() {
+        if (1..=9).contains(&idx) {
+            return Some(Alignment::ALL[idx - 1]);
+        }
+    }
+    match lower.as_str() {
+        "lg" | "lawful good" | "lawful_good" => Some("lawful_good"),
+        "ng" | "neutral good" | "neutral_good" => Some("neutral_good"),
+        "cg" | "chaotic good" | "chaotic_good" => Some("chaotic_good"),
+        "ln" | "lawful neutral" | "lawful_neutral" => Some("lawful_neutral"),
+        "tn" | "n" | "neutral" | "true neutral" | "true_neutral" => Some("true_neutral"),
+        "cn" | "chaotic neutral" | "chaotic_neutral" => Some("chaotic_neutral"),
+        "le" | "lawful evil" | "lawful_evil" => Some("lawful_evil"),
+        "ne" | "neutral evil" | "neutral_evil" => Some("neutral_evil"),
+        "ce" | "chaotic evil" | "chaotic_evil" => Some("chaotic_evil"),
+        _ => None,
+    }
+}
 
 pub fn handle_alignment_state(
     flow: &mut LoginFlow,
     input: &str,
     templates: Option<&TemplateRegistry>,
 ) -> Vec<String> {
-    let mut lines = Vec::new();
-    let input = input.trim();
-
-    let idx: usize = match input.parse() {
-        Ok(i) if (1..=9).contains(&i) => i,
-        _ => {
-            lines.push("Invalid selection. Pick a number 1-9.".to_string());
-            return lines;
+    let lower = input.trim().to_ascii_lowercase();
+    if lower == "cancel" {
+        return cancel_creation(flow);
+    }
+    if lower == "back" {
+        if flow.return_to_confirm {
+            return_to_confirm_state(flow);
+        } else {
+            flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+                CharacterCreateSubstate::AttributesPickMethod,
+            ));
         }
+        return Vec::new();
+    }
+
+    let Some(alignment) = parse_alignment_input(input) else {
+        return vec![
+            "{red}Invalid selection.{/} Pick a number 1-9 or name (e.g. 'lg', 'true neutral')."
+                .to_string(),
+        ];
     };
 
-    let alignment = Alignment::ALL[idx - 1];
-
-    if let Some(templates) = templates {
-        // Check class alignment restrictions
-        if let Some(class_id) = flow.create_buffer.class.as_deref() {
-            if let Some(class) = templates.get_class(class_id) {
-                if !class.allowed_alignments.is_empty()
-                    && !class.allowed_alignments.iter().any(|a| a == alignment)
-                {
-                    lines.push(format!(
-                        "{} is not allowed for {}. Pick a valid alignment.",
-                        alignment, class.name
-                    ));
-                    return lines;
-                }
-            }
-        }
-
-        // Check race alignment restrictions
-        if let Some(race_id) = flow.create_buffer.race.as_deref() {
-            if let Some(race) = templates.get_race(race_id) {
-                if !race.allowed_alignments.is_empty()
-                    && !race.allowed_alignments.iter().any(|a| a == alignment)
-                {
-                    lines.push(format!(
-                        "{} is not allowed for {}. Pick a valid alignment.",
-                        alignment, race.name
-                    ));
-                    return lines;
-                }
-            }
-        }
+    let allowed = allowed_alignments_for_flow(flow, templates);
+    if !allowed.contains(&alignment) {
+        return vec![format!(
+            "{{red}}{} is not allowed for your race and class.{{/}} Pick an available alignment.",
+            alignment.replace('_', " ")
+        )];
     }
 
     flow.create_buffer.alignment = Some(alignment.to_string());
-    lines.extend(transition_to_deity(flow, templates));
-    lines
+    if flow.return_to_confirm {
+        // Re-validate deity if alignment changed
+        if let Some(t) = templates {
+            let allowed_deities = get_allowed_deities(flow, Some(t));
+            if let Some(ref d) = flow.create_buffer.deity {
+                if !allowed_deities.contains(d) {
+                    flow.create_buffer.deity = None;
+                    flow.state =
+                        LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+                            CharacterCreateSubstate::Deity(allowed_deities),
+                        ));
+                    return vec![
+                        "Alignment changed; your previous deity is incompatible. Choose a new deity."
+                            .to_string(),
+                    ];
+                }
+            }
+        }
+        return_to_confirm_state(flow);
+        return Vec::new();
+    }
+
+    transition_to_deity(flow, templates)
 }
 
 pub(super) fn get_allowed_deities(
@@ -538,9 +1164,8 @@ pub(super) fn get_allowed_deities(
     templates: Option<&TemplateRegistry>,
 ) -> Vec<String> {
     let mut allowed = Vec::new();
-    let templates = match templates {
-        Some(t) => t,
-        None => return allowed,
+    let Some(templates) = templates else {
+        return allowed;
     };
 
     let race_id = flow.create_buffer.race.as_deref().unwrap_or("");
@@ -588,7 +1213,6 @@ pub(super) fn transition_to_deity(
     flow: &mut LoginFlow,
     templates: Option<&TemplateRegistry>,
 ) -> Vec<String> {
-    let lines = Vec::new();
     let class_id = flow.create_buffer.class.as_deref().unwrap_or("");
     let class_policy = templates
         .and_then(|t| t.get_class(class_id))
@@ -609,7 +1233,7 @@ pub(super) fn transition_to_deity(
             ));
         }
     }
-    lines
+    Vec::new()
 }
 
 pub(super) fn transition_from_deity(flow: &mut LoginFlow, templates: Option<&TemplateRegistry>) {
@@ -618,20 +1242,18 @@ pub(super) fn transition_from_deity(flow: &mut LoginFlow, templates: Option<&Tem
         .class
         .as_deref()
         .and_then(|class_id| templates.and_then(|t| t.get_class(class_id)));
-    let has_pool = class.map(|c| !c.skill_pool.is_empty()).unwrap_or(false);
+    let has_pool = class.is_some_and(|c| !c.skill_pool.is_empty() && c.starting_skill_slots > 0);
 
     if let Some(c) = class.filter(|_| has_pool) {
         flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
             CharacterCreateSubstate::SkillSelection {
                 pool: c.skill_pool.clone(),
-                selected: Vec::new(),
+                selected: flow.create_buffer.selected_skills.clone(),
                 slots: c.starting_skill_slots,
             },
         ));
     } else {
-        flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
-            CharacterCreateSubstate::AppearanceHeight,
-        ));
+        transition_to_appearance_menu(flow);
     }
 }
 
@@ -651,20 +1273,31 @@ pub fn handle_character_create_deity_state(
     input: &str,
     templates: Option<&TemplateRegistry>,
 ) -> Vec<String> {
-    let mut lines = Vec::new();
     let input = input.trim();
-    let input_lower = input.to_lowercase();
+    let input_lower = input.to_ascii_lowercase();
+    if input_lower == "cancel" {
+        return cancel_creation(flow);
+    }
+    if input_lower == "back" {
+        if flow.return_to_confirm {
+            return_to_confirm_state(flow);
+        } else {
+            flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+                CharacterCreateSubstate::Alignment,
+            ));
+        }
+        return Vec::new();
+    }
 
     let options = match &flow.state {
         LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
             CharacterCreateSubstate::Deity(opts),
         )) => opts.clone(),
         _ => {
-            lines.push("Session error. Starting over.".to_string());
             flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
                 CharacterCreateSubstate::Name,
             ));
-            return lines;
+            return vec!["{red}Session error. Returning to name step.{/}".to_string()];
         }
     };
 
@@ -680,39 +1313,38 @@ pub fn handle_character_create_deity_state(
             oxide_core::templates::DeityPolicy::Any | oxide_core::templates::DeityPolicy::None
         ) {
             flow.create_buffer.deity = None;
-            transition_from_deity(flow, templates);
-            return lines;
-        } else {
-            lines.push(
-                "Your class requires you to choose a deity. 'none' is not allowed.".to_string(),
-            );
-            return lines;
+            if flow.return_to_confirm {
+                return_to_confirm_state(flow);
+            } else {
+                transition_from_deity(flow, templates);
+            }
+            return Vec::new();
         }
+        return vec![
+            "{red}Your class requires you to choose a deity.{/} 'none' is not allowed.".to_string(),
+        ];
     }
 
-    let matched_deity = if let Ok(idx) = input_lower.parse::<usize>() {
-        if idx > 0 && idx <= options.len() {
-            Some(&options[idx - 1])
-        } else {
-            None
-        }
-    } else {
-        options.iter().find(|d| {
-            d.to_lowercase() == input_lower
-                || templates
-                    .and_then(|t| t.deities.get(*d))
-                    .map(|deity| deity.name.to_lowercase() == input_lower)
-                    .unwrap_or(false)
-        })
-    };
+    let matched_deity = resolve_id_by_index_or_name(&input_lower, &options, |id| {
+        templates
+            .and_then(|t| t.deities.get(id))
+            .map(|d| d.name.as_str())
+    });
 
     if let Some(deity_id) = matched_deity {
-        flow.create_buffer.deity = Some(deity_id.clone());
-        transition_from_deity(flow, templates);
+        flow.create_buffer.deity = Some(deity_id);
+        if flow.return_to_confirm {
+            return_to_confirm_state(flow);
+        } else {
+            transition_from_deity(flow, templates);
+        }
+        Vec::new()
     } else {
-        lines.push(format!("'{}' is not a valid deity option.", input));
+        vec![format!(
+            "{{red}}'{}' is not a valid deity option.{{/}}",
+            escape_tags(input)
+        )]
     }
-    lines
 }
 
 pub fn handle_spawn_select_state(
@@ -720,35 +1352,37 @@ pub fn handle_spawn_select_state(
     input: &str,
     templates: Option<&TemplateRegistry>,
 ) -> Vec<String> {
-    let mut lines = Vec::new();
-    let templates = match templates {
-        Some(t) => t,
-        None => {
-            lines.push("No spawn points available.".to_string());
-            return lines;
+    let trimmed = input.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if lower == "cancel" {
+        return cancel_creation(flow);
+    }
+    if lower == "back" {
+        if flow.return_to_confirm {
+            return_to_confirm_state(flow);
+        } else {
+            transition_to_description(flow);
         }
+        return Vec::new();
+    }
+
+    let Some(templates) = templates else {
+        flow.create_buffer.spawn_key = Some(oxide_core::VOID_ROOM_KEY.to_string());
+        return_to_confirm_state(flow);
+        return Vec::new();
     };
 
-    let race_id = match flow.create_buffer.race.as_deref() {
-        Some(r) => r,
-        None => {
-            lines.push("Session error. Starting over.".to_string());
-            flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
-                CharacterCreateSubstate::Name,
-            ));
-            return lines;
-        }
+    let Some(race_id) = flow.create_buffer.race.as_deref() else {
+        flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+            CharacterCreateSubstate::Name,
+        ));
+        return vec!["{red}Session error. Returning to name step.{/}".to_string()];
     };
-
-    let class_id = match flow.create_buffer.class.as_deref() {
-        Some(c) => c,
-        None => {
-            lines.push("Session error. Starting over.".to_string());
-            flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
-                CharacterCreateSubstate::Name,
-            ));
-            return lines;
-        }
+    let Some(class_id) = flow.create_buffer.class.as_deref() else {
+        flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+            CharacterCreateSubstate::Name,
+        ));
+        return vec!["{red}Session error. Returning to name step.{/}".to_string()];
     };
 
     let alignment = flow
@@ -757,39 +1391,53 @@ pub fn handle_spawn_select_state(
         .as_deref()
         .unwrap_or("true_neutral");
     let available = templates.available_spawns(race_id, class_id, alignment);
-    let input = input.trim();
 
     if available.is_empty() {
-        // No configured spawns: land the character in the Void, which always
-        // exists and keeps the character contained until an imm rescues them
-        // or content adds a starting location.
-        lines.push(
+        flow.create_buffer.spawn_key = Some(oxide_core::VOID_ROOM_KEY.to_string());
+        return_to_confirm_state(flow);
+        return vec![
             "No spawn points are configured. You will appear in the Void until a starting location becomes available."
                 .to_string(),
-        );
-        flow.create_buffer.spawn_key = Some(oxide_core::VOID_ROOM_KEY.to_string());
-        flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
-            CharacterCreateSubstate::Confirm,
-        ));
-        return lines;
+        ];
     }
 
-    match input.parse::<usize>() {
-        Ok(idx) if idx > 0 && idx <= available.len() => {
+    if let Ok(idx) = trimmed.parse::<usize>() {
+        if idx > 0 && idx <= available.len() {
             let (area_id, spawn) = available[idx - 1];
-            let spawn_key = format!("{}:{}", area_id, spawn.room);
-            flow.create_buffer.spawn_key = Some(spawn_key);
-            flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
-                CharacterCreateSubstate::Confirm,
-            ));
-        }
-        _ => {
-            lines.push("Invalid selection.".to_string());
+            flow.create_buffer.spawn_key = Some(format!("{area_id}:{}", spawn.room));
+            return_to_confirm_state(flow);
+            return Vec::new();
         }
     }
-    lines
+
+    if let Some((area_id, spawn)) = available.iter().find(|(_, s)| {
+        s.label.eq_ignore_ascii_case(trimmed) || s.room.eq_ignore_ascii_case(trimmed)
+    }) {
+        flow.create_buffer.spawn_key = Some(format!("{area_id}:{}", spawn.room));
+        return_to_confirm_state(flow);
+        return Vec::new();
+    }
+
+    vec!["{red}Invalid selection.{/} Pick a starting location by number or name.".to_string()]
 }
 
-// ---------------------------------------------------------------------------
-// Confirm
-// ---------------------------------------------------------------------------
+fn resolve_id_by_index_or_name<'a, F>(
+    input_lower: &str,
+    ids: &[String],
+    display_name: F,
+) -> Option<String>
+where
+    F: Fn(&str) -> Option<&'a str>,
+{
+    if let Ok(idx) = input_lower.parse::<usize>() {
+        if idx >= 1 && idx <= ids.len() {
+            return Some(ids[idx - 1].clone());
+        }
+    }
+    ids.iter()
+        .find(|id| {
+            id.to_ascii_lowercase() == input_lower
+                || display_name(id).is_some_and(|n| n.to_ascii_lowercase() == input_lower)
+        })
+        .cloned()
+}

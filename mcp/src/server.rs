@@ -1033,6 +1033,34 @@ impl OxideMcpServer {
         to_tool_result(crate::handlers::world_config::delete_weather_condition(&ctx, params).await)
     }
     #[tool(
+        description = "Get configured reserved character names and staff prefixes from reserved_names.toml",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn get_reserved_names(&self) -> CallToolResult {
+        let ctx = self.handler_context();
+        to_tool_result(crate::handlers::world_config::get_reserved_names(&ctx).await)
+    }
+    #[tool(
+        description = "Update reserved character name lists (system, imm_only, blocked_prefixes, creatures, custom) in reserved_names.toml",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn update_reserved_names(
+        &self,
+        params: Parameters<UpdateReservedNamesParams>,
+    ) -> CallToolResult {
+        let ctx = self.handler_context();
+        to_tool_result(crate::handlers::world_config::update_reserved_names(&ctx, params).await)
+    }
+    #[tool(
         description = "Get template content as TOML for any type",
         annotations(
             read_only_hint = true,
@@ -1595,9 +1623,9 @@ impl ServerHandler for OxideMcpServer {
             .with_server_info(Implementation::from_build_env())
             .with_instructions(
                 "OxideMUD MCP Server: inspect, create, validate, and simulate OxideMUD game content.\n\
-                 - Modes: Offline edits local content/ TOML files (restart server to pick up local edits). Online connects over /ws/rpc (`content.snapshot` + `revision` caching), stages all content edits in `.staging/` without affecting live players, and lets builders explore uncommitted edits in-game via `@preview enter|reload|exit`.\n\
+                 - Modes: Offline edits local content/ TOML files (restart server to pick up local edits). Online connects over /ws/rpc (`content.snapshot` + `boot_id`/`revision` caching), stages all content edits in `.staging/` without affecting live players, and lets builders explore uncommitted edits in-game via `@preview enter|reload|exit`.\n\
                  - Publishing (Online): Call `content_status` to inspect staged changes, `validate` + `validate_content_dag` to verify integrity, then `content_commit` with `confirm: true` (`HotSafe` changes apply live; `RestartRequired` structural/delete changes require Admin, promote to disk, and mark `pending_restart`). Use `content_discard` (`confirm: true`) to revert staged changes.\n\
-                 - Safety: `create_*` refuses to overwrite existing IDs; destructive ops (`delete_*`, `content_commit`, `content_discard`, `imm_force_command`, `imm_kick`, `imm_kill`, `imm_purge_room`, `imm_shutdown`) require explicit confirmation. In Online Mode, simulations run server-side over `/ws/rpc` (`simulate.*`) against merged `committed + .staging/` content; in Offline Mode they run locally.",
+                 - Safety: `create_*` refuses to overwrite existing IDs; destructive ops (`delete_*`, `content_commit`, `content_discard`, `imm_force_command`, `imm_kick`, `imm_kill`, `imm_purge_room`, `imm_shutdown`, `imm_cancel_shutdown`) require explicit confirmation. In Online Mode, simulations run server-side over `/ws/rpc` (`simulate.*`) against merged `committed + .staging/` content; in Offline Mode they run locally.",
             )
     }
 

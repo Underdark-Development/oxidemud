@@ -11,8 +11,8 @@ mod tests;
 pub use appearance::{
     handle_age_state, handle_appearance_build_state, handle_appearance_eye_color_state,
     handle_appearance_hair_color_state, handle_appearance_hair_style_state,
-    handle_appearance_height_state, handle_appearance_skin_tone_state,
-    handle_appearance_weight_state, handle_description_state,
+    handle_appearance_height_state, handle_appearance_menu_state,
+    handle_appearance_skin_tone_state, handle_appearance_weight_state, handle_description_state,
 };
 pub use attributes::{
     handle_attributes_pick_method_state, handle_point_buy_state, handle_roll_state,
@@ -26,11 +26,14 @@ pub use selection::{
     handle_character_select_state, handle_spawn_select_state,
 };
 
-#[cfg(test)]
-use selection::get_allowed_deities;
-use selection::get_race_appearance_bounds;
+pub(crate) use selection::allowed_alignments_for_flow;
+use selection::{
+    get_allowed_deities, get_race_appearance_bounds, transition_from_attributes,
+    transition_to_appearance_menu, transition_to_description, transition_to_spawn,
+};
 
 pub fn clear_create_buffer(flow: &mut LoginFlow) {
+    flow.return_to_confirm = false;
     flow.create_buffer.name = None;
     flow.create_buffer.race = None;
     flow.create_buffer.class = None;

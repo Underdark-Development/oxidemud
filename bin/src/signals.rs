@@ -45,8 +45,14 @@ pub async fn next_signal_request() -> SignalRequest {
 
     loop {
         tokio::select! {
-            _ = sigterm.recv() => return SignalRequest::ImmediateShutdown,
-            _ = sigquit.recv() => return SignalRequest::ImmediateShutdown,
+            _ = sigterm.recv() => {
+                tracing::info!("Received SIGTERM; initiating graceful shutdown");
+                return SignalRequest::ImmediateShutdown;
+            }
+            _ = sigquit.recv() => {
+                tracing::info!("Received SIGQUIT; initiating graceful shutdown");
+                return SignalRequest::ImmediateShutdown;
+            }
             _ = sigusr1.recv() => return SignalRequest::RestartCountdown,
             _ = sigint.recv() => {
                 eprintln!(
@@ -55,9 +61,18 @@ pub async fn next_signal_request() -> SignalRequest {
                 );
 
                 tokio::select! {
-                    _ = sigint.recv() => return SignalRequest::ImmediateShutdown,
-                    _ = sigterm.recv() => return SignalRequest::ImmediateShutdown,
-                    _ = sigquit.recv() => return SignalRequest::ImmediateShutdown,
+                    _ = sigint.recv() => {
+                        tracing::info!("Received confirmed SIGINT; initiating graceful shutdown");
+                        return SignalRequest::ImmediateShutdown;
+                    }
+                    _ = sigterm.recv() => {
+                        tracing::info!("Received SIGTERM; initiating graceful shutdown");
+                        return SignalRequest::ImmediateShutdown;
+                    }
+                    _ = sigquit.recv() => {
+                        tracing::info!("Received SIGQUIT; initiating graceful shutdown");
+                        return SignalRequest::ImmediateShutdown;
+                    }
                     _ = sigusr1.recv() => return SignalRequest::RestartCountdown,
                     _ = tokio::time::sleep(Duration::from_secs(5)) => {
                         eprintln!("Shutdown cancelled.");
@@ -72,7 +87,7 @@ pub async fn next_signal_request() -> SignalRequest {
 pub async fn next_signal_request() -> SignalRequest {
     // Non-Unix fallback (e.g. Windows) uses the standard Ctrl+C signal.
     if let Err(e) = tokio::signal::ctrl_c().await {
-        eprintln!("Failed to install Ctrl+C handler: {}", e);
+        tracing::error!(error = %e, "Failed to install Ctrl+C handler");
     }
     SignalRequest::ImmediateShutdown
 }

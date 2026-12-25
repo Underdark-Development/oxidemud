@@ -665,6 +665,7 @@ pub(super) fn discard_staged_sync(content_dir: &FsPath) -> Result<serde_json::Va
         })?;
     }
     let rev = bump_revision();
+    tracing::info!(rev, "Discarded all staged content changes");
     Ok(serde_json::json!({
         "success": true,
         "revision": rev,
@@ -694,7 +695,19 @@ pub(super) async fn commit_staged_async(
         Ok((diff, refs))
     })
     .await
-    .map_err(|e| rpc_error(ERR_INTERNAL, format!("commit preflight failed: {e}"), None))??;
+    .map_err(|e| {
+        tracing::error!(user = %user.username, error = %e, "content.commit preflight task failed");
+        rpc_error(ERR_INTERNAL, format!("commit preflight failed: {e}"), None)
+    })?
+    .inspect_err(|e| {
+        if e.code == ERR_CONTENT_VALIDATION {
+            tracing::warn!(
+                user = %user.username,
+                error = %e.message,
+                "Rejected content.commit: validation failed"
+            );
+        }
+    })?;
 
     if diff.is_empty() {
         return Ok(serde_json::json!({
@@ -740,6 +753,11 @@ pub(super) async fn commit_staged_async(
                     )
                 })?;
             if !issues.is_empty() {
+                tracing::warn!(
+                    user = %user.username,
+                    count = issues.len(),
+                    "Rejected content.commit: deleted templates still referenced in SQLite"
+                );
                 return Err(rpc_error(
                     ERR_CONTENT_VALIDATION,
                     "refusing commit: deleted templates are still referenced in SQLite",
@@ -821,7 +839,10 @@ pub(super) async fn commit_staged_async(
         Ok::<_, RpcErrorBody>((diff, new_reg, rev))
     })
     .await
-    .map_err(|e| rpc_error(ERR_INTERNAL, format!("commit apply failed: {e}"), None))??;
+    .map_err(|e| {
+        tracing::error!(user = %user.username, error = %e, "content.commit apply task failed");
+        rpc_error(ERR_INTERNAL, format!("commit apply failed: {e}"), None)
+    })??;
 
     let final_class = promoted_diff.classification.unwrap_or(classification);
     if final_class == CommitClass::HotSafe {
@@ -1036,7 +1057,9 @@ pub fn stage_delete_batch_public(content_dir: &FsPath, rels: &[String]) -> Resul
         save_tombstones(content_dir, &tombstones)?;
     }
 
-    Ok(bump_revision())
+    let rev = bump_revision();
+    tracing::info!(count = norms.len(), rev, "Staged batch content deletion");
+    Ok(rev)
 }
 
 #[cfg(test)]

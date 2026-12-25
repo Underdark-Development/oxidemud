@@ -52,7 +52,7 @@ pub fn run_skill_gate_pulse(world: &mut World) {
                     if let Some(inv) = inv.get() {
                         inv.0.push(removed);
                         unequipped_any = true;
-                        tracing::info!(
+                        tracing::debug!(
                             "skill_gate entity={entity:?}: auto-unequipped {item_entity:?} from {slot:?} (requires {} level >= {})",
                             req_id(&item_entity, world),
                             req_level(&item_entity, world),
