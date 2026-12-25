@@ -6,7 +6,7 @@ This guide is for developers and administrators setting up the **Model Context P
 
 ## Architecture Overview
 
-The MCP server connects AI workflows directly to the MUD content files. It runs as a separate process communicating via standard input/output (stdio) streams or server-sent events (SSE).
+The MCP server connects AI workflows directly to the MUD content files. It runs as a separate process communicating via standard input/output (stdio) streams.
 
 ```
 [ AI Agent Client ] <--- stdio (JSON-RPC) ---> [ MCP Server Crate ] ---> [ Content TOMLs ]
@@ -60,17 +60,17 @@ AI agents can execute the following tools via JSON-RPC calls:
 ### World Editing (CRUD)
 
 - `list_areas` / `get_area` — Lists all registered areas or retrieves metadata for a single area.
-- `create_area` / `update_area` / `delete_area` — Creates, updates, or deletes area configurations.
+- `create_area` / `delete_area` — Creates or deletes area configurations (`delete_area` requires `confirm: true` and uses atomic batch deletion in Online Mode).
 - `list_rooms` / `get_room` — Retrieves room structures.
-- `create_room` / `update_room` / `delete_room` — Manages room instances.
+- `create_room` / `update_room` / `delete_room` — Manages room instances (`delete_room` requires `confirm: true`).
 - `link_rooms` — Connects two rooms via directional exits.
 - `add_portal` / `remove_portal` — Manages keyword-based portals.
-- `list_mobs` / `get_mob` / `create_mob` / `delete_mob` — Manages NPC templates.
+- `list_mobs` / `get_mob` / `create_mob` / `delete_mob` — Manages NPC templates (`delete_*` requires `confirm: true`).
 - `list_items` / `get_item` / `create_item` / `delete_item` — Manages item templates.
-- `list_shops` / `get_shop` / `create_shop` / `delete_shop` — Manages shop templates (similar CRUD sets exist for `quests`, `factions`, `recipes`, `deities`, `stances`, `sets`, `affixes`, `passives`, `skills`, `races`, `classes`, `mobs`, and `items`).
-- `list_socials` / `get_social` / `create_social` / `update_social` / `delete_social` — Manages social emotes in `socials.toml` (comment-preserving via `toml_edit`).
-- `get_weather` / `update_weather_condition` / `delete_weather_condition` — Reads and updates weather conditions in `weather.toml`.
-- `update_template` — Updates fields inline on any non-room template while preserving comments and `format_version`.
+- `list_shops` / `get_shop` / `create_shop` / `delete_shop` — Manages shop templates (similar CRUD sets exist for `quests`, `factions`, `recipes`, `deities`, `stances`, `sets`, `affixes`, `passives`, `skills`, `races`, `classes`, `mobs`, and `items`; all `delete_*` tools require `confirm: true`).
+- `list_socials` / `get_social` / `create_social` / `update_social` / `delete_social` — Manages social emotes in `socials.toml` (comment-preserving via `toml_edit`; `delete_social` requires `confirm: true`).
+- `get_weather` / `update_weather_condition` / `delete_weather_condition` — Reads and updates weather conditions in `weather.toml` (`delete_weather_condition` requires `confirm: true`; `condition_type` is `'base'` or `'modifier'`).
+- `update_template` — Updates fields inline on any template (stamps `format_version`; re-serializes typed templates via TOML pretty-printing).
 - `create_*` and `create_area` refuse to overwrite existing template IDs.
 
 ### Staging & Publishing (Online Only)
@@ -90,18 +90,13 @@ All `create_*`, `update_*`, and `delete_*` edits in Online Mode write/tombstone 
 - `list_skills` — Lists all skill templates.
 - `list_stances` — Lists all stance templates.
 - `list_passives` — Lists all passive trait definitions.
-- `list_triggers` — Lists available item trigger event types.
 - `get_template_raw` — Returns the raw TOML content for any template category + ID.
-- `preview_room <area_id> <room_id>` — Renders a room as a player would see it (name, description, exits, contents).
-- `preview_mob <mob_id>` — Renders a mob template's description and stats.
-- `preview_item <item_id>` — Renders an item template's description and properties.
-- `search` — Performs a fuzzy search across all template IDs, names, and descriptions.
+- `search` — Performs a substring search across all template IDs, names, and descriptions.
 - `get_stats` — Returns count summaries of races, classes, mobs, items, rooms, and areas.
 
 ### Validation
 
 - `validate` — Runs full cross-reference validation on all templates, checking broken links, missing templates, attribute bounds, skill gates, and deity policies.
-- `validate_area <area_id>` — Validates a single area file for structural integrity.
 - `validate_content_dag` — Validates skill prerequisite trees for circular dependency loops.
 
 ### Simulation Tools
@@ -126,6 +121,7 @@ All simulation tools execute real `oxide-core` game systems against the active c
 
 When configured with `--ws` (or `--online`) and `--key`, the MCP server connects to a live server over the WebSocket JSON-RPC bridge at `/ws/rpc`. Live immortal operations, player lookups, and content write/delete run over this channel. As with the destructive `imm_*` tools, `content.delete` requires an explicit `confirm: true` parameter; `content.write` caps message size and path depth:
 
+- `list_connected_players` — Lists currently connected players (filtered by Wizin visibility policy).
 - `imm_put_item` — Spawns an item template directly into an online player's inventory.
 - `imm_teleport` — Teleports an online player to a target room key.
 - `imm_force_command` — Forces an online player entity to execute a command string (requires `confirm: true`).
@@ -142,8 +138,9 @@ When configured with `--ws` (or `--online`) and `--key`, the MCP server connects
 - `imm_revive` — Revives a dead or ghost target entity.
 - `imm_set_alignment` — Modifies a player's alignment.
 - `imm_set_faction` — Adjusts a player's standing with a faction.
-- `imm_purge_room` — Purges all NPCs and items from a room (requires `confirm: true`).
+- `imm_purge_room` — Purges all NPCs from a room (requires `confirm: true`).
 - `imm_shutdown` — Initiates a graceful server shutdown, optionally delayed (`delay_mins`, whole minutes; 0 or omitted shuts down immediately). Requires `confirm: true` and **admin** account access (immortal/god keys are rejected).
+- `imm_cancel_shutdown` — Cancels a scheduled graceful server shutdown. Requires `confirm: true` and **admin** account access.
 
 ---
 

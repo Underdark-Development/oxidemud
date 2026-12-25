@@ -116,7 +116,7 @@ impl OxideMcpServer {
             open_world_hint = false
         )
     )]
-    async fn delete_area(&self, params: Parameters<IdParam>) -> CallToolResult {
+    async fn delete_area(&self, params: Parameters<DeleteIdParam>) -> CallToolResult {
         let ctx = self.handler_context();
         to_tool_result(crate::handlers::areas::delete_area(&ctx, params).await)
     }
@@ -166,7 +166,7 @@ impl OxideMcpServer {
             open_world_hint = false
         )
     )]
-    async fn delete_room(&self, params: Parameters<RoomIdParam>) -> CallToolResult {
+    async fn delete_room(&self, params: Parameters<DeleteRoomParam>) -> CallToolResult {
         let ctx = self.handler_context();
         to_tool_result(crate::handlers::areas::delete_room(&ctx, params).await)
     }
@@ -276,7 +276,7 @@ impl OxideMcpServer {
             open_world_hint = false
         )
     )]
-    async fn delete_mob(&self, params: Parameters<IdParam>) -> CallToolResult {
+    async fn delete_mob(&self, params: Parameters<DeleteIdParam>) -> CallToolResult {
         let ctx = self.handler_context();
         to_tool_result(crate::handlers::entities::delete_mob(&ctx, params).await)
     }
@@ -326,7 +326,7 @@ impl OxideMcpServer {
             open_world_hint = false
         )
     )]
-    async fn delete_item(&self, params: Parameters<IdParam>) -> CallToolResult {
+    async fn delete_item(&self, params: Parameters<DeleteIdParam>) -> CallToolResult {
         let ctx = self.handler_context();
         to_tool_result(crate::handlers::entities::delete_item(&ctx, params).await)
     }
@@ -376,7 +376,7 @@ impl OxideMcpServer {
             open_world_hint = false
         )
     )]
-    async fn delete_quest(&self, params: Parameters<IdParam>) -> CallToolResult {
+    async fn delete_quest(&self, params: Parameters<DeleteIdParam>) -> CallToolResult {
         let ctx = self.handler_context();
         to_tool_result(crate::handlers::entities::delete_quest(&ctx, params).await)
     }
@@ -426,7 +426,7 @@ impl OxideMcpServer {
             open_world_hint = false
         )
     )]
-    async fn delete_faction(&self, params: Parameters<IdParam>) -> CallToolResult {
+    async fn delete_faction(&self, params: Parameters<DeleteIdParam>) -> CallToolResult {
         let ctx = self.handler_context();
         to_tool_result(crate::handlers::entities::delete_faction(&ctx, params).await)
     }
@@ -476,7 +476,7 @@ impl OxideMcpServer {
             open_world_hint = false
         )
     )]
-    async fn delete_recipe(&self, params: Parameters<IdParam>) -> CallToolResult {
+    async fn delete_recipe(&self, params: Parameters<DeleteIdParam>) -> CallToolResult {
         let ctx = self.handler_context();
         to_tool_result(crate::handlers::entities::delete_recipe(&ctx, params).await)
     }
@@ -526,7 +526,7 @@ impl OxideMcpServer {
             open_world_hint = false
         )
     )]
-    async fn delete_shop(&self, params: Parameters<IdParam>) -> CallToolResult {
+    async fn delete_shop(&self, params: Parameters<DeleteIdParam>) -> CallToolResult {
         let ctx = self.handler_context();
         to_tool_result(crate::handlers::entities::delete_shop(&ctx, params).await)
     }
@@ -576,7 +576,7 @@ impl OxideMcpServer {
             open_world_hint = false
         )
     )]
-    async fn delete_deity(&self, params: Parameters<IdParam>) -> CallToolResult {
+    async fn delete_deity(&self, params: Parameters<DeleteIdParam>) -> CallToolResult {
         let ctx = self.handler_context();
         to_tool_result(crate::handlers::entities::delete_deity(&ctx, params).await)
     }
@@ -626,7 +626,7 @@ impl OxideMcpServer {
             open_world_hint = false
         )
     )]
-    async fn delete_stance(&self, params: Parameters<IdParam>) -> CallToolResult {
+    async fn delete_stance(&self, params: Parameters<DeleteIdParam>) -> CallToolResult {
         let ctx = self.handler_context();
         to_tool_result(crate::handlers::entities::delete_stance(&ctx, params).await)
     }
@@ -676,7 +676,7 @@ impl OxideMcpServer {
             open_world_hint = false
         )
     )]
-    async fn delete_set(&self, params: Parameters<IdParam>) -> CallToolResult {
+    async fn delete_set(&self, params: Parameters<DeleteIdParam>) -> CallToolResult {
         let ctx = self.handler_context();
         to_tool_result(crate::handlers::entities::delete_set(&ctx, params).await)
     }
@@ -726,7 +726,7 @@ impl OxideMcpServer {
             open_world_hint = false
         )
     )]
-    async fn delete_affix(&self, params: Parameters<IdParam>) -> CallToolResult {
+    async fn delete_affix(&self, params: Parameters<DeleteIdParam>) -> CallToolResult {
         let ctx = self.handler_context();
         to_tool_result(crate::handlers::entities::delete_affix(&ctx, params).await)
     }
@@ -776,7 +776,7 @@ impl OxideMcpServer {
             open_world_hint = false
         )
     )]
-    async fn delete_passive(&self, params: Parameters<IdParam>) -> CallToolResult {
+    async fn delete_passive(&self, params: Parameters<DeleteIdParam>) -> CallToolResult {
         let ctx = self.handler_context();
         to_tool_result(crate::handlers::entities::delete_passive(&ctx, params).await)
     }
@@ -826,7 +826,7 @@ impl OxideMcpServer {
             open_world_hint = false
         )
     )]
-    async fn delete_skill(&self, params: Parameters<IdParam>) -> CallToolResult {
+    async fn delete_skill(&self, params: Parameters<DeleteIdParam>) -> CallToolResult {
         let ctx = self.handler_context();
         to_tool_result(crate::handlers::entities::delete_skill(&ctx, params).await)
     }
@@ -876,7 +876,7 @@ impl OxideMcpServer {
             open_world_hint = false
         )
     )]
-    async fn delete_race(&self, params: Parameters<IdParam>) -> CallToolResult {
+    async fn delete_race(&self, params: Parameters<DeleteIdParam>) -> CallToolResult {
         let ctx = self.handler_context();
         to_tool_result(crate::handlers::entities::delete_race(&ctx, params).await)
     }
@@ -926,7 +926,7 @@ impl OxideMcpServer {
             open_world_hint = false
         )
     )]
-    async fn delete_class(&self, params: Parameters<IdParam>) -> CallToolResult {
+    async fn delete_class(&self, params: Parameters<DeleteIdParam>) -> CallToolResult {
         let ctx = self.handler_context();
         to_tool_result(crate::handlers::entities::delete_class(&ctx, params).await)
     }
@@ -988,7 +988,7 @@ impl OxideMcpServer {
             open_world_hint = false
         )
     )]
-    async fn delete_social(&self, params: Parameters<IdParam>) -> CallToolResult {
+    async fn delete_social(&self, params: Parameters<DeleteIdParam>) -> CallToolResult {
         let ctx = self.handler_context();
         to_tool_result(crate::handlers::world_config::delete_social(&ctx, params).await)
     }
@@ -1028,7 +1028,7 @@ impl OxideMcpServer {
             open_world_hint = false
         )
     )]
-    async fn delete_weather_condition(&self, params: Parameters<IdParam>) -> CallToolResult {
+    async fn delete_weather_condition(&self, params: Parameters<DeleteIdParam>) -> CallToolResult {
         let ctx = self.handler_context();
         to_tool_result(crate::handlers::world_config::delete_weather_condition(&ctx, params).await)
     }
@@ -1542,7 +1542,7 @@ impl OxideMcpServer {
         to_tool_result(crate::handlers::immortal::imm_set_faction(&ctx, params).await)
     }
     #[tool(
-        description = "Purge all NPCs and items from a room (Online Only)",
+        description = "Purge all NPCs from a room (Online Only)",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -1564,6 +1564,21 @@ impl OxideMcpServer {
     async fn imm_shutdown(&self, params: Parameters<ShutdownParams>) -> CallToolResult {
         let ctx = self.handler_context();
         to_tool_result(crate::handlers::immortal::imm_shutdown(&ctx, params).await)
+    }
+    #[tool(
+        description = "Cancel a scheduled graceful server shutdown (Admin only)",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn imm_cancel_shutdown(
+        &self,
+        params: Parameters<CancelShutdownParams>,
+    ) -> CallToolResult {
+        let ctx = self.handler_context();
+        to_tool_result(crate::handlers::immortal::imm_cancel_shutdown(&ctx, params).await)
     }
 }
 
@@ -1769,7 +1784,14 @@ async fn read_resource_by_uri(
         "oxide://validation" => (crate::handlers::tools::validate(ctx).await, "text/plain"),
         "oxide://staging/status" => {
             let body = if ctx.has_creds() {
-                crate::handlers::tools::content_status(ctx).await
+                let s = crate::handlers::tools::content_status(ctx).await;
+                if s.starts_with("Error:")
+                    || s.starts_with("Error ")
+                    || s.starts_with("Offline mode:")
+                {
+                    return Err(ErrorData::internal_error(s, None));
+                }
+                s
             } else {
                 serde_json::json!({
                     "mode": "offline",

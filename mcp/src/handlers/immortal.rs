@@ -35,7 +35,17 @@ pub async fn list_connected_players(ctx: &HandlerContext<'_>) -> String {
                 "Error parsing players list from server.".to_string()
             }
         }
-        Err(e) => rpc_call_error_string(e),
+        Err(e) => {
+            let msg = rpc_call_error_string(e);
+            if msg.starts_with("Error:")
+                || msg.starts_with("Error ")
+                || msg.starts_with("Offline mode:")
+            {
+                msg
+            } else {
+                format!("Error: {msg}")
+            }
+        }
     }
 }
 
@@ -151,7 +161,17 @@ pub async fn imm_stat(ctx: &HandlerContext<'_>, params: Parameters<StatParams>) 
             Ok(s) => s,
             Err(e) => format!("Failed to read response: {e}"),
         },
-        Err(e) => rpc_call_error_string(e),
+        Err(e) => {
+            let msg = rpc_call_error_string(e);
+            if msg.starts_with("Error:")
+                || msg.starts_with("Error ")
+                || msg.starts_with("Offline mode:")
+            {
+                msg
+            } else {
+                format!("Error: {msg}")
+            }
+        }
     }
 }
 
@@ -256,6 +276,23 @@ pub async fn imm_shutdown(ctx: &HandlerContext<'_>, params: Parameters<ShutdownP
     });
 
     ctx.call_imm("imm.shutdown", payload).await
+}
+
+pub async fn imm_cancel_shutdown(
+    ctx: &HandlerContext<'_>,
+    params: Parameters<CancelShutdownParams>,
+) -> String {
+    let p = params.0;
+    if !p.confirm {
+        return "Error: This is a destructive operation. Set `confirm` to true to proceed."
+            .to_string();
+    }
+
+    let payload = serde_json::json!({
+        "confirm": p.confirm
+    });
+
+    ctx.call_imm("imm.cancel_shutdown", payload).await
 }
 
 pub async fn imm_kick(ctx: &HandlerContext<'_>, params: Parameters<KickParams>) -> String {

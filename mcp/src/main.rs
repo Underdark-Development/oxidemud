@@ -68,7 +68,30 @@ fn resolve_connect_config_with(
 
     let mut i = 1;
     while i < args.len() {
-        match args[i].as_str() {
+        let arg = args[i].as_str();
+        if arg == "-h" || arg == "--help" {
+            return Err(
+                "Usage: oxide-mcp [content_path] [--online] [--ws <url>] [--url <url>] [--key <key>]\n\
+                 Subcommands: migrate-content [path] [--config server.toml]"
+                    .to_string(),
+            );
+        }
+        if let Some(val) = arg.strip_prefix("--url=") {
+            cli_url = Some(val.to_string());
+            i += 1;
+            continue;
+        }
+        if let Some(val) = arg.strip_prefix("--ws=") {
+            cli_url = Some(val.to_string());
+            i += 1;
+            continue;
+        }
+        if let Some(val) = arg.strip_prefix("--key=") {
+            cli_key = Some(val.to_string());
+            i += 1;
+            continue;
+        }
+        match arg {
             "--online" => {
                 if cli_url.is_none() {
                     cli_url = Some("ws://127.0.0.1:8080/ws/rpc".to_string());
@@ -99,6 +122,9 @@ fn resolve_connect_config_with(
                 } else {
                     return Err("--key requires an API key argument".to_string());
                 }
+            }
+            other if other.starts_with('-') => {
+                return Err(format!("Unknown flag: {other} (try --help)"));
             }
             other => {
                 content_path = Some(PathBuf::from(other));

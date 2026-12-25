@@ -12,17 +12,21 @@ use crate::content;
 use crate::context::HandlerContext;
 use crate::params::*;
 
-async fn read_config_toml(ctx: &HandlerContext<'_>, rel: &str) -> Result<String, String> {
+/// Read a world config TOML file. Returns `Ok(None)` ONLY when the file is
+/// genuinely absent (offline `NotFound` or absent from a successfully loaded
+/// online snapshot); all other I/O or RPC errors return `Err`.
+async fn read_config_toml(ctx: &HandlerContext<'_>, rel: &str) -> Result<Option<String>, String> {
     if ctx.has_creds() {
         let snap = ctx.load_snapshot().await?;
-        if let Some(raw) = snap.raw_files.get(rel) {
-            return Ok(raw.clone());
-        }
-        return ctx.read_online_file(rel).await;
+        return Ok(snap.raw_files.get(rel).cloned());
     }
     let path = ctx.content_path().join(rel);
     content::assert_within_content_dir(ctx.content_path(), &path)?;
-    fs::read_to_string(&path).map_err(|e| format!("Failed to read {rel}: {e}"))
+    match fs::read_to_string(&path) {
+        Ok(s) => Ok(Some(s)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("Failed to read {rel}: {e}")),
+    }
 }
 
 async fn write_config_toml(
@@ -124,8 +128,9 @@ pub async fn create_social(
         return format!("Error: {e}");
     }
     let raw = match read_config_toml(ctx, "socials.toml").await {
-        Ok(s) => s,
-        Err(_) => String::from("format_version = 1\n"),
+        Ok(Some(s)) => s,
+        Ok(None) => String::from("format_version = 1\n"),
+        Err(e) => return format!("Error: {e}"),
     };
     let mut doc: DocumentMut = match raw.parse() {
         Ok(d) => d,
@@ -171,7 +176,8 @@ pub async fn update_social(
         return format!("Error: {e}");
     }
     let raw = match read_config_toml(ctx, "socials.toml").await {
-        Ok(s) => s,
+        Ok(Some(s)) => s,
+        Ok(None) => return "Error: socials.toml does not exist.".to_string(),
         Err(e) => return format!("Error: {e}"),
     };
     let mut doc: DocumentMut = match raw.parse() {
@@ -201,13 +207,18 @@ pub async fn update_social(
     }
 }
 
-pub async fn delete_social(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -> String {
+pub async fn delete_social(ctx: &HandlerContext<'_>, params: Parameters<DeleteIdParam>) -> String {
+    if !params.0.confirm {
+        return "Error: This is a destructive operation. Set `confirm` to true to proceed."
+            .to_string();
+    }
     let id = params.0.id;
     if let Err(e) = ctx.validate_id(&id) {
         return format!("Error: {e}");
     }
     let raw = match read_config_toml(ctx, "socials.toml").await {
-        Ok(s) => s,
+        Ok(Some(s)) => s,
+        Ok(None) => return "Error: socials.toml does not exist.".to_string(),
         Err(e) => return format!("Error: {e}"),
     };
     let mut doc: DocumentMut = match raw.parse() {
@@ -272,8 +283,9 @@ pub async fn update_weather_condition(
         return format!("Error: {e}");
     }
     let raw = match read_config_toml(ctx, "weather.toml").await {
-        Ok(s) => s,
-        Err(_) => String::from("format_version = 1\n"),
+        Ok(Some(s)) => s,
+        Ok(None) => String::from("format_version = 1\n"),
+        Err(e) => return format!("Error: {e}"),
     };
     let mut doc: DocumentMut = match raw.parse() {
         Ok(d) => d,
@@ -340,14 +352,19 @@ pub async fn update_weather_condition(
 
 pub async fn delete_weather_condition(
     ctx: &HandlerContext<'_>,
-    params: Parameters<IdParam>,
+    params: Parameters<DeleteIdParam>,
 ) -> String {
+    if !params.0.confirm {
+        return "Error: This is a destructive operation. Set `confirm` to true to proceed."
+            .to_string();
+    }
     let id = params.0.id;
     if let Err(e) = ctx.validate_id(&id) {
         return format!("Error: {e}");
     }
     let raw = match read_config_toml(ctx, "weather.toml").await {
-        Ok(s) => s,
+        Ok(Some(s)) => s,
+        Ok(None) => return "Error: weather.toml does not exist.".to_string(),
         Err(e) => return format!("Error: {e}"),
     };
     let mut doc: DocumentMut = match raw.parse() {
@@ -461,7 +478,23 @@ mod tests {
         let got = get_social(&ctx, Parameters(IdParam { id: "wink".into() })).await;
         assert!(got.contains("You wink knowingly."));
 
-        let deleted = delete_social(&ctx, Parameters(IdParam { id: "wink".into() })).await;
+        let denied = delete_social(
+            &ctx,
+            Parameters(DeleteIdParam {
+                id: "wink".into(),
+                confirm: false,
+            }),
+        )
+        .await;
+        assert!(denied.starts_with("Error:"));
+        let deleted = delete_social(
+            &ctx,
+            Parameters(DeleteIdParam {
+                id: "wink".into(),
+                confirm: true,
+            }),
+        )
+        .await;
         assert_eq!(deleted, "Deleted social 'wink'.");
         let after = fs::read_to_string(dir.join("socials.toml")).unwrap();
         assert!(!after.contains("[wink]"));
@@ -504,7 +537,23 @@ mod tests {
         let after_create = get_weather(&ctx).await;
         assert!(after_create.contains("gale: Gale"));
 
-        let del = delete_weather_condition(&ctx, Parameters(IdParam { id: "gale".into() })).await;
+        let denied = delete_weather_condition(
+            &ctx,
+            Parameters(DeleteIdParam {
+                id: "gale".into(),
+                confirm: false,
+            }),
+        )
+        .await;
+        assert!(denied.starts_with("Error:"));
+        let del = delete_weather_condition(
+            &ctx,
+            Parameters(DeleteIdParam {
+                id: "gale".into(),
+                confirm: true,
+            }),
+        )
+        .await;
         assert_eq!(del, "Deleted weather condition 'gale'.");
         let after_del = get_weather(&ctx).await;
         assert!(!after_del.contains("gale: Gale"));

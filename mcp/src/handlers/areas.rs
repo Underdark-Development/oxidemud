@@ -42,12 +42,35 @@ pub async fn get_area(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -> 
                 "id: {}\nname: {}\ndescription: {}",
                 p.id, area.name, area.description
             );
-            out.push_str(&format!("\nrooms: {}", area.rooms.len()));
+            let mut room_ids: Vec<&String> = area.rooms.keys().collect();
+            room_ids.sort();
+            out.push_str(&format!("\nrooms ({}):", room_ids.len()));
+            for rid in room_ids {
+                out.push_str(&format!(" {rid}"));
+            }
             if let Some(ref lr) = area.level_range {
                 out.push_str(&format!("\nlevel_range: {}-{}", lr[0], lr[1]));
             }
             if !area.flags.is_empty() {
                 out.push_str(&format!("\nflags: {}", area.flags.join(", ")));
+            }
+            if let Some(ref zone) = area.weather_zone {
+                out.push_str(&format!("\nweather_zone: {zone}"));
+            }
+            if area.no_weather {
+                out.push_str("\nno_weather: true");
+            }
+            if let Some(ref interval) = area.reset_interval {
+                out.push_str(&format!("\nreset_interval: {}s", interval.secs));
+            }
+            if let Some(ref credits) = area.credits {
+                out.push_str(&format!("\ncredits: {credits}"));
+            }
+            if !area.spawns.is_empty() {
+                out.push_str(&format!("\nspawns ({}):", area.spawns.len()));
+                for sp in &area.spawns {
+                    out.push_str(&format!("\n  {} -> {}", sp.label, sp.room));
+                }
             }
             out
         }
@@ -222,8 +245,12 @@ pub async fn create_area(ctx: &HandlerContext<'_>, params: Parameters<CreateArea
     format!("Created area '{}'", p.id)
 }
 
-pub async fn delete_area(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -> String {
+pub async fn delete_area(ctx: &HandlerContext<'_>, params: Parameters<DeleteIdParam>) -> String {
     let p = params.0;
+    if !p.confirm {
+        return "Error: This is a destructive operation. Set `confirm` to true to proceed."
+            .to_string();
+    }
 
     if ctx.has_creds() {
         let (files, area_rel) = match list_and_find_area(ctx, &p.id).await {
@@ -243,12 +270,10 @@ pub async fn delete_area(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) 
             } else {
                 vec![area_rel]
             };
-        // Delete child files (rooms/sub-areas) before area.toml
+        // Delete child files (rooms/sub-areas) before area.toml in one atomic batch.
         to_delete.sort_by(|a, b| b.cmp(a));
-        for rel in to_delete {
-            if let Err(e) = ctx.delete_online_file(&rel).await {
-                return format!("Error: {e}");
-            }
+        if let Err(e) = ctx.delete_online_files_batch(&to_delete).await {
+            return format!("Error: {e}");
         }
         return format!("Deleted area '{}'", p.id);
     }
@@ -327,10 +352,19 @@ pub async fn get_room(ctx: &HandlerContext<'_>, params: Parameters<RoomIdParam>)
                         "\n  {} -> {}: {}",
                         portal.keyword, portal.dest, portal.description
                     ));
+                    if let Some(ref rd) = portal.room_desc {
+                        out.push_str(&format!(" (room_desc: {rd})"));
+                    }
                     if !portal.flags.is_empty() {
                         out.push_str(&format!(" [{}]", portal.flags.join(", ")));
                     }
                 }
+            }
+            if !room.allow_revive {
+                out.push_str("\nallow_revive: false");
+            }
+            if room.no_weather {
+                out.push_str("\nno_weather: true");
             }
             if !room.content.mobs.is_empty() {
                 out.push_str("\nmob spawns:");
@@ -445,8 +479,12 @@ pub async fn create_room(ctx: &HandlerContext<'_>, params: Parameters<CreateRoom
     format!("Created room '{}' in area '{}'", room_id, area_id)
 }
 
-pub async fn delete_room(ctx: &HandlerContext<'_>, params: Parameters<RoomIdParam>) -> String {
+pub async fn delete_room(ctx: &HandlerContext<'_>, params: Parameters<DeleteRoomParam>) -> String {
     let p = params.0;
+    if !p.confirm {
+        return "Error: This is a destructive operation. Set `confirm` to true to proceed."
+            .to_string();
+    }
 
     if ctx.has_creds() {
         let (files, area_rel) = match list_and_find_area(ctx, &p.area_id).await {
@@ -670,7 +708,7 @@ pub async fn add_portal(ctx: &HandlerContext<'_>, params: Parameters<AddPortalPa
         keyword: p.keyword.clone(),
         dest: p.dest.clone(),
         description: p.description.unwrap_or_default(),
-        room_desc: None,
+        room_desc: p.room_desc,
         flags: p.flags.unwrap_or_default(),
     });
     let raw = match toml::to_string_pretty(&room) {
@@ -851,6 +889,11 @@ pub async fn update_template(
             Err(e) => return format!("Error: failed to serialize area: {e}"),
         };
         let meta_str = content::stamp_format_version(&meta_raw);
+        for room_id in rooms.keys() {
+            if let Err(e) = ctx.validate_id(room_id) {
+                return format!("Error: invalid room ID '{room_id}': {e}");
+            }
+        }
         if let Some(ref rel) = online_rel {
             let area_dir_rel = rel.trim_end_matches("/area.toml");
             if let Err(e) = ctx.write_online_file(rel, &meta_str).await {
@@ -886,6 +929,9 @@ pub async fn update_template(
                 };
                 let room_str = content::stamp_format_version(&room_raw);
                 let room_path = area_dir.join("rooms").join(format!("{room_id}.toml"));
+                if let Err(e) = ctx.validate_and_contain(room_id, &room_path) {
+                    return format!("Error: {e}");
+                }
                 if let Err(e) = fs::write(&room_path, &room_str) {
                     return format!("Error: failed to write {room_id}: {e}");
                 }
@@ -1076,6 +1122,7 @@ mod tests {
                 keyword: "mirror".to_string(),
                 dest: "hub:start".to_string(),
                 description: Some("A shimmering mirror".to_string()),
+                room_desc: None,
                 flags: Some(vec!["hidden".to_string()]),
             }),
         )
@@ -1097,6 +1144,7 @@ mod tests {
                 keyword: "MIRROR".to_string(),
                 dest: "hub:start".to_string(),
                 description: None,
+                room_desc: None,
                 flags: None,
             }),
         )

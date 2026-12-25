@@ -13,6 +13,13 @@ pub(crate) struct IdParam {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct DeleteIdParam {
+    pub(crate) id: String,
+    #[schemars(description = "Must be true to confirm this destructive operation")]
+    pub(crate) confirm: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub(crate) struct AreaIdParam {
     pub(crate) area_id: String,
 }
@@ -21,6 +28,14 @@ pub(crate) struct AreaIdParam {
 pub(crate) struct RoomIdParam {
     pub(crate) area_id: String,
     pub(crate) room_id: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct DeleteRoomParam {
+    pub(crate) area_id: String,
+    pub(crate) room_id: String,
+    #[schemars(description = "Must be true to confirm this destructive operation")]
+    pub(crate) confirm: bool,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -95,8 +110,10 @@ pub(crate) struct AddPortalParams {
     pub(crate) keyword: String,
     #[schemars(description = "Destination room key in 'area:room' or 'room' format")]
     pub(crate) dest: String,
-    #[schemars(description = "Portal description shown in the room")]
+    #[schemars(description = "Portal description shown when examined")]
     pub(crate) description: Option<String>,
+    #[schemars(description = "Optional line shown in the room description for the portal")]
+    pub(crate) room_desc: Option<String>,
     #[schemars(description = "Optional portal flags (e.g. hidden)")]
     pub(crate) flags: Option<Vec<String>>,
 }
@@ -372,6 +389,12 @@ pub(crate) struct ShutdownParams {
     pub(crate) delay_mins: Option<u32>,
 }
 
+#[derive(Debug, serde::Serialize, serde::Deserialize, JsonSchema)]
+pub(crate) struct CancelShutdownParams {
+    #[schemars(description = "Must be true to confirm canceling a scheduled shutdown")]
+    pub(crate) confirm: bool,
+}
+
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub(crate) struct SimulateCraftingParams {
     #[schemars(description = "ID of the recipe template")]
@@ -532,7 +555,7 @@ pub(crate) struct UpdateWeatherConditionParams {
     pub(crate) description: Option<String>,
     #[schemars(description = "Severity level: 'minor' or 'severe'")]
     pub(crate) severity: Option<String>,
-    #[schemars(description = "Condition type: 'base' or 'overlay'")]
+    #[schemars(description = "Condition type: 'base' or 'modifier'")]
     pub(crate) condition_type: Option<String>,
     #[schemars(
         description = "Optional numeric effect modifiers map (e.g. { \"ranged_accuracy\": -2 })"

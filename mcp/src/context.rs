@@ -189,8 +189,13 @@ impl<'a> HandlerContext<'a> {
                 let msg = rpc_error_message(*e);
                 if prefix {
                     format!("Error from server: {msg}")
-                } else {
+                } else if msg.starts_with("Error:")
+                    || msg.starts_with("Error ")
+                    || msg.starts_with("Offline mode:")
+                {
                     msg
+                } else {
+                    format!("Error: {msg}")
                 }
             }
         }
@@ -260,6 +265,25 @@ impl<'a> HandlerContext<'a> {
             .call_rpc_raw(
                 "content.delete",
                 serde_json::json!({ "path": rel_path, "confirm": true }),
+            )
+            .await
+            .map(|_| ())
+            .map_err(rpc_call_error_string);
+        if res.is_ok() {
+            self.invalidate_snapshot().await;
+        }
+        res
+    }
+
+    /// Delete multiple server content files atomically through `content.delete_batch`.
+    pub(crate) async fn delete_online_files_batch(
+        &self,
+        rel_paths: &[String],
+    ) -> Result<(), String> {
+        let res = self
+            .call_rpc_raw(
+                "content.delete_batch",
+                serde_json::json!({ "paths": rel_paths, "confirm": true }),
             )
             .await
             .map(|_| ())

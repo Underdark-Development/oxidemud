@@ -47,18 +47,45 @@ pub async fn get_mob(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -> S
             } else {
                 String::new()
             };
-            format!(
-                "id: {}\nname: {}\nlevel: {}\ndescription: {}\narmor: {}\nai: {}{}{}{}",
+            let mut out = format!(
+                "id: {}\nname: {}\nlevel: {}\nhealth: {}/{}\ndescription: {}\narmor: {}\nxp_value: {}\nai: {}{}{}{}",
                 p.id,
                 mob.name,
                 mob.level,
+                mob.health.current,
+                mob.health.max,
                 mob.description,
                 mob.armor,
+                mob.xp_value,
                 mob.ai_mode,
                 route,
                 w_rooms,
                 w_area
-            )
+            );
+            if !mob.equipment.is_empty() {
+                let eq_list: Vec<String> = mob
+                    .equipment
+                    .iter()
+                    .map(|e| format!("{} ({})", e.template_id, e.slot))
+                    .collect();
+                out.push_str(&format!("\nequipment: {}", eq_list.join(", ")));
+            }
+            if mob.friendly {
+                out.push_str("\nfriendly: true");
+            }
+            if mob.banker {
+                out.push_str("\nbanker: true");
+            }
+            if let Some(ref shop) = mob.shop {
+                out.push_str(&format!("\nshop: {shop}"));
+            }
+            if let Some(ref ua) = mob.unarmed_attack {
+                out.push_str(&format!(
+                    "\nunarmed_attack: {} {}",
+                    ua.damage, ua.damage_type
+                ));
+            }
+            out
         }
         None => format!("Error: mob '{}' not found", p.id),
     }
@@ -112,9 +139,9 @@ pub async fn create_mob(
     crate::crud::create(ctx, &p.id, "mobs", "mob", mob).await
 }
 
-pub async fn delete_mob(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -> String {
+pub async fn delete_mob(ctx: &HandlerContext<'_>, params: Parameters<DeleteIdParam>) -> String {
     let p = params.0;
-    crate::crud::delete(ctx, &p.id, "mobs", "mob").await
+    crate::crud::delete(ctx, &p.id, p.confirm, "mobs", "mob").await
 }
 
 pub async fn list_items(ctx: &HandlerContext<'_>) -> String {
@@ -135,21 +162,28 @@ pub async fn get_item(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -> 
     };
     match registry.get_item(&p.id) {
         Some(item) => {
-            let armor_line = item
-                .armor
-                .as_ref()
-                .map(|a| format!("\narmor: base {} bonus {}", a.base, a.bonus))
-                .unwrap_or_default();
-            format!(
-                "id: {}\nname: {}\ntype: {}\nrarity: {}\nquality: {}{}\ndescription: {}",
-                p.id,
-                item.name,
-                item.item_type,
-                item.rarity,
-                item.quality,
-                armor_line,
-                item.description
-            )
+            let mut out = format!(
+                "id: {}\nname: {}\ntype: {}\nrarity: {}\nquality: {}\nvalue: {}\nweight: {}",
+                p.id, item.name, item.item_type, item.rarity, item.quality, item.value, item.weight
+            );
+            if let Some(ref eq) = item.equipment {
+                out.push_str(&format!("\nslot: {}", eq.slot));
+            }
+            if let Some(ref w) = item.weapon {
+                out.push_str(&format!(
+                    "\nweapon: {} {} (speed {:.2}s, range {}, hands {})",
+                    w.damage.as_str(),
+                    w.damage_type,
+                    w.speed,
+                    w.range,
+                    w.hands
+                ));
+            }
+            if let Some(ref a) = item.armor {
+                out.push_str(&format!("\narmor: base {} bonus {}", a.base, a.bonus));
+            }
+            out.push_str(&format!("\ndescription: {}", item.description));
+            out
         }
         None => format!("Error: item '{}' not found", p.id),
     }
@@ -187,9 +221,9 @@ pub async fn create_item(
     crate::crud::create(ctx, &p.id, "items", "item", item).await
 }
 
-pub async fn delete_item(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -> String {
+pub async fn delete_item(ctx: &HandlerContext<'_>, params: Parameters<DeleteIdParam>) -> String {
     let p = params.0;
-    crate::crud::delete(ctx, &p.id, "items", "item").await
+    crate::crud::delete(ctx, &p.id, p.confirm, "items", "item").await
 }
 
 pub async fn list_quests(ctx: &HandlerContext<'_>) -> String {
@@ -274,9 +308,9 @@ pub async fn create_quest(
     crate::crud::create(ctx, &p.id, "quests", "quest", quest).await
 }
 
-pub async fn delete_quest(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -> String {
+pub async fn delete_quest(ctx: &HandlerContext<'_>, params: Parameters<DeleteIdParam>) -> String {
     let p = params.0;
-    crate::crud::delete(ctx, &p.id, "quests", "quest").await
+    crate::crud::delete(ctx, &p.id, p.confirm, "quests", "quest").await
 }
 
 pub async fn list_factions(ctx: &HandlerContext<'_>) -> String {
@@ -333,9 +367,9 @@ pub async fn create_faction(
     crate::crud::create(ctx, &p.id, "factions", "faction", faction).await
 }
 
-pub async fn delete_faction(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -> String {
+pub async fn delete_faction(ctx: &HandlerContext<'_>, params: Parameters<DeleteIdParam>) -> String {
     let p = params.0;
-    crate::crud::delete(ctx, &p.id, "factions", "faction").await
+    crate::crud::delete(ctx, &p.id, p.confirm, "factions", "faction").await
 }
 
 pub async fn list_recipes(ctx: &HandlerContext<'_>) -> String {
@@ -405,9 +439,9 @@ pub async fn create_recipe(
     crate::crud::create(ctx, &p.id, "recipes", "recipe", recipe).await
 }
 
-pub async fn delete_recipe(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -> String {
+pub async fn delete_recipe(ctx: &HandlerContext<'_>, params: Parameters<DeleteIdParam>) -> String {
     let p = params.0;
-    crate::crud::delete(ctx, &p.id, "recipes", "recipe").await
+    crate::crud::delete(ctx, &p.id, p.confirm, "recipes", "recipe").await
 }
 
 pub async fn list_shops(ctx: &HandlerContext<'_>) -> String {
@@ -477,9 +511,9 @@ pub async fn create_shop(
     crate::crud::create(ctx, &p.id, "shops", "shop", shop).await
 }
 
-pub async fn delete_shop(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -> String {
+pub async fn delete_shop(ctx: &HandlerContext<'_>, params: Parameters<DeleteIdParam>) -> String {
     let p = params.0;
-    crate::crud::delete(ctx, &p.id, "shops", "shop").await
+    crate::crud::delete(ctx, &p.id, p.confirm, "shops", "shop").await
 }
 
 pub async fn list_deities(ctx: &HandlerContext<'_>) -> String {
@@ -548,9 +582,9 @@ pub async fn create_deity(
     crate::crud::create(ctx, &p.id, "deities", "deity", deity).await
 }
 
-pub async fn delete_deity(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -> String {
+pub async fn delete_deity(ctx: &HandlerContext<'_>, params: Parameters<DeleteIdParam>) -> String {
     let p = params.0;
-    crate::crud::delete(ctx, &p.id, "deities", "deity").await
+    crate::crud::delete(ctx, &p.id, p.confirm, "deities", "deity").await
 }
 
 pub async fn list_stances(ctx: &HandlerContext<'_>) -> String {
@@ -597,9 +631,9 @@ pub async fn create_stance(
     crate::crud::create(ctx, &p.id, "stances", "stance", stance).await
 }
 
-pub async fn delete_stance(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -> String {
+pub async fn delete_stance(ctx: &HandlerContext<'_>, params: Parameters<DeleteIdParam>) -> String {
     let p = params.0;
-    crate::crud::delete(ctx, &p.id, "stances", "stance").await
+    crate::crud::delete(ctx, &p.id, p.confirm, "stances", "stance").await
 }
 
 pub async fn list_sets(ctx: &HandlerContext<'_>) -> String {
@@ -665,9 +699,9 @@ pub async fn create_set(
     crate::crud::create(ctx, &p.id, "sets", "set", set).await
 }
 
-pub async fn delete_set(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -> String {
+pub async fn delete_set(ctx: &HandlerContext<'_>, params: Parameters<DeleteIdParam>) -> String {
     let p = params.0;
-    crate::crud::delete(ctx, &p.id, "sets", "set").await
+    crate::crud::delete(ctx, &p.id, p.confirm, "sets", "set").await
 }
 
 pub async fn list_affixes(ctx: &HandlerContext<'_>) -> String {
@@ -721,9 +755,9 @@ pub async fn create_affix(
     crate::crud::create(ctx, &p.id, "affixes", "affix", affix).await
 }
 
-pub async fn delete_affix(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -> String {
+pub async fn delete_affix(ctx: &HandlerContext<'_>, params: Parameters<DeleteIdParam>) -> String {
     let p = params.0;
-    crate::crud::delete(ctx, &p.id, "affixes", "affix").await
+    crate::crud::delete(ctx, &p.id, p.confirm, "affixes", "affix").await
 }
 
 pub async fn list_passives(ctx: &HandlerContext<'_>) -> String {
@@ -777,9 +811,9 @@ pub async fn create_passive(
     crate::crud::create(ctx, &p.id, "passives", "passive", passive).await
 }
 
-pub async fn delete_passive(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -> String {
+pub async fn delete_passive(ctx: &HandlerContext<'_>, params: Parameters<DeleteIdParam>) -> String {
     let p = params.0;
-    crate::crud::delete(ctx, &p.id, "passives", "passive").await
+    crate::crud::delete(ctx, &p.id, p.confirm, "passives", "passive").await
 }
 
 pub async fn list_skills(ctx: &HandlerContext<'_>) -> String {
@@ -825,9 +859,9 @@ pub async fn create_skill(
     crate::crud::create(ctx, &p.id, "skills", "skill", skill).await
 }
 
-pub async fn delete_skill(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -> String {
+pub async fn delete_skill(ctx: &HandlerContext<'_>, params: Parameters<DeleteIdParam>) -> String {
     let p = params.0;
-    crate::crud::delete(ctx, &p.id, "skills", "skill").await
+    crate::crud::delete(ctx, &p.id, p.confirm, "skills", "skill").await
 }
 
 pub async fn list_races(ctx: &HandlerContext<'_>) -> String {
@@ -847,16 +881,25 @@ pub async fn get_race(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -> 
         Err(e) => return format!("Error: {e}"),
     };
     match registry.races.get(&p.id) {
-            Some(r) => format!(
-                "id: {}\nname: {}\ndescription: {}\nattributes: STR={} DEX={} INT={} WIS={} CON={} CHA={}\nallowed_classes: {:?}\nallowed_alignments: {:?}\nracial_abilities: {:?}\nage_default: {}\nage_max: {}",
-                p.id, r.name, r.description,
-                r.attributes.strength, r.attributes.dexterity, r.attributes.intelligence,
-                r.attributes.wisdom, r.attributes.constitution, r.attributes.charisma,
-                r.allowed_classes, r.allowed_alignments, r.racial_abilities,
-                r.age_default, r.age_max,
-            ),
-            None => format!("Error: race '{}' not found", p.id),
+        Some(r) => {
+            let mut out = format!(
+                    "id: {}\nname: {}\ndescription: {}\nattributes: STR={} DEX={} INT={} WIS={} CON={} CHA={}\nallowed_classes: {:?}\nallowed_alignments: {:?}\nracial_abilities: {:?}\nage_default: {}\nage_max: {}",
+                    p.id, r.name, r.description,
+                    r.attributes.strength, r.attributes.dexterity, r.attributes.intelligence,
+                    r.attributes.wisdom, r.attributes.constitution, r.attributes.charisma,
+                    r.allowed_classes, r.allowed_alignments, r.racial_abilities,
+                    r.age_default, r.age_max,
+                );
+            if let Some(ref ua) = r.unarmed_attack {
+                out.push_str(&format!(
+                    "\nunarmed_attack: {} {}",
+                    ua.damage, ua.damage_type
+                ));
+            }
+            out
         }
+        None => format!("Error: race '{}' not found", p.id),
+    }
 }
 
 pub async fn create_race(
@@ -883,9 +926,9 @@ pub async fn create_race(
     crate::crud::create(ctx, &p.id, "races", "race", race).await
 }
 
-pub async fn delete_race(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -> String {
+pub async fn delete_race(ctx: &HandlerContext<'_>, params: Parameters<DeleteIdParam>) -> String {
     let p = params.0;
-    crate::crud::delete(ctx, &p.id, "races", "race").await
+    crate::crud::delete(ctx, &p.id, p.confirm, "races", "race").await
 }
 
 pub async fn list_classes(ctx: &HandlerContext<'_>) -> String {
@@ -947,7 +990,7 @@ pub async fn create_class(
     crate::crud::create(ctx, &p.id, "classes", "class", class).await
 }
 
-pub async fn delete_class(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -> String {
+pub async fn delete_class(ctx: &HandlerContext<'_>, params: Parameters<DeleteIdParam>) -> String {
     let p = params.0;
-    crate::crud::delete(ctx, &p.id, "classes", "class").await
+    crate::crud::delete(ctx, &p.id, p.confirm, "classes", "class").await
 }

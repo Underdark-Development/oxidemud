@@ -73,8 +73,21 @@ pub async fn create<T: serde::Serialize>(
     }
 }
 
-/// Delete a template file and return a status string (same output as before).
-pub async fn delete(ctx: &HandlerContext<'_>, id: &str, category: &str, noun: &str) -> String {
+/// Delete a template file and return a status string.
+pub async fn delete(
+    ctx: &HandlerContext<'_>,
+    id: &str,
+    confirm: bool,
+    category: &str,
+    noun: &str,
+) -> String {
+    if !confirm {
+        return "Error: This is a destructive operation. Set `confirm` to true to proceed."
+            .to_string();
+    }
+    if let Err(e) = ctx.validate_id(id) {
+        return format!("Error: {e}");
+    }
     if ctx.has_creds() {
         online_delete(ctx, category, id, noun).await
     } else {
