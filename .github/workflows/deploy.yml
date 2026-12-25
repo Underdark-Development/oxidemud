@@ -39,6 +39,11 @@ on:
       version:
         description: Release tag/version to deploy (e.g. 0.5.0)
         required: false
+      content_mode:
+        description: Content upgrade mode on existing installs (preserve, merge, or overwrite)
+        type: choice
+        options: [preserve, merge, overwrite]
+        default: preserve
 
 permissions:
   contents: read
@@ -121,11 +126,22 @@ jobs:
           INSTALL_DIR: ${{ vars.VPS_INSTALL_DIR || '$HOME/.oxidemud' }}
           RUN_AS_USER: ${{ vars.VPS_RUN_AS_USER || 'oxide' }}
           TUNNEL_TOKEN: ${{ secrets.TUNNEL_TOKEN }}
+          CONTENT_MODE: ${{ inputs.content_mode || 'preserve' }}
 
         run: |
           TAG="${{ steps.tag.outputs.tag }}"
           VERSION="${TAG#v}"
           ARCHIVE="oxide-v${VERSION}-x86_64-unknown-linux-musl.tar.gz"
+          case "${CONTENT_MODE}" in
+            preserve)  CONTENT_FLAG="" ;;
+            merge)     CONTENT_FLAG="--merge" ;;
+            overwrite) CONTENT_FLAG="--overwrite" ;;
+            *)
+              echo "::error::Invalid content_mode '${CONTENT_MODE}'. Expected preserve, merge, or overwrite."
+              exit 1
+              ;;
+          esac
+          echo "Deploying version=${VERSION} deploy_mode=${DEPLOY_MODE} content_mode=${CONTENT_MODE}"
           # Build the remote script locally so secrets/vars interpolate
           # without leaking into the SSH command line / process list.
           cat > /tmp/oxide-deploy-remote.sh <<'REMOTE'
@@ -133,6 +149,7 @@ jobs:
           INSTALL_DIR="__INSTALL_DIR__"
           DEPLOY_MODE="__DEPLOY_MODE__"
           RUN_AS_USER="__RUN_AS_USER__"
+          CONTENT_FLAG="__CONTENT_FLAG__"
 
           cd /tmp
           rm -rf oxide-pkg-extract
@@ -142,18 +159,23 @@ jobs:
           # Tarball contains a single top-level dir (oxide-v<version>-<target>/)
           cd oxide-pkg-extract/*/
 
+          EXTRA_ARGS=()
+          if [ -n "$CONTENT_FLAG" ]; then
+            EXTRA_ARGS+=("$CONTENT_FLAG")
+          fi
+
           if [ "$DEPLOY_MODE" = "docker" ]; then
             # Install binaries/content/Dockerfile/compose without systemd units.
             # Staging only — the running server is untouched; a human triggers
             # the restart (restart.yml) once the release is staged.
-            ./install.sh -y --install-dir "$INSTALL_DIR" --user "$RUN_AS_USER" --no-spade --non-interactive
+            ./install.sh -y --install-dir "$INSTALL_DIR" --user "$RUN_AS_USER" --no-spade --non-interactive "${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}"
             # Cloudflare Tunnel token for the cloudflared compose service (optional)
             if [ -n "__TUNNEL_TOKEN_B64__" ]; then
               printf 'TUNNEL_TOKEN=%s\n' "$(printf '%s' '__TUNNEL_TOKEN_B64__' | base64 -d)" > "$INSTALL_DIR/.env"
               chmod 600 "$INSTALL_DIR/.env"
             fi
           else
-            sudo ./install.sh -y --install-dir "$INSTALL_DIR" --user "$RUN_AS_USER" --install-service --non-interactive
+            sudo ./install.sh -y --install-dir "$INSTALL_DIR" --user "$RUN_AS_USER" --install-service --non-interactive "${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}"
           fi
 
 
@@ -171,6 +193,7 @@ jobs:
             -e "s|__INSTALL_DIR__|${INSTALL_DIR}|g" \
             -e "s|__DEPLOY_MODE__|${DEPLOY_MODE}|g" \
             -e "s|__RUN_AS_USER__|${RUN_AS_USER}|g" \
+            -e "s|__CONTENT_FLAG__|${CONTENT_FLAG}|g" \
             -e "s|__ARCHIVE__|${ARCHIVE}|g" \
             -e "s|__TUNNEL_TOKEN_B64__|${TUNNEL_TOKEN_B64}|g" \
             /tmp/oxide-deploy-remote.sh

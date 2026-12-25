@@ -30,6 +30,11 @@ on:
         description: 'Dry run: compute and print the next version only, without bumping or publishing'
         type: boolean
         default: false
+      content_mode:
+        description: Content upgrade mode forwarded to Deploy (preserve, merge, or overwrite)
+        type: choice
+        options: [preserve, merge, overwrite]
+        default: preserve
 
 permissions:
   contents: write
@@ -229,4 +234,4 @@ jobs:
       - name: Dispatch deploy workflow
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh workflow run deploy.yml -f version=${{ needs.bump.outputs.version }} --repo ${{ github.repository }}
+        run: gh workflow run deploy.yml -f version=${{ needs.bump.outputs.version }} -f content_mode=${{ inputs.content_mode }} --repo ${{ github.repository }}
