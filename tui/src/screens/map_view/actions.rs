@@ -399,6 +399,7 @@ impl MapViewScreen {
             RecordField::new("door", "Is Door", RecordFieldValue::Bool(false)),
             RecordField::new("closed", "Starts Closed", RecordFieldValue::Bool(false)),
             RecordField::new("locked", "Starts Locked", RecordFieldValue::Bool(false)),
+            RecordField::new("hidden", "Hidden Exit", RecordFieldValue::Bool(false)),
         ];
 
         let modal = RecordModal::from_fields(
@@ -446,6 +447,11 @@ impl MapViewScreen {
         let door = matches!(state.modal.fields[4].value, RecordFieldValue::Bool(true));
         let closed = matches!(state.modal.fields[5].value, RecordFieldValue::Bool(true));
         let locked = matches!(state.modal.fields[6].value, RecordFieldValue::Bool(true));
+        let hidden = state
+            .modal
+            .fields
+            .get(7)
+            .is_some_and(|f| matches!(f.value, RecordFieldValue::Bool(true)));
 
         let area_id = state.area_id.clone();
         let source_id = state.source_room_id.clone();
@@ -460,6 +466,7 @@ impl MapViewScreen {
             door,
             closed,
             locked,
+            hidden,
         ) {
             Ok(()) => {
                 self.link_modal = None;
@@ -486,6 +493,7 @@ impl MapViewScreen {
         door: bool,
         closed: bool,
         locked: bool,
+        hidden: bool,
     ) -> Result<(), String> {
         let norm_dir = normalize_dir(dir);
         let dist = distance.clamp(1, 10);
@@ -516,7 +524,7 @@ impl MapViewScreen {
         };
 
         let make_exit = |dest: String| -> ExitTemplate {
-            if door || closed || locked || dist > 1 {
+            if door || closed || locked || hidden || dist > 1 {
                 ExitTemplate::Detailed {
                     dest,
                     door,
@@ -524,7 +532,7 @@ impl MapViewScreen {
                     locked,
                     key_id: None,
                     distance: (dist > 1).then_some(dist),
-                    hidden: false,
+                    hidden,
                 }
             } else {
                 ExitTemplate::Simple(dest)
@@ -794,6 +802,7 @@ impl MapViewScreen {
                 "Description",
                 "A shimmering portal beckons from the shadows.",
             ),
+            RecordField::text("room_desc", "Room Line (optional)", ""),
             RecordField::new("two_way", "Two-Way Portal", RecordFieldValue::Bool(true)),
         ];
 
@@ -833,7 +842,20 @@ impl MapViewScreen {
             RecordFieldValue::Text(input) => input.text.trim().to_string(),
             _ => String::new(),
         };
-        let two_way = matches!(state.modal.fields[3].value, RecordFieldValue::Bool(true));
+        let room_desc = state
+            .modal
+            .fields
+            .get(3)
+            .and_then(|f| match &f.value {
+                RecordFieldValue::Text(input) => Some(input.text.trim().to_string()),
+                _ => None,
+            })
+            .filter(|s| !s.is_empty());
+        let two_way = state
+            .modal
+            .fields
+            .get(4)
+            .is_some_and(|f| matches!(f.value, RecordFieldValue::Bool(true)));
 
         let area_id = state.area_id.clone();
         let source_id = state.source_room_id.clone();
@@ -844,6 +866,7 @@ impl MapViewScreen {
             &keyword,
             &target_raw,
             &description,
+            room_desc,
             two_way,
         ) {
             Ok(()) => {
@@ -859,6 +882,7 @@ impl MapViewScreen {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn execute_add_portal(
         &mut self,
         area_id: &str,
@@ -866,6 +890,7 @@ impl MapViewScreen {
         keyword: &str,
         target_raw: &str,
         description: &str,
+        room_desc: Option<String>,
         two_way: bool,
     ) -> Result<(), String> {
         let kw = keyword.trim().to_string();
@@ -923,7 +948,7 @@ impl MapViewScreen {
                 keyword: kw.clone(),
                 dest: forward_dest,
                 description: desc.clone(),
-                room_desc: None,
+                room_desc,
                 flags: Vec::new(),
             });
             src.clone()

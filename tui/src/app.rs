@@ -780,31 +780,94 @@ impl App {
                 crate::screens::ScreenAction::RpcBatch(calls) => {
                     if let Some(rpc) = self.rpc() {
                         let total = calls.len();
-                        for action in calls {
-                            if let crate::screens::ScreenAction::RpcCall {
-                                method,
-                                params,
-                                description,
-                            } = action
-                            {
-                                if description.starts_with("save remote entity ") {
-                                    self.pending_save_rpcs =
-                                        self.pending_save_rpcs.saturating_add(1);
+                        let all_writes = total > 0
+                            && calls.iter().all(|a| {
+                                matches!(
+                                    a,
+                                    crate::screens::ScreenAction::RpcCall { method, .. }
+                                        if method == "content.write"
+                                )
+                            });
+                        let has_write = calls.iter().any(|a| {
+                            matches!(
+                                a,
+                                crate::screens::ScreenAction::RpcCall { method, .. }
+                                    if method == "content.write"
+                            )
+                        });
+                        let has_delete = calls.iter().any(|a| {
+                            matches!(
+                                a,
+                                crate::screens::ScreenAction::RpcCall { method, .. }
+                                    if method == "content.delete"
+                            )
+                        });
+                        let run_sequential = has_write && has_delete;
+                        if run_sequential {
+                            let mut batch = Vec::new();
+                            for action in calls {
+                                if let crate::screens::ScreenAction::RpcCall {
+                                    method,
+                                    params,
+                                    description,
+                                } = action
+                                {
+                                    if description.starts_with("save remote entity ") {
+                                        self.pending_save_rpcs =
+                                            self.pending_save_rpcs.saturating_add(1);
+                                    }
+                                    self.add_spade_log(format!(
+                                        "[RPC] Dispatching {description} ({method}) [sequential]"
+                                    ));
+                                    batch.push((method, params, description));
                                 }
-                                let desc = description.clone();
-                                let tx = self.rpc_resp_tx.clone();
-                                let rpc = rpc.clone();
-                                self.add_spade_log(format!(
-                                    "[RPC] Dispatching {description} ({method})"
-                                ));
-                                tokio::spawn(async move {
+                            }
+                            let tx = self.rpc_resp_tx.clone();
+                            let rpc = rpc.clone();
+                            tokio::spawn(async move {
+                                for (method, params, desc) in batch {
                                     let res =
                                         rpc.call(&method, params).await.map_err(|e| e.to_string());
+                                    let failed = res.is_err();
                                     let _ = tx.send((desc, res));
-                                });
+                                    if failed && method == "content.write" {
+                                        break;
+                                    }
+                                }
+                            });
+                        } else {
+                            for action in calls {
+                                if let crate::screens::ScreenAction::RpcCall {
+                                    method,
+                                    params,
+                                    description,
+                                } = action
+                                {
+                                    if description.starts_with("save remote entity ") {
+                                        self.pending_save_rpcs =
+                                            self.pending_save_rpcs.saturating_add(1);
+                                    }
+                                    let desc = description.clone();
+                                    let tx = self.rpc_resp_tx.clone();
+                                    let rpc = rpc.clone();
+                                    self.add_spade_log(format!(
+                                        "[RPC] Dispatching {description} ({method})"
+                                    ));
+                                    tokio::spawn(async move {
+                                        let res = rpc
+                                            .call(&method, params)
+                                            .await
+                                            .map_err(|e| e.to_string());
+                                        let _ = tx.send((desc, res));
+                                    });
+                                }
                             }
                         }
-                        self.set_status(format!("Saving {total} entities remotely..."));
+                        if all_writes {
+                            self.set_status(format!("Saving {total} entities remotely..."));
+                        } else {
+                            self.set_status(format!("Dispatching {total} requests..."));
+                        }
                     } else {
                         self.pending_quit_after_saves = false;
                         self.add_spade_log(
@@ -995,6 +1058,9 @@ impl App {
                             screen.as_any_mut().downcast_mut::<LiveDashboardScreen>()
                         {
                             dash.handle_rpc_response(&desc, &val);
+                        }
+                        if desc == "Discard staged content" {
+                            self.reload_content();
                         }
                     }
                     Err(err) => {

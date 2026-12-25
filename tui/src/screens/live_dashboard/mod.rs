@@ -722,9 +722,6 @@ impl Screen for LiveDashboardScreen {
             || self.staging_state.commit_dialog_open
             || self.staging_state.discard_dialog_open
             || self.teleport_dialog_open
-            || self.log_stream.filter_text.active
-            || self.player_filter.active
-            || self.command_bar.active
             || self.character_inspector.is_open
             || self.character_inspector.advance_dialog_open
             || self.character_inspector.force_cmd_dialog_open

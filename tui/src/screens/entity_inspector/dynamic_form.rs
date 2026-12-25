@@ -96,16 +96,21 @@ pub fn section_for_field(category: &str, field_path: &str) -> (&'static str, &'s
         "mobs" => {
             if matches!(
                 f,
-                "level" | "hp" | "mp" | "armor" | "damage" | "damage_type" | "xp_value" | "gold"
-            ) {
+                "level" | "armor" | "damage" | "damage_type" | "xp_value" | "size"
+            ) || f.starts_with("health.")
+                || f.starts_with("attributes.")
+                || f.starts_with("unarmed_attack.")
+            {
                 ("combat", "Combat & Stats", 1)
             } else if matches!(
                 f,
                 "race"
                     | "faction"
+                    | "faction_standing"
                     | "friendly"
                     | "banker"
                     | "shop"
+                    | "ai_mode"
                     | "aggro_players"
                     | "aggro_mobs"
                     | "aggro_range"
@@ -141,14 +146,16 @@ pub fn section_for_field(category: &str, field_path: &str) -> (&'static str, &'s
                 f,
                 "item_type"
                     | "subtype"
+                    | "rarity"
+                    | "quality"
                     | "level_requirement"
                     | "weight"
                     | "value"
                     | "flags"
-                    | "wear_slot"
-                    | "charges"
+                    | "equipment.slot"
             ) || f.starts_with("weapon.")
                 || f.starts_with("armor.")
+                || f.starts_with("set.")
                 || f.starts_with("container.")
                 || f.starts_with("durability.")
                 || f.starts_with("requires_skill")
@@ -1165,6 +1172,8 @@ fn inject_missing_fields(rows: &mut Vec<FlattenedRow>, category: &str) {
             "short_desc",
             "damage",
             "damage_type",
+            "unarmed_attack.damage",
+            "unarmed_attack.damage_type",
             "race",
             "faction",
             "shop",
@@ -1205,6 +1214,12 @@ fn inject_missing_fields(rows: &mut Vec<FlattenedRow>, category: &str) {
             "allowed_races",
             "allowed_alignments",
             "requires_skill.id",
+            "equipment.slot",
+            "weapon.damage",
+            "weapon.damage_type",
+            "weapon.speed",
+            "weapon.range",
+            "weapon.hands",
             "armor.base",
             "armor.bonus",
             "consumable.effect_script",
@@ -1244,6 +1259,8 @@ fn inject_missing_fields(rows: &mut Vec<FlattenedRow>, category: &str) {
             "racial_abilities",
             "age_default",
             "age_max",
+            "unarmed_attack.damage",
+            "unarmed_attack.damage_type",
         ],
         "areas" => &[
             "level_range",
@@ -1496,6 +1513,8 @@ pub fn apply_array_add(toml_str: &str, array_path: &str) -> Result<String, Strin
             m.insert("keyword".to_string(), Value::String("enter".to_string()));
             m.insert("dest".to_string(), Value::String(String::new()));
             m.insert("description".to_string(), Value::String(String::new()));
+            m.insert("room_desc".to_string(), Value::String(String::new()));
+            m.insert("flags".to_string(), Value::Array(Vec::new()));
             Value::Table(m)
         }
         "content.mobs" => {

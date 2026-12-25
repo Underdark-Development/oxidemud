@@ -288,13 +288,15 @@ pub(super) fn render_dialog_buttons(
 }
 
 /// Standard 7-row confirm/input dialog geometry: centered horizontally at
-/// width/4..3/4, dropped to the lower third of the area.
+/// width/4..3/4, dropped to the lower third of the area (clamped to fit).
 pub(super) fn standard_dialog_area(area: Rect) -> Rect {
+    let height = 7.min(area.height.saturating_sub(2)).max(1);
+    let y = area.y + (area.height.saturating_sub(height) / 2).min(area.height / 3);
     Rect {
         x: area.x + area.width / 4,
-        y: area.y + area.height / 3,
+        y,
         width: area.width / 2,
-        height: 7,
+        height,
     }
 }
 
@@ -903,6 +905,10 @@ impl LiveDashboardScreen {
         let inner_x = dialog_rect.x + 2;
         let mut curr_y = dialog_rect.y + 1;
         let avail_w = dialog_rect.width.saturating_sub(4);
+        let footer_y = dialog_rect.y + dialog_rect.height.saturating_sub(2);
+        let compact = dialog_rect.height < 26;
+        let gap: u16 = if compact { 1 } else { 2 };
+        let max_body_y = footer_y.min(buf.area.bottom());
 
         // 1. Identity section
         buf.set_string(
@@ -1111,79 +1117,87 @@ impl LiveDashboardScreen {
                     Style::default().fg(theme::FG_MUTED),
                 );
             }
-            curr_y += 2;
+            curr_y += gap;
         }
 
         // 3. Attributes Section
-        buf.set_string(
-            inner_x,
-            curr_y,
-            "Attributes",
-            Style::default()
-                .fg(theme::PRIMARY)
-                .add_modifier(Modifier::BOLD),
-        );
-        curr_y += 1;
-
-        let attr_lbl = Style::default().fg(theme::FG_MUTED);
-        let attr_val = Style::default()
-            .fg(theme::PRIMARY)
-            .add_modifier(Modifier::BOLD);
-
-        let col1_x = inner_x;
-        let col2_x = inner_x + avail_w / 2;
-
-        if let Some(attrs) = self.character_inspector.attributes {
-            buf.set_string(col1_x, curr_y, "STR: ", attr_lbl);
-            buf.set_string(
-                col1_x + 5,
-                curr_y,
-                format!("{:<3}", attrs.strength),
-                attr_val,
-            );
-            buf.set_string(col2_x, curr_y, "INT: ", attr_lbl);
-            buf.set_string(
-                col2_x + 5,
-                curr_y,
-                format!("{:<3}", attrs.intelligence),
-                attr_val,
-            );
-            curr_y += 1;
-
-            buf.set_string(col1_x, curr_y, "DEX: ", attr_lbl);
-            buf.set_string(
-                col1_x + 5,
-                curr_y,
-                format!("{:<3}", attrs.dexterity),
-                attr_val,
-            );
-            buf.set_string(col2_x, curr_y, "WIS: ", attr_lbl);
-            buf.set_string(col2_x + 5, curr_y, format!("{:<3}", attrs.wisdom), attr_val);
-            curr_y += 1;
-
-            buf.set_string(col1_x, curr_y, "CON: ", attr_lbl);
-            buf.set_string(
-                col1_x + 5,
-                curr_y,
-                format!("{:<3}", attrs.constitution),
-                attr_val,
-            );
-            buf.set_string(col2_x, curr_y, "CHA: ", attr_lbl);
-            buf.set_string(
-                col2_x + 5,
-                curr_y,
-                format!("{:<3}", attrs.charisma),
-                attr_val,
-            );
-            curr_y += 2;
-        } else {
+        if curr_y < max_body_y {
             buf.set_string(
                 inner_x,
                 curr_y,
-                "STR: —   INT: —   DEX: —   WIS: —   CON: —   CHA: —",
-                attr_lbl,
+                "Attributes",
+                Style::default()
+                    .fg(theme::PRIMARY)
+                    .add_modifier(Modifier::BOLD),
             );
-            curr_y += 4;
+            curr_y += 1;
+
+            let attr_lbl = Style::default().fg(theme::FG_MUTED);
+            let attr_val = Style::default()
+                .fg(theme::PRIMARY)
+                .add_modifier(Modifier::BOLD);
+
+            let col1_x = inner_x;
+            let col2_x = inner_x + avail_w / 2;
+
+            if let Some(attrs) = self.character_inspector.attributes {
+                if curr_y < max_body_y {
+                    buf.set_string(col1_x, curr_y, "STR: ", attr_lbl);
+                    buf.set_string(
+                        col1_x + 5,
+                        curr_y,
+                        format!("{:<3}", attrs.strength),
+                        attr_val,
+                    );
+                    buf.set_string(col2_x, curr_y, "INT: ", attr_lbl);
+                    buf.set_string(
+                        col2_x + 5,
+                        curr_y,
+                        format!("{:<3}", attrs.intelligence),
+                        attr_val,
+                    );
+                    curr_y += 1;
+                }
+                if curr_y < max_body_y {
+                    buf.set_string(col1_x, curr_y, "DEX: ", attr_lbl);
+                    buf.set_string(
+                        col1_x + 5,
+                        curr_y,
+                        format!("{:<3}", attrs.dexterity),
+                        attr_val,
+                    );
+                    buf.set_string(col2_x, curr_y, "WIS: ", attr_lbl);
+                    buf.set_string(col2_x + 5, curr_y, format!("{:<3}", attrs.wisdom), attr_val);
+                    curr_y += 1;
+                }
+                if curr_y < max_body_y {
+                    buf.set_string(col1_x, curr_y, "CON: ", attr_lbl);
+                    buf.set_string(
+                        col1_x + 5,
+                        curr_y,
+                        format!("{:<3}", attrs.constitution),
+                        attr_val,
+                    );
+                    buf.set_string(col2_x, curr_y, "CHA: ", attr_lbl);
+                    buf.set_string(
+                        col2_x + 5,
+                        curr_y,
+                        format!("{:<3}", attrs.charisma),
+                        attr_val,
+                    );
+                    curr_y += gap;
+                }
+            } else {
+                if curr_y < max_body_y {
+                    buf.set_string(
+                        inner_x,
+                        curr_y,
+                        "STR: —   INT: —   DEX: —   WIS: —   CON: —   CHA: —",
+                        attr_lbl,
+                    );
+                }
+                curr_y += if compact { 1 } else { 4 };
+            }
         }
 
         // 4. Progression & Economy summary (populated by player.state RPC)
@@ -1206,117 +1220,130 @@ impl LiveDashboardScreen {
         ) {
             sheet_parts.push(format!("Inv: {inv} Eq: {eq}"));
         }
-        if !sheet_parts.is_empty() && curr_y + 3 < dialog_rect.y + dialog_rect.height {
+        if !sheet_parts.is_empty() && curr_y + 2 < max_body_y {
             let line: String = sheet_parts
                 .join("  ·  ")
                 .chars()
                 .take(avail_w as usize)
                 .collect();
             buf.set_string(inner_x, curr_y, line, Style::default().fg(theme::FG_MUTED));
-            curr_y += 2;
+            curr_y += gap;
         }
 
         // 5. Immortal Actions Chips
-        buf.set_string(
-            inner_x,
-            curr_y,
-            "Immortal Actions",
-            Style::default()
-                .fg(theme::PRIMARY)
-                .add_modifier(Modifier::BOLD),
-        );
-        curr_y += 1;
-
         self.character_inspector.button_rects.clear();
-
-        let action_buttons = [
-            (
-                "heal",
-                Button::new("Heal (h)", theme::ButtonVariant::Default),
-            ),
-            (
-                "revive",
-                Button::new("Revive (r)", theme::ButtonVariant::Default),
-            ),
-            (
-                "advance",
-                Button::new("Advance (a)", theme::ButtonVariant::Neutral),
-            ),
-            (
-                "teleport",
-                Button::new("Teleport (t)", theme::ButtonVariant::Neutral),
-            ),
-            (
-                "force_cmd",
-                Button::new("Force Cmd (m)", theme::ButtonVariant::Neutral),
-            ),
-            (
-                "kick",
-                Button::new("Kick (k)", theme::ButtonVariant::Destructive),
-            ),
-        ];
-
-        let footer_y = dialog_rect.y + dialog_rect.height.saturating_sub(2);
         let mut last_row_y = curr_y;
 
-        if avail_w >= 48 {
-            let col_w = avail_w / 3;
-            for (idx, (action, btn)) in action_buttons.into_iter().enumerate() {
-                let x = inner_x + (idx % 3) as u16 * col_w;
-                let row_y = curr_y + (idx / 3) as u16 * 2;
-                last_row_y = row_y;
-                let is_hovered = mouse_pos
-                    .is_some_and(|(col, row)| row == row_y && col >= x && col < x + btn.width());
-                let state = if is_hovered {
-                    theme::ButtonState::Active
-                } else {
-                    theme::ButtonState::Inactive
-                };
-                let rect = btn.render(buf, x, row_y, state);
-                self.character_inspector.button_rects.push((action, rect));
-            }
-        } else {
-            let mut x = inner_x;
-            let mut row_y = curr_y;
-            for (action, btn) in action_buttons {
-                if x > inner_x && x + btn.width() > inner_x + avail_w {
-                    x = inner_x;
-                    row_y += 2;
+        if curr_y + 1 < max_body_y {
+            buf.set_string(
+                inner_x,
+                curr_y,
+                "Immortal Actions",
+                Style::default()
+                    .fg(theme::PRIMARY)
+                    .add_modifier(Modifier::BOLD),
+            );
+            curr_y += 1;
+
+            let action_buttons = [
+                (
+                    "heal",
+                    Button::new("Heal (h)", theme::ButtonVariant::Default),
+                ),
+                (
+                    "revive",
+                    Button::new("Revive (r)", theme::ButtonVariant::Default),
+                ),
+                (
+                    "advance",
+                    Button::new("Advance (a)", theme::ButtonVariant::Neutral),
+                ),
+                (
+                    "teleport",
+                    Button::new("Teleport (t)", theme::ButtonVariant::Neutral),
+                ),
+                (
+                    "force_cmd",
+                    Button::new("Force Cmd (m)", theme::ButtonVariant::Neutral),
+                ),
+                (
+                    "kick",
+                    Button::new("Kick (k)", theme::ButtonVariant::Destructive),
+                ),
+            ];
+
+            let btn_row_step: u16 = if compact { 1 } else { 2 };
+            if avail_w >= 48 {
+                let col_w = avail_w / 3;
+                for (idx, (action, btn)) in action_buttons.into_iter().enumerate() {
+                    let x = inner_x + (idx % 3) as u16 * col_w;
+                    let row_y = curr_y + (idx / 3) as u16 * btn_row_step;
+                    if row_y >= max_body_y {
+                        continue;
+                    }
+                    last_row_y = row_y;
+                    let is_hovered = mouse_pos.is_some_and(|(col, row)| {
+                        row == row_y && col >= x && col < x + btn.width()
+                    });
+                    let state = if is_hovered {
+                        theme::ButtonState::Active
+                    } else {
+                        theme::ButtonState::Inactive
+                    };
+                    let rect = btn.render(buf, x, row_y, state);
+                    self.character_inspector.button_rects.push((action, rect));
                 }
-                last_row_y = row_y;
-                let is_hovered = mouse_pos
-                    .is_some_and(|(col, row)| row == row_y && col >= x && col < x + btn.width());
-                let state = if is_hovered {
-                    theme::ButtonState::Active
-                } else {
-                    theme::ButtonState::Inactive
-                };
-                let rect = btn.render(buf, x, row_y, state);
-                self.character_inspector.button_rects.push((action, rect));
-                x += btn.width() + 2;
+            } else {
+                let mut x = inner_x;
+                let mut row_y = curr_y;
+                for (action, btn) in action_buttons {
+                    if x > inner_x && x + btn.width() > inner_x + avail_w {
+                        x = inner_x;
+                        row_y += btn_row_step;
+                    }
+                    if row_y >= max_body_y {
+                        continue;
+                    }
+                    last_row_y = row_y;
+                    let is_hovered = mouse_pos.is_some_and(|(col, row)| {
+                        row == row_y && col >= x && col < x + btn.width()
+                    });
+                    let state = if is_hovered {
+                        theme::ButtonState::Active
+                    } else {
+                        theme::ButtonState::Inactive
+                    };
+                    let rect = btn.render(buf, x, row_y, state);
+                    self.character_inspector.button_rects.push((action, rect));
+                    x += btn.width() + 2;
+                }
             }
         }
 
         // 5. Standard dialog button footer: subtle divider + right-aligned Close button
-        if footer_y > last_row_y + 1 {
+        if footer_y > last_row_y + 1 && footer_y > dialog_rect.y + 1 {
             let divider_y = footer_y.saturating_sub(1);
-            buf.set_string(
-                inner_x,
-                divider_y,
-                "─".repeat(avail_w as usize),
-                theme::border_muted(),
-            );
+            if divider_y < buf.area.bottom() {
+                buf.set_string(
+                    inner_x,
+                    divider_y,
+                    "─".repeat(avail_w as usize),
+                    theme::border_muted(),
+                );
+            }
         }
-        let close_rects = render_dialog_buttons(
-            buf,
-            dialog_rect,
-            footer_y,
-            &[("Close (Esc)", theme::ButtonVariant::Neutral)],
-            0,
-            mouse_pos,
-        );
-        if let Some(&r) = close_rects.first() {
-            self.character_inspector.button_rects.push(("close", r));
+        if footer_y < buf.area.bottom() {
+            let close_rects = render_dialog_buttons(
+                buf,
+                dialog_rect,
+                footer_y,
+                &[("Close (Esc)", theme::ButtonVariant::Neutral)],
+                0,
+                mouse_pos,
+            );
+            if let Some(&r) = close_rects.first() {
+                self.character_inspector.button_rects.push(("close", r));
+            }
         }
     }
 }

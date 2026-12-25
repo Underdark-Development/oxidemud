@@ -65,11 +65,11 @@ impl Default for PrefsConfig {
 }
 
 fn default_host() -> String {
-    "localhost".to_string()
+    "127.0.0.1".to_string()
 }
 
 const fn default_port() -> u16 {
-    4000
+    8080
 }
 
 const fn default_true() -> bool {

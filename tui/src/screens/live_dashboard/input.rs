@@ -857,6 +857,7 @@ impl LiveDashboardScreen {
                 }
                 KeyCode::Char(' ') if !has_action_modifier(&key) => {
                     self.log_stream.paused = !self.log_stream.paused;
+                    self.log_stream.manual_paused = self.log_stream.paused;
                     self.log_scroll_paused = self.log_stream.paused;
                     return true;
                 }
@@ -1107,13 +1108,34 @@ impl LiveDashboardScreen {
             }
             KeyCode::Char('k') if !has_action_modifier(&key) => {
                 if self.focused_pane == DashboardPane::Players {
-                    if let Some(ref t) = self.telemetry {
-                        if !t.players.is_empty() {
-                            let i = match self.table_state.selected() {
-                                Some(0) | None => t.players.len() - 1,
-                                Some(i) => i - 1,
-                            };
-                            self.table_state.select(Some(i));
+                    match self.right_pane_tab {
+                        RightPaneTab::Players => {
+                            let len = self.visible_players().len();
+                            if len > 0 {
+                                let i = match self.table_state.selected() {
+                                    Some(0) | None => len - 1,
+                                    Some(i) => (i - 1).min(len - 1),
+                                };
+                                self.table_state.select(Some(i));
+                            }
+                        }
+                        RightPaneTab::WorldAreas => {
+                            let len = self
+                                .telemetry
+                                .as_ref()
+                                .map(|t| t.area_stats.len())
+                                .unwrap_or(0);
+                            if len > 0 {
+                                let i = match self.area_table_state.selected() {
+                                    Some(0) | None => len - 1,
+                                    Some(i) => (i - 1).min(len - 1),
+                                };
+                                self.area_table_state.select(Some(i));
+                            }
+                        }
+                        RightPaneTab::Staging => {
+                            self.staging_state.scroll_offset =
+                                self.staging_state.scroll_offset.saturating_sub(1);
                         }
                     }
                     return true;
@@ -1145,49 +1167,76 @@ impl LiveDashboardScreen {
             KeyCode::Enter | KeyCode::Char(' ')
                 if !has_action_modifier(&key) && self.focused_pane == DashboardPane::Players =>
             {
-                self.open_action_menu_for_selected();
-                true
+                if self.right_pane_tab == RightPaneTab::Players {
+                    self.open_action_menu_for_selected();
+                    return true;
+                }
+                false
             }
-            KeyCode::Char('j')
+            KeyCode::Char('j') | KeyCode::Down
                 if !has_action_modifier(&key) && self.focused_pane == DashboardPane::Players =>
             {
-                if let Some(ref t) = self.telemetry {
-                    if !t.players.is_empty() {
-                        let i = match self.table_state.selected() {
-                            Some(i) => (i + 1) % t.players.len(),
-                            None => 0,
-                        };
-                        self.table_state.select(Some(i));
+                match self.right_pane_tab {
+                    RightPaneTab::Players => {
+                        let len = self.visible_players().len();
+                        if len > 0 {
+                            let i = match self.table_state.selected() {
+                                Some(i) => (i + 1) % len,
+                                None => 0,
+                            };
+                            self.table_state.select(Some(i));
+                        }
                     }
-                }
-                true
-            }
-            KeyCode::Down if self.focused_pane == DashboardPane::Players => {
-                if let Some(ref t) = self.telemetry {
-                    if !t.players.is_empty() {
-                        let i = match self.table_state.selected() {
-                            Some(i) => (i + 1) % t.players.len(),
-                            None => 0,
-                        };
-                        self.table_state.select(Some(i));
+                    RightPaneTab::WorldAreas => {
+                        let len = self
+                            .telemetry
+                            .as_ref()
+                            .map(|t| t.area_stats.len())
+                            .unwrap_or(0);
+                        if len > 0 {
+                            let i = match self.area_table_state.selected() {
+                                Some(i) => (i + 1) % len,
+                                None => 0,
+                            };
+                            self.area_table_state.select(Some(i));
+                        }
+                    }
+                    RightPaneTab::Staging => {
+                        self.staging_state.scroll_offset =
+                            self.staging_state.scroll_offset.saturating_add(1);
                     }
                 }
                 true
             }
             KeyCode::Up if self.focused_pane == DashboardPane::Players => {
-                if let Some(ref t) = self.telemetry {
-                    if !t.players.is_empty() {
-                        let i = match self.table_state.selected() {
-                            Some(i) => {
-                                if i == 0 {
-                                    t.players.len() - 1
-                                } else {
-                                    i - 1
-                                }
-                            }
-                            None => 0,
-                        };
-                        self.table_state.select(Some(i));
+                match self.right_pane_tab {
+                    RightPaneTab::Players => {
+                        let len = self.visible_players().len();
+                        if len > 0 {
+                            let i = match self.table_state.selected() {
+                                Some(0) | None => len - 1,
+                                Some(i) => (i - 1).min(len - 1),
+                            };
+                            self.table_state.select(Some(i));
+                        }
+                    }
+                    RightPaneTab::WorldAreas => {
+                        let len = self
+                            .telemetry
+                            .as_ref()
+                            .map(|t| t.area_stats.len())
+                            .unwrap_or(0);
+                        if len > 0 {
+                            let i = match self.area_table_state.selected() {
+                                Some(0) | None => len - 1,
+                                Some(i) => (i - 1).min(len - 1),
+                            };
+                            self.area_table_state.select(Some(i));
+                        }
+                    }
+                    RightPaneTab::Staging => {
+                        self.staging_state.scroll_offset =
+                            self.staging_state.scroll_offset.saturating_sub(1);
                     }
                 }
                 true
@@ -1281,8 +1330,10 @@ impl LiveDashboardScreen {
                     } else if row == inner_y + 9 {
                         self.connect_dialog.active_field = ConnectField::SaveDefault;
                         self.connect_dialog.save_default = !self.connect_dialog.save_default;
-                    } else if row == inner_y + 12 {
-                        let rects = dialog_button_rects(rect, inner_y + 12, &CONNECT_BUTTONS);
+                    } else if row
+                        == inner_y + rect.height.saturating_sub(2).saturating_sub(2).min(12)
+                    {
+                        let rects = dialog_button_rects(rect, row, &CONNECT_BUTTONS);
                         if let Some(connect) = rects.first() {
                             if col >= connect.x && col < connect.x + connect.width {
                                 self.submit_reconnect();
@@ -1468,6 +1519,90 @@ impl LiveDashboardScreen {
             return;
         }
 
+        // 3c-2. Cancel Shutdown dialog mouse handling
+        if self.cancel_shutdown_dialog_open {
+            if let MouseEventKind::Down(MouseButton::Left) = mouse.kind {
+                let r = self.cancel_shutdown_dialog_rect;
+                if r.width > 0 && r.height > 0 {
+                    if col < r.x || col >= r.x + r.width || row < r.y || row >= r.y + r.height {
+                        self.cancel_shutdown_dialog_open = false;
+                    } else if row == r.y + 1 + r.height.saturating_sub(2).saturating_sub(1) {
+                        let rects = dialog_button_rects(r, row, &CANCEL_SHUTDOWN_BUTTONS);
+                        if let Some(confirm) = rects.first() {
+                            if col >= confirm.x && col < confirm.x + confirm.width {
+                                self.submit_cancel_shutdown();
+                            }
+                        }
+                        if let Some(cancel) = rects.last() {
+                            if col >= cancel.x && col < cancel.x + cancel.width {
+                                self.cancel_shutdown_dialog_open = false;
+                            }
+                        }
+                    }
+                }
+            }
+            return;
+        }
+
+        // 3c-3. Staging Commit dialog mouse handling
+        if self.staging_state.commit_dialog_open {
+            if let MouseEventKind::Down(MouseButton::Left) = mouse.kind {
+                let r = self.staging_state.commit_dialog_rect;
+                if r.width > 0 && r.height > 0 {
+                    if col < r.x || col >= r.x + r.width || row < r.y || row >= r.y + r.height {
+                        self.staging_state.commit_dialog_open = false;
+                    } else {
+                        let inner_y = r.y + 1;
+                        let is_restart = self.staging_state.classification.as_deref()
+                            == Some("restart_required");
+                        let btn_row = inner_y + r.height.saturating_sub(2).saturating_sub(1);
+                        if is_restart && row == inner_y + 2 {
+                            self.staging_state.commit_auto_restart =
+                                !self.staging_state.commit_auto_restart;
+                        } else if row == btn_row {
+                            let rects = dialog_button_rects(r, row, &STAGING_COMMIT_BUTTONS);
+                            if let Some(confirm) = rects.first() {
+                                if col >= confirm.x && col < confirm.x + confirm.width {
+                                    self.submit_staging_commit();
+                                }
+                            }
+                            if let Some(cancel) = rects.last() {
+                                if col >= cancel.x && col < cancel.x + cancel.width {
+                                    self.staging_state.commit_dialog_open = false;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            return;
+        }
+
+        // 3c-4. Staging Discard dialog mouse handling
+        if self.staging_state.discard_dialog_open {
+            if let MouseEventKind::Down(MouseButton::Left) = mouse.kind {
+                let r = self.staging_state.discard_dialog_rect;
+                if r.width > 0 && r.height > 0 {
+                    if col < r.x || col >= r.x + r.width || row < r.y || row >= r.y + r.height {
+                        self.staging_state.discard_dialog_open = false;
+                    } else if row == r.y + 1 + r.height.saturating_sub(2).saturating_sub(1) {
+                        let rects = dialog_button_rects(r, row, &STAGING_DISCARD_BUTTONS);
+                        if let Some(confirm) = rects.first() {
+                            if col >= confirm.x && col < confirm.x + confirm.width {
+                                self.submit_staging_discard();
+                            }
+                        }
+                        if let Some(cancel) = rects.last() {
+                            if col >= cancel.x && col < cancel.x + cancel.width {
+                                self.staging_state.discard_dialog_open = false;
+                            }
+                        }
+                    }
+                }
+            }
+            return;
+        }
+
         // 3d. Character Inspector Drawer
         if self.character_inspector.is_open {
             if let MouseEventKind::Down(MouseButton::Left) = mouse.kind {
@@ -1604,6 +1739,18 @@ impl LiveDashboardScreen {
         }
 
         if let MouseEventKind::Down(MouseButton::Left) = mouse.kind {
+            if self.command_bar.active && row + 1 < area.y + area.height {
+                self.command_bar.active = false;
+            }
+            if self.player_filter.active && !in_rect(self.players_rect) {
+                self.player_filter.active = false;
+            }
+            if self.log_stream.filter_text.active
+                && self.view_mode != DashboardView::FullLog
+                && !in_rect(self.logs_rect)
+            {
+                self.log_stream.filter_text.active = false;
+            }
             if self.view_mode == DashboardView::FullLog || in_rect(self.logs_rect) {
                 for &(tab, rect) in &self.log_stream.tab_rects {
                     if col >= rect.x
@@ -1627,6 +1774,7 @@ impl LiveDashboardScreen {
                     && row < p_rect.y + p_rect.height
                 {
                     self.log_stream.paused = !self.log_stream.paused;
+                    self.log_stream.manual_paused = self.log_stream.paused;
                     self.log_scroll_paused = self.log_stream.paused;
                     if self.view_mode != DashboardView::FullLog {
                         self.focused_pane = DashboardPane::Logs;

@@ -50,7 +50,7 @@ Split-pane editor for world templates and shared configuration assets:
   - Right-click any entity or category header for quick actions (`Open / Edit`, `Duplicate`, `New Entity`, `Delete`).
 - **Entity Inspector (Right Pane)**:
   - **Form & Raw TOML Views**: Toggle between structured editing and live-validated Raw TOML with `Ctrl+E` or the header pills. Click `Show empty (o)` or press `o` to reveal unset optional fields; press `/` to filter fields live (`Enter` keeps the filter active while navigating, `Esc` clears it).
-  - **Sectioned Form**: Fields are grouped into collapsible sections (`Space` / `Enter` / `←` / `→`) with readable labels, checkboxes (`[✓]` / `[ ]`), dropdowns (`▾`), multiline editors (`✎`), and `(unset)` markers. Multiline fields open a word-wrapped editor (`Ctrl+Enter`/`Ctrl+S` or `Save` to commit, `Esc`/`Cancel` to discard), and `Ctrl+Z` undoes the last committed edit.
+  - **Sectioned Form**: Fields are grouped into collapsible sections (`Space` / `Enter` / `←` / `→`) with readable labels, checkboxes (`[✓]` / `[ ]`), dropdowns (`▾`), multiline editors (`✎`), and `(unset)` markers. Multiline fields open a word-wrapped editor (`Ctrl+Enter`/`Ctrl+S` or `Save` to commit, `Esc`/`Cancel` to discard). In Raw TOML view, `Ctrl+Z` / `Ctrl+Y` undo and redo edits.
   - **Lists & Nested Entries**: Simple tag and flag lists (`tags`, `flags`, `prerequisites`, etc.) open multi-select pickers or tag editors. Structured lists (`spawns`, `loot`, `steps`, `rewards`, etc.) render collapsible entry rows with reorder, edit, delete, and script buttons (`▲`, `▼`, `✎`, `✕`, `Script`); pressing `Enter`, `✎`, or `+`/`a` opens a dedicated entry editor (discarding newly added rows if you choose `Cancel`).
   - **Config & Text Assets**: `socials.toml`, `weather.toml`, `motd.txt`, and `banner.txt` load from disk offline or from the server online and save directly.
   - **Automatic Drafts**: Unsaved new entities persist automatically in `~/.config/spade/drafts.json` across restarts.
@@ -121,7 +121,7 @@ Toggleable client telemetry, RPC, and network diagnostics overlay (`View -> Spad
 | `Ctrl+R`                    | Reload from disk (offline) or sync remote catalog (online)                                         |
 | `Ctrl+E`                    | Toggle Form / Raw TOML in Entity Inspector                                                         |
 | `Ctrl+N`                    | Create new entity under selected category/area                                                     |
-| `Ctrl+Z`                    | Undo last field edit in Entity Inspector                                                           |
+| `Ctrl+Z` / `Ctrl+Y`         | Undo / redo edits in Raw TOML view (Entity Inspector)                                              |
 | `o`                         | Toggle unset optional fields (`Show empty`) in Entity Inspector form                               |
 | `Arrows` / `hjkl` / `yubn`  | 8-way cardinal + diagonal exit navigation in Map View                                              |
 | `+` / `-` / `0`             | Zoom (`25%` / `100%` / `150%`) or adjust exit distance in Map View Inspector                       |

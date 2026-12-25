@@ -267,8 +267,8 @@ impl EntitiesScreen {
                 " Entities ",
                 Style::default().fg(title_fg).bg(theme::PANEL),
             );
-            // Sync badge + Sync (Ctrl+R) chip, right-aligned in the header row
-            if area.width >= 32 {
+            // Sync badge + Sync (Ctrl+R) chip, right-aligned in the header row (online only)
+            if self.is_online() && area.width >= 32 {
                 let chip = Chip::new("Sync (Ctrl+R)").variant(theme::ButtonVariant::Default);
                 let chip_w = chip.width();
                 let right = area.x + area.width;

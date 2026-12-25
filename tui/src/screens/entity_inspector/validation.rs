@@ -115,7 +115,6 @@ impl EntityInspectorScreen {
                     let valid_types = [
                         "weapon",
                         "armor",
-                        "consumable",
                         "potion",
                         "scroll",
                         "food",
@@ -149,11 +148,16 @@ impl EntityInspectorScreen {
                         errors.push(format!("quality: invalid quality '{}'", item.quality));
                     }
                     if let Some(ref w) = item.weapon {
-                        if !w.hands.is_empty()
-                            && !oxide_core::components::item::WeaponHands::all()
+                        let hands_lc = w.hands.to_lowercase();
+                        let hands_ok = hands_lc.is_empty()
+                            || oxide_core::components::item::WeaponHands::all()
                                 .iter()
-                                .any(|h| h.as_str() == w.hands.to_lowercase())
-                        {
+                                .any(|h| h.as_str() == hands_lc)
+                            || matches!(
+                                hands_lc.as_str(),
+                                "one_or_two_hand" | "onehand" | "twohand" | "one_hand" | "two_hand"
+                            );
+                        if !hands_ok {
                             errors.push(format!("weapon.hands: invalid hands mode '{}'", w.hands));
                         }
                         if !w.damage_type.is_empty()
@@ -188,7 +192,7 @@ impl EntityInspectorScreen {
             }
             "mobs" => {
                 if let Some(mob) = self.registry.mobs.get(&self.template_id) {
-                    let valid_modes = ["idle", "wander", "patrol", "aggressive", "guard", "flee"];
+                    let valid_modes = ["idle", "wander", "patrol", "aggro", "aggressive"];
                     if !mob.ai_mode.is_empty() && !valid_modes.contains(&mob.ai_mode.as_str()) {
                         errors.push(format!("ai_mode: invalid AI mode '{}'", mob.ai_mode));
                     }
