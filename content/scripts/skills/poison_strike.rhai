@@ -30,20 +30,22 @@ fn on_use() {
     let d1 = damage(target, pierce_dmg, "pierce");
     let d2 = damage(target, poison_dmg, "poison");
 
-    apply_script_effect_full(
-        target,
-        "venom_wound",
-        "Poisoned",
-        "Poison Strike",
-        12,
-        "Weakened by fast-acting venom (-2 hit)",
-        "",
-        " (poisoned)",
-        "",
-        "sweats and shivers from venom in their wounds.",
-        "The burning venom fades from your veins.",
-        #{}
-    );
+    if (d1 + d2) > 0 && get_hp(target) > 0 {
+        apply_script_effect_full(
+            target,
+            "venom_wound",
+            "Poisoned",
+            "Poison Strike",
+            12,
+            "Weakened by fast-acting venom (-2 hit)",
+            "",
+            " (poisoned)",
+            "",
+            "sweats and shivers from venom in their wounds.",
+            "The burning venom fades from your veins.",
+            #{}
+        );
+    }
 
     send("You deal " + d1 + " piercing and " + d2 + " poison damage to " + target_name + "!");
 }

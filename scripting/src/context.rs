@@ -1,14 +1,73 @@
 use oxide_core::{Entity, World};
 
+pub const MAX_CAPTURED_MESSAGES: usize = 64;
+pub const MAX_SPAWNS_PER_SCRIPT: usize = 8;
+
 struct ScriptFrame {
     ctx: ScriptExecContext,
     world: Option<World>,
+    spawns: usize,
+    messages_emitted: usize,
 }
 
 thread_local! {
     pub(crate) static CURRENT_SCRIPT_CONTEXT: std::cell::RefCell<Vec<ScriptFrame>> = const { std::cell::RefCell::new(Vec::new()) };
     pub(crate) static CURRENT_TEST_VARS: std::cell::RefCell<std::collections::HashMap<String, rhai::Dynamic>> = std::cell::RefCell::new(std::collections::HashMap::new());
     pub(crate) static CAPTURED_MESSAGES: std::cell::RefCell<Vec<(Option<Entity>, String)>> = const { std::cell::RefCell::new(Vec::new()) };
+    pub(crate) static CAPTURE_MESSAGES_ENABLED: std::cell::Cell<bool> = const { std::cell::Cell::new(cfg!(test)) };
+}
+
+pub fn set_message_capture_enabled(enabled: bool) {
+    CAPTURE_MESSAGES_ENABLED.with(|flag| flag.set(enabled));
+}
+
+pub struct MessageCaptureGuard {
+    previous: bool,
+}
+
+impl MessageCaptureGuard {
+    pub fn enable() -> Self {
+        let previous = CAPTURE_MESSAGES_ENABLED.with(|flag| {
+            let prev = flag.get();
+            flag.set(true);
+            prev
+        });
+        Self { previous }
+    }
+}
+
+impl Drop for MessageCaptureGuard {
+    fn drop(&mut self) {
+        let prev = self.previous;
+        CAPTURE_MESSAGES_ENABLED.with(|flag| flag.set(prev));
+        clear_captured_messages();
+    }
+}
+
+pub fn try_consume_message_quota() -> bool {
+    CURRENT_SCRIPT_CONTEXT.with(|c| {
+        let mut stack = c.borrow_mut();
+        if let Some(frame) = stack.last_mut() {
+            if frame.messages_emitted >= MAX_CAPTURED_MESSAGES {
+                return false;
+            }
+            frame.messages_emitted += 1;
+        }
+        true
+    })
+}
+
+pub fn try_consume_spawn_quota() -> bool {
+    CURRENT_SCRIPT_CONTEXT.with(|c| {
+        let mut stack = c.borrow_mut();
+        if let Some(frame) = stack.last_mut() {
+            if frame.spawns >= MAX_SPAWNS_PER_SCRIPT {
+                return false;
+            }
+            frame.spawns += 1;
+        }
+        true
+    })
 }
 
 pub fn set_test_var(name: impl Into<String>, val: rhai::Dynamic) {
@@ -28,8 +87,14 @@ pub fn clear_test_vars() {
 }
 
 pub fn record_captured_message(recipient: Option<Entity>, message: impl Into<String>) {
+    if !CAPTURE_MESSAGES_ENABLED.with(|flag| flag.get()) {
+        return;
+    }
     CAPTURED_MESSAGES.with(|m| {
-        m.borrow_mut().push((recipient, message.into()));
+        let mut buf = m.borrow_mut();
+        if buf.len() < MAX_CAPTURED_MESSAGES {
+            buf.push((recipient, message.into()));
+        }
     });
 }
 
@@ -135,6 +200,8 @@ pub fn push_script_context<'a>(
                 room,
             },
             world: Some(owned_world),
+            spawns: 0,
+            messages_emitted: 0,
         });
     });
 

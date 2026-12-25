@@ -27,20 +27,22 @@ fn on_use() {
     echo_except(actor.name() + " launches a frost bolt at " + target_name + "!", [actor, target]);
 
     let dealt = damage(target, dmg, "cold");
-    apply_script_effect_full(
-        target,
-        "chilled",
-        "Chilled",
-        "Frost Bolt",
-        10,
-        "Numbed by frost (-2 hit)",
-        "",
-        " (chilled)",
-        "",
-        "is rimed with a thin sheen of frost.",
-        "The numbing chill fades from your limbs.",
-        #{}
-    );
+    if dealt > 0 && get_hp(target) > 0 {
+        apply_script_effect_full(
+            target,
+            "chilled",
+            "Chilled",
+            "Frost Bolt",
+            10,
+            "Numbed by frost (-2 hit)",
+            "",
+            " (chilled)",
+            "",
+            "is rimed with a thin sheen of frost.",
+            "The numbing chill fades from your limbs.",
+            #{}
+        );
+    }
 
     send("Your frost bolt chills " + target_name + " for " + dealt + " cold damage!");
 }

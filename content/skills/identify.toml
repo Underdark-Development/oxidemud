@@ -13,3 +13,5 @@ must_train = true
 trainer_types = ["magic"]
 use_while_fighting = false
 use_while_sitting = true
+targeting = { type = "single", value = { range = 1 } }
+params = { optional_target = "true" }

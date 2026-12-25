@@ -7,6 +7,15 @@ pub fn register(engine: &mut Engine) {
     // Spawning / Despawning
     engine.register_fn("despawn", |entity: Entity| {
         with_current_world(|w| {
+            // Never allow scripts to despawn players or rooms.
+            let protected = w
+                .query_one::<&oxide_core::Player>(entity)
+                .is_ok_and(|mut q| q.get().is_some())
+                || w.query_one::<&oxide_core::Room>(entity)
+                    .is_ok_and(|mut q| q.get().is_some());
+            if protected {
+                return;
+            }
             let _ = w.despawn(entity);
         });
     });
@@ -27,7 +36,7 @@ pub fn register(engine: &mut Engine) {
             let mut updated = false;
             if let Ok(mut q) = w.query_one::<&mut oxide_core::Health>(entity) {
                 if let Some(h) = q.get() {
-                    h.current = hp as i32;
+                    h.current = hp.clamp(0, h.max as i64) as i32;
                     updated = true;
                 }
             }
@@ -82,7 +91,7 @@ pub fn register(engine: &mut Engine) {
         "set_skill_rank",
         |entity: Entity, skill_id: String, rank: i64| {
             with_current_world(|w| {
-                let new_rank = rank.max(0) as u16;
+                let new_rank = rank.clamp(0, 1000) as u16;
                 let mut updated = false;
                 if let Ok(mut q) = w.query_one::<&mut oxide_core::LearnedSkills>(entity) {
                     if let Some(skills) = q.get() {
@@ -115,7 +124,7 @@ pub fn register(engine: &mut Engine) {
             let mut updated = false;
             if let Ok(mut q) = w.query_one::<&mut oxide_core::Mana>(entity) {
                 if let Some(m) = q.get() {
-                    m.current = mana.max(0) as u16;
+                    m.current = mana.clamp(0, m.max as i64) as u16;
                     updated = true;
                 }
             }
@@ -149,7 +158,7 @@ pub fn register(engine: &mut Engine) {
             let mut updated = false;
             if let Ok(mut q) = w.query_one::<&mut oxide_core::Stamina>(entity) {
                 if let Some(s) = q.get() {
-                    s.current = stamina.max(0) as u16;
+                    s.current = stamina.clamp(0, s.max as i64) as u16;
                     updated = true;
                 }
             }
@@ -436,6 +445,15 @@ pub fn register(engine: &mut Engine) {
     );
     engine.register_fn("move_entity", |entity: Entity, dest: Entity| {
         with_current_world(|w| {
+            let is_room = w
+                .query_one::<&oxide_core::Room>(dest)
+                .is_ok_and(|mut q| q.get().is_some());
+            let is_void = w
+                .query_one::<&oxide_core::VoidRoom>(dest)
+                .is_ok_and(|mut q| q.get().is_some());
+            if !is_room || is_void {
+                return;
+            }
             let _ = w.insert(entity, (oxide_core::Position::new(dest), oxide_core::Dirty));
         });
     });
@@ -444,7 +462,16 @@ pub fn register(engine: &mut Engine) {
     engine.register_fn(
         "spawn_mob",
         |template_id: String, room_entity: Entity| -> Entity {
+            if !crate::context::try_consume_spawn_quota() {
+                return hecs::Entity::DANGLING;
+            }
             with_current_world(|w| {
+                let is_room = w
+                    .query_one::<&oxide_core::Room>(room_entity)
+                    .is_ok_and(|mut q| q.get().is_some());
+                if !is_room {
+                    return hecs::Entity::DANGLING;
+                }
                 let templates = match oxide_core::templates::get_global_templates() {
                     Some(t) => t,
                     None => return hecs::Entity::DANGLING,
@@ -546,7 +573,9 @@ pub fn register(engine: &mut Engine) {
                         return false;
                     }
                     let is_imm = w
-                        .query_one::<&oxide_core::Immortal>(ent)
+                        .query_one::<&oxide_core::Immortal>(oxide_core::resolve_original_entity(
+                            w, ent,
+                        ))
                         .is_ok_and(|mut q| q.get().is_some());
                     if is_imm {
                         return false;
@@ -622,17 +651,19 @@ pub fn register(engine: &mut Engine) {
                             return 0;
                         }
                     }
+                    let target_orig = oxide_core::resolve_original_entity(w, target);
+                    let attacker_orig = oxide_core::resolve_original_entity(w, attacker);
                     let target_is_imm = w
-                        .query_one::<&oxide_core::Immortal>(target)
+                        .query_one::<&oxide_core::Immortal>(target_orig)
                         .is_ok_and(|mut q| q.get().is_some());
                     if target_is_imm {
                         return 0;
                     }
                     let attacker_is_player = w
-                        .query_one::<&oxide_core::Player>(attacker)
+                        .query_one::<&oxide_core::Player>(attacker_orig)
                         .is_ok_and(|mut q| q.get().is_some());
                     let target_is_player = w
-                        .query_one::<&oxide_core::Player>(target)
+                        .query_one::<&oxide_core::Player>(target_orig)
                         .is_ok_and(|mut q| q.get().is_some());
                     if attacker_is_player && target_is_player {
                         if let Some(bridge) = oxide_core::get_message_bridge() {

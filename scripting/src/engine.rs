@@ -5,6 +5,8 @@ use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use std::sync::RwLock;
 
+const MAX_SCRIPT_FILE_BYTES: u64 = 256 * 1024;
+
 pub struct ScriptEngine {
     pub(crate) engine: Engine,
     pub(crate) script_dir: PathBuf,
@@ -63,6 +65,14 @@ impl ScriptEngine {
         }
 
         let full_path = self.resolve_script_path(rel_path)?;
+        let meta = std::fs::metadata(&full_path)
+            .map_err(|e| format!("Failed to stat script {}: {}", rel_path, e))?;
+        if meta.len() > MAX_SCRIPT_FILE_BYTES {
+            return Err(format!(
+                "Script {} exceeds max size of {} bytes",
+                rel_path, MAX_SCRIPT_FILE_BYTES
+            ));
+        }
         let content = std::fs::read_to_string(&full_path)
             .map_err(|e| format!("Failed to read script {}: {}", rel_path, e))?;
 
@@ -102,6 +112,7 @@ impl ScriptEngine {
         &self,
         script: &str,
     ) -> (Result<Option<String>, String>, Vec<String>) {
+        let _capture = crate::context::MessageCaptureGuard::enable();
         let (engine, output) = Self::build_capturing_engine();
         let processed = strip_tests(script);
         let result = match engine.eval::<rhai::Dynamic>(&processed) {
@@ -114,6 +125,7 @@ impl ScriptEngine {
     }
 
     pub fn run_tests_capturing_output(&self, script: &str) -> (Vec<TestResult>, Vec<String>) {
+        let _capture = crate::context::MessageCaptureGuard::enable();
         let (engine, output) = Self::build_capturing_engine();
         let results = Self::run_tests_on_engine(&engine, script);
         let captured = output.lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -147,6 +159,7 @@ impl ScriptEngine {
     }
 
     fn run_tests_on_engine(engine: &Engine, script: &str) -> Vec<TestResult> {
+        let _capture = crate::context::MessageCaptureGuard::enable();
         let mut results = Vec::new();
         let blocks = parse_test_blocks(script);
 

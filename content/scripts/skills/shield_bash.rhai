@@ -32,7 +32,7 @@ fn on_use() {
     send("The impact deals " + dealt + " bludgeoning damage to " + target_name + "!");
 
     let daze_chance = 40 + (rank * 40) / 100;
-    if rand(1, 100) <= daze_chance {
+    if dealt > 0 && get_hp(target) > 0 && rand(1, 100) <= daze_chance {
         apply_script_effect_full(
             target,
             "dazed",

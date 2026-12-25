@@ -3,19 +3,38 @@ use oxide_core::Entity;
 use rhai::Engine;
 use std::collections::HashMap;
 
+const MAX_EFFECT_OR_COOLDOWN_SECS: i64 = 86_400;
+const MAX_SCRIPT_EFFECTS_PER_ENTITY: usize = 64;
+
+fn clamp_secs(secs: i64) -> u32 {
+    secs.clamp(0, MAX_EFFECT_OR_COOLDOWN_SECS) as u32
+}
+
+fn push_bounded_effect(
+    active: &mut oxide_core::ActiveScriptEffects,
+    effect: oxide_core::ActiveScriptEffect,
+) {
+    active.effects.retain(|e| e.id != effect.id);
+    if active.effects.len() >= MAX_SCRIPT_EFFECTS_PER_ENTITY {
+        return;
+    }
+    active.effects.push(effect);
+}
+
 pub fn register(engine: &mut Engine) {
     engine.register_fn(
         "set_cooldown",
         |entity: Entity, skill_id: String, secs: i64| {
+            let clamped = clamp_secs(secs);
             with_current_world(|w| {
                 if let Ok(mut q) = w.query_one::<&mut oxide_core::SkillCooldowns>(entity) {
                     if let Some(cd) = q.get() {
-                        cd.set_cooldown(skill_id, secs as u32);
+                        cd.set_cooldown(skill_id, clamped);
                         return;
                     }
                 }
                 let mut cd = oxide_core::SkillCooldowns::default();
-                cd.set_cooldown(skill_id, secs as u32);
+                cd.set_cooldown(skill_id, clamped);
                 let _ = w.insert(entity, (cd,));
             });
         },
@@ -54,7 +73,7 @@ pub fn register(engine: &mut Engine) {
                     display_name: source.clone(),
                     source,
                     description: affects_display.clone(),
-                    remaining_secs: duration_secs.max(0) as u32,
+                    remaining_secs: clamp_secs(duration_secs),
                     expire_message: if expire_msg.is_empty() {
                         None
                     } else {
@@ -77,8 +96,7 @@ pub fn register(engine: &mut Engine) {
                 };
                 if let Ok(mut q) = w.query_one::<&mut oxide_core::ActiveScriptEffects>(target) {
                     if let Some(active) = q.get() {
-                        active.effects.retain(|e| e.id != id);
-                        active.effects.push(effect);
+                        push_bounded_effect(active, effect);
                         return;
                     }
                 }
@@ -102,7 +120,7 @@ pub fn register(engine: &mut Engine) {
                     display_name: source.clone(),
                     source,
                     description: String::new(),
-                    remaining_secs: duration_secs.max(0) as u32,
+                    remaining_secs: clamp_secs(duration_secs),
                     expire_message: None,
                     affects_display: None,
                     show_remaining_time: true,
@@ -117,8 +135,7 @@ pub fn register(engine: &mut Engine) {
                 };
                 if let Ok(mut q) = w.query_one::<&mut oxide_core::ActiveScriptEffects>(target) {
                     if let Some(active) = q.get() {
-                        active.effects.retain(|e| e.id != id);
-                        active.effects.push(effect);
+                        push_bounded_effect(active, effect);
                         return;
                     }
                 }
@@ -169,7 +186,7 @@ pub fn register(engine: &mut Engine) {
                     display_name: display_name.clone(),
                     source,
                     description: affects_display.clone(),
-                    remaining_secs: duration_secs.max(0) as u32,
+                    remaining_secs: clamp_secs(duration_secs),
                     expire_message: if expire_msg.is_empty() {
                         None
                     } else {
@@ -208,8 +225,7 @@ pub fn register(engine: &mut Engine) {
                 };
                 if let Ok(mut q) = w.query_one::<&mut oxide_core::ActiveScriptEffects>(target) {
                     if let Some(active) = q.get() {
-                        active.effects.retain(|e| e.id != id);
-                        active.effects.push(effect);
+                        push_bounded_effect(active, effect);
                         return;
                     }
                 }

@@ -8,5 +8,6 @@ license.workspace = true
 [dependencies]
 oxide-core = { path = "../core" }
 hecs = "0.10"
-rhai = { version = "1.19", features = ["sync"] }
+rhai = { version = "1.19", features = ["sync", "no_module"] }
 fastrand = "2.0"
+tracing = "0.1"

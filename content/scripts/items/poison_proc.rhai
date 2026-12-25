@@ -3,25 +3,26 @@
 
 fn on_trigger() {
     if get_hp(target) > 0 {
-        target.send("You feel a burning poison enter your bloodstream!");
-        echo_except(target.name() + " gasps as venom enters their wounds!", [target]);
+        let dealt = damage(target, 5, "poison");
+        if dealt > 0 && get_hp(target) > 0 {
+            target.send("You feel a burning poison enter your bloodstream!");
+            echo_except(target.name() + " gasps as venom enters their wounds!", [target]);
 
-        apply_script_effect_full(
-            target,
-            "serpent_poison",
-            "Poisoned",
-            "Serpent Venom",
-            2,
-            "Suffering from deadly serpent poison (-2 Con, 5 poison damage/sec)",
-            "",
-            " (poisoned)",
-            "",
-            "looks pale and is shivering from poison.",
-            "The serpent venom leaves your veins.",
-            #{}
-        );
-
-        damage(target, 5, "poison");
+            apply_script_effect_full(
+                target,
+                "serpent_poison",
+                "Poisoned",
+                "Serpent Venom",
+                2,
+                "Suffering from deadly serpent poison (-2 Con, 5 poison damage/sec)",
+                "",
+                " (poisoned)",
+                "",
+                "looks pale and is shivering from poison.",
+                "The serpent venom leaves your veins.",
+                #{}
+            );
+        }
     }
 }
 

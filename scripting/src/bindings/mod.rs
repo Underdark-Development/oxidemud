@@ -13,12 +13,22 @@ use rhai::Engine;
 /// Register only production-safe runtime bindings.
 pub fn register_runtime(engine: &mut Engine) {
     // Security limits
+    engine.disable_symbol("eval");
     engine.set_max_operations(50_000);
     engine.set_max_call_levels(32);
     engine.set_max_string_size(10_000);
     engine.set_max_array_size(1_024);
     engine.set_max_map_size(512);
     engine.set_max_expr_depths(128, 64);
+
+    // Redirect print/debug in production to tracing instead of raw stdout spam.
+    engine.on_print(|s| {
+        tracing::debug!(target: "oxide_scripting", "{s}");
+    });
+    engine.on_debug(|s, source, pos| {
+        let src = source.unwrap_or("script");
+        tracing::debug!(target: "oxide_scripting", "[DEBUG {src}:{pos}] {s}");
+    });
 
     // Register custom types
     engine.register_type_with_name::<Entity>("Entity");

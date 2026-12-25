@@ -745,3 +745,92 @@ fn test_hostile_targets_in_room_filters_players_friendlies_and_wizin() {
     let hit = targets[0].clone().cast::<oxide_core::Entity>();
     assert_eq!(hit, goblin);
 }
+
+#[test]
+fn test_sandbox_blocks_eval_and_import() {
+    let engine = ScriptEngine::new("../content/scripts");
+    assert!(engine.eval(r#"eval("1 + 1")"#).is_err());
+    assert!(engine.eval(r#"import "/etc/passwd" as p;"#).is_err());
+}
+
+#[test]
+fn test_sandbox_clamps_cooldown_hp_and_protects_entities() {
+    use oxide_core::{Health, Name, Player, Position, Room};
+    let mut world = World::new();
+    let room = world.spawn((
+        Room {
+            name: "Room".into(),
+            description: String::new(),
+            script: None,
+        },
+        Name::new("Room"),
+    ));
+    let void_room = world.spawn((
+        Room {
+            name: "Void".into(),
+            description: String::new(),
+            script: None,
+        },
+        oxide_core::VoidRoom,
+        Name::new("Void"),
+    ));
+    let player = world.spawn((
+        Position::new(room),
+        Name::new("Alice"),
+        Player::new(1),
+        Health::new(50),
+    ));
+
+    let engine = ScriptEngine::new("../content/scripts");
+    {
+        let _guard = push_script_context(player, Some(player), Some(player), &mut world);
+        engine
+            .engine()
+            .run(
+                r#"
+                set_cooldown(actor, "bash", -999);
+                set_hp(actor, 9999);
+                despawn(actor);
+                despawn(room);
+                "#,
+            )
+            .expect("sandbox clamped calls should run");
+        // Verify VoidRoom move refusal
+        let mut scope = rhai::Scope::new();
+        scope.push("dest", void_room);
+        engine
+            .engine()
+            .run_with_scope(&mut scope, "move_entity(actor, dest);")
+            .expect("move_entity refusal should not panic");
+    }
+
+    assert!(world.contains(player), "player must not be despawned");
+    assert!(world.contains(room), "room must not be despawned");
+    assert_eq!(
+        world
+            .query_one::<&Health>(player)
+            .unwrap()
+            .get()
+            .unwrap()
+            .current,
+        50,
+        "set_hp must clamp to max"
+    );
+    assert_eq!(
+        world
+            .query_one::<&Position>(player)
+            .unwrap()
+            .get()
+            .unwrap()
+            .room,
+        room,
+        "move_entity must refuse VoidRoom"
+    );
+    let on_cd = world
+        .query_one::<&oxide_core::SkillCooldowns>(player)
+        .unwrap()
+        .get()
+        .unwrap()
+        .is_on_cooldown("bash");
+    assert!(!on_cd, "negative cooldown must clamp to 0, not wrap");
+}

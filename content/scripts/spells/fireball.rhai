@@ -2,13 +2,7 @@
 // Fireball scroll effect script.
 
 fn on_use() {
-    let occupants = entities_in_room();
-    let targets = [];
-    for ent in occupants {
-        if ent != actor && get_hp(ent) > 0 {
-            targets.push(ent);
-        }
-    }
+    let targets = hostile_targets_in_room();
 
     if targets.len() == 0 {
         send("A gout of flame blossoms safely into the air, finding no foes.");
