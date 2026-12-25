@@ -1782,6 +1782,9 @@ fn get_or_create_array_mut<'a>(
 }
 
 pub fn is_array_field_name(field_name: &str) -> bool {
+    if field_name.trim() == "slot" {
+        return true;
+    }
     let leaf = field_name.rsplit('.').next().unwrap_or(field_name);
     let base = leaf.split('[').next().unwrap_or(leaf);
     matches!(
@@ -1805,7 +1808,6 @@ pub fn is_array_field_name(field_name: &str) -> bool {
             | "domains"
             | "prerequisites"
             | "buy_types"
-            | "slot"
             | "spawns"
             | "level_range"
     )

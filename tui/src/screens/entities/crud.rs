@@ -658,6 +658,39 @@ impl EntitiesScreen {
                 construct_fallback_path(cat, id, area_id)
             };
             let rel_path = clean_remote_path(&raw_path, &self.content_path);
+            if cat == "areas" {
+                if let Some(prefix_dir) = rel_path.strip_suffix("/area.toml") {
+                    let dir_prefix = format!("{prefix_dir}/");
+                    let mut to_delete: Vec<String> = self
+                        .file_map
+                        .values()
+                        .flat_map(|m| m.values())
+                        .map(|p| clean_remote_path(&p.to_string_lossy(), &self.content_path))
+                        .filter(|p| p.starts_with(&dir_prefix))
+                        .collect();
+                    if !to_delete.iter().any(|p| p == &rel_path) {
+                        to_delete.push(rel_path.clone());
+                    }
+                    to_delete.sort_by(|a, b| b.cmp(a));
+                    to_delete.dedup();
+                    self.pending_action = crate::screens::ScreenAction::RpcCall {
+                        method: "content.delete_batch".to_string(),
+                        params: serde_json::json!({
+                            "paths": to_delete,
+                            "confirm": true,
+                        }),
+                        description: format!(
+                            "delete remote area {}",
+                            crate::content::display_ref(cat, id)
+                        ),
+                    };
+                    remove_from_registry(&mut self.working_registry, cat, id);
+                    remove_from_registry(&mut self.registry, cat, id);
+                    self.rebuild_tree();
+                    self.focus = Focus::Tree;
+                    return;
+                }
+            }
             self.pending_action = crate::screens::ScreenAction::RpcCall {
                 method: "content.delete".to_string(),
                 params: serde_json::json!({

@@ -1661,7 +1661,15 @@ impl LiveDashboardScreen {
                     theme::text_muted(),
                 )));
             }
-            Widget::render(List::new(lines), split[1], buf);
+            let max_scroll = lines.len().saturating_sub(split[1].height as usize);
+            if self.staging_state.scroll_offset > max_scroll {
+                self.staging_state.scroll_offset = max_scroll;
+            }
+            let visible_lines: Vec<ListItem> = lines
+                .into_iter()
+                .skip(self.staging_state.scroll_offset)
+                .collect();
+            Widget::render(List::new(visible_lines), split[1], buf);
         }
 
         // Action buttons

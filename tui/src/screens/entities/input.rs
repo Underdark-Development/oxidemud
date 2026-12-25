@@ -549,9 +549,7 @@ impl EntitiesScreen {
             CommandAction::DuplicateEntity => {
                 if let Some(ref mut detail) = self.detail {
                     detail.duplicate_entity();
-                    let cat = detail.category.clone();
-                    let new_id = detail.template_id.clone();
-                    self.unsaved.insert((cat, new_id));
+                    self.sync_detail_changes();
                     self.rebuild_tree();
                     Ok(true)
                 } else if let Some(data) = self.tree.selected_data() {
@@ -559,9 +557,7 @@ impl EntitiesScreen {
                         self.open_detail(data.category.clone(), data.id.clone());
                         if let Some(ref mut detail) = self.detail {
                             detail.duplicate_entity();
-                            let cat = detail.category.clone();
-                            let new_id = detail.template_id.clone();
-                            self.unsaved.insert((cat, new_id));
+                            self.sync_detail_changes();
                             self.rebuild_tree();
                             Ok(true)
                         } else {

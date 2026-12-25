@@ -1739,7 +1739,7 @@ impl LiveDashboardScreen {
         }
 
         if let MouseEventKind::Down(MouseButton::Left) = mouse.kind {
-            if self.command_bar.active && row + 1 < area.y + area.height {
+            if self.command_bar.active && !in_rect(self.command_bar.rect) {
                 self.command_bar.active = false;
             }
             if self.player_filter.active && !in_rect(self.players_rect) {

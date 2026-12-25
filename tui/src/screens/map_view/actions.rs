@@ -948,7 +948,7 @@ impl MapViewScreen {
                 keyword: kw.clone(),
                 dest: forward_dest,
                 description: desc.clone(),
-                room_desc,
+                room_desc: room_desc.clone(),
                 flags: Vec::new(),
             });
             src.clone()
@@ -980,7 +980,7 @@ impl MapViewScreen {
                     keyword: kw.clone(),
                     dest: reverse_dest,
                     description: desc,
-                    room_desc: None,
+                    room_desc: room_desc.clone(),
                     flags: Vec::new(),
                 });
                 if !(target_area == area_id && target_room == source_id) {

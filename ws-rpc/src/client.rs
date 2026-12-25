@@ -35,6 +35,8 @@ pub struct RpcClient {
     pending: PendingMap,
     next_id: AtomicU64,
     connected: Arc<std::sync::atomic::AtomicBool>,
+    reader_abort: tokio::task::AbortHandle,
+    writer_abort: tokio::task::AbortHandle,
 }
 
 impl RpcClient {
@@ -56,9 +58,13 @@ impl RpcClient {
                 .insert(http::header::AUTHORIZATION, value);
         }
         let _ = rustls::crypto::ring::default_provider().install_default();
-        let (ws_stream, _response) = tokio_tungstenite::connect_async(request)
-            .await
-            .map_err(RpcError::Transport)?;
+        let (ws_stream, _response) = tokio::time::timeout(
+            Duration::from_secs(10),
+            tokio_tungstenite::connect_async(request),
+        )
+        .await
+        .map_err(|_| RpcError::Malformed("WebSocket handshake timed out after 10s".to_string()))?
+        .map_err(RpcError::Transport)?;
         let (mut write, read) = ws_stream.split();
 
         let pending: PendingMap = Arc::new(Mutex::new(HashMap::new()));
@@ -71,19 +77,20 @@ impl RpcClient {
 
         // Reader task: owns the read half + a clone of the pending map and an
         // outbound channel so it can answer server pings through the writer.
-        {
+        let reader_abort = {
             let pending = pending.clone();
             let writer = writer_tx.clone();
             let connected = connected.clone();
             tokio::spawn(async move {
                 reader(read, pending, writer, connected).await;
-            });
-        }
+            })
+            .abort_handle()
+        };
 
         // Writer task: owns the write half, draining an unbounded mpsc and
         // emitting periodic WebSocket Ping keepalives so idle connections
         // are not dropped by proxies/tunnels.
-        {
+        let writer_abort = {
             let connected = connected.clone();
             let pending = pending.clone();
             tokio::spawn(async move {
@@ -120,8 +127,9 @@ impl RpcClient {
                 connected.store(false, Ordering::Relaxed);
                 fail_all(&pending).await;
                 let _ = write.close().await;
-            });
-        }
+            })
+            .abort_handle()
+        };
 
         Ok(RpcClient {
             writer: writer_tx,
@@ -130,6 +138,8 @@ impl RpcClient {
             // JSON-RPC parse-error sentinel (id: 0).
             next_id: AtomicU64::new(1),
             connected,
+            reader_abort,
+            writer_abort,
         })
     }
 
@@ -148,6 +158,8 @@ impl RpcClient {
 impl Drop for RpcClient {
     fn drop(&mut self) {
         self.close();
+        self.reader_abort.abort();
+        self.writer_abort.abort();
     }
 }
 
@@ -404,11 +416,15 @@ mod tests {
     #[tokio::test]
     async fn call_fails_fast_when_disconnected() {
         let (writer_tx, _writer_rx) = mpsc::unbounded_channel();
+        let reader_abort = tokio::spawn(async {}).abort_handle();
+        let writer_abort = tokio::spawn(async {}).abort_handle();
         let client = RpcClient {
             writer: writer_tx,
             pending: Arc::new(Mutex::new(HashMap::new())),
             next_id: AtomicU64::new(1),
             connected: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            reader_abort,
+            writer_abort,
         };
         let err = client
             .call("ping", serde_json::json!({}))

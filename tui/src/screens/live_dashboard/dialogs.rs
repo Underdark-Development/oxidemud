@@ -393,7 +393,7 @@ impl LiveDashboardScreen {
             inner.y + 1,
         );
 
-        let row_y = inner.y + inner.height - 1;
+        let row_y = inner.y + inner.height.saturating_sub(1);
         render_dialog_buttons(
             buf,
             dialog_area,
@@ -431,7 +431,7 @@ impl LiveDashboardScreen {
             inner.y + 1,
         );
 
-        let row_y = inner.y + inner.height - 1;
+        let row_y = inner.y + inner.height.saturating_sub(1);
         render_dialog_buttons(
             buf,
             dialog_area,
@@ -474,7 +474,7 @@ impl LiveDashboardScreen {
             inner.y + 1,
         );
 
-        let row_y = inner.y + inner.height - 1;
+        let row_y = inner.y + inner.height.saturating_sub(1);
         render_dialog_buttons(buf, dialog_area, row_y, &GECHO_BUTTONS, 0, mouse_pos);
     }
 
@@ -627,7 +627,7 @@ impl LiveDashboardScreen {
             inner.y + 1,
         );
 
-        let row_y = inner.y + inner.height - 1;
+        let row_y = inner.y + inner.height.saturating_sub(1);
         render_dialog_buttons(buf, dialog_area, row_y, &ADVANCE_BUTTONS, 0, mouse_pos);
     }
 
@@ -669,7 +669,7 @@ impl LiveDashboardScreen {
             inner.y + 1,
         );
 
-        let row_y = inner.y + inner.height - 1;
+        let row_y = inner.y + inner.height.saturating_sub(1);
         render_dialog_buttons(buf, dialog_area, row_y, &FORCE_CMD_BUTTONS, 0, mouse_pos);
     }
 
