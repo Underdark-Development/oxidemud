@@ -130,6 +130,8 @@ if [ "$NATIVE_BUILD" = "true" ]; then
         cp target/release/oxide-mcp release-pkg/bin/
         cp target/release/spade release-pkg/bin/
         cp -r content release-pkg/
+        [ -f server.toml ] && cp server.toml release-pkg/
+        [ -f mcp_config.toml ] && cp mcp_config.toml release-pkg/
         echo \"$VERSION\" > release-pkg/.version
         cp scripts/install.sh release-pkg/
         chmod +x release-pkg/install.sh
@@ -175,7 +177,7 @@ else
         mkdir oxide-pkg-extract
         tar -xzf $ARCHIVE_NAME -C oxide-pkg-extract
         rm $ARCHIVE_NAME
-        cd oxide-pkg-extract
+        cd oxide-pkg-extract/*/
         
         # Run the installer with sudo in non-interactive mode
         sudo ./install.sh -y --create-symlinks --non-interactive $INSTALL_CONTENT_FLAG

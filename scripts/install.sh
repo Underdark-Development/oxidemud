@@ -269,8 +269,8 @@ if [ "$NON_INTERACTIVE" = "false" ]; then
 
     # API config: only prompt on upgrade with existing config
     if [ "$IS_UPGRADE" = "true" ] && [ -f "$INSTALL_DIR/mcp_config.toml" ]; then
-        EXISTING_URL=$(grep '^url' "$INSTALL_DIR/mcp_config.toml" | sed 's/.*"\(.*\)"/\1/')
-        EXISTING_KEY=$(grep '^key' "$INSTALL_DIR/mcp_config.toml" | sed 's/.*"\(.*\)"/\1/')
+        EXISTING_URL=$(grep '^url' "$INSTALL_DIR/mcp_config.toml" | sed 's/.*"\(.*\)"/\1/' || true)
+        EXISTING_KEY=$(grep '^key' "$INSTALL_DIR/mcp_config.toml" | sed 's/.*"\(.*\)"/\1/' || true)
         [ -n "$EXISTING_URL" ] && API_URL="$EXISTING_URL"
         [ -n "$EXISTING_KEY" ] && API_KEY="$EXISTING_KEY"
 
@@ -337,7 +337,11 @@ if [ "$CREATE_SYMLINKS" = "true" ]; then
     fi
 fi
 echo -e "Run as User:                 ${YELLOW}$RUN_AS_USER${NC}"
-echo -e "Install Type:                ${YELLOW}${IS_UPGRADE:+upgrade}${IS_UPGRADE:-fresh install}${NC}"
+INSTALL_TYPE_LABEL="fresh install"
+if [ "$IS_UPGRADE" = "true" ]; then
+    INSTALL_TYPE_LABEL="upgrade"
+fi
+echo -e "Install Type:                ${YELLOW}$INSTALL_TYPE_LABEL${NC}"
 if [ "$IS_UPGRADE" = "true" ]; then
     echo -e "Content Upgrade Mode:        ${YELLOW}$CONTENT_MODE${NC}"
 fi
@@ -456,9 +460,16 @@ if [ -d "$INSTALL_DIR/content" ]; then
     # Backup active SQLite database before upgrade schema migrations trigger
     if [ -f "$INSTALL_DIR/data/mud.db" ]; then
         mkdir -p "$BACKUP_DIR"
-        cp "$INSTALL_DIR/data/mud.db" "$BACKUP_DIR/mud.db.pre-upgrade-$BACKUP_TIME"
-        chmod 600 "$BACKUP_DIR/mud.db.pre-upgrade-$BACKUP_TIME"
-        echo -e "  Backed up active database to: ${GREEN}$BACKUP_DIR/mud.db.pre-upgrade-$BACKUP_TIME${NC}"
+        BACKUP_FILE="$BACKUP_DIR/mud.db.pre-upgrade-$BACKUP_TIME"
+        if command -v sqlite3 &>/dev/null; then
+            sqlite3 "$INSTALL_DIR/data/mud.db" ".backup '$BACKUP_FILE'"
+        else
+            cp "$INSTALL_DIR/data/mud.db" "$BACKUP_FILE"
+            [ -f "$INSTALL_DIR/data/mud.db-wal" ] && cp "$INSTALL_DIR/data/mud.db-wal" "$BACKUP_FILE-wal" && chmod 600 "$BACKUP_FILE-wal"
+            [ -f "$INSTALL_DIR/data/mud.db-shm" ] && cp "$INSTALL_DIR/data/mud.db-shm" "$BACKUP_FILE-shm" && chmod 600 "$BACKUP_FILE-shm"
+        fi
+        chmod 600 "$BACKUP_FILE"
+        echo -e "  Backed up active database to: ${GREEN}$BACKUP_FILE${NC}"
     fi
 
     # Store old version if readable
@@ -533,6 +544,7 @@ if [ "$IS_UPGRADE" = "true" ] && [ -n "$API_KEY" ]; then
 url = "$API_URL"
 key = "$API_KEY"
 EOF
+    chmod 600 "$INSTALL_DIR/mcp_config.toml"
     echo -e "  Updated MCP config: ${GREEN}$INSTALL_DIR/mcp_config.toml${NC}"
 fi
 
@@ -583,12 +595,13 @@ LimitNOFILE=2048
 
 # Sandboxing
 ProtectSystem=full
-ProtectHome=true
+ProtectHome=false
 PrivateTmp=true
 
 [Install]
 WantedBy=multi-user.target
 EOF
+        systemctl daemon-reload
         systemctl enable oxide.service
         systemctl restart oxide.service
         echo -e "  ${GREEN}Started oxide.service${NC}"
@@ -630,6 +643,7 @@ StandardOutput=socket
 StandardError=journal
 LimitNOFILE=1024
 EOF
+        systemctl daemon-reload
         systemctl enable oxide-mcp.socket
         systemctl restart oxide-mcp.socket
         echo -e "  ${GREEN}Started oxide-mcp.socket (listen port: $MCP_PORT)${NC}"
