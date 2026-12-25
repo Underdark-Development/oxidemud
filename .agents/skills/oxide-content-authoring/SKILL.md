@@ -21,6 +21,19 @@ description: >-
    - Verify mob equipment slots match item slots and do not combine a two-handed weapon with a shield.
    - Keep `patrol_route` and `wander_rooms` strictly adjacent step-by-step along real room exits.
 
+### Adjacently-Tagged `Targeting` TOML Syntax
+
+- Single target: `targeting = { type = "single", value = { range = 1 } }`
+- Room AoE: `targeting = { type = "room" }`
+- Self target: `targeting = { type = "selftarget" }`
+- Optional target (e.g., `power_attack`, `identify`): pair `targeting` with `params = { optional_target = "true" }`.
+
+### Rhai Script Safety & Sandbox Caps
+
+- **AoE target selection:** Use `hostile_targets_in_room()` (filters players, friendlies, `Immortal`, `Wizin`, `Switched` originals, groupmates, and visibility) instead of raw `entities_in_room()`.
+- **Debuff guards:** Gate debuff/proc effects behind `if dealt > 0 && get_hp(target) > 0` so safe-room/blocked/killing hits never apply lingering effects.
+- **Active sandbox limits:** `no_module` (no `import`/`export`), `eval` disabled, 256 KiB max script file size, 8 `spawn_mob`/execution (`&Room` required), 64 emitted messages/execution, `0..=86_400s` cooldown/effect clamps (cap 64 effects/entity), `0..=health/mana/stamina.max` stat clamps, `0..=1000` skill rank clamp, `Player`/`Room` protected from `despawn`, `VoidRoom` rejected by `move_entity`, `DYNAMIC_SKILLS` capped at 128.
+
 ## Map Geometry & Spatial Layout
 
 1. **Resolve overlaps with exit `distance` first:** When rooms collide on the 3D map grid, prefer setting `distance = 2` (or aligning diagonal exits) rather than contorting room topology or breaking natural geography. Keep connecting reverse exits symmetric in distance.
