@@ -16,10 +16,26 @@ pub struct Database {
     path: Option<std::path::PathBuf>,
 }
 
+#[cfg(unix)]
+fn restrict_db_file_permissions(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    if let Ok(meta) = std::fs::metadata(path) {
+        let mut perms = meta.permissions();
+        if perms.mode() & 0o777 != 0o600 {
+            perms.set_mode(0o600);
+            let _ = std::fs::set_permissions(path, perms);
+        }
+    }
+}
+
 impl Database {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, rusqlite::Error> {
         let conn = Connection::open(path.as_ref())?;
-        conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")?;
+        conn.execute_batch(
+            "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;",
+        )?;
+        #[cfg(unix)]
+        restrict_db_file_permissions(path.as_ref());
         let mut db = Database {
             conn,
             path: Some(path.as_ref().to_path_buf()),
@@ -30,7 +46,9 @@ impl Database {
 
     pub fn open_in_memory() -> Result<Self, rusqlite::Error> {
         let conn = Connection::open_in_memory()?;
-        conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")?;
+        conn.execute_batch(
+            "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;",
+        )?;
         let mut db = Database { conn, path: None };
         db.run_migrations()?;
         Ok(db)

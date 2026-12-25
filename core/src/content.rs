@@ -802,34 +802,61 @@ pub fn assert_within_content_dir(content_dir: &Path, resolved_path: &Path) -> Re
     // (e.g. a file we're about to create) while still resolving symlinks in
     // parent directories.
     let mut accumulated = PathBuf::new();
-    let mut remaining = Vec::new();
+    let mut missing = false;
     for comp in resolved_path.components() {
         match comp {
             std::path::Component::ParentDir => {
-                if !remaining.is_empty() {
-                    remaining.pop();
-                } else {
-                    accumulated = accumulated.parent().unwrap_or(&accumulated).to_path_buf();
+                if !accumulated.pop() {
+                    return Err(format!(
+                        "path '{}' escapes content directory",
+                        resolved_path.display()
+                    ));
+                }
+                if !missing && accumulated.exists() {
+                    if let Ok(canon) = accumulated.canonicalize() {
+                        accumulated = canon;
+                    }
                 }
             }
             std::path::Component::CurDir => {}
             std::path::Component::Normal(part) => {
                 accumulated.push(part);
-                if accumulated.exists() && accumulated.is_dir() {
-                    if let Ok(canon) = accumulated.canonicalize() {
-                        accumulated = canon;
+                if !missing {
+                    match std::fs::symlink_metadata(&accumulated) {
+                        Ok(meta) => {
+                            if meta.file_type().is_symlink() {
+                                let was_within_base = accumulated.starts_with(&base);
+                                let canon = accumulated.canonicalize().map_err(|_| {
+                                    format!(
+                                        "path '{}' contains unresolvable symlink",
+                                        resolved_path.display()
+                                    )
+                                })?;
+                                if was_within_base && !canon.starts_with(&base) {
+                                    return Err(format!(
+                                        "path '{}' escapes content directory via symlink",
+                                        resolved_path.display()
+                                    ));
+                                }
+                                accumulated = canon;
+                            } else if meta.is_dir() {
+                                if let Ok(canon) = accumulated.canonicalize() {
+                                    accumulated = canon;
+                                }
+                            }
+                        }
+                        Err(_) => {
+                            missing = true;
+                        }
                     }
-                } else {
-                    remaining.push(part);
-                    break;
                 }
             }
-            other => accumulated.push(other),
+            other => {
+                if !missing {
+                    accumulated.push(other);
+                }
+            }
         }
-    }
-    // Append any remaining non-existent path components without canonicalizing.
-    for part in &remaining {
-        accumulated.push(part);
     }
     if !accumulated.starts_with(&base) {
         return Err(format!(
@@ -898,6 +925,12 @@ mod tests {
         assert!(assert_within_content_dir(&tmp, &safe_path).is_ok());
         let escape_path = tmp.join("..").join("escape.toml");
         assert!(assert_within_content_dir(&tmp, &escape_path).is_err());
+        let nested_escape = tmp
+            .join("missing")
+            .join("..")
+            .join("..")
+            .join("escape.toml");
+        assert!(assert_within_content_dir(&tmp, &nested_escape).is_err());
         let _ = fs::remove_dir_all(&tmp);
     }
 

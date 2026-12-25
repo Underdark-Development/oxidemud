@@ -159,52 +159,59 @@ pub fn can_use_skill(
             }
         }
         Targeting::Single { .. } => {
-            let t = target.ok_or_else(|| "You must specify a target.".to_string())?;
-            let actor_room = world
-                .query_one::<&Position>(entity)
-                .ok()
-                .and_then(|mut q| q.get().map(|p| p.room))
-                .ok_or_else(|| "You are nowhere.".to_string())?;
-            let target_room = world
-                .query_one::<&Position>(t)
-                .ok()
-                .and_then(|mut q| q.get().map(|p| p.room))
-                .ok_or_else(|| "Your target is nowhere.".to_string())?;
-            if actor_room != target_room {
-                return Err("Your target is not in the same room.".to_string());
-            }
-            let target_state_dead = world
-                .query_one::<&PlayerState>(t)
-                .ok()
-                .and_then(|mut q| {
-                    q.get().map(|ps| {
-                        matches!(
-                            ps,
-                            PlayerState::Dead | PlayerState::Resting(RestState::Dead)
-                        )
+            let optional_target = skill
+                .params
+                .get("optional_target")
+                .is_some_and(|v| matches!(v.to_lowercase().as_str(), "true" | "1" | "yes"));
+            if let Some(t) = target {
+                let actor_room = world
+                    .query_one::<&Position>(entity)
+                    .ok()
+                    .and_then(|mut q| q.get().map(|p| p.room))
+                    .ok_or_else(|| "You are nowhere.".to_string())?;
+                let target_room = world
+                    .query_one::<&Position>(t)
+                    .ok()
+                    .and_then(|mut q| q.get().map(|p| p.room))
+                    .ok_or_else(|| "Your target is nowhere.".to_string())?;
+                if actor_room != target_room {
+                    return Err("Your target is not in the same room.".to_string());
+                }
+                let target_state_dead = world
+                    .query_one::<&PlayerState>(t)
+                    .ok()
+                    .and_then(|mut q| {
+                        q.get().map(|ps| {
+                            matches!(
+                                ps,
+                                PlayerState::Dead | PlayerState::Resting(RestState::Dead)
+                            )
+                        })
                     })
-                })
-                .unwrap_or(false);
-            if target_state_dead {
-                return Err("Your target is already dead.".to_string());
-            }
-            let target_is_player = world
-                .query_one::<&crate::components::Player>(t)
-                .is_ok_and(|mut q| q.get().is_some());
-            if let Ok(mut q_hp) = world.query_one::<&Health>(t) {
-                if let Some(hp) = q_hp.get() {
-                    let truly_dead = if target_is_player {
-                        hp.is_truly_dead()
-                    } else {
-                        hp.is_dead()
-                    };
-                    if truly_dead {
-                        return Err("Your target is already dead.".to_string());
-                    }
-                    if !is_pure_heal && !hp.is_conscious() {
-                        return Err("Your target is unconscious.".to_string());
+                    .unwrap_or(false);
+                if target_state_dead {
+                    return Err("Your target is already dead.".to_string());
+                }
+                let target_is_player = world
+                    .query_one::<&crate::components::Player>(t)
+                    .is_ok_and(|mut q| q.get().is_some());
+                if let Ok(mut q_hp) = world.query_one::<&Health>(t) {
+                    if let Some(hp) = q_hp.get() {
+                        let truly_dead = if target_is_player {
+                            hp.is_truly_dead()
+                        } else {
+                            hp.is_dead()
+                        };
+                        if truly_dead {
+                            return Err("Your target is already dead.".to_string());
+                        }
+                        if !is_pure_heal && !hp.is_conscious() {
+                            return Err("Your target is unconscious.".to_string());
+                        }
                     }
                 }
+            } else if !optional_target {
+                return Err("You must specify a target.".to_string());
             }
         }
         Targeting::Room | Targeting::Area { .. } => {

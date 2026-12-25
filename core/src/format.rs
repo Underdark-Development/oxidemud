@@ -15,4 +15,4 @@ mod tag;
 
 pub use color::Color;
 pub use rich_text::{Modifier, RichText, Segment};
-pub use tag::parse_tags;
+pub use tag::{parse_tags, sanitize_player_markup};

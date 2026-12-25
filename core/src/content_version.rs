@@ -106,6 +106,14 @@ pub struct MigrationReport {
 pub fn migrate_content_dir(content_path: &Path, write: bool) -> MigrationReport {
     let mut report = MigrationReport::default();
 
+    if !content_path.exists() {
+        report.errors.push(format!(
+            "content directory '{}' does not exist",
+            content_path.display()
+        ));
+        return report;
+    }
+
     for &cat in SUBDIR_CATEGORIES {
         let dir = content_path.join(cat);
         if !dir.exists() {
@@ -115,7 +123,7 @@ pub fn migrate_content_dir(content_path: &Path, write: bool) -> MigrationReport 
             let mut paths: Vec<PathBuf> = entries
                 .flatten()
                 .map(|e| e.path())
-                .filter(|p| p.extension().is_some_and(|ext| ext == "toml"))
+                .filter(|p| !is_symlink(p) && p.extension().is_some_and(|ext| ext == "toml"))
                 .collect();
             paths.sort();
             for path in paths {
@@ -125,18 +133,41 @@ pub fn migrate_content_dir(content_path: &Path, write: bool) -> MigrationReport 
     }
 
     let areas_dir = content_path.join("areas");
-    if areas_dir.exists() {
+    if areas_dir.exists() && !is_symlink(&areas_dir) {
         migrate_areas_recursive(&areas_dir, write, &mut report);
     }
 
     for &(filename, cat) in &[("weather.toml", "weather"), ("socials.toml", "socials")] {
         let path = content_path.join(filename);
-        if path.exists() {
+        if path.exists() && !is_symlink(&path) {
             migrate_content_file(&path, cat, write, &mut report);
         }
     }
 
     report
+}
+
+fn is_symlink(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
+}
+
+fn atomic_write_file(path: &Path, contents: &str) -> std::io::Result<()> {
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let file_name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "content.toml".to_string());
+    let tmp_path = parent.join(format!(".{file_name}.{}.tmp", std::process::id()));
+    let write_res = fs::write(&tmp_path, contents);
+    if let Err(e) = write_res {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(e);
+    }
+    if let Err(e) = fs::rename(&tmp_path, path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(e);
+    }
+    Ok(())
 }
 
 fn migrate_areas_recursive(dir: &Path, write: bool, report: &mut MigrationReport) {
@@ -147,20 +178,20 @@ fn migrate_areas_recursive(dir: &Path, write: bool, report: &mut MigrationReport
     paths.sort();
 
     for path in paths {
-        if !path.is_dir() {
+        if is_symlink(&path) || !path.is_dir() {
             continue;
         }
         let area_file = path.join("area.toml");
-        if area_file.exists() {
+        if area_file.exists() && !is_symlink(&area_file) {
             migrate_content_file(&area_file, "areas", write, report);
         }
         let rooms_dir = path.join("rooms");
-        if rooms_dir.exists() {
+        if rooms_dir.exists() && !is_symlink(&rooms_dir) {
             if let Ok(room_entries) = fs::read_dir(&rooms_dir) {
                 let mut room_paths: Vec<PathBuf> = room_entries
                     .flatten()
                     .map(|e| e.path())
-                    .filter(|p| p.extension().is_some_and(|ext| ext == "toml"))
+                    .filter(|p| !is_symlink(p) && p.extension().is_some_and(|ext| ext == "toml"))
                     .collect();
                 room_paths.sort();
                 for room_path in room_paths {
@@ -169,7 +200,7 @@ fn migrate_areas_recursive(dir: &Path, write: bool, report: &mut MigrationReport
             }
         }
         let sub_areas_dir = path.join("areas");
-        if sub_areas_dir.exists() {
+        if sub_areas_dir.exists() && !is_symlink(&sub_areas_dir) {
             migrate_areas_recursive(&sub_areas_dir, write, report);
         }
     }
@@ -224,7 +255,7 @@ fn migrate_content_file(path: &Path, category: &str, write: bool, report: &mut M
     let updated = doc.to_string();
 
     if write {
-        if let Err(e) = fs::write(path, &updated) {
+        if let Err(e) = atomic_write_file(path, &updated) {
             report
                 .errors
                 .push(format!("{}: failed to write: {e}", path.display()));

@@ -1731,6 +1731,21 @@ pub fn handle_death(world: &mut World, victim: Entity) -> Option<Entity> {
     corpse
 }
 
+pub fn strip_item_db_ids_recursive(world: &mut World, entity: Entity, depth: usize) {
+    if depth > 16 {
+        return;
+    }
+    let _ = world.remove_one::<crate::components::DbId>(entity);
+    let children = world
+        .query_one::<&crate::components::ItemContainer>(entity)
+        .ok()
+        .and_then(|mut q| q.get().map(|c| c.contents.clone()))
+        .unwrap_or_default();
+    for child in children {
+        strip_item_db_ids_recursive(world, child, depth + 1);
+    }
+}
+
 pub fn spawn_corpse(world: &mut World, victim: Entity, _killer: Option<Entity>) -> Option<Entity> {
     let is_player = world
         .query_one::<&crate::Player>(victim)
@@ -1751,6 +1766,15 @@ pub fn spawn_corpse(world: &mut World, victim: Entity, _killer: Option<Entity>) 
     } else {
         Equipment::new()
     };
+
+    // Strip DbId recursively from items placed into corpses so persisted
+    // player item IDs are never aliased across owners.
+    for &item in &inv.0 {
+        strip_item_db_ids_recursive(world, item, 0);
+    }
+    for &(_, item) in &eq.slots {
+        strip_item_db_ids_recursive(world, item, 0);
+    }
 
     let pos = world
         .query_one::<&Position>(victim)

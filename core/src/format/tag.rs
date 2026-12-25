@@ -38,6 +38,110 @@ pub(crate) fn modifier_from_name(name: &str) -> Option<u8> {
     }
 }
 
+/// Sanitize player-supplied markup (chat, emotes, channels) so players can use
+/// foreground colors and mild text modifiers without griefing tags or broken
+/// brace sequences.
+///
+/// - Allowed foreground colors: standard + bright names (`grey`/`gray`/`default`).
+///   Foreground `black` is remapped to `bright-black` (dark grey) so it stays
+///   legible on dark terminals without altering `{bg:black}` in world content.
+/// - Allowed modifiers: `bold`, `dim`, `italic`, `underline`, `strike`.
+/// - Disallowed tokens (`bg:*`, `hidden`, `blink`, `reverse`) are stripped.
+/// - Unknown or unclosed `{...}` are escaped (`{{`) so they render literally
+///   and never eat closing quotes or `{/}` resets.
+pub fn sanitize_player_markup(input: &str) -> String {
+    fn is_allowed_player_modifier(name: &str) -> bool {
+        matches!(
+            name.to_lowercase().as_str(),
+            "bold" | "dim" | "italic" | "underline" | "strike"
+        )
+    }
+
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+
+    while let Some(ch) = chars.next() {
+        if ch != '{' {
+            out.push(ch);
+            continue;
+        }
+        if chars.peek() == Some(&'{') {
+            chars.next();
+            out.push_str("{{");
+            continue;
+        }
+
+        let mut tag = String::new();
+        let mut closed = false;
+        for c in chars.by_ref() {
+            if c == '}' {
+                closed = true;
+                break;
+            }
+            tag.push(c);
+        }
+
+        if !closed {
+            // Preserve unclosed '{' and remainder literally without breaking outer resets.
+            out.push_str("{{");
+            out.push_str(&tag.replace('{', "{{"));
+            break;
+        }
+
+        if tag == "/" {
+            out.push_str("{/}");
+            continue;
+        }
+        if let Some(mod_name) = tag.strip_prefix('/') {
+            if is_allowed_player_modifier(mod_name) {
+                out.push('{');
+                out.push_str(&tag);
+                out.push('}');
+            } else if modifier_from_name(mod_name).is_none() {
+                // Unknown closing tag: preserve literally.
+                out.push_str("{{");
+                out.push_str(&tag.replace('{', "{{"));
+                out.push('}');
+            }
+            continue;
+        }
+
+        let mut kept: Vec<String> = Vec::new();
+        let mut saw_known = false;
+        for token in tag.split_whitespace() {
+            let lower = token.to_lowercase();
+            if lower.starts_with("bg:") {
+                saw_known = true;
+                // Strip background colors from player chat.
+            } else if let Some(color) = color_from_name(&lower) {
+                saw_known = true;
+                if color == Color::Black {
+                    kept.push("bright-black".to_string());
+                } else {
+                    kept.push(lower);
+                }
+            } else if modifier_from_name(&lower).is_some() {
+                saw_known = true;
+                if is_allowed_player_modifier(&lower) {
+                    kept.push(lower);
+                }
+            }
+        }
+
+        if !saw_known {
+            out.push_str("{{");
+            out.push_str(&tag.replace('{', "{{"));
+            out.push('}');
+        } else if !kept.is_empty() {
+            out.push('{');
+            out.push_str(&kept.join(" "));
+            out.push('}');
+        }
+    }
+
+    out
+}
+
 /// Parse markup tags into formatted text.
 ///
 /// Supported tags:
@@ -66,36 +170,87 @@ pub fn parse_tags(input: &str) -> RichText {
             if chars.peek() == Some(&'/') {
                 chars.next();
                 let mut tag = String::new();
+                let mut closed = false;
                 for c in chars.by_ref() {
                     if c == '}' {
+                        closed = true;
                         break;
                     }
                     tag.push(c);
                 }
-                if !buf.is_empty() {
-                    text.push(Segment {
-                        text: buf.clone(),
-                        fg,
-                        bg,
-                        modifiers,
-                    });
-                    buf.clear();
+                if !closed {
+                    buf.push_str("{/");
+                    buf.push_str(&tag);
+                    break;
                 }
                 if tag.is_empty() {
+                    if !buf.is_empty() {
+                        text.push(Segment {
+                            text: buf.clone(),
+                            fg,
+                            bg,
+                            modifiers,
+                        });
+                        buf.clear();
+                    }
                     fg = Color::Default;
                     bg = Color::Default;
                     modifiers = Modifier::new();
                 } else if let Some(bits) = modifier_from_name(&tag) {
+                    if !buf.is_empty() {
+                        text.push(Segment {
+                            text: buf.clone(),
+                            fg,
+                            bg,
+                            modifiers,
+                        });
+                        buf.clear();
+                    }
                     modifiers.remove(bits);
+                } else {
+                    buf.push_str("{/");
+                    buf.push_str(&tag);
+                    buf.push('}');
                 }
                 continue;
             }
             let mut tag = String::new();
+            let mut closed = false;
             for c in chars.by_ref() {
                 if c == '}' {
+                    closed = true;
                     break;
                 }
                 tag.push(c);
+            }
+            if !closed {
+                buf.push('{');
+                buf.push_str(&tag);
+                break;
+            }
+            let mut next_fg = fg;
+            let mut next_bg = bg;
+            let mut next_modifiers = modifiers;
+            let mut matched_any = false;
+            for token in tag.split_whitespace() {
+                if let Some(color) = color_from_name(token) {
+                    next_fg = color;
+                    matched_any = true;
+                } else if let Some(bits) = modifier_from_name(token) {
+                    next_modifiers.set(bits);
+                    matched_any = true;
+                } else if let Some(bg_tag) = token.strip_prefix("bg:") {
+                    if let Some(color) = color_from_name(bg_tag) {
+                        next_bg = color;
+                        matched_any = true;
+                    }
+                }
+            }
+            if !matched_any {
+                buf.push('{');
+                buf.push_str(&tag);
+                buf.push('}');
+                continue;
             }
             if !buf.is_empty() {
                 text.push(Segment {
@@ -106,17 +261,9 @@ pub fn parse_tags(input: &str) -> RichText {
                 });
                 buf.clear();
             }
-            for token in tag.split_whitespace() {
-                if let Some(color) = color_from_name(token) {
-                    fg = color;
-                } else if let Some(bits) = modifier_from_name(token) {
-                    modifiers.set(bits);
-                } else if let Some(bg_tag) = token.strip_prefix("bg:") {
-                    if let Some(color) = color_from_name(bg_tag) {
-                        bg = color;
-                    }
-                }
-            }
+            fg = next_fg;
+            bg = next_bg;
+            modifiers = next_modifiers;
             continue;
         }
         buf.push(ch);
@@ -217,8 +364,31 @@ mod tests {
     fn test_parse_tags_unknown_tag() {
         let t = parse_tags("{unknown}hello");
         assert_eq!(t.segments().len(), 1);
-        assert_eq!(t.segments()[0].text, "hello");
+        assert_eq!(t.segments()[0].text, "{unknown}hello");
         assert_eq!(t.segments()[0].fg, Color::Default);
+    }
+
+    #[test]
+    fn test_parse_tags_unclosed_brace() {
+        let t = parse_tags("{red}hi {oops");
+        assert_eq!(t.segments().len(), 1);
+        assert_eq!(t.segments()[0].fg, Color::Red);
+        assert_eq!(t.segments()[0].text, "hi {oops");
+    }
+
+    #[test]
+    fn test_sanitize_player_markup() {
+        let s = sanitize_player_markup(
+            "{black}hi {bg:red}{hidden}{blink}{reverse}{bold}ok{/bold} {foo} {unclosed",
+        );
+        let parsed = parse_tags(&s);
+        assert_eq!(parsed.segments()[0].fg, Color::BrightBlack);
+        assert_eq!(parsed.segments()[0].bg, Color::Default);
+        assert!(!parsed.segments()[0].modifiers.has(Modifier::HIDDEN));
+        assert!(!parsed.segments()[0].modifiers.has(Modifier::BLINK));
+        assert!(!parsed.segments()[0].modifiers.has(Modifier::REVERSE));
+        assert!(parsed.segments()[1].modifiers.has(Modifier::BOLD));
+        assert_eq!(parsed.plain(), "hi ok {foo} {unclosed");
     }
 
     #[test]

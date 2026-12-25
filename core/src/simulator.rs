@@ -262,7 +262,12 @@ pub fn simulate_combat(
                 .and_then(|mut q| q.get().cloned())
                 .unwrap_or_default();
             attacker_eq.equip(EquipmentSlot::Weapon, wep_entity);
+            if hands == crate::WeaponHands::TwoHand {
+                attacker_eq.unequip(&EquipmentSlot::Shield);
+            }
             let _ = world.insert(attacker, (attacker_eq,));
+        } else {
+            return Err(format!("Item template '{}' is not a weapon", wep_id));
         }
     } else if let Ok(mut q_eq) = world.query_one::<&Equipment>(attacker) {
         if let Some(wep_ent) = q_eq.get().and_then(|eq| {
@@ -289,7 +294,7 @@ pub fn simulate_combat(
             let _ = world.insert(ent, (Level(lvl),));
         }
         if let Some(ac) = params.defender_ac_override {
-            let _ = world.insert(ent, (Armor { base: ac, bonus: 0 },));
+            let _ = world.insert(ent, (Armor { base: ac, bonus: 0 }, Equipment::new()));
         }
         let _ = world.insert(ent, (Health::new(1000),));
         ent
@@ -1295,6 +1300,21 @@ pub fn simulate_skill_use(
     let mut actor_skills = LearnedSkills::new();
     let rank = params.skill_rank.unwrap_or(1);
     actor_skills.skills.insert(params.skill_id.clone(), rank);
+    // Grant prerequisite skill chain so simulate_skill_use doesn't fail on
+    // requires_skill when testing an advanced skill in isolation.
+    let mut prereq = skill.requires_skill.clone();
+    let mut guard = 0usize;
+    while let Some(req_id) = prereq {
+        if guard > 16 {
+            break;
+        }
+        guard += 1;
+        actor_skills.skills.entry(req_id.clone()).or_insert(rank);
+        prereq = registry
+            .skills
+            .get(req_id.as_str())
+            .and_then(|s| s.requires_skill.clone());
+    }
 
     let actor = world.spawn((
         crate::Name("Actor".to_string()),
@@ -1321,12 +1341,17 @@ pub fn simulate_skill_use(
         let _ = world.insert(actor, (crate::Race(r.clone()),));
     }
 
-    let target = world.spawn((
-        crate::Name("Target".to_string()),
-        Level(params.target_level.unwrap_or(1)),
-        Health::new(100),
-        Position::new(room),
-    ));
+    let is_self_target = matches!(skill.targeting, crate::Targeting::SelfTarget);
+    let target = if is_self_target {
+        actor
+    } else {
+        world.spawn((
+            crate::Name("Target".to_string()),
+            Level(params.target_level.unwrap_or(1)),
+            Health::new(100),
+            Position::new(room),
+        ))
+    };
 
     let mut out = format!(
         "### Skill/Spell Use Simulation: Skill = `{}`\n\n",

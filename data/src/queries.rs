@@ -100,6 +100,21 @@ pub fn validate_api_key(
     }
 }
 
+/// Validate an API key against any of the supplied scopes (returns `Ok(Some(...))`
+/// on the first matching scope).
+pub fn validate_api_key_any_scope(
+    conn: &Connection,
+    key: &str,
+    scopes: &[&str],
+) -> Result<Option<(i64, String, String)>, rusqlite::Error> {
+    for scope in scopes {
+        if let Some(info) = validate_api_key(conn, key, Some(scope))? {
+            return Ok(Some(info));
+        }
+    }
+    Ok(None)
+}
+
 pub fn add_api_key_scope(conn: &Connection, key: &str, scope: &str) -> Result<(), rusqlite::Error> {
     conn.execute(
         "INSERT OR IGNORE INTO api_key_scopes (key, scope) VALUES (?1, ?2)",
@@ -1702,6 +1717,67 @@ pub fn collect_owned_item_entity_ids(
     }
 
     Ok(result)
+}
+
+/// Check whether an item entity ID exists and is NOT currently referenced by
+/// another character's inventory, equipment, or container.
+pub fn is_item_entity_available_for_owner(
+    conn: &Connection,
+    item_entity_id: i64,
+    owner_entity_id: i64,
+) -> Result<bool, rusqlite::Error> {
+    let exists: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM entities WHERE id = ?1 AND type = 'item'",
+        params![item_entity_id],
+        |row| row.get(0),
+    )?;
+    if exists == 0 {
+        return Ok(false);
+    }
+    let other_inv: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM components_inventory_items WHERE item_entity_id = ?1 AND entity_id != ?2",
+        params![item_entity_id, owner_entity_id],
+        |row| row.get(0),
+    )?;
+    if other_inv > 0 {
+        return Ok(false);
+    }
+    let other_eq: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM components_equipment WHERE item_entity_id = ?1 AND entity_id != ?2",
+        params![item_entity_id, owner_entity_id],
+        |row| row.get(0),
+    )?;
+    Ok(other_eq == 0)
+}
+
+/// Return true if any inventory, equipment, or container row still references
+/// `item_entity_id`. Used before pruning orphaned item entities.
+pub fn is_item_entity_referenced(
+    conn: &Connection,
+    item_entity_id: i64,
+) -> Result<bool, rusqlite::Error> {
+    let inv: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM components_inventory_items WHERE item_entity_id = ?1",
+        params![item_entity_id],
+        |row| row.get(0),
+    )?;
+    if inv > 0 {
+        return Ok(true);
+    }
+    let eq: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM components_equipment WHERE item_entity_id = ?1",
+        params![item_entity_id],
+        |row| row.get(0),
+    )?;
+    if eq > 0 {
+        return Ok(true);
+    }
+    let cont: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM components_container_items WHERE item_entity_id = ?1",
+        params![item_entity_id],
+        |row| row.get(0),
+    )?;
+    Ok(cont > 0)
 }
 
 pub fn save_stance_component(

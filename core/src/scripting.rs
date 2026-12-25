@@ -317,9 +317,14 @@ impl DynamicSkillRegistry {
 
 static DYNAMIC_SKILLS: OnceLock<RwLock<DynamicSkillRegistry>> = OnceLock::new();
 
+const MAX_DYNAMIC_SKILLS: usize = 128;
+
 pub fn register_dynamic_skill(skill: ScriptSkill) {
     let registry = DYNAMIC_SKILLS.get_or_init(|| RwLock::new(DynamicSkillRegistry::new()));
     let mut writer = registry.write().unwrap_or_else(|e| e.into_inner());
+    if !writer.skills.contains_key(&skill.id) && writer.skills.len() >= MAX_DYNAMIC_SKILLS {
+        return;
+    }
     writer.register(skill);
 }
 

@@ -81,26 +81,9 @@ pub fn apply_class_passives(
         });
     }
 
-    // Apply attribute mods from class — fully data-driven from ClassTemplate
-    let mods = &class_def.attribute_mods;
-    for (stat, value) in [
-        ("strength", mods.strength),
-        ("dexterity", mods.dexterity),
-        ("intelligence", mods.intelligence),
-        ("wisdom", mods.wisdom),
-        ("constitution", mods.constitution),
-        ("charisma", mods.charisma),
-    ] {
-        if value != 0 {
-            effects.push(ActiveEffect {
-                source: "passive:class:attr".into(),
-                stat: Some(stat.into()),
-                amount: Some(value as i32),
-                aura_id: None,
-                radius: None,
-            });
-        }
-    }
+    // Note: class attribute_mods are baked directly into Attributes at character
+    // creation (single source of truth). Do not emit duplicate passive:class:attr
+    // ActiveEffects here or stats get double-counted.
 
     apply_passive_effects(world, entity, "passive:class:", &effects);
     descriptions

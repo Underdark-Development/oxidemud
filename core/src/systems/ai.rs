@@ -494,6 +494,16 @@ fn check_aggro(world: &mut World, entity: Entity, npc: &Npc) -> bool {
         None => return false,
     };
 
+    // Never initiate aggro inside a safe room.
+    if world
+        .query_one::<&crate::RoomFlags>(room)
+        .ok()
+        .and_then(|mut q| q.get().map(|f| f.is_safe()))
+        .unwrap_or(false)
+    {
+        return false;
+    }
+
     let targets: Vec<Entity> = {
         let mut q = world.query::<(&Position, &Health)>();
         q.iter()
