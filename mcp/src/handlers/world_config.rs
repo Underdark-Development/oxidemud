@@ -124,6 +124,9 @@ pub async fn create_social(
     params: Parameters<SocialUpsertParams>,
 ) -> String {
     let p = params.0;
+    if p.id == "format_version" {
+        return "Error: 'format_version' is a reserved metadata key.".to_string();
+    }
     if let Err(e) = ctx.validate_id(&p.id) {
         return format!("Error: {e}");
     }
@@ -172,6 +175,9 @@ pub async fn update_social(
     params: Parameters<SocialUpsertParams>,
 ) -> String {
     let p = params.0;
+    if p.id == "format_version" {
+        return "Error: 'format_version' is a reserved metadata key.".to_string();
+    }
     if let Err(e) = ctx.validate_id(&p.id) {
         return format!("Error: {e}");
     }
@@ -279,6 +285,9 @@ pub async fn update_weather_condition(
     params: Parameters<UpdateWeatherConditionParams>,
 ) -> String {
     let p = params.0;
+    if p.id == "format_version" {
+        return "Error: 'format_version' is a reserved metadata key.".to_string();
+    }
     if let Err(e) = ctx.validate_id(&p.id) {
         return format!("Error: {e}");
     }

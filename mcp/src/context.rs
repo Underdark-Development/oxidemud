@@ -114,6 +114,10 @@ impl<'a> HandlerContext<'a> {
             .map(Arc::new)
             .map_err(|e| format!("Failed to connect to MUD server: {e}"))?;
         *guard = Some(Arc::clone(&client));
+        drop(guard);
+        if let Some(cache) = self.snapshot_cache {
+            *cache.lock().await = None;
+        }
         Ok(client)
     }
 

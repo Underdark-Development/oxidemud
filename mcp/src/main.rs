@@ -13,6 +13,14 @@ async fn main() -> anyhow::Result<()> {
         std::process::exit(run_migrate_content(&args[2..]));
     }
 
+    if args.iter().any(|arg| arg == "-h" || arg == "--help") {
+        println!(
+            "Usage: oxide-mcp [content_path] [--online] [--ws <url>] [--url <url>] [--key <key>]\n\
+             Subcommands: migrate-content [path] [--config server.toml]"
+        );
+        std::process::exit(0);
+    }
+
     let _ = tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
         .with_ansi(false)
@@ -108,11 +116,14 @@ fn resolve_connect_config_with(
                 }
             }
             "--url" => {
-                if i + 1 < args.len() {
+                if i + 1 < args.len()
+                    && !args[i + 1].trim().is_empty()
+                    && !args[i + 1].starts_with('-')
+                {
                     cli_url = Some(args[i + 1].clone());
                     i += 2;
                 } else {
-                    return Err("--url requires a URL argument".to_string());
+                    return Err("--url requires a non-empty URL argument".to_string());
                 }
             }
             "--key" => {

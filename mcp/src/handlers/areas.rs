@@ -251,6 +251,9 @@ pub async fn delete_area(ctx: &HandlerContext<'_>, params: Parameters<DeleteIdPa
         return "Error: This is a destructive operation. Set `confirm` to true to proceed."
             .to_string();
     }
+    if let Err(e) = ctx.validate_id(&p.id) {
+        return format!("Error: {e}");
+    }
 
     if ctx.has_creds() {
         let (files, area_rel) = match list_and_find_area(ctx, &p.id).await {
@@ -286,6 +289,9 @@ pub async fn delete_area(ctx: &HandlerContext<'_>, params: Parameters<DeleteIdPa
         Some(p) => p.clone(),
         None => return format!("Error: area '{}' not found", p.id),
     };
+    if let Err(e) = oxide_core::content::assert_within_content_dir(ctx.content_path(), &area_path) {
+        return format!("Error: {e}");
+    }
 
     // If it's a subdirectory-format area, delete the whole directory.
     // If it's a flat file, just delete the file.
@@ -485,6 +491,12 @@ pub async fn delete_room(ctx: &HandlerContext<'_>, params: Parameters<DeleteRoom
         return "Error: This is a destructive operation. Set `confirm` to true to proceed."
             .to_string();
     }
+    if let Err(e) = ctx.validate_id(&p.area_id) {
+        return format!("Error: {e}");
+    }
+    if let Err(e) = ctx.validate_id(&p.room_id) {
+        return format!("Error: {e}");
+    }
 
     if ctx.has_creds() {
         let (files, area_rel) = match list_and_find_area(ctx, &p.area_id).await {
@@ -631,20 +643,10 @@ pub async fn link_rooms(ctx: &HandlerContext<'_>, params: Parameters<LinkRoomsPa
             Ok(r) => r,
             Err(e) => return format!("Error: failed to parse room: {e}"),
         };
-    let dest = format!("{}:{}", p.to_area, p.to_room);
-    room.exits
-        .insert(dir_key.clone(), ExitTemplate::Simple(dest));
-    let raw = match toml::to_string_pretty(&room) {
-        Ok(out) => out,
-        Err(e) => return format!("Error: failed to serialize room: {e}"),
-    };
-    let out = content::stamp_format_version(&raw);
 
-    if let Err(e) = write_room_toml(ctx, &loc, &out).await {
-        return format!("Error: {e}");
-    }
-
-    if p.bidirectional == Some(true) {
+    // Parse and validate the destination room BEFORE writing the source room so
+    // bidirectional link_rooms never leaves a half-linked exit on error.
+    let rev_plan = if p.bidirectional == Some(true) {
         let (dest_loc, dest_content) = match load_room_toml(ctx, &p.to_area, &p.to_room).await {
             Ok(v) => v,
             Err(e) => return format!("Error: {e}"),
@@ -664,6 +666,25 @@ pub async fn link_rooms(ctx: &HandlerContext<'_>, params: Parameters<LinkRoomsPa
             Err(e) => return format!("Error: failed to serialize destination room: {e}"),
         };
         let dest_out = content::stamp_format_version(&dest_raw);
+        Some((dest_loc, dest_out, rev_dir))
+    } else {
+        None
+    };
+
+    let dest = format!("{}:{}", p.to_area, p.to_room);
+    room.exits
+        .insert(dir_key.clone(), ExitTemplate::Simple(dest));
+    let raw = match toml::to_string_pretty(&room) {
+        Ok(out) => out,
+        Err(e) => return format!("Error: failed to serialize room: {e}"),
+    };
+    let out = content::stamp_format_version(&raw);
+
+    if let Err(e) = write_room_toml(ctx, &loc, &out).await {
+        return format!("Error: {e}");
+    }
+
+    if let Some((dest_loc, dest_out, rev_dir)) = rev_plan {
         if let Err(e) = write_room_toml(ctx, &dest_loc, &dest_out).await {
             return format!("Error: {e}");
         }
@@ -683,6 +704,20 @@ pub async fn add_portal(ctx: &HandlerContext<'_>, params: Parameters<AddPortalPa
     let p = params.0;
     if p.keyword.trim().is_empty() || p.dest.trim().is_empty() {
         return "Error: 'keyword' and 'dest' must not be empty".to_string();
+    }
+    let (dest_area, dest_room) = match p.dest.split_once(':') {
+        Some((a, r)) if !a.is_empty() && !r.is_empty() => (a, r),
+        _ => (p.area_id.as_str(), p.dest.as_str()),
+    };
+    match room_exists(ctx, dest_area, dest_room).await {
+        Ok(true) => {}
+        Ok(false) => {
+            return format!(
+                "Error: destination room '{}' not found in area '{}'",
+                dest_room, dest_area
+            );
+        }
+        Err(e) => return format!("Error: {e}"),
     }
 
     let (loc, room_content) = match load_room_toml(ctx, &p.area_id, &p.room_id).await {

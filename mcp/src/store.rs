@@ -10,6 +10,7 @@ use crate::context::{rpc_call_error_string, HandlerContext};
 
 #[derive(Clone)]
 pub(crate) struct CachedSnapshot {
+    pub(crate) boot_id: Option<String>,
     pub(crate) revision: u64,
     pub(crate) registry: TemplateRegistry,
     pub(crate) file_map: FileMap,
@@ -23,6 +24,7 @@ pub(crate) async fn load_snapshot(ctx: &HandlerContext<'_>) -> Result<CachedSnap
     if !ctx.has_creds() {
         let report = oxide_core::content::load_registry_report(ctx.content_path());
         return Ok(CachedSnapshot {
+            boot_id: None,
             revision: 0,
             registry: report.registry,
             file_map: report.file_map,
@@ -38,7 +40,13 @@ pub(crate) async fn load_snapshot(ctx: &HandlerContext<'_>) -> Result<CachedSnap
                 .call_rpc_raw("content.status", serde_json::json!({}))
                 .await
             {
-                if status.get("revision").and_then(|v| v.as_u64()) == Some(cached.revision) {
+                let status_boot = status
+                    .get("boot_id")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string);
+                if status_boot == cached.boot_id
+                    && status.get("revision").and_then(|v| v.as_u64()) == Some(cached.revision)
+                {
                     return Ok(cached);
                 }
             }
@@ -50,6 +58,10 @@ pub(crate) async fn load_snapshot(ctx: &HandlerContext<'_>) -> Result<CachedSnap
         .await
         .map_err(rpc_call_error_string)?;
 
+    let boot_id = val
+        .get("boot_id")
+        .and_then(|v| v.as_str())
+        .map(str::to_string);
     let revision = val.get("revision").and_then(|v| v.as_u64()).unwrap_or(0);
     let files = val
         .get("files")
@@ -72,6 +84,7 @@ pub(crate) async fn load_snapshot(ctx: &HandlerContext<'_>) -> Result<CachedSnap
 
     let load = oxide_core::content::load_registry_from_memory(&pairs);
     let snap = CachedSnapshot {
+        boot_id,
         revision,
         registry: load.registry,
         file_map: load.file_map,
