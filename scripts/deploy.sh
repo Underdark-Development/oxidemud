@@ -105,7 +105,7 @@ if [ "$NATIVE_BUILD" = "true" ]; then
     # 1. Archive the source files
     ARCHIVE_NAME="oxide-source.tar.gz"
     echo -e "Archiving source code..."
-    tar --exclude='./target' --exclude='./.git' --exclude='./.cargo' -czf "$ARCHIVE_NAME" .
+    tar --exclude='./target' --exclude='./.git' --exclude='./.cargo' --exclude='./data' --exclude='./logs' --exclude='./backups' -czf "$ARCHIVE_NAME" .
 
     # 2. Upload source code to remote server
     echo -e "Uploading source to VPS..."
@@ -114,6 +114,7 @@ if [ "$NATIVE_BUILD" = "true" ]; then
     # 3. Compile and install on VPS
     echo -e "SSH executing build and installer on VPS..."
     ssh -p "$SSH_PORT" -t "$REMOTE_HOST" "bash -c '
+        set -euo pipefail
         cd /tmp
         rm -rf oxide-src-build
         mkdir oxide-src-build
@@ -172,6 +173,7 @@ else
     # 3. SSH in, extract and run installer
     echo -e "SSH executing installer on VPS..."
     ssh -p "$SSH_PORT" -t "$REMOTE_HOST" "bash -c '
+        set -euo pipefail
         cd /tmp
         rm -rf oxide-pkg-extract
         mkdir oxide-pkg-extract

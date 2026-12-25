@@ -30,7 +30,13 @@ if [ "$EUID" -eq 0 ]; then
 fi
 
 # Defaults
-INSTALL_DIR="$HOME/.oxidemud"
+# Default Configuration (resolve invoking user's home when run under sudo)
+DEFAULT_HOME="$HOME"
+if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != "root" ]; then
+    SUDO_HOME=$(getent passwd "$SUDO_USER" 2>/dev/null | cut -d: -f6 || true)
+    [ -n "$SUDO_HOME" ] && DEFAULT_HOME="$SUDO_HOME"
+fi
+INSTALL_DIR="$DEFAULT_HOME/.oxidemud"
 BIN_DIR=""
 SYMLINK_DIR=""
 CREATE_SYMLINKS=""  # unset by default, prompting in interactive mode if unset
@@ -460,11 +466,12 @@ if [ -d "$INSTALL_DIR/content" ]; then
     # Backup active SQLite database before upgrade schema migrations trigger
     if [ -f "$INSTALL_DIR/data/mud.db" ]; then
         mkdir -p "$BACKUP_DIR"
+        chmod 700 "$BACKUP_DIR"
         BACKUP_FILE="$BACKUP_DIR/mud.db.pre-upgrade-$BACKUP_TIME"
         if command -v sqlite3 &>/dev/null; then
-            sqlite3 "$INSTALL_DIR/data/mud.db" ".backup '$BACKUP_FILE'"
+            (umask 077 && sqlite3 "$INSTALL_DIR/data/mud.db" ".backup '$BACKUP_FILE'")
         else
-            cp "$INSTALL_DIR/data/mud.db" "$BACKUP_FILE"
+            (umask 077 && cp "$INSTALL_DIR/data/mud.db" "$BACKUP_FILE")
             [ -f "$INSTALL_DIR/data/mud.db-wal" ] && cp "$INSTALL_DIR/data/mud.db-wal" "$BACKUP_FILE-wal" && chmod 600 "$BACKUP_FILE-wal"
             [ -f "$INSTALL_DIR/data/mud.db-shm" ] && cp "$INSTALL_DIR/data/mud.db-shm" "$BACKUP_FILE-shm" && chmod 600 "$BACKUP_FILE-shm"
         fi

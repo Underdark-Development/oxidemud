@@ -116,6 +116,8 @@
         - { src: "bin/", dest: "bin/" }
         - { src: "content/", dest: "content/" }
         - { src: "install.sh", dest: "install.sh", mode: "0755" }
+        - { src: ".version", dest: ".version" }
+        - { src: "server.toml", dest: "server.toml" }
         - { src: "Dockerfile", dest: "Dockerfile" }
         - { src: "docker-compose.yml", dest: "docker-compose.yml" }
         - { src: ".dockerignore", dest: ".dockerignore" }
@@ -127,8 +129,8 @@
         state: stopped
         enabled: false
       loop:
-        - oxide-server
-        - oxide-mcp
+        - oxide.service
+        - oxide-mcp.socket
       failed_when: false
       when: use_docker
 
@@ -136,11 +138,10 @@
       become: true
       ansible.builtin.command:
         cmd: >
-          ./install.sh -y --create-symlinks
+          ./install.sh -y --create-symlinks --non-interactive
           --install-dir "{{ install_dir }}"
           --user "{{ run_as_user }}"
-          --install-game-service "{{ install_game_service | string | lower }}"
-          --install-mcp-service "{{ install_mcp_service | string | lower }}"
+          {% if install_game_service %}--install-service{% endif %}
         chdir: "/tmp/oxide_deploy"
       register: installer_out
       changed_when: true
@@ -150,11 +151,9 @@
       become: true
       ansible.builtin.command:
         cmd: >
-          ./install.sh -y --create-symlinks
+          ./install.sh -y --create-symlinks --non-interactive --no-spade
           --install-dir "{{ install_dir }}"
           --user "{{ run_as_user }}"
-          --install-game-service "false"
-          --install-mcp-service "false"
         chdir: "/tmp/oxide_deploy"
       register: installer_docker_out
       changed_when: true

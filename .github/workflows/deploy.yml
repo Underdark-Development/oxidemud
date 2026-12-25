@@ -148,8 +148,8 @@ jobs:
             # the restart (restart.yml) once the release is staged.
             ./install.sh -y --install-dir "$INSTALL_DIR" --user "$RUN_AS_USER" --no-spade --non-interactive
             # Cloudflare Tunnel token for the cloudflared compose service (optional)
-            if [ -n "__TUNNEL_TOKEN__" ]; then
-              echo "TUNNEL_TOKEN=__TUNNEL_TOKEN__" | tee "$INSTALL_DIR/.env" >/dev/null
+            if [ -n "__TUNNEL_TOKEN_B64__" ]; then
+              printf 'TUNNEL_TOKEN=%s\n' "$(printf '%s' '__TUNNEL_TOKEN_B64__' | base64 -d)" > "$INSTALL_DIR/.env"
               chmod 600 "$INSTALL_DIR/.env"
             fi
           else
@@ -161,13 +161,18 @@ jobs:
           rm -rf oxide-pkg-extract
           REMOTE
 
-          # Fill in placeholders (| sed delimiter to survive / in paths)
+          TUNNEL_TOKEN_B64=""
+          if [ -n "${TUNNEL_TOKEN:-}" ]; then
+            TUNNEL_TOKEN_B64="$(printf '%s' "${TUNNEL_TOKEN}" | base64 | tr -d '\n')"
+          fi
+
+          # Fill in placeholders (| sed delimiter to survive / in paths; token is base64-safe)
           sed -i \
             -e "s|__INSTALL_DIR__|${INSTALL_DIR}|g" \
             -e "s|__DEPLOY_MODE__|${DEPLOY_MODE}|g" \
             -e "s|__RUN_AS_USER__|${RUN_AS_USER}|g" \
             -e "s|__ARCHIVE__|${ARCHIVE}|g" \
-            -e "s|__TUNNEL_TOKEN__|${TUNNEL_TOKEN}|g" \
+            -e "s|__TUNNEL_TOKEN_B64__|${TUNNEL_TOKEN_B64}|g" \
             /tmp/oxide-deploy-remote.sh
 
           ssh -p "${{ secrets.VPS_PORT }}" "${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}" 'bash -s' < /tmp/oxide-deploy-remote.sh
