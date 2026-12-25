@@ -2,7 +2,7 @@
 
 Scoped rules for `tui/` (Spade). Loaded alongside the root `AGENTS.md`.
 
-- **Reuse shared components:** Prefer `crate::components` (`Chip`, `Button`, `Dialog`, `Modal`, `TextInput`, `TextEditorModal`, `RecordModal`, `Tabs`, `ContextMenu`, `HintBar`, `LogStream`) over bespoke inline widgets.
+- **Reuse shared components:** Prefer `crate::components` (`Chip`, `Button`, `ButtonRow`, `Checkbox`, `Dialog`, `Modal`, `TextInput`, `TextEditorModal`, `RecordModal`, `Tabs`, `ContextMenu`, `DropdownList`, `DiffView`, `Table`, `Tree`, `TooltipPopup`, `HintBar`, `LogStream`) over bespoke inline widgets.
 - **Pill chips over brackets:** Render inline tags, flags, and role badges as space-padded colored pill chips (never literal `[tag]` brackets), with contrasting backgrounds on selected rows (`BG_DARK` on `SURFACE`).
 - **Preserve table cell colors on selection:** In `ratatui::widgets::Table`, apply selection `bg` via `Row::style(...)` and leave `row_highlight_style` empty so Ratatui does not overwrite per-cell foreground colors or chip backgrounds.
 - **Full-width sparkline tracks:** Pre-fill the full bar row width with `BG_DARK` before rendering a `Sparkline`, and slice trailing history to `area.width` so graphs span the full pane width before scrolling.

@@ -1,163 +1,198 @@
 # Scripting Guide — OxideMUD Engine
 
-> **Status: Active.** The Rhai scripting engine and Rust↔Rhai bindings are fully integrated into the game loop. Script files inside `content/scripts/` are compiled, cached, and hot-reloaded at runtime.
+The Rhai scripting engine and script bindings are integrated directly into the game loop. Script files inside `content/scripts/` are lazily compiled on first execution, cached in memory, and hot-reloaded at runtime.
 
 ---
 
-## 1. Overview & Architecture
+## 1. Overview
 
-OxideMUD follows a strict **driver/content separation** architecture. The core Rust engine provides networking, ECS storage, database persistence, state machines, and system pulses. **All gameplay content — skills, spells, mob AI, quest triggers, room behaviors, and item procs — is implemented in Rhai scripts.**
+OxideMUD separates the engine binary from game content. The core server provides networking, persistence, state machines, and system pulses, while skills, spells, mob AI, quest triggers, room behaviors, and item procs live in `.rhai` files under `content/scripts/`.
 
-Rhai is an embedded, lightweight, sandboxed scripting language for Rust with zero dependencies.
+Rhai is an embedded, lightweight, sandboxed scripting language.
 
 ---
 
 ## 2. The Security Sandbox
 
-Since scripts can be written by world builders or reloaded live, the Rhai engine runs inside a strict sandboxed execution environment to protect server stability:
+Because scripts can be edited by world builders and reloaded live, the Rhai engine enforces strict resource and filesystem limits:
 
-| Metric              | Bounded Limit      | Protection                                       |
-| :------------------ | :----------------- | :----------------------------------------------- |
-| **Max Operations**  | 50,000 operations  | Prevents infinite loops and CPU hogging.         |
-| **Max Call Stack**  | 32 call levels     | Prevents stack overflow crashes from recursion.  |
-| **Loaded Modules**  | 8 modules          | Limits file imports.                             |
-| **Max String Size** | 10,000 characters  | Prevents out-of-memory errors from buffer bloat. |
-| **Max Arrays**      | 100 dynamic arrays | Prevents heap-allocation exhaustion.             |
-| **Max Maps**        | 50 key-value maps  | Prevents heap-allocation exhaustion.             |
+| Metric                   | Bounded Limit      | Protection                                            |
+| :----------------------- | :----------------- | :---------------------------------------------------- |
+| **Max Operations**       | 50,000 operations  | Prevents infinite loops and CPU hogging.              |
+| **Max Call Stack**       | 32 call levels     | Prevents stack overflow crashes from recursion.       |
+| **Max Expression Depth** | 128 global / 64 fn | Prevents deeply nested parser/evaluator abuse.        |
+| **Max String Size**      | 10,000 characters  | Prevents memory exhaustion from huge strings.         |
+| **Max Array Size**       | 1,024 elements     | Caps elements per array to prevent heap exhaustion.   |
+| **Max Map Size**         | 512 entries        | Caps entries per map to prevent heap exhaustion.      |
+| **Max Script File Size** | 256 KiB            | Rejects oversized `.rhai` files before compilation.   |
+| **Messages per Frame**   | 64 messages        | Prevents message flooding inside a single script run. |
+| **Spawns per Frame**     | 8 mob spawns       | Prevents runaway mob spawning from a script.          |
+| **`eval` Disabled**      | Disabled           | Prevents dynamic code evaluation at runtime.          |
 
 Additionally, the scripting sandbox:
 
-- **Filesystem isolation**: Resolves script files exclusively within `content/scripts/`.
-- **No Network / OS Access**: Sockets, HTTP requests, shell calls, and database connections are unavailable inside scripts.
+- **Filesystem isolation:** Script paths resolve strictly inside `content/scripts/`. Absolute paths, `..` traversal, and symlinks escaping `content/scripts/` are rejected.
+- **No Network / OS Access:** Sockets, HTTP requests, shell calls, and direct database access are unavailable inside scripts.
 
 ---
 
-## 3. Script Lifecycle & Execution Context
+## 3. Lifecycle, Caching & Hot-Reloading
 
-### 3.1 Caching & Hot Reloading
-
-1. **Compilation & Caching**: On startup, `ScriptEngine` scans `content/scripts/`, compiles all `.rhai` files into Abstract Syntax Trees (ASTs), and caches them in memory.
-2. **Execution**: When a skill, spell, AI tick, or trigger fires, the engine uses thread-local execution context (`CURRENT_SCRIPT_CONTEXT`) to implicitly bind `world`, `actor`, `self`, `target`, and current `room`.
-3. **Hot-Reloading**: A background file watcher monitors `content/scripts/`. When a script is edited on disk, its AST is automatically recompiled and updated in memory without restarting the server.
-
-### 3.2 Implicit Thread-Local Context (`CURRENT_SCRIPT_CONTEXT`)
-
-All script functions operate on a zero-parameter / zero-world clean API. Scripts **never** need to receive or pass `world` or `room` pointers for standard game operations:
-
-```rhai
-// World and room are inferred automatically from execution context
-let rank = get_skill_rank(actor, "parry");
-let name = actor.name();
-
-send("You take a defensive stance.");
-echo(actor.name() + " readies their weapon.");
-```
+1. **Lazy Compilation & Caching:** Scripts are **not** pre-compiled on server startup. Each `.rhai` file is read, validated against the 256 KiB cap, compiled into a cached syntax tree on first execution, and reused on subsequent calls.
+2. **Hot-Reloading:** A background watcher monitors `content/scripts/` with a 100 ms debounce window. Saving a script invalidates and reloads it without restarting the server; deleting a script evicts it from the cache. Changes inside `content/.staging/` are ignored by live hot-reload.
+3. **Logging:** `print()` and `debug()` route to server debug logs in production rather than writing directly to standard output.
+4. **Implicit Execution Context:** Active handles (`self`, `actor`, `target`, `room`) are resolved automatically from the current execution context — even inside nested helper functions.
 
 ---
 
-## 4. Messaging API Reference
+## 4. Rhai Runtime API Reference
 
-OxideMUD provides a clean, scoped messaging API. Room-scoped broadcasts automatically target the current room of the executing entity/actor:
+### 4.1 Entity Helpers
 
-| Function                      | Example Usage                                                 | Description                                                                |
-| :---------------------------- | :------------------------------------------------------------ | :------------------------------------------------------------------------- |
-| **`send`**                    | `send("You focus your energy.");`                             | Direct line to the current `actor` / `self`.                               |
-| **`send_to` / `entity.send`** | `target.send("You take 15 damage.");`                         | Direct message to a specific entity handle.                                |
-| **`echo`**                    | `echo("A rumble shakes the room.");`                          | Scoped broadcast to current execution room.                                |
-| **`echo_except`**             | `echo_except(name + " parries!", [actor, target]);`           | Scoped broadcast to current room, excluding specified entities.            |
-| **`echo_to`**                 | `echo_to(room_handle, "A bell tolls in town.");`              | Remote broadcast to an explicit room entity handle.                        |
-| **`echo_to_except`**          | `echo_to_except(room_handle, "Lightning strikes!", [actor]);` | Remote broadcast to an explicit room entity, excluding specified entities. |
+- `entity.id()` — numeric entity identifier
+- `==`, `!=`, `to_string(entity)` — entity comparison and formatting
+- `get_name(entity)`, `name(entity)`, `entity.name`, `entity.name()` — display name (defaults to `"Someone"`)
 
----
+### 4.2 Messaging
 
-## 5. Entity Handles, Methods & Properties
+All messaging calls are capped at **64 messages per script execution frame**:
 
-In Rhai scripts, player, NPC, item, and room handles expose both function calls and property getters:
+| Function                                     | Description                                                               |
+| :------------------------------------------- | :------------------------------------------------------------------------ |
+| `send(msg)`                                  | Sends a line to the current `actor` (or `self`).                          |
+| `send(entity, msg)` / `send_to(entity, msg)` | Sends a line to a specific entity (also available as `entity.send(msg)`). |
+| `echo(msg)`                                  | Broadcasts to the current execution room.                                 |
+| `echo(room, msg)` / `echo_to(room, msg)`     | Broadcasts to an explicit room.                                           |
+| `echo_except(msg, exclude_arr)`              | Broadcasts to the current room, excluding listed entities.                |
+| `echo_except(room, msg, exclude_arr)`        | Broadcasts to an explicit room, excluding listed entities.                |
+| `echo_to_except(room, msg, exclude_arr)`     | Alias for explicit-room broadcast with exclusions.                        |
 
-```rhai
-// Entity properties and getters
-let name = actor.name;         // Property getter or actor.name()
-let lvl = get_level(actor);    // Level query
-let hp = get_hp(actor);        // Current HP
-let max_hp = get_max_hp(actor);// Max HP
+### 4.3 Stats, Vitals, Skills & Random
 
-// Messaging method
-target.send("You feel a strange force take hold!");
-```
+| Function                               | Notes / Bounds                                                                                                                            |
+| :------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------- |
+| `get_hp(e)`, `get_max_hp(e)`           | Current / max hit points.                                                                                                                 |
+| `set_hp(e, val)`                       | Clamped to `[0, max_hp]`.                                                                                                                 |
+| `get_mana(e)`, `get_max_mana(e)`       | Current / max mana.                                                                                                                       |
+| `set_mana(e, val)`                     | Clamped to `[0, max_mana]`.                                                                                                               |
+| `get_stamina(e)`, `get_max_stamina(e)` | Current / max stamina.                                                                                                                    |
+| `set_stamina(e, val)`                  | Clamped to `[0, max_stamina]`.                                                                                                            |
+| `get_level(e)`                         | Current level (defaults to `1`).                                                                                                          |
+| `get_attr(e, attr)`                    | Accepts `str`/`strength`, `dex`/`dexterity`, `con`/`constitution`, `int`/`intelligence`, `wis`/`wisdom`, `cha`/`charisma` (default `10`). |
+| `set_attr(e, attr, val)`               | Clamped to `[3, 50]`.                                                                                                                     |
+| `get_skill_rank(e, skill_id)`          | Current learned skill rank.                                                                                                               |
+| `set_skill_rank(e, skill_id, rank)`    | Clamped to `[0, 1000]`.                                                                                                                   |
+| `set_script_param(key, val)`           | Sets a script parameter on `self` (or pass `(entity, key, val)`).                                                                         |
+| `rand(low, high)`                      | Inclusive random integer (auto-swaps if `low > high`).                                                                                    |
 
----
+### 4.4 Combat, Damage & Hit Context
 
-## 6. Cooldowns, Script Effects & Data-Driven Expiry
+- `damage(target, amount, damage_type)` — Applies typed damage (unknown type defaults to `magic`); returns damage dealt. Enforces safe-room rules, Immortal protection, mortal PvP blocks, and prevents damaging your own body while switched into a mob. On kill, triggers corpse loot tables, quest/faction kill hooks, and group XP awards.
+- `damage(target, amount)` — Applies `true` damage (bypasses resistances).
+- `hostile_targets_in_room()` — AoE helper returning valid hostile targets (excludes self, switched body, dead/unconscious, hidden/invisible/Wizin-hidden, Immortals, friendly/shopkeeper/banker/trainer NPCs, players/groupmates when cast by a player, and NPCs when cast by an NPC).
+- `HitContext` (passed as `hit_ctx` in `on_combat_hit`):
+  - Properties: `.attacker`, `.target`, `.is_offhand` (read-only), `.is_aborted`, `.hit_modifier`.
+  - Methods: `.abort(reason)`, `.override_hit(outcome)`.
+- `to_string(damage_type)` — Formats a damage type value.
 
-### 6.1 Cooldown Management
+### 4.5 World, Rooms, Movement & Spawning
 
-```rhai
-// Set skill cooldown (duration in seconds)
-set_cooldown(actor, "chain_lightning", 10);
+- `get_room(entity)` — Returns the entity's current room handle.
+- `entities_in_room()` / `entities_in_room(room)` / `entities(room)` — Lists entities in the current or given room.
+- `room_exits(room)` — Returns exit direction strings.
+- `room_exit_target(room, dir)` — Returns the destination room entity.
+- `is_exit_closed(room, dir)` / `is_exit_locked(room, dir)` — Queries exit door state (always pass the room entity first).
+- `set_exit_closed(room, dir, bool)` / `set_exit_locked(room, dir, bool)` — Updates exit door state.
+- `move_entity(entity, dest_room)` — Moves an entity (refuses non-rooms and the Void).
+- `spawn_mob(template_id, room)` — Spawns a mob (capped at **8 spawns per script frame**).
+- `despawn(entity)` — Despawns an entity (silently refuses to despawn players or rooms).
+- `follow(entity, target)` / `unfollow(entity)` — Updates follow links.
 
-// Query active cooldown
-if is_on_cooldown(actor, "chain_lightning") {
-    send("Chain Lightning is still on cooldown.");
-    return;
-}
-```
+### 4.6 Cooldowns & Script Effects
 
-### 6.2 Data-Driven Effect Expiry (`EffectExpireCondition`)
+- `set_cooldown(entity, skill_id, secs)` — Clamped to `[0, 86_400]` (24 hours).
+- `is_on_cooldown(entity, skill_id)` — Checks whether a cooldown is active.
+- `has_script_effect(entity, effect_id)` — Checks whether an effect is active.
+- `remove_script_effect(entity, effect_id)` — Removes an effect and returns whether it existed.
+- `apply_script_effect(target, id, source, duration_secs)` — Applies a basic effect (duration clamped to `[0, 86_400]`; **max 64 active script effects per entity**; re-applying the same `id` replaces the existing effect).
+- `apply_script_effect(target, id, source, duration_secs, affects_display, expire_msg)` — 6-argument overload with display text and expiry message.
+- `apply_script_effect_full(target, id, display_name, source, duration_secs, affects_display, name_prefix, name_suffix, short_desc_override, aura_text, expire_msg, opts_map)` — Full overload supporting `expire_conditions` in `opts_map`:
+  - `timer` — Standard TTL countdown.
+  - `exit_combat` — Expires automatically when leaving combat.
+  - `change_stance` — Expires automatically when changing combat stance.
+  - `custom` — Managed manually by script logic.
 
-Core systems like `combat.rs` are 100% agnostic of specific skill or spell names. Active script effects specify their own expiration conditions via `EffectExpireCondition`:
+### 4.7 Equipment, Quests, Registration & Assertions
 
-- **`timer`**: Standard TTL duration countdown.
-- **`exit_combat`**: Automatically expires when the entity leaves combat (`CombatState::NotInCombat`).
-- **`change_stance`**: Automatically expires when the entity changes fighting stance.
-- **`custom`**: Custom condition handled by script triggers.
-
-### 6.3 Applying Effects (`apply_script_effect_full`)
-
-```rhai
-apply_script_effect_full(
-    actor,
-    "parrying",                             // Effect ID
-    "Parrying Stance",                     // Display Name
-    "Parry",                               // Source
-    3600,                                  // Duration in seconds
-    "Actively parrying incoming melee attacks", // Description for 'affects' command
-    "",                                    // Name prefix override
-    "",                                    // Name suffix override
-    "",                                    // Short description override
-    "",                                    // Visual aura shown on 'look'
-    "You lower your guard and stop parrying.", // Expiration message broadcast to actor on removal
-    #{
-        "expire_conditions": ["exit_combat"] // Automatically deactivates when combat ends!
-    }
-);
-
-// Query or remove active script effects
-if has_script_effect(actor, "parrying") {
-    remove_script_effect(actor, "parrying");
-}
-```
-
----
-
-## 7. Engine Command Restrictions (`CommandRestrictions`)
-
-The engine provides built-in quantitative restriction evaluation (`CommandRestrictions`). Designers specify usage conditions in `[skill]` or `[command]` definitions, eliminating hardcoded checks inside scripts:
-
-- `allowed_classes`: e.g. `["warrior"]` or `["mage", "wizard"]`.
-- `allowed_races`: e.g. `["elf", "human"]`.
-- `min_level`: Level gate (e.g. `5`). Engine yields: _"You are not experienced enough to use that ability."_
-- `min_skill_ranks`: Skill practice level requirements.
-- `allowed_stances`: e.g. `["defensive"]`.
-- `in_combat_only`: Skill only usable while in combat.
-- `out_of_combat_only`: Skill only usable outside combat.
+- `is_equipped(item)` — Returns whether an item is currently equipped.
+- `accept_quest(player, quest_id)` / `complete_quest(player, quest_id)` — Accepts or completes a quest; returns `bool`.
+- `is_on_quest(player, quest_id)` / `has_completed_quest(player, quest_id)` — Checks quest status; returns `bool`.
+- `register_skill(id, name, command, script, help_text, short [, allowed_classes])` — Dynamically registers a skill (capped at **128 total dynamic skills/spells**).
+- `register_spell(id, name, spell_name, script, help_text, short [, allowed_classes])` — Dynamically registers a spell (shares the 128 cap).
+- `register_entity_command(entity, command_name, script, help_text)` — Attaches a contextual command to a room, mob, or item.
+- `assert(condition)` — Runtime assertion helper (primarily used in script tests).
 
 ---
 
-## 8. Comprehensive Example Scripts
+## 5. Hook & Entrypoint Reference
+
+| Trigger / Context                             | Entrypoint Called                                  | Scope Variables Provided                                                           |
+| :-------------------------------------------- | :------------------------------------------------- | :--------------------------------------------------------------------------------- |
+| Item trigger (`on_hit`/`on_wear`/`on_remove`) | `fn on_trigger()`                                  | `self` (item), `actor`, `target`, plus trigger/entity `params`.                    |
+| Combat hit hook                               | `fn on_combat_hit()` returning `hit_ctx`           | `hit_ctx` (runs across learned skill scripts of both sides).                       |
+| Combat damage hook                            | `fn on_combat_damage(damage, damage_type)`         | Returns modified damage integer (clamped `>= 0`).                                  |
+| Mob AI pulse (`event = "ai"`)                 | `fn on_ai_pulse()`                                 | `self`, plus mob `params`. Returning a value suppresses default AI for that pulse. |
+| Room / NPC / Item say hook                    | `fn on_say()`                                      | `self`, `speaker`, `message`, plus `params`.                                       |
+| Template skill / spell use                    | `fn on_use()`                                      | `actor`, `target`.                                                                 |
+| Dynamic skill / spell                         | `on_use()` → `on_cast()` → `main()` → top-level    | `actor`, `args`.                                                                   |
+| Contextual entity command                     | `on_command()` → `main()` → top-level              | `self`, `actor`, `args`.                                                           |
+| Quest lifecycle script                        | **Top-level script body** (not a function)         | `player`, `quest_id`, `rewards` (`xp`, `gold`, `items`, `faction`).                |
+| Command `script_predicate`                    | Inline expression, or file `can_use()` → top-level | `actor`, `target`.                                                                 |
+
+---
+
+## 6. Engine Command Restrictions
+
+Skill and contextual command definitions support built-in restriction gates evaluated automatically before calling any script:
+
+- `allowed_classes`: Permitted classes (empty = all).
+- `allowed_races`: Permitted races (empty = all).
+- `min_level`: Minimum character level.
+- `required_deity`: Required deity ID.
+- `requires_equipped`: Item must be equipped to invoke its command.
+- `script_predicate`: Inline Rhai boolean expression or `.rhai` path defining `can_use()`.
+- `rejection_message`: Custom message displayed when a restriction blocks usage.
+
+---
+
+## 7. Script Testing Framework
+
+Scripts can embed automated tests directly alongside production logic using either format:
+
+1. **Co-located `fn test_*()` functions** (recommended) — discovered automatically when no `//#test` blocks are present.
+2. **Inline `//#test [name]` ... `//#end` blocks** — stripped automatically before production compilation.
+
+Each test runs in an isolated sandbox world pre-populated with:
+
+- `room` (with a `north` exit),
+- `item` (`"Test Dagger"`),
+- `actor` (`"Tester"`, level 10, 100 HP/MP/SP, default skill rank `100`),
+- `target` (`"Target"`, level 10, 100 HP/MP/SP),
+- `message = "open sesame"`, and a fresh `hit_ctx`.
+
+**Test/simulation-only helpers** (never exposed on the live production server):
+
+- Drivers: `simulate_skill_use([target|()])`, `simulate_combat_hit([attacker, target])`, `simulate_combat_damage([attacker, target,] dmg, dtype)`, `simulate_say([speaker,] msg)`, `simulate_command([actor,] [args])`, `simulate_trigger([actor, target])`, `simulate_ai_pulse([mob])`.
+- Message capture: `get_last_message([entity])`, `get_messages([entity])`, `clear_messages()`.
+- Setup helpers: `spawn_test_room(name)`, `add_test_exit(room, dir, dest, closed, locked)`, `set_self(e)`, `set_target(e)`, `set_item(e)`, `set_hit_ctx(ctx)`, `set_message(msg)`.
+
+---
+
+## 8. Example Scripts
+
+All examples below mirror the live scripts in `content/scripts/`.
 
 ### 8.1 Parry Skill (`content/scripts/skills/parry.rhai`)
-
-Deflects incoming melee attacks based on practice rank (max 60% deflect chance at 100% practice). Automatically deactivates when combat ends.
 
 ```rhai
 fn on_use() {
@@ -170,7 +205,7 @@ fn on_use() {
     if has_script_effect(actor, "parrying") {
         remove_script_effect(actor, "parrying");
         send("You lower your guard and stop attempting to parry incoming attacks.");
-        echo(actor.name + " lowers their guard.");
+        echo(actor.name() + " lowers their guard.");
         return;
     }
 
@@ -181,7 +216,7 @@ fn on_use() {
         "Parrying Stance",
         "Parry",
         3600,
-        "Actively parrying incoming melee attacks (Max 60% deflect chance)",
+        "Actively parrying incoming melee attacks",
         "", "", "", "",
         "You lower your guard and stop parrying.",
         #{
@@ -189,169 +224,180 @@ fn on_use() {
         }
     );
 
-    send("You focus on parrying incoming attacks! (Parry Rank: " + rank + "%, Deflect Chance: " + chance + "%)");
-    echo(actor.name + " readies their weapon, watching for incoming strikes.");
+    send("You focus on parrying incoming attacks!");
+    echo(actor.name() + " readies their weapon, watching for incoming strikes.");
 }
 
 fn on_combat_hit() {
-    if !has_script_effect(hit_ctx.target, "parrying") {
-        return hit_ctx;
+    let ctx = hit_ctx;
+    if !has_script_effect(ctx.target, "parrying") {
+        return ctx;
     }
 
-    let rank = get_skill_rank(hit_ctx.target, "parry");
+    let rank = get_skill_rank(ctx.target, "parry");
     if rank == 0 {
-        return hit_ctx;
+        return ctx;
     }
 
     let chance = (rank * 60) / 100;
     if rand(1, 100) <= chance {
-        let defender_name = hit_ctx.target.name;
-        let attacker_name = hit_ctx.attacker.name;
+        let defender_name = ctx.target.name();
+        let attacker_name = ctx.attacker.name();
 
-        hit_ctx.target.send("You parry " + attacker_name + "'s attack!");
-        hit_ctx.attacker.send(defender_name + " parries your attack!");
-
-        echo_except(defender_name + " parries " + attacker_name + "'s attack!", [hit_ctx.target, hit_ctx.attacker]);
-        hit_ctx.abort("");
+        ctx.target.send("You parry " + attacker_name + "'s attack!");
+        ctx.attacker.send(defender_name + " parries your attack!");
+        echo_except(defender_name + " parries " + attacker_name + "'s attack!", [ctx.target, ctx.attacker]);
+        ctx.abort("");
     }
 
-    return hit_ctx;
+    return ctx;
 }
 ```
 
----
-
 ### 8.2 Chain Lightning Spell (`content/scripts/spells/chain_lightning.rhai`)
-
-Strikes the primary target and arcs to up to 2 secondary targets in the room with decaying damage.
 
 ```rhai
 fn on_use() {
     if is_on_cooldown(actor, "chain_lightning") {
-        send("Chain Lightning is still on cooldown.");
+        send("Your hands are still tingling from the last spell cast.");
         return;
     }
 
-    set_cooldown(actor, "chain_lightning", 8);
+    let targets = hostile_targets_in_room();
+    if targets.len() == 0 {
+        send("There is no one here to strike with chain lightning!");
+        return;
+    }
 
-    send("You unleash a crackling bolt of Chain Lightning!");
-    echo(actor.name + " unleashes a crackling arc of lightning!");
+    let primary = targets[0];
+    let primary_name = primary.name();
 
-    // Primary target hit (30-50 damage)
-    let main_dmg = rand(30, 50);
-    target.send("A bolt of lightning strikes you for " + main_dmg + " damage!");
-    echo_except("Lightning strikes " + target.name + " for " + main_dmg + " damage!", [actor, target]);
+    send("A crackling arc of electric energy surges from your fingertips toward " + primary_name + "!");
+    echo_except(actor.name() + " unleashes a blinding arc of chain lightning at " + primary_name + "!", [actor]);
 
-    // Arcs to up to 2 secondary targets in room with decaying damage
-    let chained = 0;
-    let room_occupants = entities_in_room();
-    for occupant in room_occupants {
-        if occupant != actor && occupant != target && chained < 2 {
-            let chain_dmg = rand(15, 25);
-            occupant.send("A stray arc of lightning leaps from " + target.name + " and zaps you for " + chain_dmg + " damage!");
-            echo_except("Lightning arcs to " + occupant.name + " for " + chain_dmg + " damage!", [actor, occupant]);
-            chained += 1;
+    let dmg1 = rand(3, 24);
+    let dealt1 = damage(primary, dmg1, "lightning");
+    primary.send("A devastating bolt of lightning strikes you for " + dealt1 + " damage!");
+
+    set_cooldown(actor, "chain_lightning", 10);
+
+    if targets.len() > 1 && rand(1, 100) <= 75 {
+        let sec = targets[1];
+        let sec_name = sec.name();
+        let dmg2 = rand(2, 12);
+        echo("The lightning arcs sharply from " + primary_name + " to strike " + sec_name + "!");
+        let dealt2 = damage(sec, dmg2, "lightning");
+        sec.send("The arcing lightning shocks you for " + dealt2 + " damage!");
+
+        if targets.len() > 2 && rand(1, 100) <= 50 {
+            let tert = targets[2];
+            let tert_name = tert.name();
+            let dmg3 = rand(1, 6);
+            echo("A residual spark jumps from " + sec_name + " to singe " + tert_name + "!");
+            let dealt3 = damage(tert, dmg3, "lightning");
+            tert.send("A residual spark singes you for " + dealt3 + " damage!");
         }
     }
 }
 ```
-
----
 
 ### 8.3 Envenom Blade Command (`content/scripts/items/envenom_blade.rhai`)
 
-Contextual item command granted by holding the Venomous Serpent Dagger.
-
 ```rhai
-fn on_use() {
-    if is_on_cooldown(actor, "envenom_blade") {
-        send("You must wait before coating your blade again.");
+fn on_command() {
+    if is_on_cooldown(actor, "envenom") {
+        send("The blade is already glistening with fresh venom.");
         return;
     }
 
-    set_cooldown(actor, "envenom_blade", 30);
-    send("You coat your blade with lethal serpent venom!");
-    echo(actor.name + " coats their dagger blade with a shimmering dark venom.");
+    send("You apply fresh venom to the serpent blade!");
+    echo(actor.name() + " runs a vial of dark green venom along their blade.");
 
     apply_script_effect_full(
-        actor,
-        "envenomed_weapon",
-        "Envenomed Weapon",
-        "Serpent Dagger",
+        self,
+        "envenomed_blade",
+        "Envenomed",
+        "Envenom Blade",
         60,
-        "Weapon coated in deadly serpent poison",
-        "", "", "", "",
-        "The venom on your blade evaporates.",
+        "Coated in virulent poison (+25% poison proc chance)",
+        "a dripping venomous ",
+        "",
+        "a serpent dagger dripping with dark green venom",
+        "drips with thick green poison.",
+        "The extra venom wears off the blade.",
         #{}
     );
+
+    set_cooldown(actor, "envenom", 45);
 }
 ```
-
----
 
 ### 8.4 Poison Proc (`content/scripts/items/poison_proc.rhai`)
 
-Weapon proc trigger attached to the serpent dagger, applying poison on strike.
-
 ```rhai
-fn on_hit() {
-    if rand(1, 100) <= 25 {
-        send("Your serpent blade drips venom into " + target.name + "'s wound!");
-        target.send("Deadly poison burns in your veins from " + actor.name + "'s weapon!");
-        echo_except(actor.name + "'s blade poisons " + target.name + "!", [actor, target]);
+fn on_trigger() {
+    if get_hp(target) > 0 {
+        let dealt = damage(target, 5, "poison");
+        if dealt > 0 && get_hp(target) > 0 {
+            target.send("You feel a burning poison enter your bloodstream!");
+            echo_except(target.name() + " gasps as venom enters their wounds!", [target]);
 
-        apply_script_effect_full(
-            target,
-            "serpent_poison",
-            "Poisoned",
-            "Serpent Dagger",
-            6,
-            "Suffering from deadly serpent venom",
-            "", " (poisoned)", "", "looks pale and feverish",
-            "The poison leaves your system.",
-            #{}
-        );
-    }
-}
-```
-
----
-
-### 8.5 Mob AI Trigger (`content/scripts/mobs/goblin.rhai`)
-
-NPC AI tick trigger controlling goblin behavior.
-
-```rhai
-fn on_ai_tick() {
-    let hp = get_hp(self);
-    let max_hp = get_max_hp(self);
-
-    if (hp * 100) / max_hp < 25 {
-        echo(self.name + " shriek: 'Retreat! Fall back!'");
-        flee();
-    } else {
-        if rand(1, 100) <= 15 {
-            echo(self.name + " cackles maniacally and sharpens their rusted dagger.");
+            apply_script_effect_full(
+                target,
+                "serpent_poison",
+                "Poisoned",
+                "Serpent Venom",
+                2,
+                "Suffering from deadly serpent poison (-2 Con, 5 poison damage/sec)",
+                "",
+                " (poisoned)",
+                "",
+                "looks pale and is shivering from poison.",
+                "The serpent venom leaves your veins.",
+                #{}
+            );
         }
     }
 }
 ```
 
----
+### 8.5 Mob AI Pulse (`content/scripts/mobs/goblin.rhai`)
+
+```rhai
+fn on_ai_pulse() {
+    let hp = get_hp(self);
+    let max_hp = get_max_hp(self);
+    if hp > 0 && hp * 5 < max_hp {
+        echo(get_name(self) + " screams: 'Arrgh! Me bleed! Run away!'");
+
+        let room = get_room(self);
+        let exits = room_exits(room);
+        if exits.len() > 0 {
+            let r_idx = rand(0, exits.len() - 1);
+            let dir = exits[r_idx];
+            let dest = room_exit_target(room, dir);
+
+            move_entity(self, dest);
+            echo(get_name(self) + " fled to the " + dir + ".");
+        }
+        return "wander";
+    }
+    return ();
+}
+```
 
 ### 8.6 Room Door Trigger (`content/scripts/rooms/open_sesame.rhai`)
 
-Room say hook opening a locked secret exit when a spoken password matches.
-
 ```rhai
 fn on_say() {
-    if message.contains("open sesame") || message.contains("please open") {
-        if is_exit_closed("north") {
-            set_exit_locked("north", false);
-            set_exit_closed("north", false);
-            echo("With a loud rumble, the heavy stone door to the north grinds open!");
-        } else {
-            send("The stone door is already open.");
+    let kw = if is_def_var("keyword") { keyword } else { "open sesame" };
+    let dir = if is_def_var("direction") { direction } else { "north" };
+
+    if message.to_lower() == kw.to_lower() {
+        if is_exit_closed(self, dir) || is_exit_locked(self, dir) {
+            set_exit_locked(self, dir, false);
+            set_exit_closed(self, dir, false);
+            echo("At the magic words, the " + dir + " door opens with a grinding rumble!");
         }
     }
 }

@@ -1,18 +1,19 @@
 # Builder Manual
 
-This manual is for world builders and game designers. It describes the structure of game content templates, online creation (OLC) command references, and validation rules.
+This manual is for world builders and game designers. It describes the structure of game content templates, online creation (OLC) commands, and validation rules.
 
 ---
 
 ## Content Directory Layout
 
-All game content templates live in TOML files under the `content/` directory. Changing or adding files updates the game content.
+All game content templates live in TOML files under the `content/` directory (with `server.toml` sitting alongside `content/` in the server base directory):
 
 ```
 content/
+├── README.md                         # Overview of content categories
 ├── areas/
 │   └── <area_id>/
-│       ├── area.toml                 # Area metadata
+│       ├── area.toml                 # Area metadata and spawn points
 │       ├── rooms/
 │       │   ├── <room_id_1>.toml      # Room template 1
 │       │   └── <room_id_2>.toml      # Room template 2
@@ -25,72 +26,94 @@ content/
 ├── items/
 │   └── <item_id>.toml                # Item template files
 ├── races/
-│   └── <race_id>.toml                # Race characteristics
+│   └── <race_id>.toml                # Playable race definitions
 ├── classes/
-│   └── <class_id>.toml               # Class details and skill tables
+│   └── <class_id>.toml               # Class and prestige class definitions
+├── deities/
+│   └── <deity_id>.toml               # Deities, domains, and blessings
 ├── skills/
-│   └── <skill_id>.toml               # Custom spells and combat arts
-├── recipes/
-│   └── <recipe_id>.toml              # Crafting blueprints
+│   └── <skill_id>.toml               # Skills and spells
+├── recipes/                          # Optional crafting blueprints
+│   └── <recipe_id>.toml
 ├── quests/
 │   └── <quest_id>.toml               # Quests and rewards
 ├── factions/
-│   └── <faction_id>.toml             # Faction relationships and alignments
+│   └── <faction_id>.toml             # Factions, ranks, and relationships
 ├── shops/
-│   └── <shop_id>.toml                # Shop vendor configurations
-├── deities/
-│   └── <deity_id>.toml               # Deities, domains, and blessings
-├── help/
-│   └── <help_id>.toml                # Builder-defined help files
-├── scripts/
-│   └── <script_id>.rhai              # Custom Rhai scripts
+│   └── <shop_id>.toml                # Vendor shop configurations
 ├── affixes/
-│   └── <affix_id>.toml               # Item affix definitions (prefix/suffix)
+│   └── <affix_id>.toml               # Item prefix/suffix definitions
 ├── sets/
 │   └── <set_id>.toml                 # Item set definitions and tier bonuses
 ├── passives/
-│   └── <passive_id>.toml             # Passive trait/ability definitions
+│   └── <passive_id>.toml             # Passive trait definitions
 ├── stances/
 │   └── <stance_id>.toml              # Combat stance definitions
-├── languages.toml                    # Languages granted at creation
-├── socials.toml                      # Social emotes definitions
-└── weather.toml                      # Weather systems and season climate matrices
+├── scripts/                          # Custom Rhai scripts
+│   ├── items/
+│   ├── mobs/
+│   ├── quests/
+│   ├── rooms/
+│   ├── skills/
+│   └── spells/
+├── motd.txt                          # Message of the Day (hot-reloaded)
+├── banner.txt                        # Pre-login ASCII banner (hot-reloaded)
+├── reserved_names.toml               # Reserved character names and staff prefixes
+├── socials.toml                      # Social emote definitions
+└── weather.toml                      # Weather conditions and climate matrices
 ```
+
+> **Note:** `recipes/` is optional; the engine loads it if present, though the default content tree ships with no recipe files yet. On a running server, live edits made through MCP or in-game `@preview` OLC stage into `content/.staging/` until committed.
 
 ---
 
 ## Core Template Schemas
 
-### Areas (`AreaTemplate`)
+### Template Versioning
 
-Stored at `content/areas/<area_id>/area.toml`. Defines a geographic zone of rooms. Areas support parent/sub-area nesting via the optional `<area_id>/areas/<sub_area_id>/` subfolder hierarchy. Sub-areas automatically resolve using dot-notated IDs (e.g., `parent_id.sub_id`).
+All TOML template files accept an optional top-level `format_version` integer (currently `1`; omitted defaults to legacy `0`). Files targeting a newer version than the running engine fail preflight and startup validation. Run `oxide-mcp migrate-content [--write] content` (or `just migrate-content`) to stamp or upgrade templates cleanly while preserving comments.
+
+### Room Key Notation
+
+Cross-area room references use **colon notation**: `area_id:room_id` (for example, `starting_vale:town_square`). Dots are reserved strictly for nested sub-area IDs (for example, `starting_vale.sewers:sewer_entrance`). Within the same area, exits, `patrol_route`, and `wander_rooms` accept bare room IDs.
+
+---
+
+### Areas
+
+Stored at `content/areas/<area_id>/area.toml`. Defines a geographic zone of rooms and optional starting spawn locations. Sub-areas live under `<area_id>/areas/<sub_area_id>/` and resolve using dot-notated IDs (e.g., `parent_id.sub_id`).
 
 ```toml
-# Optional schema version (absent = legacy v0, compatible with v1)
 format_version = 1
-id = "midgaard"
-name = "City of Midgaard"
-description = "A bustling trade hub in the center of the world."
-level_range = [1, 10]
+id = "starting_vale"
+name = "Starting Vale"
+description = "A tranquil valley where new adventurers begin their journey."
+level_range = [1, 5]
 weather_zone = "temperate"
 credits = "Designed by Builder Staff"
-flags = ["city", "peaceful"]
+flags = ["safe"]
 
 [reset_interval]
-secs = 900    # Set secs = 0 to disable periodic resets for this area
+secs = 900    # Defaults to 900 (15 min) if omitted; set 0 to disable resets
+
+[[spawns]]
+room = "town_square"
+label = "Village Square"
+description = "Begin your journey in the sunlit heart of the vale."
+allowed_races = []
+allowed_classes = []
+allowed_alignments = []
 ```
 
-> **Template Versioning:** All TOML template files accept an optional top-level `format_version` integer (currently `1`; omitted defaults to legacy `0`). Files targeting a newer version than the running engine fail preflight and startup validation. Run `oxide-mcp migrate-content [--write] content` (or `just migrate-content`) to stamp or upgrade templates cleanly while preserving comments.
+**Spawn behavior:** Character creation offers entries from `[[spawns]]` defined in area files (`room`, `label`, and `description` are required; `allowed_races`, `allowed_classes`, and `allowed_alignments` are optional filters). When no area defines a valid spawn, new characters automatically fall back to the Void (`system:void`) until content supplies a usable spawn. The Void cannot be built on or linked to.
 
-**Weather fields:**
+**Area weather fields:**
 
 | Field            | Type   | Default | Description                                                     |
 | ---------------- | ------ | ------- | --------------------------------------------------------------- |
 | `weather_zone`   | string | —       | Reference a zone defined in `content/weather.toml`              |
 | `weather_matrix` | table  | —       | Inline per-season probability matrix (overrides `weather_zone`) |
-| `no_weather`     | bool   | `false` | Disable weather for entire area (all rooms inherit this)        |
-
-**Inline weather matrix example:**
+| `no_weather`     | bool   | `false` | Disable weather for the entire area (all rooms inherit this)    |
 
 ```toml
 [weather_matrix.spring]
@@ -98,14 +121,13 @@ clear = 40
 rain = 30
 fog = 20
 strong_wind = 10
-
-[weather_matrix.summer]
-clear = 50
-rain = 20
-storm = 20
 ```
 
-### Rooms (`RoomTemplate`)
+> **Intentional Non-Euclidean / Maze Geometry:** Content validation warns on mismatched exit distances, non-opposite return exits, and overlapping same-area 3D map coordinates. Add `"non_euclidean"` to an area's `flags` (suppresses all spatial warnings in that area) or a room's `flags` (suppresses warnings involving that room). Fatal validation errors are never suppressed.
+
+---
+
+### Rooms
 
 Stored at `content/areas/<area_id>/rooms/<room_id>.toml`.
 
@@ -113,56 +135,54 @@ Stored at `content/areas/<area_id>/rooms/<room_id>.toml`.
 id = "temple_square"
 area = "midgaard"
 name = "Temple Square"
-description = "A large open square paved with granite cobblestones. A grand temple stands to the north."
+description = "A large open square paved with granite cobblestones."
 allow_revive = true    # Ghosts can revive here without their corpse
 z = 0                  # Optional explicit map floor Z-index (inferred if omitted)
 flags = ["portal_in"]
+script = "rooms/square.rhai"  # Optional Rhai script (say/entity hooks)
 
-# Exits connect adjacent rooms
-[[exits]]
-direction = "north"
-dest = "midgaard.temple_entrance"
-
-[[exits]]
-direction = "south"
-dest = "midgaard.market_square"
-
-# Doors: add door state fields to an exit
-[[exits]]
-direction = "east"
-dest = "midgaard.armory"
-is_door = true
-is_closed = true
-is_locked = true
-key_id = "iron_key"
+# Exits are a table keyed by direction (shorthand string or detailed table)
+[exits]
+north = "temple_entrance"
+south = "midgaard:market_square"
+east = { dest = "armory", door = true, closed = true, locked = true, key_id = "iron_key", distance = 2, hidden = false }
 
 # Portals represent keyword-based movement
 [[portals]]
 keyword = "archway"
-dest = "midgaard.temple_altar"
+dest = "midgaard:temple_altar"
 description = "A shimmering stone archway."
 room_desc = "A shimmering archway beckons along the north wall."
 flags = ["hidden"]
 
-# Room content: mobs, items, and sets that spawn here
-[content]
-mobs = ["city_guard", "shopkeeper"]
-items = ["torch", "bench"]
-sets = [{ mob = "city_guard", items = ["steel_shortsword", "chainmail_chestpiece"] }]
+# Room content: mobs and floor items spawned on area reset
+[[content.mobs]]
+template_id = "city_guard"
+count = 2
+respawn_secs = 300
 
-# Spawn configurations for characters created here
-[spawn]
-allowed_classes = ["cleric", "paladin"]
-description = "The sanctuary spawns holy acolytes."
+[[content.items]]
+template_id = "torch"
+count = 1
 ```
 
-Rooms with a `[spawn]` section are the possible starting locations offered during character creation. The server automatically falls back to the Void (`system:void`) when no room in the content library has a valid spawn configuration, so a fresh or content-lite server still lets new characters log in — they appear in the Void until content defines a usable spawn. When content later supplies spawns, new characters use those instead. The Void itself cannot be built on: digging, linking, and portal commands targeting or standing in it are refused.
+#### Room Flags
 
-> **Intentional Non-Euclidean / Maze Geometry:** Content validation warns on mismatched exit distances, non-opposite return exits, and overlapping same-area 3D map coordinates. When a twisting corridor or confusing maze is intentional, add `"non_euclidean"` to the area's `flags` (suppressing all spatial geometry warnings in that area) or to an individual room's `flags` (suppressing warnings involving that room). Fatal validation errors (missing destinations, unknown keys, invalid stat names, etc.) are never suppressed.
+| Flag              | Effect                                                       |
+| ----------------- | ------------------------------------------------------------ |
+| `portal_in`       | Marks room as a portal destination candidate.                |
+| `portal_out`      | Marks room as a portal departure point.                      |
+| `no_teleport`     | Blocks teleporting both into and out of the room.            |
+| `no_teleport_in`  | Blocks teleporting into the room.                            |
+| `no_teleport_out` | Blocks teleporting out of the room.                          |
+| `safe`            | Prevents combat and aggro; allows `bind`/`setrecall`.        |
+| `no_recall`       | Blocks `recall` from the room.                               |
+| `silent`          | Blocks `shout` from entering or leaving the room.            |
+| `non_euclidean`   | Suppresses spatial exit/coordinate validation warnings here. |
+
+Rooms also support an optional `[params]` string-to-string table passed to attached scripts.
 
 #### Room Weather Fields
-
-Rooms can override, extend, or suppress the area's weather conditions.
 
 | Field                | Type  | Default | Description                                                   |
 | -------------------- | ----- | ------- | ------------------------------------------------------------- |
@@ -170,190 +190,169 @@ Rooms can override, extend, or suppress the area's weather conditions.
 | `exclude_weather`    | list  | `[]`    | Remove specific conditions from the area's weather set        |
 | `additional_weather` | table | `{}`    | Add conditions not in the area's matrix (probability weights) |
 
-**Examples:**
+#### Exit Fields
 
-```toml
-# Dense forest — blocks wind but keeps other weather
-exclude_weather = ["strong_wind"]
+Each entry under `[exits]` is keyed by direction (`north`, `south`, `east`, `west`, `up`, `down`, `northeast`, `northwest`, `southeast`, `southwest`). Use a plain string (`north = "other_room"`) for a simple exit, or an inline/sub-table for extra options:
 
-# Cave entrance — adds fog chance beyond what the area provides
-additional_weather = { fog = 15 }
+| Field      | Type    | Default | Description                                                                               |
+| ---------- | ------- | ------- | ----------------------------------------------------------------------------------------- |
+| `dest`     | String  | —       | Destination room (`room_id` in same area, or `area_id:room_id` across areas).             |
+| `door`     | Bool    | `false` | Whether this exit has a door.                                                             |
+| `closed`   | Bool    | `false` | Whether the door starts closed (blocks movement).                                         |
+| `locked`   | Bool    | `false` | Whether the door starts locked.                                                           |
+| `key_id`   | String  | —       | Item template ID required to lock/unlock this door (not yet validated against templates). |
+| `hidden`   | Bool    | `false` | Hides the exit from normal exit listings (revealed by Holy Light).                        |
+| `distance` | Integer | `1`     | Optional map span distance (`1`–`10`) used by Spade's Map View for spacing.               |
 
-# Indoor temple — no weather at all
-no_weather = true
-```
-
-Weather resolution chain: global defaults → area matrix → room exclude → room additional → roll. If `no_weather = true` on the area, all rooms inherit it.
-
-#### Exit Door Fields
-
-Exits support optional door state fields. When `is_door = true`, the exit behaves as a door that can be opened, closed, locked, and unlocked.
-
-| Field         | Type    | Default | Description                                                                                                          |
-| ------------- | ------- | ------- | -------------------------------------------------------------------------------------------------------------------- |
-| `direction`   | String  | —       | Direction name (`north`, `south`, `east`, `west`, `up`, `down`, `northeast`, `northwest`, `southeast`, `southwest`). |
-| `dest`        | String  | —       | Destination room in `area_id.room_id` format.                                                                        |
-| `is_door`     | Bool    | `false` | Whether this exit has a door.                                                                                        |
-| `is_closed`   | Bool    | `false` | Whether the door starts closed (blocks movement).                                                                    |
-| `is_locked`   | Bool    | `false` | Whether the door starts locked.                                                                                      |
-| `key_id`      | String  | —       | Item template ID of the key that locks/unlocks this door.                                                            |
-| `flags`       | Array   | `[]`    | Exit flags: `hidden` (not shown in exit list).                                                                       |
-| `distance`    | Integer | `1`     | Optional map span distance (`1`–`10`) used by Spade's Map View to space non-adjacent rooms cleanly.                  |
-| `description` | String  | —       | Extra description seen when looking in this direction.                                                               |
-
-The `open`, `close`, `lock`, and `unlock` commands operate on door exits. Locking/unlocking requires the matching key item in the player's inventory.
+The `open`, `close`, `lock`, and `unlock` commands operate on both door exits and closable/lockable containers.
 
 #### Room Content
 
-Rooms can define a `[content]` section for mob/item spawns and equipment sets:
+- `[[content.mobs]]`: `template_id` (required), `count` (optional, default `1`), `respawn_secs` (optional).
+- `[[content.items]]`: `template_id` (required), `count` (optional, default `1`).
 
-```toml
-[content]
-mobs = ["city_guard", "shopkeeper"]       # Mob template IDs to spawn on reset
-items = ["torch", "bench"]                # Item template IDs to spawn on reset
-sets = [{ mob = "city_guard", items = ["steel_shortsword"] }]  # Equipment sets for mobs
-```
+---
 
-### Mobs (`MobTemplate`)
+### Reserved Character Names (`reserved_names.toml`)
 
-Stored under `content/mobs/`.
+`content/reserved_names.toml` controls which character names are blocked during character creation, organized into five lists:
+
+- **`system`**: Engine, targeting, and menu keywords blocked for everyone.
+- **`imm_only`**: Staff and authority names reserved exclusively for Immortal+ accounts.
+- **`blocked_prefixes`**: Lowercase prefixes (e.g. `admin`, `imm`, `god`, `gm`, `mod`) reserved exclusively for Immortal+ accounts.
+- **`creatures`**: Generic fantasy creatures, beasts, monsters, races, classes, and NPC archetypes blocked for everyone.
+- **`custom`**: Realm-specific custom names blocked for everyone.
+
+If `reserved_names.toml` is missing, built-in fallback lists apply automatically. In addition to `reserved_names.toml`, character creation automatically rejects names matching any loaded deity, mob/NPC, race, class, faction, stance, area, room, portal keyword, skill, social, built-in command, script-registered command, or contextual entity command registered on loaded rooms, mobs, or items.
+
+---
+
+### Mobs
+
+Stored under `content/mobs/<mob_id>.toml`.
 
 ```toml
 id = "city_guard"
 name = "a city guard"
 description = "A stout guard in chainmail patrols the streets."
-short_desc = "A guard is standing here."   # Displayed in room listings
+short_desc = "A guard is standing here."
 level = 5
 race = "human"
 size = "medium"
-armor = 12                                  # Base armor class (AC)
-damage = "1d8+2"                            # Natural weapon damage (dice notation)
-damage_type = "bludgeon"                    # Natural weapon damage type
-xp_value = 250                              # XP awarded on kill
+armor = 12
+xp_value = 250
 
-# AI behavior mode: idle, wander, patrol, aggro, combat, flee, return
+# AI behavior mode: idle, wander, patrol, aggro (alias: aggressive)
 ai_mode = "patrol"
 
-# Patrol route (room IDs in area.room format) — NPC follows waypoints
-patrol_route = ["midgaard.guard_post", "midgaard.temple_square", "midgaard.market_square"]
+# Bare same-area room IDs
+patrol_route = ["guard_post", "temple_square", "market_square"]
+wander_rooms = ["temple_square", "market_square"]
+wander_area = true
 
-# Wander settings (active when ai_mode = "wander")
-wander_rooms = ["midgaard.temple_square", "midgaard.market_square"] # Specific rooms to wander (empty = any in area)
-wander_area = true                                                  # Wander anywhere in current area if true
-
-# Friendly NPCs don't aggro players
 friendly = false
-
-# Banker NPCs offer deposit/withdraw/balance services to nearby players
 banker = false
+aggro_range = 5
+aggro_players = true
+aggro_mobs = false
+aggro_race = []
 
-# Aggro configuration (NPCs with ai_mode = "aggro" or "patrol")
-aggro_range = 5          # Distance in rooms to detect targets
-aggro_players = true     # Aggro on players
-aggro_mobs = false       # Aggro on other NPCs
-aggro_race = []          # Only aggro specific races (empty = all)
-
-# Faction affiliation
 faction = "midgaard_guards"
-faction_standing = 0     # Starting standing with faction (-100 to 100)
-
-# Trainer configuration — types this NPC can train
+faction_standing = 0
 trainer_types = ["attributes", "combat", "weapon"]
-
-# Language capabilities
 languages = ["common", "dwarvish"]
 
-# Known skills
 [[skills]]
 id = "shield_block"
 level = 3
 
-# Script hooks
 [[scripts]]
-event = "on_death"
-script = "guard_drops.rhai"
+event = "ai"
+script = "mobs/guard_ai.rhai"
+
+[unarmed_attack]
+damage = "1d6+1"
+damage_type = "bludgeon"
+verb_first = "punch"
+verb_third = "punches"
+speed = 2.0
 
 [health]
 current = 100
 max = 100
 
 [attributes]
-str = 14
-dex = 12
-int = 10
-wis = 10
-con = 14
-cha = 10
+strength = 14
+dexterity = 12
+intelligence = 10
+wisdom = 10
+constitution = 14
+charisma = 10
 
-# Equipment spawned on the mob
 [[equipment]]
 template_id = "steel_shortsword"
 slot = "weapon"
 
-[[equipment]]
-template_id = "chainmail_chestpiece"
-slot = "torso"
-
-# Loot tables define items dropped on death
 [[loot.entries]]
 item = "copper_coin"
 chance = 100
-
-[loot.entries.count]
-min = 5
-max = 15
+count = { min = 5, max = 15 }
 
 [[loot.entries]]
 item = "healing_potion"
 chance = 25
-
-[loot.entries]
-treasure_class = "guard_gear"  # Random roll from treasure class
-chance = 15
 ```
+
+> **Unarmed Attacks:** Both mobs and races support an optional `[unarmed_attack]` section with `damage` (default `"1d4"`), `damage_type` (default `"bludgeon"`), `verb_first` (default `"punch"`), `verb_third` (default `"punches"`), optional `instrument` (e.g. `"claws"`), and optional `speed` (default `2.0`, minimum `0.5`s). This is also used whenever a character or mob is disarmed. Legacy top-level `damage` / `damage_type` fields on a mob act only as fallbacks when `[unarmed_attack]` is omitted.
+
+> **Attributes Warning:** `[attributes]` requires **full names** (`strength`, `dexterity`, `intelligence`, `wisdom`, `constitution`, `charisma`). Abbreviated names like `str` or `dex` are silently ignored and default to `10`.
 
 #### Mob Schema Fields
 
-| Field              | Type    | Default    | Description                                                                                       |
-| ------------------ | ------- | ---------- | ------------------------------------------------------------------------------------------------- |
-| `id`               | String  | —          | Unique identifier for the mob template.                                                           |
-| `name`             | String  | —          | Display name seen in room descriptions.                                                           |
-| `description`      | String  | —          | Full description on `look` (supports color codes).                                                |
-| `short_desc`       | String  | —          | Brief description shown in room entity list. Falls back to `name`.                                |
-| `level`            | Integer | `1`        | NPC level; affects hit/damage and XP calculations.                                                |
-| `race`             | String  | —          | Race template ID; grants racial traits and size defaults.                                         |
-| `size`             | String  | `"medium"` | Size category: `tiny`, `small`, `medium`, `large`, `huge`.                                        |
-| `armor`            | Integer | `0`        | Base armor class value.                                                                           |
-| `damage`           | String  | —          | Natural weapon damage in dice notation (e.g. `1d6`, `2d4+3`).                                     |
-| `damage_type`      | String  | —          | Natural weapon damage type: `slash`, `pierce`, `bludgeon`, etc.                                   |
-| `xp_value`         | Integer | `0`        | XP awarded when killed.                                                                           |
-| `shop`             | String  | —          | Shop template ID if this NPC is a vendor.                                                         |
-| `faction`          | String  | —          | Faction template ID this NPC belongs to.                                                          |
-| `faction_standing` | Integer | `0`        | Starting faction standing (–100 to 100).                                                          |
-| `friendly`         | Bool    | `false`    | If true, never aggroes players.                                                                   |
-| `banker`           | Bool    | `false`    | If true, this NPC offers bank services (`balance`, `deposit`, `withdraw`) to players in the room. |
-| `ai_mode`          | String  | `"idle"`   | AI behavior: `idle`, `wander`, `patrol`, `aggro`.                                                 |
-| `patrol_route`     | Array   | `[]`       | Room IDs for patrol waypoints (`area.room` format).                                               |
-| `wander_rooms`     | Array   | `[]`       | Specific rooms to wander (empty = any in area).                                                   |
-| `wander_area`      | Bool    | `false`    | If true, wanders anywhere in the current area.                                                    |
-| `aggro_range`      | Integer | `0`        | Room-distance to detect targets. `0` = room only.                                                 |
-| `aggro_players`    | Bool    | `false`    | If true, aggroes on player characters.                                                            |
-| `aggro_mobs`       | Bool    | `false`    | If true, aggroes on other NPCs.                                                                   |
-| `aggro_race`       | Array   | `[]`       | Only aggro specific races (empty = all races).                                                    |
-| `trainer_types`    | Array   | `[]`       | Training categories this NPC teaches: `attributes`, `combat`, `weapon`, `magic`, `crafting`.      |
-| `languages`        | Array   | `[]`       | Languages the NPC speaks/knows.                                                                   |
-| `scripts`          | Array   | `[]`       | Script hooks that fire on game events.                                                            |
-| `health`           | Section | —          | `{ current, max }` — starting hit points.                                                         |
-| `attributes`       | Section | —          | `{ str, dex, int, wis, con, cha }` — base attributes.                                             |
-| `equipment`        | Array   | `[]`       | Equipment entries: `{ template_id, slot }`.                                                       |
-| `loot`             | Section | —          | Loot table: `{ entries: [{ item, chance, count?, treasure_class? }] }`.                           |
-| `skills`           | Array   | `[]`       | Known skills: `{ id, level }`.                                                                    |
+| Field              | Type    | Default    | Description                                                                             |
+| ------------------ | ------- | ---------- | --------------------------------------------------------------------------------------- |
+| `id`               | String  | —          | Unique identifier for the mob template.                                                 |
+| `name`             | String  | —          | Display name seen in room descriptions.                                                 |
+| `description`      | String  | —          | Full description on `look` (supports color tags).                                       |
+| `short_desc`       | String  | —          | Brief description shown in room entity list. Falls back to `name`.                      |
+| `level`            | Integer | `0`        | NPC level; affects hit/damage and XP calculations.                                      |
+| `race`             | String  | —          | Race template ID.                                                                       |
+| `size`             | String  | `"medium"` | Size category: `tiny`, `small`, `medium`, `large`, `huge`.                              |
+| `armor`            | Integer | `0`        | Base armor class value.                                                                 |
+| `damage`           | String  | —          | Legacy fallback unarmed damage dice when `[unarmed_attack]` is omitted.                 |
+| `damage_type`      | String  | —          | Legacy fallback unarmed damage type when `[unarmed_attack]` is omitted.                 |
+| `xp_value`         | Integer | `0`        | XP awarded when killed.                                                                 |
+| `shop`             | String  | —          | Shop template ID if this NPC is a vendor.                                               |
+| `faction`          | String  | —          | Faction template ID this NPC belongs to.                                                |
+| `faction_standing` | Integer | `0`        | Starting faction standing.                                                              |
+| `friendly`         | Bool    | `false`    | If true, never aggroes players.                                                         |
+| `banker`           | Bool    | `false`    | If true, offers `balance`, `deposit`, and `withdraw` services.                          |
+| `ai_mode`          | String  | `"idle"`   | AI behavior: `idle`, `wander`, `patrol`, `aggro` (alias `aggressive`).                  |
+| `patrol_route`     | Array   | `[]`       | Bare same-area room IDs for patrol waypoints (consecutive steps must be adjacent).      |
+| `wander_rooms`     | Array   | `[]`       | Bare same-area room IDs to wander (empty = any in area).                                |
+| `wander_area`      | Bool    | `false`    | If true, wanders anywhere in the current area.                                          |
+| `aggro_range`      | Integer | `0`        | Room-distance to detect targets (`0` = same room only).                                 |
+| `aggro_players`    | Bool    | `false`    | If true, aggroes on player characters.                                                  |
+| `aggro_mobs`       | Bool    | `false`    | If true, aggroes on other NPCs.                                                         |
+| `aggro_race`       | Array   | `[]`       | Only aggro specific races (empty = all races).                                          |
+| `trainer_types`    | Array   | `[]`       | Training categories: `attributes`, `combat`, `weapon`, `magic`, `crafting`.             |
+| `languages`        | Array   | `[]`       | Languages the NPC knows.                                                                |
+| `scripts`          | Array   | `[]`       | Script hooks (AI pulse uses `event = "ai"`).                                            |
+| `health`           | Section | —          | `{ current, max }` starting hit points.                                                 |
+| `attributes`       | Section | —          | `{ strength, dexterity, intelligence, wisdom, constitution, charisma }` (default `10`). |
+| `unarmed_attack`   | Section | —          | Natural weapon stats (see callout above).                                               |
+| `equipment`        | Array   | `[]`       | `{ template_id, slot }` (validated against item slot and two-handed/shield conflicts).  |
+| `loot`             | Section | —          | `[[loot.entries]]` with `item`, `chance` (default `100`), `count` (`{ min, max }`).     |
+| `skills`           | Array   | `[]`       | `{ id, level }`.                                                                        |
+| `params`           | Table   | `{}`       | Optional string key-value parameters passed to attached scripts.                        |
+
+> **Note on `treasure_class`:** While `treasure_class` is accepted in loot entry parsing, entries without an `item` template ID are currently skipped during loot rolls.
 
 ---
 
-### Items (`ItemTemplate`)
+### Items
 
-Stored under `content/items/`. Items represent weapon, armor, and utility game objects.
+Stored under `content/items/<item_id>.toml`.
 
 ```toml
 id = "steel_shortsword"
@@ -368,159 +367,101 @@ weight = 3.0
 value = 500
 flags = ["metal"]
 
-# Restricted usage class/race limits
 allowed_classes = ["warrior", "paladin"]
 allowed_races = []
 allowed_alignments = []
 
-# Optional skill gate — checked continuously; auto-unequips on failure
+# Optional skill gate — checked on equip and every 5s maintenance tick
 requires_skill = { id = "two_handed", level = 1 }
 
-# Weapon stats (only active if item_type = "weapon")
 [weapon]
 damage = "1d6"
 damage_type = "pierce"
 speed = 2.5
 range = "melee"
+hands = "one_hand"    # "one_hand" (default), "two_hand", or "one_or_two_hand"
 
-# Equipment slot (if wearable)
 [equipment]
 slot = "weapon"
 
-# Item triggers fire on game events
 [[triggers]]
 event = "on_hit"
-chance = 100
-cast = "weaken"
+chance = 50
+script = "items/poison_proc.rhai"
 target = "target"
 
-# Optional set membership
 [set]
 id = "leather_set"
 piece_type = "gloves"
-
-# Contextual item commands & bestowal messages
-[[commands]]
-name = "ignite"
-script = "scripts/ignite_sword.rhai"
-help = "Ignites the blade with holy fire."
-requires_equipped = true
-equip_message = "Equipping the sword bestows the ability 'ignite'."
-unequip_message = "Unequipping the sword removes the ability 'ignite'."
-examine_hint = "You feel a faint warmth radiating from the hilt."
-
-# Permanent passive affects bestowed while equipped
-[[permanent_affects]]
-id = "keen_edge"
-name = "+1 to Hit"
-stat = "to_hit"
-amount = 1
-condition = "none"  # "none", set requirements, or race/class gated
-affects_display = "The keen blade grants +1 to attack rolls."
 ```
 
-#### Core Schema Fields
+#### Core Item Schema Fields
 
-| Field                | Type         | Description                                                                                                                                         |
-| -------------------- | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `id`                 | String       | Unique identifier of the item template.                                                                                                             |
-| `name`               | String       | Short display name.                                                                                                                                 |
-| `description`        | String       | Description seen when looking at the item. Supports formatting/color codes.                                                                         |
-| `item_type`          | String       | Broad item category: `weapon`, `armor`, `container`, `potion`, `scroll`, `wand`, `food`, `drink`, `key`, `quest`, `treasure`, `light`, `furniture`. |
-| `subtype`            | String       | Sub-category details (e.g., `sword`, `shield`, `vest`).                                                                                             |
-| `rarity`             | String       | Rarity tier (loot rolls, affix budget, display color): `common`, `uncommon`, `rare`, `epic`, `legendary`, `artifact`.                               |
-| `quality`            | String       | Craftsmanship quality (flavor/price modifier): `poor`, `standard`, `fine`, `masterwork`. Distinct from rarity.                                      |
-| `level_requirement`  | Integer      | Minimum level required to equip/use.                                                                                                                |
-| `weight`             | Float        | Weight of the item in pounds.                                                                                                                       |
-| `value`              | Integer      | Vendor value in copper pieces (10,000 cp = 1 gp).                                                                                                   |
-| `flags`              | Array        | Tags identifying special traits (e.g., `["unique", "quest"]`).                                                                                      |
-| `allowed_classes`    | Array        | Classes permitted to equip/use (empty = all).                                                                                                       |
-| `allowed_races`      | Array        | Races permitted to equip/use (empty = all).                                                                                                         |
-| `allowed_alignments` | Array        | Alignments permitted to equip/use (empty = all).                                                                                                    |
-| `requires_skill`     | Inline Table | `{ id = "skill_id", level = N }` — Skill gate checked continuously.                                                                                 |
-| `weapon`             | Section      | Defines weapon performance stats (see below).                                                                                                       |
-| `armor`              | Section      | Defines armor AC base and bonus stats (see below).                                                                                                  |
-| `equipment`          | Section      | Defines wear slot/equipment info (see below).                                                                                                       |
-| `set`                | Section      | Associates the item with an item set (see below).                                                                                                   |
-| `consumable`         | Section      | Defines potion, scroll, wand, food, or drink consumable properties.                                                                                 |
-| `container`          | Section      | Defines portable container or stationary fluid source properties.                                                                                   |
-| `durability`         | Section      | Defines maximum durability and combat decay rate.                                                                                                   |
-| `triggers`           | Array        | Triggers that fire spell-like effects on events.                                                                                                    |
-
-#### Weapon, Equipment, Consumable & Container Sections
-
-- **`[weapon]` Section**:
-  - `damage`: Fenced string in `XdY+Z` dice notation.
-  - `damage_type`: String representing damage category: `slash`, `pierce`, `bludgeon`, `fire`, `cold`, `lightning`, `acid`, `poison`, `magic`, `true`.
-  - `speed`: Float specifying attack delay in seconds (default is `2.5`s).
-  - `range`: String specifying attack reach: `melee`, `ranged`, `reach`, `thrown`.
-- **`[armor]` Section**:
-  - `base`: Base armor class granted when equipped (integer ≥ 0).
-  - `bonus`: Additional flat armor class bonus (integer, default `0`).
-- **`[equipment]` Section**:
-  - `slot`: String matching equipped slot location: `head`, `neck`, `torso`, `arms`, `hands`, `finger`, `legs`, `feet`, `weapon`, `shield`, `ammo`, `back`, `waist`.
-- **`[consumable]` Section**:
-  - `kind`: String (`potion`, `scroll`, `wand`, `food`, `drink`).
-  - `charges`: Initial usage charges (default `1`).
-  - `max_charges`: Maximum usage charges.
-  - `restore_health` / `restore_mana` / `restore_stamina`: Stat amounts restored on consumption.
-  - `effect_script`: Rhai script path triggered on use/recite/zap.
-  - `depleted_template`: Template ID to leave behind when empty (e.g. `"empty_vial"`).
-- **`[container]` Section**:
-  - `capacity_weight`: Max combined weight of items stored inside.
-  - `max_items`: Maximum count of items inside.
-  - `weight_reduction_pct`: Percentage weight reduction applied to contained items (0–100%).
-  - `is_drink_container`: Boolean indicating if container holds liquid charges.
-  - `liquid_type`: String (`water`, `ale`, `wine`).
-  - `is_closed` / `is_locked`: Boolean flags for container doors/latches.
-  - `key_template_id`: Template ID required to unlock.
-- **`[durability]` Section**:
-  - `max`: Maximum item durability integer.
-  - `decay_rate`: Float specifying durability degradation multiplier.
+| Field                | Type         | Description                                                                                                                                                                                           |
+| -------------------- | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`                 | String       | Unique identifier of the item template.                                                                                                                                                               |
+| `name`               | String       | Short display name.                                                                                                                                                                                   |
+| `description`        | String       | Description seen when examining the item (supports color tags).                                                                                                                                       |
+| `item_type`          | String       | `weapon`, `armor`, `potion`, `scroll`, `food`, `drink`, `container`, `key`, `quest`, `misc`, `treasure`, `light`, `wand`.                                                                             |
+| `subtype`            | String       | Sub-category details (e.g., `sword`, `shield`, `vest`).                                                                                                                                               |
+| `rarity`             | String       | `common`, `uncommon`, `rare`, `epic`, `legendary`, `artifact`.                                                                                                                                        |
+| `quality`            | String       | Craftsmanship: `poor`, `standard`, `fine`, `masterwork` (distinct from rarity).                                                                                                                       |
+| `level_requirement`  | Integer      | Minimum level required to equip/use.                                                                                                                                                                  |
+| `weight`             | Float        | Weight in pounds.                                                                                                                                                                                     |
+| `value`              | Integer      | Vendor value in copper pieces (`100 cp = 1 sp`, `100 sp = 1 gp`, `100 gp = 1 pp`; `10,000 cp = 1 gp`).                                                                                                |
+| `flags`              | Array        | Special tags: `fixed` / `!gettable` (immovable scenery, skipped by `purge all`), `unlisted` / `scenery` (hidden from floor list and `get all`).                                                       |
+| `allowed_classes`    | Array        | Classes permitted to equip/use (empty = all).                                                                                                                                                         |
+| `allowed_races`      | Array        | Races permitted to equip/use (empty = all).                                                                                                                                                           |
+| `allowed_alignments` | Array        | Alignments permitted to equip/use (empty = all).                                                                                                                                                      |
+| `requires_skill`     | Inline Table | `{ id = "skill_id", level = N }` — checked on equip and continuously every 5s maintenance tick (auto-unequips on failure).                                                                            |
+| `weapon`             | Section      | Weapon stats (`damage`, `damage_type`, `speed` default `2.5`s, `range`: `melee`/`ranged`/`reach`/`thrown`, `hands`).                                                                                  |
+| `armor`              | Section      | Armor class stats (`base` ≥ 0, optional `bonus` default `0`).                                                                                                                                         |
+| `equipment`          | Section      | Wear `slot`: `head`, `neck`, `torso`, `arms`, `hands`, `finger`, `legs`, `feet`, `weapon`, `shield`, `ammo`, `back`, `waist`.                                                                         |
+| `set`                | Section      | Links item to a set (`id`, `piece_type`).                                                                                                                                                             |
+| `consumable`         | Section      | `kind`, `charges`, `max_charges`, `restore_health`/`mana`/`stamina`, `effect_script`, `depleted_template`, `replenishable`, `liquid_type`.                                                            |
+| `container`          | Section      | `capacity_weight`, `max_items`, `weight_reduction_pct`, `is_drink_container`, `liquid_type` (default `"water"`), `liquid_charges`, `max_liquid_charges`, `is_closed`, `is_locked`, `key_template_id`. |
+| `durability`         | Section      | `max`, `decay_rate`.                                                                                                                                                                                  |
+| `triggers`           | Array        | Event-driven trigger definitions (see below).                                                                                                                                                         |
+| `params`             | Table        | Optional string key-value parameters passed to attached scripts.                                                                                                                                      |
 
 ---
 
 ### Item Triggers
 
-Items can have trigger definitions that execute spell-like effects on game events. Defined inline on the item template:
+Triggers fire skills or Rhai scripts on game events for **equipped, non-broken items only** (inventory items and broken items do not trigger).
 
 ```toml
 [[triggers]]
-event = "on_hit"       # Event name
-chance = 50            # Percentage chance to fire (1-100)
-cast = "weaken"        # Skill/template to execute
-target = "target"      # Target: "self", "attacker", "room", "target"
+event = "on_hit"
+chance = 50                      # Percentage chance (1-100)
+script = "items/poison_proc.rhai"
+target = "target"                # "self" or opponent (default opponent if omitted)
+# cast = "weaken"                # Optional when `script` is set
+# params = { key = "value" }     # Optional script parameters
 ```
 
-| Event             | Fires When                              |
-| ----------------- | --------------------------------------- |
-| `on_wear`         | Item is worn or wielded                 |
-| `on_remove`       | Item is removed or unwielded            |
-| `on_hit`          | Attacker lands a hit in combat          |
-| `on_use`          | Item is used (not yet wired)            |
-| `on_kill`         | Attacker kills a target (not yet wired) |
-| `on_damage_taken` | Wearer takes damage (not yet wired)     |
+| Event       | Fires When                                |
+| ----------- | ----------------------------------------- |
+| `on_wear`   | Item is worn or wielded                   |
+| `on_remove` | Item is removed or unwielded              |
+| `on_hit`    | Combat hit resolves (fires on both sides) |
 
-The trigger system scans the wielder's equipment and inventory for matching events when the event occurs. Multiple triggers on the same item all roll independently.
+Multiple triggers on the same item roll independently.
 
 ---
 
 ### Item Sets
 
-Item sets provide tiered bonuses when multiple pieces of the same set are equipped. Defined in `content/sets/<set_id>.toml`.
-
-#### Item Set Definition (`SetDef`)
+Defined in `content/sets/<set_id>.toml`. Bonuses activate when enough pieces of the set are equipped and are re-evaluated on equip/remove and skill-gate auto-unequip.
 
 ```toml
 id = "leather_set"
 name = "Leather Armor Set"
 
-# Tier 1 Bonus
 [[bonuses]]
 min_pieces = 2
 effects = [{ effect_type = "stat", stat = "ac", amount = 1 }]
 
-# Tier 2 Bonus
 [[bonuses]]
 min_pieces = 4
 effects = [
@@ -529,239 +470,266 @@ effects = [
 ]
 ```
 
-- `id`: Unique identifier matching the set.
-- `name`: Display name of the set.
-- `bonuses`: Array of `SetBonusEntry` defining what rewards activate at specific numbers of equipped pieces.
-  - `min_pieces`: The threshold count of equipped set items required.
-  - `conditions`: Optional array of piece conditions (e.g. `{ piece_type = "gloves", min = 1 }`).
-  - `effects`: Array of effects containing:
-    - `effect_type`: Typically `stat` or `aura`.
-    - `stat`: The affected attribute or combat stat (`strength`, `dexterity`, `intelligence`, `wisdom`, `constitution`, `charisma`, `ac`, `armor_class`, `damage`, `attack`, `hit`, `to_hit`, `dodge`). Use `ac` (not `armor`) for Armor Class bonuses.
-    - `amount`: Numeric modifier (e.g. `1`, `-2`).
-    - `aura_id` / `radius`: Aura parameters if `effect_type = "aura"`.
-
-Items link to the set via their `[set]` config, which must specify the correct `piece_type` (matching the `slot` worn):
-
-```toml
-[set]
-id = "leather_set"
-piece_type = "gloves"
-```
-
-Set bonuses are re-evaluated on equip/remove. If a tier threshold is crossed, the active bonuses are recalculated.
+- `id`, `name`: Unique identifier and display name.
+- `bonuses`: Array of tier entries with `min_pieces`, optional `conditions` (`{ piece_type, min }`), and `effects`.
+- Canonical `stat` names: `strength`, `dexterity`, `intelligence`, `wisdom`, `constitution`, `charisma`, `ac`, `armor_class`, `damage`, `attack`, `hit`, `to_hit`, `dodge`.
+- Optional `params` table for script metadata.
 
 ---
 
-### Combat Stances (`StanceDef`)
+### Combat Stances
 
-Stored in `content/stances/<stance_id>.toml`. Stances modify combat behavior and stats. Players switch stances with the `stance` command. Built-in stances: `normal`, `defensive`, `aggressive`, `berserk`.
+Stored in `content/stances/<stance_id>.toml`. Players switch stances with the `stance` command. Built-in fallback stances are `defensive`, `offensive` (alias `aggressive`), and `berserk`; the default content tree ships `defensive.toml`, `evasive.toml`, and `offensive.toml`.
 
 ```toml
-id = "berserk"
-name = "Berserk"
-description = "Enter a raging fury, trading defense for raw damage."
-
-# Stat bonuses applied while in this stance
-stat_bonuses = { damage = 5, armor = -3, stun_resist = 10 }
-
-# Optional: restrict to specific weapon types (empty = all)
-allowed_weapons = ["axe", "bludgeon"]
-
-# Optional: restrict to specific armor types (empty = all)
-allowed_armor = []
-
-# Skill modifiers: { skill_id = bonus_pct }
-skill_modifiers = { "two_handed" = 10 }
-
-# Combat bonus percentages: { "hit" = bonus, "damage" = bonus, "armor" = bonus }
-combat_bonus = { hit = -5, damage = 25 }
+id = "evasive"
+name = "Evasive"
+ac_bonus = 3
+attack_penalty = 1
+damage_bonus = 0
+ac_penalty = 0
+min_level = 3
 ```
 
-| Field             | Type   | Description                                                      |
-| ----------------- | ------ | ---------------------------------------------------------------- |
-| `id`              | String | Unique stance identifier.                                        |
-| `name`            | String | Display name shown to the player.                                |
-| `description`     | String | Description seen when examining the stance.                      |
-| `stat_bonuses`    | Table  | Attribute modifications: `{ damage, armor, stun_resist, etc. }`. |
-| `allowed_weapons` | Array  | Weapon subtypes allowed (empty = all).                           |
-| `allowed_armor`   | Array  | Armor subtypes allowed (empty = all).                            |
-| `skill_modifiers` | Table  | Skill rank bonuses: `{ skill_id = bonus_pct }`.                  |
+| Field            | Type    | Default | Description                                       |
+| ---------------- | ------- | ------- | ------------------------------------------------- |
+| `id`             | String  | —       | Unique stance identifier.                         |
+| `name`           | String  | —       | Display name.                                     |
+| `ac_bonus`       | Integer | `0`     | Flat bonus added to AC.                           |
+| `attack_penalty` | Integer | `0`     | Penalty subtracted from attack rolls.             |
+| `damage_bonus`   | Integer | `0`     | Flat bonus added to damage.                       |
+| `ac_penalty`     | Integer | `0`     | Penalty subtracted from AC.                       |
+| `min_level`      | Integer | `1`     | Minimum character level required.                 |
+| `params`         | Table   | `{}`    | Optional string key-value parameters for scripts. |
 
 ---
 
-### Skills & Spells (`SkillDef`)
+### Skills & Spells
 
-Stored in `content/skills/<skill_id>.toml`. Defines combat abilities, spells, and utilities. Skills can be restricted via engine `[restrictions]` and linked to Rhai script triggers.
+Stored in `content/skills/<skill_id>.toml`.
 
 ```toml
-id = "parry"
-name = "Parry"
-command = "parry"
-script = "skills/parry.rhai"
-description = "Deflect incoming melee attacks. Success rate scales with practice level up to 60%."
-
-# Built-in Engine Restrictions (automatically evaluated prior to script invocation)
-[restrictions]
+id = "power_strike"
+name = "Power Strike"
+description = "A heavy blow trading accuracy for raw force."
+skill_type = "combat"
+max_rank = 100
+level_requirement = 1
+cooldown_secs = 8
+cast_time_ms = 0
+targeting = { type = "single" }
+cost = { type = "stamina", value = 10 }
+effect = { type = "damage", value = "2d6" }
 allowed_classes = ["warrior"]
 allowed_races = []
-min_level = 1
-in_combat_only = false
+must_train = true
+trainer_types = ["combat"]
+use_while_fighting = true
+use_while_sitting = false
+script = "skills/power_strike.rhai"
 ```
 
-#### Restriction Fields (`CommandRestrictions`)
-
-| Field                | Type    | Description                                                                                                                |
-| :------------------- | :------ | :------------------------------------------------------------------------------------------------------------------------- |
-| `allowed_classes`    | Array   | List of permitted classes (e.g. `["warrior"]` or `["mage", "wizard"]`). Empty = all classes.                               |
-| `allowed_races`      | Array   | List of permitted races (e.g. `["elf"]`). Empty = all races.                                                               |
-| `min_level`          | Integer | Minimum character level required. If under-leveled, engine prints: _"You are not experienced enough to use that ability."_ |
-| `min_skill_ranks`    | Table   | Required practice ranks: `{ "two_handed" = 50 }`.                                                                          |
-| `allowed_stances`    | Array   | Required fighting stances: `["defensive"]`.                                                                                |
-| `in_combat_only`     | Bool    | If true, skill can only be used while in combat.                                                                           |
-| `out_of_combat_only` | Bool    | If true, skill can only be used outside combat.                                                                            |
+| Field                | Type    | Required | Description                                                                                     |
+| -------------------- | ------- | -------- | ----------------------------------------------------------------------------------------------- |
+| `id`                 | String  | Yes      | Unique skill identifier.                                                                        |
+| `name`               | String  | Yes      | Display name.                                                                                   |
+| `description`        | String  | Yes      | In-game description.                                                                            |
+| `skill_type`         | String  | Yes      | `combat`, `magic`, `craft`, `lore`, `physical`, `social`.                                       |
+| `max_rank`           | Integer | Yes      | Maximum learnable rank.                                                                         |
+| `level_requirement`  | Integer | No       | Minimum character level.                                                                        |
+| `cooldown_secs`      | Integer | No       | Cooldown duration in seconds.                                                                   |
+| `cast_time_ms`       | Integer | No       | Cast time in milliseconds (interrupted by taking damage).                                       |
+| `targeting`          | Table   | No       | `{ type = "selftarget" \| "single" \| "room" \| "area", value = ... }`.                         |
+| `cost`               | Table   | No       | `{ type = "none" \| "stamina" \| "mana" \| "energy" \| "psi" \| "gold" \| "xp", value = ... }`. |
+| `effect`             | Table   | No       | Effect variant: `damage`, `heal`, `buff`, `debuff`, `teleport`, `script`, or `spawn`.           |
+| `allowed_classes`    | Array   | No       | Permitted classes (empty = all).                                                                |
+| `allowed_races`      | Array   | No       | Permitted races (empty = all).                                                                  |
+| `requires_skill`     | String  | No       | Prerequisite skill ID (checked for DAG cycles).                                                 |
+| `must_train`         | Bool    | No       | Requires visiting a trainer to learn/advance.                                                   |
+| `trainer_types`      | Array   | No       | Trainer categories that can teach this skill.                                                   |
+| `use_while_fighting` | Bool    | No       | Whether usable during combat.                                                                   |
+| `use_while_sitting`  | Bool    | No       | Whether usable while sitting/resting.                                                           |
+| `script`             | String  | No       | Rhai script path relative to `content/scripts/`.                                                |
+| `params`             | Table   | No       | Optional string key-value parameters.                                                           |
 
 ---
 
-### Passive Traits (`PassiveDef`)
+### Passive Traits
 
-Stored in `content/passives/<passive_id>.toml`. Passives are always-active traits granted by race, class, equipment, or spells.
+Stored in `content/passives/<passive_id>.toml`.
 
 ```toml
-id = "toughness"
-name = "Toughness"
-description = "Increases maximum hit points."
+id = "dwarven_resilience"
+name = "Dwarven Resilience"
+description = "Hardened by stone and mountain air."
 
-# Effect type: "stat_bonus", "grant_skill", "trigger"
-effect_type = "stat_bonus"
-
-# Stat modification (for effect_type = "stat_bonus")
-stat = "constitution"
-amount = 2
-
-# Skill granted (for effect_type = "grant_skill")
-grant_skill = "shield_block"
-
-# Trigger parameters (for effect_type = "trigger")
-trigger_chance = 20
-duration = 30
-cooldown = 60
+[[effects]]
+effect_type = "stat"
+target = "constitution"
+amount = 1
 ```
 
-| Field            | Type    | Default | Description                                        |
-| ---------------- | ------- | ------- | -------------------------------------------------- |
-| `id`             | String  | —       | Unique passive identifier.                         |
-| `name`           | String  | —       | Display name.                                      |
-| `description`    | String  | —       | Description of the passive effect.                 |
-| `effect_type`    | String  | —       | `stat_bonus`, `grant_skill`, or `trigger`.         |
-| `stat`           | String  | —       | Attribute/skill name to modify (for `stat_bonus`). |
-| `amount`         | Integer | `0`     | Modifier value.                                    |
-| `grant_skill`    | String  | —       | Skill ID granted by this passive.                  |
-| `trigger_chance` | Integer | `0`     | Percentage chance to fire (for `trigger` type).    |
-| `duration`       | Integer | `0`     | Effect duration in seconds (0 = permanent).        |
-| `cooldown`       | Integer | `0`     | Cooldown between triggers in seconds.              |
+| Field         | Type   | Description                                          |
+| ------------- | ------ | ---------------------------------------------------- |
+| `id`          | String | Unique passive identifier.                           |
+| `name`        | String | Display name.                                        |
+| `description` | String | Description shown to players.                        |
+| `effects`     | Array  | Array of `{ effect_type, target, amount? }` entries. |
+| `params`      | Table  | Optional string key-value parameters.                |
 
 ---
 
-### Quests (`QuestDef`)
+### Quests
 
-Quests define narrative tasks that players can perform for rewards (experience, gold, item templates, faction standings).
+Stored in `content/quests/<quest_id>.toml`.
 
-| Field               | Type    | Description                                                                                             |
-| ------------------- | ------- | ------------------------------------------------------------------------------------------------------- |
-| `id`                | String  | Unique quest identifier (e.g. `save_the_sheep`).                                                        |
-| `name`              | String  | User-facing quest title.                                                                                |
-| `description`       | String  | In-game quest journal description.                                                                      |
-| `level_requirement` | Integer | Minimum player level required to start the quest. Default `0`.                                          |
-| `repeatable`        | Boolean | If true, the player can repeat the quest after completion. Default `false`.                             |
-| `auto_complete`     | Boolean | If true, completes instantly when all objectives are met without turning in to an NPC. Default `false`. |
-| `giver_npc`         | String  | Optional template ID of the NPC who offers this quest.                                                  |
-| `turn_in_npc`       | String  | Optional template ID of the NPC to whom this quest must be turned in.                                   |
-| `prerequisites`     | Array   | List of quest IDs that must be completed before accepting this quest.                                   |
-| `objectives`        | Array   | List of quest objectives (e.g. `Kill`, `Gather`, `Deliver`, `Explore`, `Talk`).                         |
-| `rewards`           | Section | Rewards paid out on completion (XP, Gold, Items, Faction adjustments).                                  |
-| `scripts`           | Section | Path to scripts triggered on `on_accept`, `on_update`, and `on_complete`.                               |
+| Field               | Type    | Required | Description                                                                                                      |
+| ------------------- | ------- | -------- | ---------------------------------------------------------------------------------------------------------------- |
+| `id`                | String  | Yes      | Unique quest identifier.                                                                                         |
+| `name`              | String  | Yes      | Player-facing quest title.                                                                                       |
+| `description`       | String  | Yes      | Quest journal description.                                                                                       |
+| `level_requirement` | Integer | No       | Minimum level (default `0`).                                                                                     |
+| `repeatable`        | Bool    | No       | Allow repeating after completion (default `false`).                                                              |
+| `auto_complete`     | Bool    | No       | Complete immediately when all objectives are met (default `false`).                                              |
+| `giver_npc`         | String  | No       | Mob template ID of the quest giver.                                                                              |
+| `turn_in_npc`       | String  | No       | Mob template ID for quest turn-in.                                                                               |
+| `prerequisites`     | Array   | No       | Quest IDs required before accepting.                                                                             |
+| `objectives`        | Array   | Yes      | Objective tables (see below).                                                                                    |
+| `rewards`           | Section | Yes      | `xp`, `gold`, `[[rewards.items]]` (`item_template_id`, `count`), `[[rewards.faction]]` (`faction_id`, `amount`). |
+| `scripts`           | Section | No       | Optional `on_accept`, `on_update`, and `on_complete` Rhai script paths.                                          |
+| `params`            | Table   | No       | Optional string key-value parameters.                                                                            |
 
-#### Objective Types
+**Objective types:**
 
 - **Kill**: `{ type = "Kill", mob = "wolf", count = 3 }`
 - **Gather**: `{ type = "Gather", item = "wolf_pelt", count = 2 }`
 - **Deliver**: `{ type = "Deliver", item = "old_letter", npc = "mayor" }`
-- **Explore**: `{ type = "Explore", room = "midgaard.temple_altar" }`
+- **Explore**: `{ type = "Explore", room = "midgaard:temple_altar" }`
 - **Talk**: `{ type = "Talk", npc = "old_hermit" }`
 
 ---
 
-### Factions (`FactionDef`)
+### Factions
 
-Factions track players' reputations with in-game organizations or groups. Faction standings affect NPC aggressiveness and merchant prices.
+Stored in `content/factions/<faction_id>.toml`.
 
-| Field               | Type    | Description                                                                           |
-| ------------------- | ------- | ------------------------------------------------------------------------------------- |
-| `id`                | String  | Unique faction identifier (e.g. `town_guard`).                                        |
-| `name`              | String  | User-facing faction name.                                                             |
-| `description`       | String  | Description of the faction's purpose/lore.                                            |
-| `starting_standing` | Integer | Default reputation score for players. Default `0`.                                    |
-| `min_standing`      | Integer | Minimum possible reputation score. Default `-1000`.                                   |
-| `max_standing`      | Integer | Maximum possible reputation score. Default `1000`.                                    |
-| `ranks`             | Array   | List of ranks mapped to standings thresholds (e.g. `Neutral`, `Friendly`, `Hostile`). |
-| `relationships`     | Map     | Inter-faction propagation multipliers.                                                |
-| `aggro_below`       | Integer | Reputation threshold below which faction members automatically attack the player.     |
+| Field               | Type    | Required | Description                                                                  |
+| ------------------- | ------- | -------- | ---------------------------------------------------------------------------- |
+| `id`                | String  | Yes      | Unique faction identifier.                                                   |
+| `name`              | String  | Yes      | Display name.                                                                |
+| `description`       | String  | Yes      | Faction lore description.                                                    |
+| `starting_standing` | Integer | Yes      | Default reputation score for new characters.                                 |
+| `min_standing`      | Integer | No       | Minimum reputation score (default `-10000`).                                 |
+| `max_standing`      | Integer | No       | Maximum reputation score (default `10000`).                                  |
+| `ranks`             | Array   | Yes      | `[[ranks]]` entries with `name` and `threshold`.                             |
+| `relationships`     | Map     | No       | Inter-faction propagation multipliers keyed by other faction ID.             |
+| `aggro_below`       | Integer | Yes      | Standing threshold below which faction NPCs automatically attack the player. |
 
 ---
 
-### Shops (`ShopTemplate`)
+### Shops
 
-Stored under `content/shops/`. A shop is attached to an NPC through the mob's `shop` field. The mob's `faction` determines which reputation tier applies to shoppers (see `price_mods` below).
+Stored in `content/shops/<shop_id>.toml`. Attached to an NPC via the mob's `shop` field. The mob's `faction` selects the active `price_mods` rank tier.
 
 ```toml
 id = "elias_wares"
 name = "Elias's General Store"
-
-buy_rate = 0.5    # Fraction of value the shop pays when buying from players
-sell_rate = 1.5   # Multiplier on value applied to prices players pay
-restock_secs = 300  # Seconds between automatic restocks of stock counts
-
-# Item types/subtypes the shop will buy back from players (empty = buys nothing)
+buy_rate = 0.5
+sell_rate = 1.5
+restock_secs = 300
 buy_types = ["potion"]
 
-# Price multiplier per faction rank (keys must match the faction's `ranks`)
 [price_mods]
 Adored = 0.85
 Friendly = 0.95
 Neutral = 1.0
 Hostile = 1.5
 
-# Haggling knobs (string values)
 [params]
-haggle_floor = "0.75"          # Vendor accepts nothing below this fraction of asking
-insult_floor = "0.60"          # Offers below this are refused as insulting
-haggle_rounds = "4"            # Counter-offer rounds before the vendor gives up
-haggle_cooldown_secs = "300"   # Cooldown between haggling attempts per item
+haggle_floor = "0.75"
+insult_floor = "0.60"
+haggle_rounds = "4"
+haggle_cooldown_secs = "300"
 
 [[inventory]]
-item = "healing_salve"   # Item template ID
-count = 10               # Restock target count
-price = 30               # Asking price in copper (overrides value × sell_rate)
-
-[[inventory]]
-item = "torch"
-count = 25
-price = 3
+item = "healing_salve"
+count = { min = 2, max = 5 }
+price = 0    # 0 uses item's base value; non-zero overrides base copper price before sell_rate × rep_mult
 ```
 
-| Field          | Type    | Default | Description                                                                                                     |
-| -------------- | ------- | ------- | --------------------------------------------------------------------------------------------------------------- |
-| `id`           | String  | —       | Unique shop identifier.                                                                                         |
-| `name`         | String  | —       | Shop display name.                                                                                              |
-| `buy_rate`     | Number  | —       | Fraction of base value the shop pays when buying from players.                                                  |
-| `sell_rate`    | Number  | —       | Multiplier on base value applied to prices players pay to buy.                                                  |
-| `restock_secs` | Integer | —       | Seconds between automatic restocks of stock counts.                                                             |
-| `inventory`    | Array   | `[]`    | Stock entries: `item` (template ID), `count` (restock target), `price` (copper; defaults to value × sell_rate). |
-| `buy_types`    | Array   | `[]`    | Item types/subtypes the shop buys back from players. Empty means the shop buys nothing.                         |
-| `price_mods`   | Map     | `{}`    | Price multiplier per faction rank, keyed by rank name (e.g. `Neutral`).                                         |
-| `params`       | Map     | `{}`    | Haggling knobs: `haggle_floor`, `insult_floor`, `haggle_rounds`, `haggle_cooldown_secs`.                        |
+| Field          | Type    | Description                                                                                              |
+| -------------- | ------- | -------------------------------------------------------------------------------------------------------- |
+| `id`           | String  | Unique shop identifier.                                                                                  |
+| `name`         | String  | Shop display name.                                                                                       |
+| `buy_rate`     | Number  | Fraction of base value paid when buying from players.                                                    |
+| `sell_rate`    | Number  | Multiplier applied to the base copper price when selling to players.                                     |
+| `restock_secs` | Integer | Seconds between automatic restocks.                                                                      |
+| `inventory`    | Array   | `item` (template ID), `count` (`{ min, max }` table), `price` (required integer; `0` uses item `value`). |
+| `buy_types`    | Array   | Item types/subtypes bought back from players (empty = buys nothing).                                     |
+| `price_mods`   | Map     | Price multiplier per faction rank (defaults to `1.0` if no match).                                       |
+| `params`       | Map     | Haggling knobs: `haggle_floor`, `insult_floor`, `haggle_rounds`, `haggle_cooldown_secs`.                 |
 
-If no `price_mods` entry matches a player's current rank, Neutral pricing (1.0) is assumed.
+---
+
+### Races
+
+Stored in `content/races/<race_id>.toml`.
+
+- Core fields: `id`, `name`, `description`, `[attributes]` (full names, default `10`), `allowed_classes`, `allowed_alignments`, `racial_abilities` (passive IDs), `age_default` (default `20`), `age_max` (default `100`), optional `[unarmed_attack]`, optional `params`.
+- `[allowed_genders.<key>]`: `subject`, `object`, `possessive` pronoun strings.
+- `[appearance_bounds]`: `height_min`/`height_max`, `weight_min`/`weight_max`, `allowed_builds`, `allowed_hair_colors`, `allowed_eye_colors`, `allowed_skin_tones`.
+
+---
+
+### Classes
+
+Stored in `content/classes/<class_id>.toml`.
+
+- Core fields: `id`, `name`, `description`, `prestige` (bool), `hit_die` (default `8`), `[attribute_mods]`, `bab` (`full`/`medium`/`poor`), `fort_save`/`ref_save`/`will_save` (`good`/`poor`), `allowed_races`, `allowed_alignments`, `auto_skills`, `skill_pool`, `starting_skill_slots` (default `3`), `starting_items`, `[starting_gold]` (`copper`, `silver`, `gold`, `platinum`), `params`.
+- `deity_policy`: `"any"`, `"none"`, `"required"`, or `{ subset = ["deity_a", "deity_b"] }`.
+- `[prestige_gate]` (for prestige classes): `requires_class`, `requires_skills`, `requires_race`, `requires_alignment`, `requires_quest`, `requires_faction`, `requires_level`.
+
+---
+
+### Deities
+
+Stored in `content/deities/<deity_id>.toml`.
+
+- Fields: `id`, `name`, `description`, `alignment`, `symbol`, `favored_weapon`, `tenets`, `domains`, `allowed_races`, `allowed_classes`, `allowed_alignments`, `params`.
+- `[prayer_effect]`: `buff_id`, `duration_secs`, `cooldown_secs`, `description`.
+
+---
+
+### Crafting Recipes
+
+Stored in `content/recipes/<recipe_id>.toml` (optional directory).
+
+- Fields: `id`, `name`, `description`, `station`, `[skill_requirement]` (`id`, `rank`), `difficulty`, `[[materials]]` (`template_id`, `quantity`), `[result]` (`template_id`, `quantity`), `success_chance`, `quality_scaling`, optional `script`.
+
+---
+
+### Social Emotes (`socials.toml`)
+
+Stored at `content/socials.toml` as a table keyed by social ID. Each entry supports `name`, `char_no_target`, `room_no_target`, `char_self`, `room_self`, `char_target`, `room_target`, and `target_char`.
+
+Pronoun tokens: `$n`/`$N` (actor/target name), `$m`/`$M` (him/her/them), `$s`/`$S` (his/her/their), `$o`/`$O` (he/she/they).
+
+---
+
+### Weather (`weather.toml`)
+
+Stored at `content/weather.toml`.
+
+- `[conditions.<id>]`: `name`, `description`, `severity` (`minor`/`severe`), `condition_type` (`base`/`modifier`), and `[conditions.<id>.effects]` (`damage_fire`, `damage_lightning`, `ranged_accuracy`, `ranged_accuracy_pct`, `ranged_attack`, `dexterity`, or any `damage_<type>` modifier).
+- `[seasons.<season>]`: `available = [...]` list of condition IDs.
+- `[zones.<zone>.<season>]`: Probability weight map for each weather condition.
+
+---
+
+### Text Assets (`motd.txt` & `banner.txt`)
+
+- `content/motd.txt` — Message of the Day shown after login (supports color tags, hot-reloaded on save).
+- `content/banner.txt` — Pre-login welcome banner displayed on initial connection (hot-reloaded on save).
 
 ---
 
@@ -769,71 +737,89 @@ If no `price_mods` entry matches a player's current rank, Neutral pricing (1.0) 
 
 Items have two independent tier axes:
 
-- **Rarity** (`rarity`) — how unusual the item is: `common`, `uncommon`, `rare`, `epic`, `legendary`, `artifact`. Rarity determines how many affixes an item can roll when spawned as loot, and its display color.
-- **Quality** (`quality`) — craftsmanship of the individual item: `poor`, `standard`, `fine`, `masterwork`. A purely descriptive/price modifier; a masterwork common item and a poor rare item are both valid.
+- **Rarity** (`rarity`): `common`, `uncommon`, `rare`, `epic`, `legendary`, `artifact` (random loot currently rolls `common` through `legendary`, with 0–4 affixes).
+- **Quality** (`quality`): `poor`, `standard`, `fine`, `masterwork` (craftsmanship tier).
 
-#### Rarity Tiers & Affix Counts
+| Tier      | Max Affixes |
+| --------- | ----------- |
+| Common    | 0           |
+| Uncommon  | 1           |
+| Rare      | 2           |
+| Epic      | 3           |
+| Legendary | 4           |
 
-| Tier      | Max Affixes | Color  |
-| --------- | ----------- | ------ |
-| Common    | 0           | White  |
-| Uncommon  | 1           | Green  |
-| Rare      | 2           | Blue   |
-| Epic      | 3           | Purple |
-| Legendary | 4           | Orange |
-
-#### Affix Templates (`AffixDef`)
+#### Affix Templates
 
 Stored in `content/affixes/<affix_id>.toml`.
 
 ```toml
 id = "of_might"
-name = "Might"
+name = "of Might"
 description = "+2 Strength"
 type = "suffix"                # prefix or suffix
-stat = "strength"              # target attribute to modify
-amount = "2"                   # modifier value
-quality_min = "uncommon"       # minimum item rarity required to roll this affix
-slot = ["weapon", "torso"]     # item slots eligible for this affix
-weight = 5                     # relative selection weight
+stat = "strength"              # target stat name (or use `element` for elemental damage)
+amount = "2"                   # integer or dice notation (e.g. "1d6")
+quality_min = "uncommon"       # minimum rarity required to roll this affix
+slot = ["weapon", "torso"]     # eligible slots
+weight = 5                     # relative selection weight (default 1)
 ```
 
-When loot drops, the system selects random affixes compatible with the item's slot and rolls them up. Prefix names prepend to the item name, and suffix names append (prefixed with "of"). For example, a "steel shortsword" might roll "Keen steel shortsword of Might". Affix modifiers are applied directly to the item's stat profile.
+Include `"of "` directly in suffix `name` values (the engine does not auto-prepend `"of "`). When inspected with `examine`, rolled affixes are displayed in brackets alongside the item name (`[affix1 affix2] <item>`). Elemental damage affixes use `element` (e.g. `"cold"`) with dice notation in `amount` (e.g. `"1d6"`). Optional `params` table is supported.
 
-Builders (`AccessLevel::Builder` and above) inspect and edit the world in-game using OLC commands. On a running server, **all content-mutating OLC commands require entering Builder Preview mode first** (`@preview enter`) and write exclusively to `content/.staging/` without affecting live players, live `WORLD`, live `TEMPLATES`, or SQLite persistence until committed.
+---
 
-- `@preview <enter|exit|reload|status>` — Enter or exit the isolated Builder Preview realm (shows a `[PREVIEW]` prompt), reload the preview world from committed + `.staging/` after external/MCP edits, or inspect current staging diff/revision status.
-- `@area <create|list|edit|delete|reset|save>` — Manage area templates (`create`/`edit`/`delete`/`save` require preview mode and stage into `.staging/`).
-- `@dig <direction> <room_id> <room_name>` — Digs a new room and bidirectional exit (requires preview mode; stages new room and updated current room). Refused when standing in the Void.
-- `@link <direction> <target_room_key>` — Creates an exit link from the current room (requires preview mode; refused in or to the Void).
-- `@unlink <direction>` — Removes an exit in the specified direction (requires preview mode; refused in the Void).
-- `@set <self|room|target> <field> <value>` — Modifies properties; room property edits (`name`, `desc`, `flag`, `tag`) require preview mode and stage the room TOML. The Void cannot be modified.
-- `@desc [show|raw|edit|set <text>|<text>]` — Inspects or updates the current room description. Use `show` to view formatted text, `raw` to inspect raw color tags, `edit` to launch the multi-line editor (`.` to save, `/q` to abort, `/l` list, `/r` replace, `/d [n]` delete line, `/c` clear, `/h` help), or `set <text>` for a quick inline update (edits require preview mode and stage the room TOML).
-- `@room delete [room_key]` — Deletes a room (requires preview mode and stages deletion).
-- `@portal <list|show|create|desc|room_desc|delete> ...` — Manages room portals (requires preview mode; refused in or targeting the Void). Portals render their `room_desc` inline with room prose rather than a separate `"Portals:"` list; mark a portal with `flags = ["hidden"]` to keep it out of room descriptions while still allowing players to `look <keyword>` and `enter <keyword>`.
-- `@mob <list|show|desc|create|set|spawn|delete> ...` — Manages mob templates and test spawns (`desc` supports `show`/`raw`/`edit` and template edits require preview mode, staging `mobs/<id>.toml`).
-- `@item <list|show|desc|create|set|delete> ...` — Manages item templates in preview mode (`desc` supports `show`/`raw`/`edit`), staging into `.staging/items/`. Use item flags `"unlisted"` or `"scenery"` to hide narrative prop items from the room floor list and `get all` while keeping them inspectable with `look <item>`.
-- `@load <template_id> [count] [player]` (alias: `@spawn`) — Spawns an item into your inventory (or a target player's inventory) or a mob into the current room (uses preview templates when in preview mode).
+## In-Game Builder (OLC) Commands
 
-> **Unarmed Attacks:** Both mobs and races support an optional `[unarmed_attack]` section in their TOML template with `damage`, `damage_type`, `verb_first` (e.g. `"scratch"`), `verb_third` (e.g. `"scratches"`), optional `instrument` (e.g. `"claws"`), and optional `speed`. This replaces synthetic natural-weapon items and is also used whenever a character or mob is disarmed.
+Builders and higher staff inspect and edit the world in-game using OLC commands. On a running server, **all content-mutating OLC commands require entering Builder Preview mode first** (`@preview enter`) and write exclusively to `content/.staging/` without affecting live players or committed files until published.
 
-- `@validate [area_id]` — Runs full cross-reference validation on the active registry (preview or live), or a single area.
+### Preview & World Building (Builder+)
+
+- `@preview <enter|exit|reload|status>` — Enter or exit the isolated Builder Preview world (`[PREVIEW]` prompt), reload from committed + `.staging/`, or inspect staging diff/revision status.
+- `@area <create|list|edit|delete|reset|save|desc>` — Manage area templates (`desc <area_id> [show|raw|edit]`; mutations require preview mode).
+- `@dig <direction> <room_id> <room_name>` — Digs a new room and bidirectional exit (preview mode; refused in the Void).
+- `@link <direction> <target_room_key>` — Links an exit from the current room (preview mode; refused in or to the Void).
+- `@unlink <direction>` — Removes an exit (preview mode; refused in the Void).
+- `@set <self|room|target> <field> <value>` — Modifies properties (room edits require preview mode; refused in the Void).
+- `@desc [show|raw|edit|set <text>|<text>]` — Views or edits the current room description. The multi-line editor supports `.` (save), `/q` or `@q` (cancel), `/l` (raw list), `/r` (rendered color preview), `/d [n]` (delete line), `/c` (clear), and `/h` (help), capped at 50 lines / 8,192 bytes.
+- `@room delete [room_key]` — Deletes a room (preview mode).
+- `@portal <add|remove|hide|show|list|desc|room_desc>` — Manages room portals. `list` and `desc|room_desc <name> [show|raw]` are read-only and work outside `@preview`; mutating subcommands (`add`, `remove`, `hide`, `show`, `desc|room_desc edit|<text>`) require preview mode and refuse the Void. Mark portals `flags = ["hidden"]` to omit them from room prose while allowing `look <keyword>` / `enter <keyword>`.
+- `@mob <add|remove|desc|edit>` — Spawns/despawns mobs in the room or edits mob template descriptions/fields (template edits require preview mode).
+- `@item <create|desc|edit|delete>` — Creates, edits, or deletes item templates in preview mode (`desc` supports `show`/`raw`/`edit`).
+- `@load <item|mob> <template_id> [count] [player]` (alias: `@spawn`) — Spawns items (count 1–20; targeting another player requires Immortal+) or mobs (count 1–10).
+- `@validate [area_id]` — Reports fatal cross-reference errors on the active registry (preview or live).
+- `@report <list [open|closed]|view <id>|close <id> [notes]|reply <id> <message>>` — Manages player bug/idea/typo/complaint reports.
+- `immtalk` (alias: `imm`), `wizwho`, `wizin`, `holylight` — Staff communication and visibility controls (see [Immortal Guide](immortal_guide.md)).
+
+### Other `@` Staff Commands
+
+- `@locate [item|mob|player|room] <query>` — Searches the world for matching entities (Immortal+).
+- `@starter <player|self> [class_id]` — Grants starter equipment/setup (Immortal+).
+- `@teleport <player> <area:room_id|target_player>` — Teleports a player (Immortal+).
 - `@award <xp_amount>` — Grants XP to yourself (Admin).
+
+There are no in-game `@commit` or `@discard` commands; publishing or discarding staged `.staging/` edits is performed through MCP (`content_commit`, `content_discard`), `/ws/rpc`, or Spade.
 
 ---
 
 ## Validation and Integrity Checks
 
-To prevent crashes and gameplay glitches, the engine runs a **Cross-Reference Validation Pipeline** during startup via the `validate_all` MCP tool, and per-area via `validate_area`.
+The engine validates content on startup, via `oxide-server --validate-content`, and through the MCP `validate` (full errors + warnings) and `validate_content_dag` tools.
 
-Validation checks verify:
+**Fatal errors** (block startup/commit):
 
-1. **Broken Links**: Exits and portals must point to valid rooms (`area_id.room_id`).
-2. **Missing Templates**: Mobs and items must reference valid race, class, and set definitions.
-3. **Attribute Bounds**: Attributes, ages, heights, and weights must lie within constraints set by the target race template.
-4. **Prerequisites Integrity**: Skills prerequisites are checked for circular dependencies via `validate_content_dag`.
-5. **Deity Policies**: Deity requirements on classes and alignments must be valid.
-6. **Skill Gates**: Item and weapon `requires_skill` definitions must reference valid skill IDs in the skills registry.
+- Invalid TOML syntax or unsupported `format_version`.
+- Broken exit, portal, spawn, room content, quest (`Explore`), or mob patrol/wander room references (including non-adjacent consecutive patrol steps).
+- Missing referenced templates (races, classes, sets, shops, factions, skills, loot items, quest NPCs/items/factions, prerequisites, container `key_template_id`, consumable `depleted_template`).
+- Invalid `item_type`, `rarity`, `quality`, `weapon.hands`, negative `armor.base`, or canonical stat names on skills, sets, non-elemental affixes, and passives.
+- Invalid class/item/mob constraints (class `auto_skills`/`skill_pool`/`starting_items` mismatches, non-prestige class `level_requirement > 1` starting items, mob equipment slot mismatch, two-handed weapon + shield conflict).
+- Circular skill prerequisite dependencies (`validate_content_dag`).
+
+**Non-fatal warnings**:
+
+- Armor items (`item_type = "armor"`) missing an `[armor]` section.
+- Class skills whose `allowed_races` excludes a race allowed by the class.
+- Zero spawn points across all areas (new characters fall back to the Void).
+- Spatial geometry warnings (mismatched exit distances, non-opposite return exits, overlapping same-area 3D coordinates — suppressed by `non_euclidean`).
 
 ---
 
@@ -841,8 +827,8 @@ Validation checks verify:
 
 Local `.toml` template hot-reloading is **disabled** so live player state, items, and room entities never drift out of sync with disk edits. Instead, publishing follows two paths:
 
-- **Local disk edits / MCP offline mode**: Edit TOML files under `content/`, validate (`oxide-mcp` `validate` or `oxide-server --validate-content`), and **restart the game server** to load the updated templates. (Rhai scripts, `content/motd.txt`, and `content/banner.txt` still hot-reload automatically when saved.)
-- **Live server workflow (MCP online mode & in-game `@preview`)**:
-  1. Both MCP writes (`content.write` / `content.delete`) and in-game `@preview` OLC edits write into `content/.staging/` rather than committed files or live memory.
-  2. Builders walk and test uncommitted changes in-game via `@preview enter` / `@preview reload`.
-  3. An Immortal+ commits `HotSafe` changes (or an Admin commits `RestartRequired` deletions/structural template edits) via MCP `content_commit` (or `/ws/rpc` `content.commit`). `HotSafe` edits reconcile live without a restart; `RestartRequired` edits promote to disk and mark the server `pending_restart`.
+- **Local disk edits / MCP offline mode:** Edit TOML files under `content/`, validate (`oxide-mcp` `validate` or `oxide-server --validate-content`), and **restart the game server** to load the updated templates. (Rhai scripts, `content/motd.txt`, and `content/banner.txt` hot-reload automatically when saved.)
+- **Live server workflow (MCP online mode & in-game `@preview`):**
+  1. Both MCP writes and in-game `@preview` OLC edits write into `content/.staging/` rather than committed files or live memory.
+  2. Builders test uncommitted changes in-game via `@preview enter` / `@preview reload`.
+  3. Staff commit hot-safe changes (or Admins commit structural/deletion changes that require a restart) via MCP `content_commit`, `/ws/rpc`, or Spade. Deletions are checked for database referential integrity before committing. Structural/delete commits promote to disk and flag the server as pending restart.

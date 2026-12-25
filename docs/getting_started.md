@@ -1,6 +1,6 @@
 # Getting Started Guide
 
-Welcome to Oxide MUD! This guide will walk you through the process of installing the server, configuring the database, starting the engine, and connecting your first client.
+Welcome to Oxide MUD! This guide will walk you through installing the server, configuring it, starting the engine, and connecting your first client.
 
 ---
 
@@ -25,16 +25,14 @@ Run Docker Compose from within the extracted folder:
 docker compose up -d --build
 ```
 
-_(If you are using Docker Compose v1, use `docker-compose up -d --build` instead.)_
+This builds a lightweight runtime image using the bundled precompiled server binary (running as the non-root `oxide` user inside the container) and mounts your local directory for persistent data:
 
-This automatically builds a lightweight runtime image using the bundled precompiled server binary and mounts your local directory for persistent data:
+- `server.toml` → `/app/server.toml` (Server configuration)
+- `content/` → `/app/content/` (Game world templates, zones, and rooms)
+- `data/` → `/app/data/` (SQLite game database and backups)
+- `logs/` → `/app/logs/` (Server logs)
 
-- `server.toml` &rarr; `/app/server.toml` (Server configuration)
-- `content/` &rarr; `/app/content/` (Game world templates, zones, and rooms)
-- `data/` &rarr; `/app/data/` (SQLite game database and player data)
-- `logs/` &rarr; `/app/logs/` (Server logs)
-
-The container exposes port **4000** for direct MUD Telnet traffic and port **8080** for the REST API and WebSocket connections.
+The container exposes port **4000** on all interfaces (`4000:4000`) for direct MUD Telnet traffic, and binds port **8080** strictly to host loopback (`127.0.0.1:8080:8080`) for the REST API and WebSocket connections.
 
 ### Useful Docker Commands
 
@@ -60,7 +58,7 @@ The container exposes port **4000** for direct MUD Telnet traffic and port **808
 
 ## 2. Alternative: Native Host Installation
 
-For Linux hosts where you prefer running directly on bare metal or managing services via systemd, you can use the bundled installer script.
+For Linux hosts where you prefer running directly on bare metal or managing services via systemd, use the bundled installer script.
 
 ### Step 1: Run the Interactive Installer
 
@@ -70,14 +68,14 @@ From the unpacked archive folder, run:
 ./install.sh
 ```
 
-By default, the installer places files into `~/.oxidemud` (or `/opt/oxide` when run as root). It handles path setup, binary symlinks, and optional systemd service creation.
+By default, the installer places files into `~/.oxidemud` (resolving to the invoking user's home directory under `sudo`, or `/root/.oxidemud` when run directly as root). Pass `--install-dir /opt/oxide` to choose a custom path. The installer handles path setup, binary symlinks, and optional systemd service creation.
 
 ### Step 2: Launching the Native Binary
 
-Start the game server directly from the command line:
+Start the game server directly from the command line (using your chosen install directory):
 
 ```bash
-/opt/oxide/bin/oxide-server --base-dir /opt/oxide
+~/.oxidemud/bin/oxide-server --base-dir ~/.oxidemud
 ```
 
 Or if you installed systemd services:
@@ -93,7 +91,7 @@ sudo systemctl status oxide
 
 > See the [Server Administration Guide](server_admin.md) for detailed configuration documentation.
 
-The server configuration resides in `server.toml` (in your unpacked directory for Docker, or in `/opt/oxide/server.toml` / `~/.oxidemud/server.toml` for native host installs). You can configure your realm name/version, client limits, logging, API/WebSocket settings, and game time:
+The server configuration resides in `server.toml` (in your unpacked directory for Docker, or in `<install-dir>/server.toml` for native host installs). You can configure your realm name/version, client limits, logging, API/WebSocket settings, shutdown delay cap, and game time:
 
 ```toml
 # server.toml configuration example
@@ -104,11 +102,11 @@ max_clients = 256
 
 [logging]
 retention_days = 5
-rotation = "daily"
+rotation = "daily"    # "daily", "hourly", or "never"
 log_level = "info"
 ```
 
-When running with Docker, edits to `server.toml` take effect with a container restart:
+When running with Docker, edits to `server.toml` take effect after a container restart:
 
 ```bash
 docker compose restart oxide-server
@@ -129,24 +127,32 @@ OxideMUD supports Telnet for player sessions and authenticated WebSockets (`/ws/
   telnet localhost 4000
   ```
 - **Spade TUI World Builder & Live Dashboard:**
+  Online Builder mode requires a `spade`-scoped API key for an `Immortal+` account (generate one from the server console with `apikey generate <username> --scope spade`):
   ```bash
-  ./bin/spade connect ws://localhost:8080/ws/spade
+  ./bin/spade connect ws://localhost:8080/ws/spade --api-key <API_KEY>
   ```
-  _(If installed to your PATH, run `spade connect ws://localhost:8080/ws/spade`)_
+  _(Or save the key in `~/.config/spade/config.toml`; see the [Spade Manual](spade_manual.md).)_
 - **WebSocket Game Client (`/ws/play` — Planned):**
-  Browser-based `/ws/play` game session wiring is planned for Phase 6 (the endpoint currently echoes frames only; use Telnet to play).
+  Browser-based `/ws/play` game session wiring is not yet mounted on the server; use Telnet to play.
+
+### Accounts, Character Selection & Character Creation
+
+- **Accounts:** Account usernames (3–20 characters: letters, digits, `_`, `-`) and character names are matched case-insensitively while preserving your chosen capitalization. Passwords must be at least 8 characters. Creating a new account signs you directly into Character Selection. Press Enter on a blank password prompt to back out or cancel cleanly.
+- **Limits & Takeover:** Non-staff accounts are capped at 10 characters, and reserved names in `content/reserved_names.toml` are blocked. Logging into a regular account from a second client disconnects the previous session (Immortal+ staff may log into multiple different characters concurrently).
+- **Character Selection:** Shows each character's display name, level, current location, and online/linkdead status. Available commands include `<num>` / `play <num>`, `create`, `delete <num>` (requires typing the character's name to confirm), `password`, `motd`, `who`, `logout`, `delaccount`, `help`, and `quit`.
+- **Character Creation:** Supports `back` and `cancel` across steps, picking options by number or name, qualitative `info <race|class|skill>` details, live character attribute preview during allocation (race offsets relative to 10 plus class modifiers and your chosen base values), an Appearance menu (`Customize`, `Accept`, or `Randomize`), a multi-line description editor (`/l`, `/r`, `/d [n]`, `/c`, `/h`, `.`), and section editing (`e <section>`) directly from the final summary.
 
 ---
 
 ## 5. Starting the MCP Server for AI Agents
 
-To enable AI assistant world building via the Model Context Protocol (MCP), run the bundled `oxide-mcp` service:
+To enable AI assistant world building via the Model Context Protocol (MCP), run the bundled `oxide-mcp` service. Online Mode connects over WebSocket JSON-RPC (`/ws/rpc`) and requires an API key (`--key`, `OXIDE_API_KEY`, or `mcp_config.toml`):
 
 - **Online Mode (Live WebSocket Connection to Running Server):**
   ```bash
-  ./bin/oxide-mcp --online
+  ./bin/oxide-mcp --online --key <API_KEY>
   ```
-  or connect to a custom WebSocket URL with an API key:
+  or connect to a custom WebSocket URL:
   ```bash
   ./bin/oxide-mcp --ws ws://localhost:8080/ws/rpc --key <API_KEY>
   ```

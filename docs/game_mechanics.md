@@ -1,89 +1,75 @@
 # Game Mechanics
 
-This document provides a reference for admins and world builders to understand the underlying mechanics, formulas, and systems that drive combat, equipment, and looting in the game engine.
+This document is a reference for admins and world builders covering the mechanics, formulas, and player-facing systems that drive combat, progression, exploration, economy, and social play in OxideMUD.
 
 ---
 
 ## Combat System
 
-Combat runs on a periodic **Combat Pulse (every 2 seconds)**. Each pulse, all engaged entities perform their attacks.
+Combat runs on a periodic **Combat Pulse (every 2 seconds)**. Each pulse, engaged combatants swing based on their weapon speed timer (minimum `0.5s` swing interval; fast weapons can strike more than once per pulse).
 
 ### 1. Attack Flow
 
-For each combat round:
-
-1. **Target Verification**: The system checks if the attacker and target exist, are alive, and are in the same room.
-2. **Hit Check**: The attacker rolls a `d20` to determine if the attack lands (see hit formula below).
-3. **Damage Calculation**: If the attack is a hit, the damage is calculated based on weapon/unarmed values, attributes, and styles (see damage formula below).
-4. **Resistances and Buffs**: The target's resistances modify the incoming damage amount.
-5. **Apply Damage**: The target's health is decremented. If health falls to 0 or below, death is triggered.
-6. **Death and Rewards**: On death, XP is awarded to the attacker, a corpse is spawned containing the victim's inventory/equipment, and the victim is despawned.
+1. **Target Verification:** Checks that attacker and target exist, are conscious/alive, in the same room, and allowed to fight (safe rooms block combat, and PvP is currently blocked for mortals).
+2. **Hit Check:** Rolls a `d20` and compares against the defender's Armor Class plus dodge bonuses.
+3. **Damage Calculation:** Calculates base damage, applies modifiers and resistances, and triggers post-hit elemental affix damage and durability wear.
+4. **Effects & Interruptions:** Taking damage interrupts active spellcasting. Active on-hit triggers and combat hooks fire for both sides.
+5. **Death & Rewards:** NPCs die at `HP <= 0`. Players fall unconscious at `HP <= 0` and die at `HP <= -10`.
 
 ### 2. To-Hit Formula
 
-To determine if an attack hits:
-\[ \text{Roll} + \text{Attacker Level} + \text{Strength Modifier} + \text{Dual Wield Penalty} \ge \text{AC} \]
+\[ \text{Roll} + \text{BAB} + \text{Strength Modifier} + \text{Attack Bonuses} + \text{Stance} + \text{Dual Wield Penalty} + \text{Modifiers} \ge \text{AC} + \text{Dodge} \]
 
-- **Roll**: A random integer from 1 to 20 (`fastrand::i32(1..=20)`).
-- **Attacker Level**: The level component of the attacking entity.
-- **Strength Modifier**: Derived from the attacker's strength attribute (using standard D&D-style modifier: `(Strength - 10) / 2` integer division).
-- **Dual Wield Penalty**: Applied only when dual-wielding (see Weapon Styles below).
-- **Armor Class (AC)**: The defender's Armor Class.
-
-#### Critical Hits & Automatic Misses
-
-- **Natural 1**: An attack roll of 1 automatically misses, regardless of modifiers.
-- **Natural 20 (Critical Hit)**: An attack roll of 20 automatically hits and deals **double damage** (total calculated damage is multiplied by 2).
+- **Roll:** Random integer from `1` to `20`.
+- **BAB (Base Attack Bonus):** Derived from class progression (falls back to character level when absent).
+- **Strength Modifier:** `(Strength - 10) / 2` (integer division).
+- **Attack Bonuses:** Sum of skill, passive, affix, and group formation `attack`/`hit`/`to_hit` bonuses.
+- **Stance:** Active combat stance attack modifier.
+- **Modifiers:** Script hit modifiers and weather `ranged_accuracy` / `ranged_accuracy_pct` (for ranged/thrown weapons).
+- **Natural 1:** Always misses.
+- **Natural 20 (Critical Hit):** Always hits and doubles calculated damage.
 
 ### 3. Defense (Armor Class) Formula
 
-An entity's Armor Class (AC) is calculated as:
-\[ \text{AC} = 10 + \text{Level} + \text{Dexterity Modifier} + \text{Armor Rating} + \text{Shield Bonus} \]
+\[ \text{AC} = 10 + \text{Level} + \text{Dexterity Modifier} + \text{Innate Armor} + \text{Equipped Armor} + \text{AC Bonuses} + \text{Stance} \]
 
-- **Level**: The entity's current level.
-- **Dexterity Modifier**: Derived from the entity's dexterity attribute (`(Dexterity - 10) / 2`).
-- **Armor Rating**: The sum of base and bonus armor from all equipped items.
-- **Shield Bonus**: A flat `+2` bonus to AC if a shield is equipped.
+- **Equipped Armor:** Sum of `base + bonus` across all non-broken equipped armor and shields (broken items with `durability == 0` contribute `0`).
+- **Shield Bonus:** A shield contributes its actual armor value (not a flat `+2`).
+- **AC Bonuses:** Sum of `ac`/`armor_class` bonuses from buffs, passives, sets, and group formations.
 
 ### 4. Damage Formula
 
-The base damage of a successful hit depends on whether a weapon is equipped:
+- **Armed (Melee/Ranged):**
+  \[ \text{Damage} = \text{Weapon Dice} + \text{Strength Bonus} + \text{Damage Bonuses} + \text{Stance} + \text{Weather} \]
+  - **One-Handed:** Full Strength Modifier.
+  - **Two-Handed:** `1.5×` Strength Modifier (rounded).
+  - **Off-Hand (Dual-Wield):** `0.5×` Strength Modifier (rounded).
+  - **Weather:** Matching `damage_<type>` and `ranged_attack` modifiers.
+- **Unarmed:**
+  \[ \text{Damage} = \text{Unarmed Dice} + \text{Strength Modifier} + \text{Level Bonus} \]
+  - Uses the entity's configurable unarmed attack (defaults to `1d4` bludgeon, `2.0s` speed).
+  - **Level Bonus:** `Level / 5` (integer division) applies to **players only**, not NPCs.
 
-- **Armed (Melee/Ranged)**:
-  \[ \text{Damage} = \text{Weapon Damage Roll} + \text{Strength Bonus} \]
-  - **Weapon Damage Roll**: A roll from the weapon template's damage dice (e.g. `1d6` rolls a random value from 1 to 6).
-  - **Strength Bonus**:
-    - **One-Handed**: Full Strength Modifier.
-    - **Two-Handed**: 1.5× Strength Modifier (rounded to nearest integer).
-    - **Off-Hand (Dual-Wield)**: 0.5× Strength Modifier (rounded to nearest integer).
-- **Unarmed**:
-  \[ \text{Damage} = \text{1d4 Roll} + \text{Strength Modifier} + \text{Level} / 5 \]
-  - **Level / 5**: Attacker's level divided by 5 (using integer division).
+Final damage is clamped to a minimum of `1`, modified by script damage hooks, and followed by any post-hit elemental affix damage.
 
-_Note: Final calculated damage is always clamped to a minimum of 1._
+### 5. Weapon Styles, Flee & Casting
+
+- **Two-Handed:** `1.5×` Strength damage bonus, **`1.2×` swing interval** (slower swings), and automatically unequips any shield/off-hand item.
+- **Dual-Wield:** Primary hand `-2` to hit, off-hand `-4` to hit (halved to `-1` / `-2` with **Ambidexterity**). Off-hand deals `0.5×` Strength damage.
+- **Flee (`flee`):** Checks `1d20 + DEX_mod >= 10` and moves through a random open, unlocked, visible exit.
+- **Spellcasting (`use` / `cast`):** Cast times resolve every 250 ms and are **interrupted when taking damage**.
+
+### 6. Item Durability & Repair
+
+Weapons and armor wear down during combat. Broken items (`durability == 0`) grant `0` armor, cannot attack, and do not fire triggers.
+
+- `repair <item>` (alias: `fix`) — Repairs a damaged item at a blacksmith/forge for **2 gold per missing durability point**.
 
 ---
 
 ## Damage Types & Resistances
 
-The game supports 10 distinct damage types. Every source of damage (weapons, spells, environment) is typed, and entities can have individual resistance multipliers per damage type.
-
-### Damage Types
-
-1. **Slash**: Typical edge weapon damage (swords, axes).
-2. **Pierce**: Typical pointed weapon damage (daggers, arrows, spears).
-3. **Bludgeon**: Typical blunt weapon damage (maces, clubs, unarmed).
-4. **Fire**: Elemental fire damage.
-5. **Cold**: Elemental cold damage.
-6. **Lightning**: Elemental electrical damage.
-7. **Acid**: Corrosive chemical damage.
-8. **Poison**: Toxic biological damage.
-9. **Magic**: Non-elemental spell/arcane damage.
-10. **True**: Pure damage that bypasses all standard resistances.
-
-### Resistance Multipliers
-
-Damage calculations are multiplied by the target's resistance profile for that type:
+Ten damage types are supported: `slash`, `pierce`, `bludgeon`, `fire`, `cold`, `lightning`, `acid`, `poison`, `magic`, and `true` (bypasses standard resistances).
 
 | Multiplier | State      | Effect on Incoming Damage          |
 | ---------- | ---------- | ---------------------------------- |
@@ -95,595 +81,280 @@ Damage calculations are multiplied by the target's resistance profile for that t
 
 ---
 
-## Weapon Styles
-
-How a character chooses to wield their weapons changes their hit and damage output:
-
-### 1. Two-Handed Style
-
-- Wielding a single weapon designated as two-handed.
-- Grants **1.5× Strength Modifier** bonus to damage calculations.
-- Prevents equipping a shield or off-hand item. Wielding automatically unequips any shield or off-hand item.
-- Exposes a 1.2x weapon speed modifier.
-
-### 2. Dual-Wield Style
-
-- Wielding a weapon in both the primary hand and the off-hand (shield slot).
-- **Hit Penalties**:
-  - Primary hand attack has a `-2` penalty to hit (halved to `-1` with Ambidexterity).
-  - Off-hand attack has a `-4` penalty to hit (halved to `-2` with Ambidexterity).
-- **Damage Modifiers**:
-  - Primary hand weapon uses full Strength Modifier.
-  - Off-hand weapon gets only **0.5× Strength Modifier** bonus.
-- Wielding hit penalties are mitigated by learning the **Ambidexterity** skill.
-
----
-
 ## Corpse & Looting
 
-When a character or NPC dies, their body is represented as a transient `Corpse` entity in the room.
+When a character or NPC dies, a transient corpse spawns in the room (not saved to the database).
 
-### 1. Corpse Spawn & Decay
+- **Player corpses:** Hold both the player's **inventory and equipped items**; decay after **30 minutes** (1800s).
+- **NPC corpses:** NPC equipped items are despawned on death; NPC corpses hold the NPC's inventory plus **rolled loot-table drops**; decay after **5 minutes** (300s).
+- **Expiration:** Remaining items drop onto the room floor when the corpse decays.
 
-- The corpse is populated with the victim's inventory items and equipped items.
-- Corpses are transient and are not saved to the SQLite database.
-- **Decay Timers**:
-  - **Player Corpses**: Decay after **30 minutes** (1800 seconds).
-  - **NPC Corpses**: Decay after **5 minutes** (300 seconds).
-- **Expiration**: When a corpse's decay timer expires, a pulse sweep transfers all remaining items (inventory + equipment) from the corpse onto the room floor and despawns the corpse entity.
+### Loot Rules
 
-### 2. Loot Rules (Planned)
+All four loot rules are actively enforced by `loot`:
 
-`LootRule` variants exist on the `Corpse` component but are **not enforced by the loot command** — any player can loot any corpse. Future enforcement:
+- **Public:** Anyone can loot (default for NPC corpses).
+- **OwnerOnly:** Only the owner can loot (default for player corpses).
+- **GroupOnly:** Only the owner or their group members can loot.
+- **Faction:** Only players meeting the required faction standing can loot.
 
-- **Public**: Anyone can loot the corpse. (Default for NPC corpses).
-- **GroupOnly**: Only the owner or members of the owner's party/group can loot. (Default for player corpses).
-- **OwnerOnly**: Only the owner of the character can loot.
-- **Faction**: Only players matching a specific faction standing can loot.
+### Looting Commands
 
-### 3. Looting Commands
-
-In-game characters interact with corpses using standard command syntax:
-
-- `loot <corpse>`: Transfers all **inventory** items from the corpse into the player's inventory. Equipped items are not taken by `loot`.
-- `get <item> <corpse>`: Transfers a specific item from the corpse's inventory into the player's inventory (not yet wired — use `loot`).
-- `get all <corpse>`: Transfers all items from the corpse's inventory into the player's inventory.
+- `loot <corpse>` — Transfers **both inventory and equipped items** from the corpse to your inventory (subject to the corpse's loot rule).
+- `reclaim` — Restores your own corpse in the same room directly back to inventory and equipment slots.
 
 ---
 
-## Death & Ghost System
+## Death, Unconscious & Ghost System
 
-When a player's health drops to **−10 or below** (or they choose to die while unconscious via `die`), they enter **ghost mode** (`PlayerState::Dead`). NPCs die immediately when health reaches 0 or below.
+| Condition           | Entity Type | Result                                                  |
+| ------------------- | ----------- | ------------------------------------------------------- |
+| `HP <= 0`           | NPC         | Immediate death; corpse with loot drops, NPC despawned. |
+| `-10 < HP <= 0`     | Player      | **Unconscious**; bleeds **1 HP per big tick**.          |
+| `HP <= -10`         | Player      | **Dead (ghost)**; corpse spawned, moved to recall room. |
+| `die` (unconscious) | Player      | Voluntary death; enters ghost state immediately.        |
 
-### Death Thresholds
+### Player Death Flow
 
-| Condition          | Entity Type          | Result                                                      |
-| ------------------ | -------------------- | ----------------------------------------------------------- |
-| HP ≤ 0             | NPC                  | `handle_death()` — corpse spawned, NPC despawned            |
-| HP ≤ 0 (and > −10) | Player               | **Unconscious** — bleed-out begins (lose 1 HP per big tick) |
-| HP ≤ −10           | Player               | **Dead** (ghost) — `handle_death()` called                  |
-| `die` command      | Player (unconscious) | Voluntary death — same as reaching −10                      |
+1. Corpse spawns with the player's inventory and equipment.
+2. Attackers retarget; player inventory and equipment are cleared.
+3. **XP penalty:** Lose **10% of current XP**, capped to prevent de-leveling more than 5 levels (minimum level 1), using the cubic curve `level³ × 100`.
+4. HP resets to `1` and the player enters ghost state.
+5. Player returns to their recall room (if already in the Void, they remain in the Void).
 
-### Death Flow (Players)
+### NPC Death & XP Sharing
 
-1. `handle_death(world, entity)` is called (from combat, bleed-out, or `die` command)
-2. `spawn_corpse()` creates a corpse entity in the room containing the player's **inventory** and **equipment**
-3. `handle_combatant_down()` reassigns attackers to new targets
-4. Player's `Inventory.0` and `Equipment.slots` are cleared
-5. **XP penalty** applied: lose **10% of current XP**, capped to prevent de-leveling more than 5 levels (floor = level 1)
-6. Health reset to **1** (not full)
-7. `PlayerState::Dead` inserted (ghost mode)
-8. `LastMessenger` component removed
-9. Player teleported to their **`RecallRoom`** (or stays in current room if no recall set). If the player dies while already in the Void, they stay in the Void (no recall redirect).
-10. `Dirty` marker added for persistence
-11. Death broadcast sent to the room: _"<name> is dead! R.I.P."_
+When an NPC dies, XP is split among eligible conscious group members in the same room with a group bonus of `1.0 + 0.1 × min(party_size, 5)`, adjusted by any multiclass XP penalty.
 
-### Death Flow (NPCs)
+### Unconscious State
 
-1. `handle_death()` called immediately at HP ≤ 0
-2. Corpse spawned with inventory and equipment
-3. Attacker awarded XP: `victim_level² × 50`
-4. NPC entity despawned
+Players at `-10 < HP <= 0` lose **1 HP per big tick** (30–90s randomized, so from 0 HP bleed-out takes up to 10 big ticks). Only `quit`, `score`, `help`, and `die` are allowed.
 
-### Bleed-Out (Unconscious State)
+### Ghost State
 
-When a player's HP drops to 0 or below but above −10, they enter `PlayerState::Resting(RestState::Unconscious)`:
+| Allowed                                     | Blocked                                        |
+| ------------------------------------------- | ---------------------------------------------- |
+| `look`, `say` (ghost text), `tell`, `reply` | Combat, equipment, and inventory commands      |
+| `die`, `reclaim`, `revive`, room movement   | Rest state changes (`sit`, `rest`, `sleep`, …) |
+| `score`, `help`, `quit`                     |                                                |
 
-- Lose **1 HP per big tick** (30–90s randomized)
-- Most commands are blocked; only `die` is whitelisted
-- `die` triggers `handle_death()` — submits to death and becomes a ghost
-- Without intervention, bleed-out reaches −10 on the next big tick
+Normal players cannot see ghosts directly; when a ghost arrives, they see _"You feel a sudden chill in the air."_ Observers with **`detect_ghost`**, other ghosts, `Immortal+` staff, or `HolyLight` see the ghost normally.
 
-### Ghost State Restrictions
+### Reclaiming & Reviving
 
-While in ghost form (`PlayerState::Dead`):
-
-| Allowed                                               | Blocked                                                      |
-| ----------------------------------------------------- | ------------------------------------------------------------ |
-| `look`, `say` (ghost-text), `tell`, `reply`           | `kill`, `flee`, `get`, `drop`, `wear`, `wield`, `remove`     |
-| `die` (no-op while already dead), `reclaim`, `revive` | All combat, equipment, and inventory commands                |
-| Movement (rooms)                                      | Rest state changes (`sit`, `rest`, `sleep`, `wake`, `stand`) |
-| `score`, `commands`, `help`, `quit`                   |                                                              |
-
-Ghost speech renders with alternating cyan/bright-blue characters via `format_ghost_text()`. Ghosts appear as _"You feel a cold shiver run down your spine."_ to normal players. Players with `detect_invisible` or `detect_undead` active effects see the ghost's name and movement: _"The ghost of <name> floats north."_
-
-### Reclaiming Your Body
-
-**`reclaim`** — If the player's corpse is in the same room, reclaim restores everything:
-
-1. Equipment from the corpse is transferred back to `Equipment.slots`
-2. Inventory from the corpse is transferred back to `Inventory.0`
-3. Health restored to max
-4. `PlayerState::Resting(RestState::Standing)` inserted
-5. Corpse entity despawned
-6. `Dirty` marker added
-7. Room broadcast: _"<name> returns to life!"_
-
-**`revive`** — Two paths:
-
-1. **Corpse in same room**: Delegates to `reclaim` (same behavior)
-2. **No corpse in room, in an `allow_revive` room**: Revives with health restored to max and state set to alive, but **items remain in the corpse** (must be retrieved from the corpse or the floor after it decays)
-
-A room allows revive-from-ghost when its template has `allow_revive = true` (a boolean field on `RoomTemplate`, default `false`).
-
-**`toggle resurrect`** / **`toggle res`** — Sets `Player.no_resurrect` flag. Stored on the player record but **not yet enforced** by reclaim/revive logic.
-
-### XP Penalty
-
-Applied on death in `handle_death()`:
-
-```
-loss = current_xp × 0.10
-```
-
-Capped to prevent de-leveling more than 5 levels below current level. Uses the cubic XP curve (`level³ × 100`) to compute the floor. The `Dirty` marker is added so the penalty persists to the database.
+- **`reclaim`** — With your corpse in the same room, restores all inventory and equipment, restores full HP, and despawns the corpse.
+- **`revive`** — With your corpse in the same room, delegates to `reclaim`. Without your corpse in an `allow_revive` room, restores full HP and life while leaving items in the corpse.
 
 ---
 
 ## The Void
 
-The Void (`system:void`) is a special room that always exists on every server. It cannot be modified, linked into the world, or destroyed, and new servers keep a fresh copy of it even when the content library ships without any rooms or spawn points.
+The Void (`system:void`) is a permanent, indestructible room present on every server:
 
-### Purpose
-
-- **Fallback spawn area** — when the game has no usable spawn point (no areas with spawn configurations, or every configured spawn rejected during login), new characters appear in the Void instead of failing to load. As soon as content defines a valid spawn, that spawn becomes the default again.
-- **Secure holding area** — imms can use the Void to park players or characters that should not be part of the game world, knowing the occupant cannot leave by their own actions.
-
-### Isolation rules
-
-- Occupants other than staff **cannot leave the Void by any means**: movement, doors, recall, portals, teleport spells/skills, or death. Attempts to leave are met with _"You cannot do that right now."_
-- Occupants can **use and receive room-local communication**: `say` and `emote` work normally inside the Void, so isolated players can still talk to each other (and any staff present).
-- Occupants **cannot send or receive world-facing communication**: `tell`, `reply`, `whisper`, channels, `shout`, and `gsay`/`gtell` are blocked in both directions. A normal player trying to reach a Void occupant hears _"They cannot be reached."_
-- **Skills do not work** in the Void (spells, combat abilities, and teleport-style effects are disabled), so an occupant cannot escape by scripted means either.
-- **Death does not recall you out** — a player who dies in the Void stays in the Void.
-- **Staff bypass** — characters with immortal rank or higher can move, teleport, and communicate freely with Void occupants. Builders do not bypass these rules.
-
-### Building restrictions
-
-Rooms and structures in the Void cannot be manipulated: digging, linking, unlinking, and portal creation to or from it are refused, and the Void itself cannot be renamed, re-described, flagged, or deleted.
+- **Fallback spawn:** Used automatically when no area defines a valid starting spawn.
+- **Isolation:** Non-staff cannot leave by movement, doors, recall, portals, teleport, or death, and cannot send/receive global communication (`tell`, `reply`, `whisper`, channels, `shout`, `gsay`/`gtell`). Room-local `say` and `emote` still work. Skills are disabled.
+- **Staff bypass:** `Immortal+` staff can move, teleport, and communicate freely in the Void (Builders do not bypass isolation).
+- **Building protection:** Digging, linking, unlinking, portals, renaming, and deletion are refused in or targeting the Void.
 
 ---
 
-## Rest States
+## Rest States & Regeneration
 
-Players can adopt different rest states that gate activity and modify regen rates.
+| State        | Movement | Combat | Regen Multiplier      |
+| ------------ | -------- | ------ | --------------------- |
+| Standing     | Yes      | Yes    | `1.0×`                |
+| Sitting      | No       | No     | `2.0×`                |
+| Resting      | No       | No     | `3.0×`                |
+| Sleeping     | No       | No     | `5.0×`                |
+| In Combat    | Yes      | Yes    | `0.25×`               |
+| Unconscious  | No       | No     | `0.0×` (`-1 HP/tick`) |
+| Dead (ghost) | Yes      | No     | `0.0×`                |
 
-### Rest State Machine
+- `sit` — Transitions from Standing, Resting, or Sleeping to Sitting.
+- `rest` — Transitions to Resting.
+- `sleep` — Transitions to Sleeping.
+- `wake` — Transitions from Sleeping, Sitting, or Resting to **Standing**.
+- `stand` — Transitions to Standing.
 
-```
-Standing ↔ Sitting ↔ Resting ↔ Sleeping
-```
+Stun, casting, unconscious, and dead block rest commands. Combat does not block `sit`/`rest`/`sleep`; instead, sitting or resting combatants are automatically stood up on the next combat pulse.
 
-| State        | Movement | Combat | Regen Multiplier |
-| ------------ | -------- | ------ | ---------------- |
-| Standing     | Yes      | Yes    | 1.0×             |
-| Sitting      | No       | No     | 1.5×             |
-| Resting      | No       | No     | 2.0×             |
-| Sleeping     | No       | No     | 3.0×             |
-| Unconscious  | No       | No     | 0.0× (no regen)  |
-| Dead (ghost) | Yes      | No     | 0.0×             |
+### Game Loop Ticks
 
-### Commands
+| Tick         | Interval         | Responsibility                                                                                                                                                                  |
+| ------------ | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Player State | 250 ms           | Stun timers and spellcast completion.                                                                                                                                           |
+| Skill Decay  | 1 s              | Cooldowns and timed effect expirations.                                                                                                                                         |
+| Combat Pulse | 2 s              | Attacks, weapon timers, AI pulses, stances, and group formation effects.                                                                                                        |
+| Maintenance  | 5 s              | Corpse decay, skill-gate auto-unequip, group grace cleanup (60s), linkdead combat expiry, shop restocks, area resets, dirty DB flush, hourly log pruning, and hourly DB backup. |
+| Set Bonus    | 10 s             | Re-evaluates equipment set bonuses.                                                                                                                                             |
+| Time         | Config (def 24s) | Advances 1 in-game minute every `real_minutes_per_game_hour` real seconds.                                                                                                      |
+| Weather      | 300 s (5 min)    | Rolls per-area weather updates.                                                                                                                                                 |
+| Big Tick     | 30–90 s          | HP and resource pool regeneration, unconscious bleed-out, and prompt refresh.                                                                                                   |
 
-| Command | Action             | Transition                 |
-| ------- | ------------------ | -------------------------- |
-| `sit`   | Sit down           | Standing/Resting → Sitting |
-| `rest`  | Lean back and rest | Any → Resting              |
-| `sleep` | Go to sleep        | Any → Sleeping             |
-| `wake`  | Wake from sleep    | Sleeping → Resting         |
-| `stand` | Stand up           | Any → Standing             |
+### Regen Formulas
 
-All rest commands broadcast to the room ("Player sits down.", "Player rests.", etc.). Combat, stun, and casting states block rest transitions with appropriate messages.
-
-### Stun & Casting
-
-- `PlayerState::Stunned { remaining_ms }` — blocks all actions until timer expires
-- `PlayerState::Casting { .. }` — blocks movement and combat while casting
-
----
-
-## Skills & Practice System
-
-Skills represent trained abilities that gate equipment usage and provide combat modifiers.
-
-### Skill Levels (Ranks)
-
-Each skill has a numerical rank. Maximum rank at a given level:
-
-```
-max_rank = level * 5 + 5
-```
-
-| Level | Max Skill Rank |
-| ----- | -------------- |
-| 1     | 10             |
-| 10    | 55             |
-| 50    | 255            |
-
-### Practice Points
-
-Players receive practice points through leveling (amount determined by class template). Points are spent to increase skill ranks.
-
-**`practice`** — List known skills and current ranks. Shows available practice points.
-
-**`practice <skill>`** — Increase a skill rank by 1, costing 1 practice point. Requires a trainer NPC in the same room that can train the skill's category (combat, weapon, magic, etc.).
-
-### Attribute Training
-
-**`train`** — Lists attributes and training costs. Each attribute costs practice points to increase: 3 for the class's prime attribute, 5 for others. Maximum attribute value is defined by `Attributes::MAX`.
-
-**`train <attribute>`** — Increase the named attribute by 1 point. Requires a trainer with `"attributes"` in their `trainer_types`.
-
-### Skill Gates on Items
-
-Items can have `requires_skill = { id = "two_handed", level = 3 }`. The system checks the wielder's `LearnedSkills` rank against the requirement each time the item is equipped (on `wear`/`wield`). If the requirement is not met, equipping is rejected.
+- **HP:** `(1 + max(0, (CON - 10) / 2)) × rest_multiplier × (tick_secs / 6.0)`, rounded, minimum `1` (capped to missing HP).
+- **Resource Pools:** `base_per_6s × rest_multiplier × (tick_secs / 6.0)` where `base_per_6s` is **Stamina `3`**, **Mana `2`**, **Energy `2`**, and **Psi `1`**.
 
 ---
 
-## Stances
+## Class Progression, Multi-Classing & Prestige
 
-Combat stances modify hit chance, damage, armor, and skill effectiveness. Players set their stance with the **`stance`** command.
-
-### Built-in Stances
-
-**`stance`** (no args) — Shows current stance and available options.
-
-**`stance <name>`** — Adopts the named stance.
-
-| Stance       | Effect                                                   |
-| ------------ | -------------------------------------------------------- |
-| `normal`     | No modifiers (default).                                  |
-| `defensive`  | +hit defense, −damage dealt.                             |
-| `aggressive` | +hit chance, −defense.                                   |
-| `berserk`    | +3 damage, −2 armor, +stun resist, −5% hit, +25% damage. |
-
-The stance is stored in the `ActiveStance` component. The combat system reads the stance to apply modifiers during attack rolls and damage calculations. Custom stances can be defined in `content/stances/*.toml`.
+- **BAB Progression:** `full` (`level`), `medium` (`level × 3 / 4`), `poor` (`level / 2`).
+- **Saving Throws (`Fortitude`/CON, `Reflex`/DEX, `Will`/WIS):** `good` (`2 + level / 2`), `poor` (`level / 3`); checks roll `1d20 + base_save + ability_mod >= DC`.
+- **Level-Up Gains:** HP `+max(1, hit_die + CON_mod)` (full heal), Mana `level × 4 + INT × 2 + WIS × 2`, Stamina `level × 12 + STR × 2 + DEX × 2`, Practice Points `max(1, 2 + WIS_mod + INT_mod)`.
+- **Multi-Classing & Prestige:** Commands `@advance [class_id]`, `@multi_class <class_id>`, and `@prestige <class_id>`. Cumulative BAB/saves apply, with a **20% XP penalty** per non-favored class beyond the first. Prestige classes enforce level, class, skill, race, alignment, quest, and faction gates.
 
 ---
 
-## Doors
+## Skills, Practice & Stances
 
-Exits can be configured as doors with open/close/lock/unlock states.
+- **Max Skill Rank:** `level × 5 + 5` (lvl 1 = 10, lvl 10 = 55, lvl 50 = 255).
+- **`practice [skill]`** — Lists skills or spends 1 practice point at a matching trainer.
+- **`train [attribute]`** — Lists costs or raises an attribute by 1 (3 points for prime attribute, 5 for others, cap **`50`**). Immediately recalculates max HP/Mana/Stamina.
+- **Skill Gates:** Checked on equip **and** every 5s maintenance tick; items failing a requirement are auto-unequipped back to inventory and set bonuses recalculate.
+- **`stance [name]`** — Switches combat stance and expires any effects tied to stance changes:
 
-### Door State
-
-Exit templates support:
-
-- `is_door = true` — marks the exit as a door
-- `is_closed = true` — door starts closed (blocks movement)
-- `is_locked = true` — door starts locked
-- `key_id = "iron_key"` — item template ID of the required key
-
-### Commands
-
-| Command              | Action                               |
-| -------------------- | ------------------------------------ |
-| `open <direction>`   | Opens a closed, unlocked door        |
-| `close <direction>`  | Closes an open door                  |
-| `lock <direction>`   | Locks a closed door (requires key)   |
-| `unlock <direction>` | Unlocks a locked door (requires key) |
-
-Door operations broadcast to both sides of the exit ("Player opens the door north." in current room, "The door opens." in destination room). The key item must be in the player's inventory.
+| Stance      | Modifiers                                     | Source            |
+| ----------- | --------------------------------------------- | ----------------- |
+| `defensive` | `+2 AC`, `-2 attack` (built-in also `-1 dmg`) | Template (lvl 1)  |
+| `offensive` | `+2 damage`, `-2 AC` (alias `aggressive`)     | Template (lvl 1)  |
+| `evasive`   | `+3 AC`, `-1 attack`                          | Template (lvl 3)  |
+| `berserk`   | `-4 AC`, `+2 attack`, `+4 damage`             | Built-in fallback |
 
 ---
 
-## Regen & Game Loop Ticks
+## Visibility, Stealth & Linkdead Combat
 
-The game loop runs multiple tick intervals rather than a fixed tick rate.
-
-### Tick Intervals
-
-| Tick         | Interval            | Description                                 |
-| ------------ | ------------------- | ------------------------------------------- |
-| Player State | 250ms               | Processes decay of player stun & cast times |
-| Skill Decay  | 1s                  | Decrements cooldowns & buff durations       |
-| Combat Pulse | 2s                  | Runs combat rounds, AI ticks, & stances     |
-| Maintenance  | 5s                  | Flushes dirty stats, saves positions        |
-| Set Bonus    | 10s                 | Re-evaluates equipment set bonuses          |
-| Big Tick     | 30–90s (randomized) | HP/MP/SP regen + prompt broadcast           |
-
-### Regen (Big Tick)
-
-The big tick fires every 30–90 seconds (uniform random). Each entity with `Health`, `Mana`, or `Stamina` components regens a portion of their max value:
-
-```
-regen_amount = max_value / 10 * rest_multiplier
-```
-
-| Rest State       | Multiplier |
-| ---------------- | ---------- |
-| Standing         | 1.0×       |
-| Sitting          | 1.5×       |
-| Resting          | 2.0×       |
-| Sleeping         | 3.0×       |
-| Unconscious/Dead | 0.0×       |
-
-After regen, `send_player_prompt` is called for all connected players, broadcasting their updated prompt line.
+- **Visibility:** All visibility, room broadcasts, and target checks evaluate `Wizin` first (beating `HolyLight` for under-ranked observers; Admin `wizin 4` is visible only to Admins with `HolyLight`). Stealth checks cover `invisible`, `hidden`, `sneaking`, `blind`, and detectors (`detect_invis`, `detect_hidden`, `detect_ghost`).
+- **Combat & Movement:** Moving breaks `hidden`; entering combat breaks `hidden` and `invisible` and reveals mortal invisibility/stealth to the opponent.
+- **Linkdead Combat Persistence:** Disconnecting mid-combat keeps the character in-world (`[Linkdead]` in `look`) until **15 seconds after combat ends/death** or a **180-second hard cap**, after which the character is saved and despawned.
 
 ---
 
-## Prompt System
+## Groups & Formations
 
-The prompt is the status line displayed after command output. It's configurable per-player.
-
-### Prompt Variables
-
-The following variables can be used in your prompt template and will be replaced by the system at runtime:
-
-| Variable | Description                                                    |
-| -------- | -------------------------------------------------------------- |
-| `%h`     | Current HP                                                     |
-| `%H`     | Max HP                                                         |
-| `%m`     | Current Mana                                                   |
-| `%M`     | Max Mana                                                       |
-| `%v`     | Current Stamina                                                |
-| `%V`     | Max Stamina                                                    |
-| `%l`     | Current Level                                                  |
-| `%x`     | Current Experience (XP)                                        |
-| `%X`     | Experience (XP) remaining to next level                        |
-| `%n`     | Character Name                                                 |
-| `%g`     | Wallet Gold (total copper)                                     |
-| `%a`     | Character Alignment                                            |
-| `%r`     | Current Room Name                                              |
-| `%e`     | Available Exits (e.g. `n s e w`)                               |
-| `%s`     | Strength Attribute                                             |
-| `%d`     | Dexterity Attribute                                            |
-| `%i`     | Intelligence Attribute                                         |
-| `%w`     | Wisdom Attribute                                               |
-| `%o`     | Constitution Attribute                                         |
-| `%u`     | Charisma Attribute                                             |
-| `%R`     | Rest State (e.g. `Standing`, `Sitting`, `Resting`, `Sleeping`) |
-| `%C`     | Combat State (e.g. `In Combat`, `Not In Combat`)               |
-| `%c`     | Carriage return / newline (`\r\n`)                             |
-| `%%`     | A literal `%` character                                        |
-
-### Commands
-
-**`prompt`** — Shows current prompt template. `prompt <template>` — Sets a custom prompt. `prompt reset` — Reverts to server default.
-
-Default prompt is configurable via `server.toml` (`default_prompt` field).
-
-**`width <columns>`** — Sets screen width for text wrapping. `0` = unlimited. Persisted to the player's DB record.
-
-**`colors`** — Toggles ANSI color output (persisted to player DB).
-
-**`toggle`** — Toggles player settings. Currently only `toggle resurrect` is wired (prevents resurrection in `allow_revive` rooms).
+- **`group [status|invite|accept|leave|disband|kick|loot|formation|leader|say|tell]`**
+- Max **6 members**, 30s invite expiry, 60s disconnect grace period.
+- Loot modes: `freeforall`, `roundrobin`, `master`.
+- Six formations (`default`, `line`, `scattered`, `column`, `wedge`, `shieldwall`) applying combat stat modifiers during the combat pulse.
 
 ---
 
-## Communication Channels
+## Quests, Factions, Crafting & Prayer
 
-| Command                      | Scope         | Description                                                                 |
-| ---------------------------- | ------------- | --------------------------------------------------------------------------- |
-| `say <message>`              | Room          | Speaks aloud in the current room                                            |
-| `tell <player> <message>`    | Global        | Sends a private message to any online player                                |
-| `reply <message>`            | Global        | Replies to the last player who messaged you (`r` alias)                     |
-| `shout <message>`            | Area          | Shouts to all players in the same area                                      |
-| `whisper <player> <message>` | Room          | Whispers to a player in the same room                                       |
-| `emote <message>`            | Room          | Performs an emote visible to everyone in the room                           |
-| `ooc <message>`              | World (OOC)   | Sends an out-of-character message to all players                            |
-| `gossip <message>`           | World         | Sends a message to all players on the gossip channel                        |
-| `newbie <message>`           | World         | Sends a message on the newbie channel (level 1–5 only)                      |
-| `auction <message>`          | World         | Sends a message on the auction channel                                      |
-| `channel [name [on\|off]]`   | Self          | Lists all channels and their status, or toggles/sets a channel's preference |
-| `gsay <message>`             | Group (Room)  | Speaks to group members in the same room                                    |
-| `gtell <message>`            | Group (World) | Sends a message to all online group members regardless of location          |
-
-### Group Chat
-
-**gsay** sends a message visible to all group members in your current room (room-only group chat). **gtell** sends to all online group members anywhere in the world. Both require you to be in a group. The message is prefixed with `[Group]`. The `group say` and `group tell` subcommands are aliases for these.
-
-### Channel System
-
-Channels are defined with a unique id, display name, optional prefix shortcut, format string (with `{player}` and `{message}` interpolation), level gates, OOC flag, and scope/range.
-
-#### Channel Scope
-
-Each channel has a **scope** that determines how far its message travels:
-
-| Scope         | Description                              | Propagation                    |
-| ------------- | ---------------------------------------- | ------------------------------ |
-| `Room`        | Sender's room only                       | No traversal                   |
-| `Adjacent(n)` | Room plus up to N hops in the exit graph | BFS through exits              |
-| `Area`        | All rooms in the same area               | BFS constrained by area prefix |
-| `Global`      | All connected players everywhere         | No traversal                   |
-
-**Propagation blockers** during BFS traversal:
-
-- **Door exits** — Exits with the `EXIT_IS_DOOR` flag block sound propagation. Sound does not pass through any exit marked as a door.
-- **Silent rooms** — Rooms with the `ROOM_SILENT` flag are sound barriers. Sound does not enter a silent room (unless it's the sender's own room), and sound from inside a silent room does not leave it. Same-room communication within a silent room still works.
-- Global-scope channels (OOC, gossip, auction) ignore these blockers — they transcend physical space.
-
-#### Prefix Shortcuts
-
-Certain punctuation characters at the start of an input line expand to commands automatically without requiring a space. This rewriting happens at the command dispatch layer.
-
-| Shortcut | Expands to | Description                   |
-| -------- | ---------- | ----------------------------- |
-| `'`      | `say`      | Say aloud to room             |
-| `"`      | `say`      | Say aloud to room             |
-| `,`      | `emote`    | Perform an emote              |
-| `:`      | `emote`    | Perform an emote              |
-| `/`      | `recall`   | Recall to bound recall point  |
-| `?`      | `help`     | Help lookup                   |
-| `;`      | `gtell`    | Group tell                    |
-| `.`      | `gossip`   | Gossip channel                |
-| `>`      | `tell`     | Directed private message      |
-| `<`      | `reply`    | Reply to last private message |
-| `=`      | `ooc`      | Out-of-character channel      |
-| `[`      | `newbie`   | Newbie channel                |
-
-#### Channel Preferences (ChannelPrefs)
-
-Each player has a `ChannelPrefs` component — a `HashMap<String, bool>` stored in the ECS. All channels are enabled by default. Players can toggle channels with the `channel` command:
-
-- `channel` — list all channels with ON/OFF status and shortcuts
-- `channel gossip` — toggle the gossip channel
-- `channel gossip off` — disable the gossip channel
-- `channel gossip on` — re-enable the gossip channel
-
-Disabled channels block incoming messages. A player's preferences are persisted to the `components_channel_prefs` table on disconnect and loaded on login.
-
-#### Level Gates
-
-| Channel | Min Level | Max Level |
-| ------- | --------- | --------- |
-| ooc     | 1         | —         |
-| gossip  | 1         | —         |
-| newbie  | 1         | 5         |
-| auction | 1         | —         |
-
-Ghost speech renders in a distinctive alternating color pattern. `tell` and `reply` track the last messenger via the `LastMessenger` component.
+- **Quests:** `quest`/`quests [list|show|accept|complete|abandon]`, `talk`/`hail <npc>`, and `give <item> <npc>` (for `Deliver` objectives). Supports `Kill`, `Gather`, `Explore`, `Talk`, and `Deliver` objectives, group kill credit, auto-complete or turn-in, prerequisites, and repeatable quests.
+- **Factions:** `faction`/`factions`. Killing a faction NPC applies a `-10` standing penalty with 1-level relationship propagation to allies/rivals. Faction NPCs aggro when standing falls below `aggro_below`.
+- **Crafting:** `recipes`, `craft <recipe>`. Requires learned recipe, station room tag, skill rank, and materials. Failure salvages half materials (50% chance for qty 1); critical failure (`roll <= 5` when `success_chance < 100`) loses all materials. Quality scaling rolls `Fine` (≥15, `+1` weapon dmg) or `Masterwork` (≥20, `+2` weapon dmg).
+- **Deities & Prayer:** `pray [deity]` (out of combat, per-deity cooldown, supports shrines to other deities). Restores HP/Mana/Stamina and applies a timed blessing buff.
 
 ---
 
-## Player Aliases
+## Movement, Doors & Portals
 
-Players can define personal shortcuts for any command. Aliases are case-insensitive, and any extra text typed after the alias is appended to the command.
-
-- `alias` — list all defined aliases
-- `alias <name>` — show the value of one alias
-- `alias <name> <command>` — define a shortcut
-- `unalias <name>` — remove a shortcut
-
-Examples:
-
-- `alias gc gtell` then `gc hello` runs `gtell hello`
-- `alias gob get orb` then `gob potion` runs `get orb potion` (aliases can carry fixed arguments)
-- `alias look me look at me` then `look me` runs `look at me`
-
-Aliases resolve ahead of built-in command dispatch, so they can shorten or override any engine or content command — except entity commands attached to rooms, items, or NPCs, which always take precedence. The `alias` and `unalias` commands themselves cannot be aliased, so players can never lock themselves out of managing their shortcuts.
-
-Aliases are persisted per character on disconnect and restored on login.
+- **Directions:** `n`, `s`, `e`, `w`, `u`, `d`, `ne`, `nw`, `se`, `sw`.
+- **Doors & Containers:** `open`, `close`, `lock`, and `unlock` work on both door exits (template fields `door`, `closed`, `locked`, `key_id`) and closable/lockable containers.
+- **Portals:** `enter <portal>` moves through keyword portals and brings followers.
+- **Recall & Bind:** `recall`/`rec`/`/` costs 50% current stamina, disengages combat, and respects `no_recall` and the Void. `bind`/`setrecall` sets recall in `safe` rooms only.
+- **Follow:** `follow <player>` / `unfollow` (respects `toggle follow`).
 
 ---
 
-## Inventory & Equipment Commands
+## NPC AI & Area Resets
 
-| Command                   | Description                                 |
-| ------------------------- | ------------------------------------------- |
-| `inventory` / `inv` / `i` | List items you are carrying                 |
-| `equipment` / `eq`        | Show what you are wearing and wielding      |
-| `get <item>`              | Pick up an item from the floor              |
-| `drop <item>`             | Drop a carried item to the floor            |
-| `put <item> <container>`  | Place item in a container (not yet wired)   |
-| `give <item> <player>`    | Give item to another player (not yet wired) |
-| `loot <corpse>`           | Take all items from a corpse                |
-| `wear <item>`             | Wear a piece of armor                       |
-| `wield <item>`            | Wield a weapon                              |
-| `remove <slot>`           | Unequip an item (removes to inventory)      |
-| `examine` / `exa`         | Inspect an item's detailed properties       |
-
-### Equipment Slots
-
-Available equipment slots: `head`, `neck`, `torso`, `arms`, `hands`, `finger`, `legs`, `feet`, `weapon`, `shield`, `back`, `waist`.
-
-Items with `requires_skill` are checked on `wear`/`wield`. If the player lacks the required skill rank, equipping is rejected with "You lack the skill to use that."
+- **AI Modes:** `idle`, `wander`, `patrol`, `aggro`. NPCs flee below 25% HP (up to 3 attempts per engagement), suppress aggro in safe rooms, and check level-based aggro (`target_level <= npc_level + 3`).
+- **Area Resets:** Default every **15 minutes (900s)** (`secs = 0` disables). Respawns missing mobs/floor items and resets doors to template defaults.
 
 ---
 
-## Banking
+## Prompt System & Player Settings
 
-Bankers are friendly NPCs (mob templates with `banker = true`) who offer secure storage for gold. A player must be in the same room as a banker to use any bank service.
+| Variable | Description            | Variable | Description         |
+| -------- | ---------------------- | -------- | ------------------- |
+| `%h/%H`  | Current / max HP       | `%s`     | Strength            |
+| `%m/%M`  | Current / max Mana     | `%d`     | Dexterity           |
+| `%v/%V`  | Current / max Stamina  | `%i`     | Intelligence        |
+| `%l`     | Level                  | `%W`     | Wisdom              |
+| `%x/%X`  | Current / remaining XP | `%o`     | Constitution        |
+| `%n`     | Character name         | `%u`     | Charisma            |
+| `%g`     | Wallet gold (copper)   | `%R`     | Rest state          |
+| `%a`     | Alignment              | `%C`     | Combat state        |
+| `%r`     | Current room name      | `%t`     | Time of day         |
+| `%e`     | Available exits        | `%w`     | Active room weather |
+| `%c`     | Newline (`\r\n`)       | `%%`     | Literal `%`         |
 
-### Rules
-
-- **Denomination**: Bank accounts hold gold only. Silver, copper, and platinum coins stay in your wallet — convert them at a currency exchange before depositing.
-- **Capacity**: No fees, interest, or storage limits.
-- **Persistence**: Balances are saved to your character and persist across logouts and server restarts.
-
-### Commands
-
-| Command                  | Description                                                         |
-| ------------------------ | ------------------------------------------------------------------- |
-| `balance` (alias `bank`) | Shows your bank balance and gold on hand. Requires a banker nearby. |
-| `deposit <amount         | all>`                                                               |
-| `withdraw <amount        | all>`                                                               |
-
-Attempts to bank without a banker present are refused with a prompt to find one.
+- **`prompt [template|reset]`** — View, set, or reset your prompt.
+- **`width <columns>`** — Set line wrapping width (`0` = unlimited).
+- **`toggle <resurrect|follow|portal>`** — Toggles `resurrect` (alias `res`; stored flag, not yet enforced by `reclaim`/`revive`), `follow` (blocks following), or `portal` (alias `teleport`; blocks player-targeted teleport/portal).
 
 ---
 
-## Shops
+## Communication, Markup & Aliases
 
-Vendors are NPCs whose mob template carries a `shop` field pointing at a shop template in `content/shops/`. To trade, stand in the same room as a vendor.
+| Command                                                                                 | Scope        | Notes                                                                     |
+| --------------------------------------------------------------------------------------- | ------------ | ------------------------------------------------------------------------- |
+| `say` (`'`, `"`)                                                                        | Room         | Local speech.                                                             |
+| `emote` (`,`, `:`)                                                                      | Room         | Local emote.                                                              |
+| `whisper <player> <msg>`                                                                | Room         | Private room speech.                                                      |
+| `shout <msg>`                                                                           | Area         | Broadcasts to same-area players (blocked by `silent` rooms, not doors).   |
+| `tell` (`>`), `reply` (`<`, `r`)                                                        | Global       | Private messaging across the world.                                       |
+| `gsay`, `gtell` (`;`)                                                                   | Group        | Room-only or world-wide group chat.                                       |
+| `ooc` (`=`), `gossip` (`.`, `goss`), `newbie` (`[`, `newb`, lvl 1–5), `auction` (`auc`) | Global (OOC) | World channels toggled via `channel [name [on\|off]]` (`channels` alias). |
 
-### Commands
+- **Chat Markup Sanitization:** Players may use foreground colors (`black` remaps to `bright-black`) and mild modifiers (`bold`, `dim`, `italic`, `underline`, `strike`). Background colors, `blink`, `hidden`, and `reverse` are stripped; unknown or unclosed braces render literally.
+- **Aliases:** `alias`, `alias <name>`, `alias <name> <command>`, `unalias <name>`. Alias names **cannot contain spaces** (max 32 chars; command max 256 chars; max 64 aliases per character; cannot self-reference or override `alias`/`unalias`). Example: `alias gc gtell` then `gc hello` runs `gtell hello`.
 
-| Command              | Description                                                                     |
-| -------------------- | ------------------------------------------------------------------------------- |
-| `list`               | Shows the vendor's wares and their asking prices, including out-of-stock items. |
-| `buy <item>`         | Purchases the item at the asking price.                                         |
-| `buy <item> <offer>` | Makes an offer and enters haggling.                                             |
-| `sell <item>`        | Sells a carried item the vendor will buy.                                       |
-| `value <item>`       | Shows how much a vendor would pay for a carried item.                           |
+---
 
-### Haggling
+## Inventory, Equipment, Consumables & Restrictions
 
-When you make an offer, the vendor answers with one of three outcomes:
+| Command                                | Description                                                        |
+| -------------------------------------- | ------------------------------------------------------------------ |
+| `inventory` / `inv` / `i`              | List carried items.                                                |
+| `equipment` / `eq`                     | List equipped items.                                               |
+| `get` / `take`                         | `get <item\|all\|all.<item>> [from <container>]`.                  |
+| `drop`                                 | `drop <item\|all\|all.<item>>`.                                    |
+| `put`                                  | `put <item\|all\|all.<item>> [in\|into] <container>`.              |
+| `give`                                 | `give <item> [to] <player\|npc>` (supports quest `Deliver` turns). |
+| `wear`, `wield`, `remove <slot\|item>` | Equip or unequip items.                                            |
+| `examine` / `exa`                      | Inspect item stats, affixes, durability, and restrictions.         |
+| `quaff`, `recite`/`read`, `zap`        | Use potions, scrolls, and wands.                                   |
+| `eat`/`consume`, `drink`/`sip`, `fill` | Consume food/drink and refill drink containers.                    |
 
-- **Accept** — your offer meets the vendor's floor and the sale completes.
-- **Counter-offer** — the vendor names a lower price; answer it with another `buy <item> <offer>`.
-- **Refuse** — offers well below the item's worth are rejected as insulting and haggling ends.
+- **Equipment slots:** `head`, `neck`, `torso`, `arms`, `hands`, `finger`, `legs`, `feet`, `weapon`, `shield`, `ammo`, `back`, `waist`.
+- **Containers:** Enforce max item count, max weight, `weight_reduction_pct`, self-nesting prevention, and closed/locked states.
+- **Item restrictions:** `level_requirement`, `allowed_classes`, `allowed_races`, `allowed_alignments`, `requires_skill`, `fixed`/`!gettable`, and `unlisted`/`scenery`.
 
-The vendor's floor and patience are shaped by your charisma and your reputation with the vendor's faction. Each accepted round lowers the vendor's floor until it concedes or gives up, and each attempt per item is gated by a short cooldown.
+---
 
-### Pricing
+## Economy: Currency, Banking & Shops
 
-- **Buying**: the asking price is the item's value multiplied by the shop's `sell_rate`, then adjusted by your faction reputation tier.
-- **Selling**: the vendor pays value × `buy_rate`, adjusted by reputation.
-- **Buyback scope**: shops only buy item types listed in their `buy_types` (e.g. potions). Anything else is refused.
-- **Restocking**: shop stock refills on a per-shop cadence, so sold-out and sold items recover over time.
+- **Currency Rates:** `100 cp = 1 sp`, `100 sp = 1 gp`, `100 gp = 1 pp` (`10,000 cp = 1 gp`).
+- **Banking (requires `banker = true` NPC):**
 
-### Reputation Tiers
+| Command                    | Description                                                                                 |
+| -------------------------- | ------------------------------------------------------------------------------------------- |
+| `balance` (alias `bank`)   | Shows bank balance and wallet coins.                                                        |
+| `deposit <amount \| all>`  | Deposits whole gold, automatically converting wallet platinum/gold/silver/copper as needed. |
+| `withdraw <amount \| all>` | Withdraws gold from your bank balance into your wallet.                                     |
 
-Your standing with a faction (such as `town_guard`) places you in a rank like Hostile, Neutral, Friendly, or Adored. Each shop defines a price multiplier per rank: well-liked players pay less and earn more when selling, while hostile players pay a premium.
+- **Shops (requires NPC with `shop`):** `list`, `buy <item> [offer]`, `sell <item>`, `value <item>`. Enforces max 200 carried items and `STR × 10` lbs carry limit on purchase. Default haggling params: `75%` floor, `60%` insult threshold, `4` rounds, `300s` cooldown.
+
+---
+
+## General Commands
+
+- `score` / `stats` — Adaptive two-column character sheet showing base/effective attributes, AC, BAB, saves, carried weight, wallet, posture, and staff badges.
+- `affects` / `effects` / `spells` — Lists active buffs, debuffs, and script effects.
+- `who`, `motd`, `help [topic|command]` (`?`), `socials` + social emotes.
+- `bug`, `idea`, `typo`, `complaint`/`complain` — Submit player reports (500-char limit, 30s cooldown; unread staff replies notify on login).
+- `quit` — Exact-match only; returns to character selection (blocked in combat for mortals).
 
 ---
 
 ## Time & Weather
 
-### Time System
-
-- **Clock Model**: 1 real-world minute equals 12 in-game minutes (1 in-game hour = 5 real minutes; 1 in-game day = 2 real hours).
-- **Time Periods**: 24-hour cycle split into `Night`, `Midnight`, `Dawn`, `Morning`, `Noon`, `Afternoon`, `Dusk`, and `Evening`.
-- **Seasons & Calendar**: 4 seasons (`Spring`, `Summer`, `Autumn`, `Winter`) of 30 days each (120-day in-game year).
-- **Prompt Integration**: `%t` prompt variable renders current active time period (e.g. `"Dawn"`).
-
-### Weather System
-
-- **Composition**: Per-room `WeatherState` component tracking active base condition (e.g. `"Rain"`) and modifier condition (e.g. `"Fog"`).
-- **Resolution Chain**: Evaluated per room via a 5-tier fallback chain: Room `additional_weather` $\rightarrow$ Area `weather_matrix` $\rightarrow$ Zone matrix $\rightarrow$ Season availability $\rightarrow$ Base fallback (`"clear"`).
-- **Gameplay Effects**: Active weather condition effects dynamically apply to gameplay:
-  - **Damage Modifiers**: Dynamic `damage_<type>` modifiers (e.g., `damage_fire`, `damage_lightning`, `damage_cold`) modify damage rolls of matching damage types.
-  - **Ranged Combat**: `ranged_accuracy` (flat modifier) and `ranged_accuracy_pct` (percentage modifier) modify ranged hit rolls; `ranged_attack` modifies ranged damage rolls.
-  - **Attributes**: `dexterity` modifier applies to character DEX attribute evaluations.
-- **Flavor & Looking**: Active weather flavor text automatically appends to `look` room descriptions and room transition outputs.
-- **Prompt Integration**: `%w` prompt variable renders active room weather conditions (e.g. `"Rain, Fog"`).
-
-| Command   | Description                                                                                                            |
-| --------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `time`    | Shows current in-game time period, day, season, and year (e.g. "It is Dawn on the 14th day of Spring, Year 1.")        |
-| `weather` | Shows current weather conditions in your area (e.g. "Rain falls from grey clouds. Strong winds gust across the land.") |
-
-For full architectural details, persistence schemas, and mathematical resolution formulas, see [ARCHITECTURE.md](../ARCHITECTURE.md#time-system) and [ARCHITECTURE.md](../ARCHITECTURE.md#weather-system).
+- **Clock Model:** Default `real_minutes_per_game_hour = 24`, advancing 1 in-game minute every 24 real seconds (**1 in-game hour = 24 real minutes**, **1 in-game day = 9.6 real hours**). Configurable under `[time]` in `server.toml`.
+- **Periods & Calendar:** `Night`, `Midnight`, `Dawn`, `Morning`, `Noon`, `Afternoon`, `Dusk`, `Evening` across 4 seasons (`Spring`, `Summer`, `Autumn`, `Winter`, 30 days each).
+- **Weather:** Rolled **once per area every 5 minutes**, then modified per room via `no_weather`, `exclude_weather`, and `additional_weather`. Severe weather broadcasts `[Weather] <desc>` to occupants. Effects apply `damage_<type>`, `ranged_accuracy`, `ranged_accuracy_pct`, `ranged_attack`, and `dexterity`.
+- **Commands:** `time` and `weather`. Prompt variables `%t` (time) and `%w` (weather).

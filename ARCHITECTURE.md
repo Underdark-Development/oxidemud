@@ -81,7 +81,7 @@ Concurrent execution is split into two main Tokio loop layers:
 
 ### ECS & Component Design
 
-- **Spatial:** Room entities, exits (`Exit`, `RoomExits`), keyword portals (`PortalExit`, `RoomPortals`), flags, and directions. Located in [`core/src/components/spatial.rs`](core/src/components/spatial.rs).
+- **Spatial:** Room entities, exits (`Exit`, `RoomExits`), keyword portals (`PortalExit`, `RoomPortals`), flags, and directions. Located in [`core/src/components/room.rs`](core/src/components/room.rs).
 - **Character:** Stats, Level/XP, Practice Points, Rest/Player State, Immortal flags, Deity, Gender, Appearance, Age, Recall room. Located in [`core/src/components/character.rs`](core/src/components/character.rs).
 - **Resource Pools:** Health, Mana, Stamina, Energy, Psi pools managed in [`core/src/resources/`](core/src/resources).
 - **Items & Equipment:** Slot allocations, weapon/armor attributes, durability, containers, item triggers, set trackers, active script effects. Located in [`core/src/components/item.rs`](core/src/components/item.rs).
@@ -112,7 +112,7 @@ The server uses a **single configurable base directory** for all paths.
 
 `server/src/shutdown.rs` owns the single source of truth for server shutdown control. It exposes a registered `watch` channel, an immediate-shutdown request path, and an **announced countdown scheduler** with epoch-based cancellation. Delayed shutdowns (console `/api/imm/shutdown`, in-game `shutdown <minutes>`, MCP `imm_shutdown`, or the deploy `SIGUSR1` restart countdown) broadcast a shared mark schedule — schedule-time, hourly while more than five minutes remain, per-minute in the final five, a seconds tail, then the final "now" message — and fire the shutdown signal at the deadline. A delay cap is enforced from `[shutdown] max_delay_mins` (default 300). `cancel_scheduled_shutdown` bumps the epoch so any in-flight countdown task aborts before its next broadcast or fire.
 
-**Account-Level Single Session Takeover:** A duplicate login on an already-connected account disconnects the prior session via `ConnectionRegistry` internal teardown in favor of the new connection. Internal lifecycle systems never invoke `imm.*` commands or RPC handlers (which are strictly for immortal/staff invocation).
+**Session Takeover vs. Multi-Character Login:** For mortal accounts, a duplicate login on an already-connected account disconnects the prior session via `ConnectionRegistry` internal teardown in favor of the new connection. `Immortal+` accounts may log into multiple distinct characters concurrently (see below). Internal lifecycle systems never invoke `imm.*` commands or RPC handlers (which are strictly for immortal/staff invocation).
 
 ### Scripting & Engine Decoupling
 
@@ -127,19 +127,27 @@ Core Rust engine systems (`combat.rs`, `regen.rs`, etc.) do **not** contain hard
 
 Implemented via `axum` in [`server/src/api/`](server/src/api):
 
-- **REST API:** HTTP endpoints for character querying (`/api/players`, `/api/character/:name`) and immortal administration (`/api/imm/*`), authenticated via bearer tokens.
+- **REST API (64 KiB body cap):** HTTP endpoints for character querying (`/api/players`, `/api/character/:name`) and 18 immortal administration routes (`/api/imm/*`; `cancel_shutdown` is `/ws/rpc`-only), authenticated via bearer tokens.
 - **WebSocket Endpoints:**
-  - `/ws/spade` — Spade TUI builder telemetry & live log stream.
-  - `/ws/rpc` — JSON-RPC 2.0 bridge over WebSocket (`oxide_ws_rpc`) for live-server operations (immortal tools, player queries, `content.list`/`read`/`write`/`delete`); authenticated via Bearer API key with per-method RBAC and explicit `confirm: true` on destructive calls.
-  - `/ws/play` — Currently a stub echo handler; full `LoginFlow` and game-session wiring is planned (Phase 6).
+  - `/ws/spade` — Spade TUI builder telemetry & live log stream (requires `spade` scope + `Immortal+`).
+  - `/ws/rpc` — JSON-RPC 2.0 bridge over WebSocket (`oxide_ws_rpc`) for live-server operations: `ping`, `players.list`, `player.state`, `imm.*` (including `imm.cancel_shutdown`), `content.list`/`read`/`write`/`delete`/`delete_batch`/`snapshot`/`status`/`diff`/`commit`/`discard`, and `simulate.*`. Authenticated via Bearer API key with per-method RBAC, `MAX_CONCURRENT_RPC_PER_CONN = 16`, and explicit `confirm: true` on destructive calls.
+  - `/ws/play` — **Planned (Phase 6)**; not yet mounted in `server/src/api/mod.rs`.
 - **TLS Policy & Current State:** `server.toml` / `ServerConfig` defines `[api.tls]` (`cert_path`, `key_path`, `acme_domain`, `acme_email`, `auto_dev_cert`, `allow_insecure_http`) and `server/src/api/` rejects non-loopback binds without TLS config or `allow_insecure_http = true`. Native TLS, ACME, and self-signed dev-cert serving are **planned** and not yet wired into `api/` (the server currently binds plain HTTP; terminate TLS via a reverse proxy until native TLS is implemented).
+
+### OOM Guard, Rate Limiting & Hardening
+
+- **Memory Pressure Guard ([`server/src/memory.rs`](server/src/memory.rs)):** 1-second `sysinfo` sampler tracking host + cgroup limits minus OS buffer (`max(128 MiB, 15% total)`, capped at 50%). Dynamically sizes `argon2_semaphore()` (`1..=clamp(2*cpus, 2, 16)`) with `spawn_blocking` offloading; load-sheds new TCP accepts, Argon2 auth/creation hashes, `content.write`, and `simulate.*` under pressure while never dropping connected players or blocking `content.discard`/`imm.shutdown`/`imm.kick`. Exposes process-unique UUID v4 `boot_id()` for MCP snapshot cache invalidation.
+- **Rate Limits, Bounds & Sanitization ([`server/src/rate_limit.rs`](server/src/rate_limit.rs)):** Per-IP connection rate (20/min public), active connection cap (16 public / 64 loopback), account creation cap (5/hr public), failed login cooldown (10 / 5 min → 60s block), API auth failure cooldown (20/min → 60s HTTP 429), tracked IP map cap (4,096), per-connection token-bucket command limiter (20 burst, disconnects after 50 consecutive throttled commands), bounded line reads (`256` pre-auth / `1024` post-auth / `4096` playing), C0/C1 + ANSI stripping (`sanitize_inbound_line`), bounded outbound `ClientSender` queues (256), `MAX_CONTENT_BYTES = 1 MiB`, and symlink escape rejection (`reject_final_symlink`).
+- **Staging Overlay & Builder Preview ([`server/src/api/staging.rs`](server/src/api/staging.rs), [`server/src/preview.rs`](server/src/preview.rs)):** Live edits stage to `content/.staging/` + `tombstones.json` with monotonic `STAGING_REVISION`, `HotSafe` vs `RestartRequired` commit classification, SQLite referential-integrity delete checks (`data/src/integrity.rs`), `pending_restart` flag, and isolated `@preview` world builder.
+- **Reserved Character Names:** [`content/reserved_names.toml`](content/reserved_names.toml) (`ReservedNamesConfig`: `system`, `imm_only`, `blocked_prefixes`, `creatures`, `custom`) merged with built-in defaults, auto-extracted template IDs/names/words, and dynamic script commands/skills.
+- **Character Creation Redesign ([`server/src/login/handlers/creation/`](server/src/login/handlers/creation)):** Multi-step flow with `escape_tags` markup defense, name validation, height/appearance randomization, 4d6-drop-lowest / standard array / 27-point-buy attribute allocation, qualitative race/class descriptions, and `@apikey <key>` telnet login.
 
 ### MCP Server — Imm Tools & Simulators
 
-The MCP crate (`mcp/`) exposes 105 tools over stdio (`rmcp`) to bridge AI agent operations with OxideMUD:
+The MCP crate (`mcp/`) exposes **120 tools** over stdio (`rmcp`) to bridge AI agent operations with OxideMUD:
 
-- **Immortal Online Tools (`mcp/src/server.rs`):** Connects to a running game server over `/ws/rpc` via `oxide_ws_rpc::RpcClient` for live immortal operations, player queries, and validated `content.write`/`content.delete` calls with per-method RBAC and `confirm: true` on destructive mutations.
-- **Gameplay Simulators (`mcp/src/simulator.rs`):** 13 local/offline simulation functions plus `validate_content_dag` hooking into core game modules (loot, combat, progression, gear loadouts, AI wander, shops, crafting, skill use, prayer, prestige eligibility, group formation, death penalty, character creation) for balance analysis.
+- **Immortal Online Tools (`mcp/src/server.rs`):** Connects to a running game server over `/ws/rpc` via `oxide_ws_rpc::RpcClient` for live immortal operations, player queries, and validated staged `content.write`/`content.delete` calls with per-method RBAC and `confirm: true` on destructive mutations.
+- **Gameplay Simulators ([`core/src/simulator.rs`](core/src/simulator.rs)):** 13 real-engine simulation functions plus `validate_content_dag` executed locally in Offline Mode (`mcp/src/handlers/simulation.rs`) or **server-side** over `/ws/rpc` (`simulate.*`, [`server/src/api/sim_rpc.rs`](server/src/api/sim_rpc.rs)) against merged `committed + .staging/` content in Online Mode (capped at `MAX_CONCURRENT_SIMS = 2`, 10s timeout, OOM shedding).
 
 ---
 
@@ -162,7 +170,7 @@ The MCP crate (`mcp/`) exposes 105 tools over stdio (`rmcp`) to bridge AI agent 
 - **Telnet & Communication:** Telnet IAC state machine parser (ANSI 16-color, NAWS, UTF-8, Keepalive). Channels (say, tell, shout, emote, ooc, gtell, etc.) and TOML socials (`content/socials.toml`, supporting self-targeting and color tags). `ROOM_SILENT` enforces Diku/Merc-style vocal suppression (blocking speech and verbal casting while permitting non-verbal/physical actions).
 - **Session Lifecycle, Linkdead Combat Persistence, Multi-Character Login & In-Game Editor:** `quit` and `shutdown` are registered exact-only (never prefix-matched). Non-Imm+ players cannot `quit` during active combat; if a non-Imm+ player drops TCP mid-combat, their entity remains live with the `Linkdead` component (`[Linkdead]` in `look`) so combat continues. Reconnecting to a `Linkdead` character reattaches seamlessly; otherwise the `game_loop` expires it 15s after combat ends/death or after a 180s hard cap (saving and despawning via `despawn_saved_player_entity`). In-game `quit` returns to Character Selection without disconnecting. `Immortal+` accounts may log into multiple characters concurrently (`active_accounts` holds a `Vec` per account; `active_characters` enforces per-character takeover). Mob possession (`switch`/`return`) transfers registry ownership (`TransferRegistry`), with reverse lookup on `sender()`/`is_connected()` so DMs reach switched staff. Multimodal OLC description edits route through `LineEditorSession` / `EditorTarget` in `server/src/editor.rs`.
 - **The Void:** Hardcoded, unmodifiable, always-resident holding room (`system:void`). Seeded by `bin::init::init_world` with `VoidRoom` + `RoomKey("system:void")` + `ROOM_NO_TELEPORT_IN | ROOM_NO_TELEPORT_OUT | ROOM_SILENT`; recreation is guaranteed via `ensure_void_room` so it is never permanently absent. Serves as (a) the character-creation spawn fallback when no content spawn point is valid (`server::login::creation` keeps the Void key un-healed; `finalize_character` places the player there), (b) the recall/home fallback for orphaned positions (`.expect` removed in favor of `ensure_void_room`), and (c) an imm secure-holding area. Core exposes guards in `core::util`: `is_void_room`, `is_staff` (access ≥ Immortal), and `is_void_isolated` (non-staff occupant). Isolation rules are enforced at the command layer: movement (out/in/follow), builder topology (`@dig`/`@link`/`@unlink`/`@portal`/delete/`@set`), recall/teleport (`EffectTemplate::Teleport`), and the `cmd_use` skill gate all reject with _"You cannot do that right now"_; death in the Void does not recall (`core::combat::handle_death` keeps the victim in place). Communication is room-local only: `say`/`emote` are allowed, while tells/reply/whisper/channels/shout/group chat are gated bidirectionally for isolated non-staff via `bin::commands::common` helpers (`void_gags_sending` for outbound, `void_blocks_delivery` for inbound), with staff senders bypassing. System/self feedback (prompts, regen/tick notices, staff `gecho`) is never filtered.
-- **Persistence & Content Loading:** Two-tier SQLite persistence in WAL mode with dirty flushing every 5s, transactional player saves (`save_player_progress`, covering nested containers, custom item instances such as durability/affixes/consumable charges/weapon & armor overrides, stances, and channel preferences), and automated hot backups. Content is loaded from TOML files into `TemplateRegistry` with hot-reloading via `notify`; files that fail to parse are reported (never silently skipped) via startup warnings and `oxide-server --validate-content` preflight checks. A content library with zero usable spawn points is a startup **warning**, not an error — the Void fallback keeps new characters loadable.
+- **Persistence & Content Loading:** Two-tier SQLite persistence in WAL mode (`PRAGMA foreign_keys = ON`, `PRAGMA busy_timeout = 5000`, Unix `0o600` DB permissions) with dirty flushing every 5s, transactional player saves (`save_player_progress`, covering nested containers, custom item instances such as durability/affixes/consumable charges/weapon & armor overrides, stances, and channel preferences), and automated hot backups. Local TOML template hot-reload stays **disabled**: `spawn_hot_reload_processor` (`server/src/server.rs`) hot-reloads only **Rhai scripts**, `motd.txt`, and `banner.txt` via `notify` (ignoring `.staging/`). Live TOML reloads occur exclusively via staged `HotSafe` `content.commit`. Files that fail to parse are reported via startup warnings and `oxide-server --validate-content` preflight checks. A content library with zero usable spawn points is a startup **warning**, not an error — the Void fallback keeps new characters loadable.
 - **Zone & Area System:** Areas group rooms into directories (`content/areas/<area_id>/`). Handles doors/locks, area flags, room flags, and automated area resets.
 - **spade (Builder TUI):** Terminal tool providing world-building and live-server operations across two implemented modes, with a third planned:
   - **Offline Mode (Implemented):** Full-screen offline content creation (tree sidebar with substring search highlighting, schema-driven structured form editor with framed sub-tables and modals, raw TOML editor, 5-column sortable validation panel, 2-pane 3D BFS map view, cross-category search, script console, and spade logs).
@@ -196,6 +204,7 @@ Tokens are 256-indexed to match the existing appearance exactly. Components must
 | `BG_DARK`      | 235              | deepest surface (dashboard gauges)                                      |
 | `SURFACE`      | 238              | elevated surface (headers, table rows)                                  |
 | `FG`           | white            | primary text                                                            |
+| `FG_ON_ACCENT` | 16               | dark text rendered on bright accent fills                               |
 | `FG_MUTED`     | 245              | secondary text                                                          |
 | `FG_FAINT`     | 242              | de-emphasized text (dimmed overlay)                                     |
 | `FG_BRIGHT`    | 250              | emphasized text                                                         |
@@ -204,13 +213,14 @@ Tokens are 256-indexed to match the existing appearance exactly. Components must
 | `DANGER_BG`    | 52               | risk-tinted surface (rows with validation errors)                       |
 | `WARNING`      | yellow           | warnings, status messages                                               |
 | `POSITIVE`     | green            | success, connected state                                                |
+| `POSITIVE_BG`  | 22               | positive-tinted surface (added/success highlight)                       |
 | `HOVER`        | 240              | hover / dim highlight                                                   |
 | `BORDER`       | 245              | normal border                                                           |
 | `BORDER_FOCUS` | cyan (`PRIMARY`) | focused border                                                          |
 
 ### App shell layout
 
-Three stacked regions: **menu bar** (1 row: `World / View / Help` + active screen/mode badge), **separator**, **main content**, and **two-row status + contextual hint bar**. Overlays (command palette, dialogs, record modals, dropdowns, notifications, Spade Logs) render **above** the shell and dim the content behind them (`dim_backdrop`).
+Three stacked regions: **menu bar** (1 row: `spade` + `World / View / Help` + centered screen name), **separator**, **main content** (each screen renders `HintBar` at the bottom of `main_area`), and **two-row bottom status bar** (Row 0: metrics left, mode/connection badge right; Row 1: transient status messages). Overlays (command palette, dialogs, record modals, dropdowns, notifications, Spade Logs) render **above** the shell and dim the content behind them (`dim_backdrop`).
 
 Primary navigation exposes 5 core screens (`F1 Entities`, `F2 Map`, `F3 Validation`, `F4 Scripts`, `F5 Live Dashboard`), plus **Spade Logs** as a toggleable overlay/view (`View → Spade Logs`, `Ctrl+P`, or `F6` alias). When Offline or disconnected, `F5 Live Dashboard` presents a centered Connect prompt rather than empty zeroed telemetry gauges. `CommandSidebar` (`Ctrl+B`) is retired in favor of the Menu Bar, `Ctrl+P` Command Palette, and contextual right-click `ContextMenu`.
 
@@ -237,13 +247,13 @@ Primary navigation exposes 5 core screens (`F1 Entities`, `F2 Map`, `F3 Validati
 
 ### Implementation status
 
-`tui/src/theme.rs` (exported as `spade::theme`) is the single source of truth for the tokens and style helpers (`panel_style`, `canvas_style`, text helpers, `hovered_row`/`selected_row`, border helpers, `button_style`, `dialog_border_color`, `prompt_style`). All components and screens consume these tokens per the standards above; the only remaining raw colors are the syntax highlighter (TOML editor / script editor / file-browser preview tokens) and the `CoreColor` display mapping in the entities preview, both intentionally real-color. Spade's `docs/` user guides describe _usage_ only — this section owns the _visual contract_.
+`tui/src/theme.rs` (exported as `spade::theme`) is the single source of truth for the tokens and style helpers (`panel_style`, `canvas_style`, text helpers, `selected_row`, `edit_cell`, `chip_style`, `variant_fg`, `border_danger`, border helpers, `button_style`, `dialog_border_color`, `prompt_style`). All components and screens consume these tokens per the standards above; the only remaining raw colors are the syntax highlighter (TOML editor / script editor / file-browser preview tokens) and the `CoreColor` display mapping in the entities preview, both intentionally real-color. Spade's `docs/` user guides describe _usage_ only — this section owns the _visual contract_.
 
 ---
 
-## Unimplemented & Future Features
+## Roadmap & Future Features
 
-The following sections detail features that are currently planned, partially implemented, or scheduled for future phases.
+The following sections track implemented milestones alongside planned/future specs.
 
 ### 1. Item Durability, Containers & Consumables (Implemented)
 
@@ -289,7 +299,7 @@ Clickable links, entities, and status gauges formatted as XML tags (`<send>`, `<
 #### Protocol Feature Status
 
 - **Implemented:** Telnet (line mode), ANSI 16-color, NAWS, UTF-8, REST API, WebSockets (`/ws/spade`, `/ws/rpc`).
-- **Planned / Incomplete:** Native TLS/ACME/dev-cert serving in `api.rs`, `/ws/play` game session wiring, 256-color (MTTS negotiation), GMCP, MXP, MCCP, MSSP.
+- **Planned / Incomplete:** Native TLS/ACME/dev-cert serving in `server/src/api/`, `/ws/play` game session wiring, 256-color (MTTS negotiation), GMCP, MXP, MCCP, MSSP.
 
 ---
 
@@ -326,7 +336,7 @@ Outline for an offline transpiler and runner architecture (`lpc-to-oxide`) to co
 
 ---
 
-### 4. Content Format Versioning & Migration (Planned)
+### 4. Content Format Versioning & Migration (Implemented; v2+ Extensions Planned)
 
 **Problem:** The TOML template format is implicitly versioned by the engine binary that parses it. Early versions will introduce breaking changes to template fields and `server.toml` keys; today such changes surface only as parse failures at load time, with no in-file signal of which engine version a content tree targets.
 
@@ -351,7 +361,7 @@ Outline for an offline transpiler and runner architecture (`lpc-to-oxide`) to co
 Live operations capabilities in Spade Live Dashboard (`F5`):
 
 - **Studio Bridge (Implemented):** Jump to Room in Map View, Inspect Room Template in Entity Editor, and interactive Teleport modal with `Tab` room key auto-completion from the loaded `TemplateRegistry`.
-- **Live Operations Panes & Banners (Implemented):** Conditional Shutdown/Restart countdown banner with `imm.cancel_shutdown`, conditional Staging banner, tabbed right pane (`Players` | `World & Areas` | `Staging`), enriched live player status chips (`LD`, combat, `Wizin`, `Switched`), active combats strip, per-area weather/population breakdown, `content.status`/`content.commit`/`content.discard` controls, and expanded Character Inspector combining `imm.stat` + `player.state`.
+- **Live Operations Panes & Banners (Implemented):** Conditional Shutdown/Restart countdown banner with `imm.cancel_shutdown`, conditional Staging banner, tabbed right pane (`Players` | `World & Areas` | `Staging`), enriched live player status chips (`LD`, `⚔`, `W1`–`W4`, `MOB`), active combats strip, per-area weather/population breakdown, `content.status`/`content.commit`/`content.discard` controls, and expanded Character Inspector combining `imm.stat` + `player.state`.
 - **Integrated Immortal Command Bar (Implemented):** Bottom `:` prompt with `Up`/`Down` history recall dispatching staff commands directly over `/ws/rpc`.
 - **Switchable Sparkline (Implemented):** Cycles between `Tick Drift (ms)`, `Commands / min`, and `CPU (%)` (`m` key or click).
 - **Subsystem Profiling (Planned):** Additional telemetry for Rhai script execution latency, WAL sync latency percentiles, and network packet dispatch rates.
