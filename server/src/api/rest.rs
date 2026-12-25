@@ -7,18 +7,25 @@ use tracing;
 
 use super::*;
 
+pub(super) fn access_level_from_str(level: &str) -> oxide_core::AccessLevel {
+    match level.to_lowercase().as_str() {
+        "admin" => oxide_core::AccessLevel::Admin,
+        "god" => oxide_core::AccessLevel::God,
+        "immortal" => oxide_core::AccessLevel::Immortal,
+        "builder" => oxide_core::AccessLevel::Builder,
+        _ => oxide_core::AccessLevel::Player,
+    }
+}
+
 pub(super) async fn list_players_for_user(
     Extension(user): Extension<AuthedUser>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
-    let include_wizin = matches!(
-        user.access_level.to_lowercase().as_str(),
-        "immortal" | "god" | "admin"
-    );
-    list_players_filtered(include_wizin).await
+    let observer_access = access_level_from_str(&user.access_level);
+    list_players_filtered(observer_access).await
 }
 
 pub(super) async fn list_players_filtered(
-    include_wizin: bool,
+    observer_access: oxide_core::AccessLevel,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     let world_lock = crate::get_world().ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;
     let world = world_lock.lock().await;
@@ -30,15 +37,8 @@ pub(super) async fn list_players_filtered(
 
     for active_entity in entities {
         let entity = reg.original_entity(active_entity).unwrap_or(active_entity);
-        if !include_wizin {
-            let wizin = world
-                .query_one::<&oxide_core::Wizin>(entity)
-                .ok()
-                .and_then(|mut q| q.get().map(|w| w.0))
-                .unwrap_or(0);
-            if wizin > 0 {
-                continue;
-            }
+        if !oxide_core::can_see_wizin(&world, observer_access, false, entity) {
+            continue;
         }
         let name = if let Ok(mut q) = world.query_one::<&oxide_core::Name>(entity) {
             q.get()
@@ -1141,6 +1141,13 @@ pub(super) async fn imm_damage_core(
         format!("Target '{}' not found", params.target_name),
     ))?;
 
+    if params.amount <= 0 {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Damage amount must be positive.".to_string(),
+        ));
+    }
+
     let mut new_hp = 0;
     if let Ok(mut q) = world.query_one::<&mut oxide_core::Health>(entity) {
         if let Some(h) = q.get() {
@@ -1190,9 +1197,22 @@ pub(super) async fn imm_kill_core(
         format!("Target '{}' not found", params.target_name),
     ))?;
 
+    let mob_info = world
+        .query_one::<(&oxide_core::Npc, Option<&oxide_core::Level>)>(entity)
+        .ok()
+        .and_then(|mut q| {
+            q.get()
+                .map(|(npc, lvl)| (npc.template_id.clone(), lvl.map_or(1, |l| l.0)))
+        });
     if let Ok(mut q) = world.query_one::<&mut oxide_core::Health>(entity) {
         if let Some(h) = q.get() {
             h.current = 0;
+        }
+    }
+    let corpse = oxide_core::systems::combat::handle_death(&mut world, entity);
+    if let (Some(corpse_ent), Some((mob_id, mob_level))) = (corpse, mob_info) {
+        if let Some(templates) = crate::get_templates() {
+            oxide_core::spawn_corpse_loot(&mut world, corpse_ent, &mob_id, mob_level, &templates);
         }
     }
     let _ = world.insert(entity, (oxide_core::Dirty,));

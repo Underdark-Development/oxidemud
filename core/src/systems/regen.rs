@@ -60,7 +60,14 @@ pub fn run_regen_pulse(
                 let is_dead = world
                     .query_one::<&PlayerState>(entity)
                     .ok()
-                    .and_then(|mut q| q.get().map(|ps| matches!(ps, PlayerState::Dead)))
+                    .and_then(|mut q| {
+                        q.get().map(|ps| {
+                            matches!(
+                                ps,
+                                PlayerState::Dead | PlayerState::Resting(crate::RestState::Dead)
+                            )
+                        })
+                    })
                     .unwrap_or(false);
                 if is_dead {
                     (entity, 0, false)

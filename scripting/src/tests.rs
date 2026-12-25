@@ -641,3 +641,107 @@ fn test_script_damage_kill_triggers_award_xp_callback() {
     assert!(dmg >= 5);
     assert!(HITS.load(Ordering::SeqCst) >= 1);
 }
+
+#[test]
+fn test_same_frame_reentrancy_returns_none_and_panic_restores_world() {
+    use crate::context::with_current_world;
+    use oxide_core::Name;
+
+    let mut world = World::new();
+    let ent = world.spawn((Name::new("Survivor"),));
+
+    {
+        let _guard = push_script_context(ent, Some(ent), None, &mut world);
+        let reentrant = with_current_world(|_w| with_current_world(|_inner| 42_i32));
+        assert_eq!(reentrant, Some(None));
+        assert_eq!(
+            with_current_world(|w| oxide_core::get_name(w, ent).map(|n| n.0)),
+            Some(Some("Survivor".to_string()))
+        );
+    }
+    assert_eq!(
+        oxide_core::get_name(&world, ent).map(|n| n.0),
+        Some("Survivor".to_string())
+    );
+
+    let unwind_res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _guard = push_script_context(ent, Some(ent), None, &mut world);
+        let _ = with_current_world(|_w| -> () {
+            panic!("boom inside script world closure");
+        });
+    }));
+    assert!(unwind_res.is_err());
+    assert_eq!(
+        oxide_core::get_name(&world, ent).map(|n| n.0),
+        Some("Survivor".to_string())
+    );
+}
+
+#[test]
+fn test_rhai_sandbox_caps_array_and_map_sizes() {
+    let engine = ScriptEngine::new("../content/scripts");
+    assert_eq!(engine.engine().max_array_size(), 1_024);
+    assert_eq!(engine.engine().max_map_size(), 512);
+    let arr_res = engine.eval("let a = [0]; for i in 0..20 { a += a; }");
+    assert!(arr_res.is_err(), "unbounded array growth should be capped");
+    match engine
+        .engine()
+        .eval::<i64>("let m = #{}; for i in 0..600 { m[\"k\" + i] = i; } m.len()")
+    {
+        Err(_) => {}
+        Ok(len) => assert!(
+            len <= 512,
+            "unbounded map growth should be capped, got {len}"
+        ),
+    }
+}
+
+#[test]
+fn test_hostile_targets_in_room_filters_players_friendlies_and_wizin() {
+    use oxide_core::{Health, Name, Npc, Player, Position};
+    let mut world = World::new();
+    let room = world.spawn(());
+    let caster = world.spawn((
+        Position::new(room),
+        Name::new("Caster"),
+        Player::new(1),
+        Health::new(50),
+    ));
+    let goblin = world.spawn((
+        Position::new(room),
+        Name::new("Goblin"),
+        Npc::new("goblin"),
+        Health::new(20),
+    ));
+    let _other_player = world.spawn((
+        Position::new(room),
+        Name::new("Ally"),
+        Player::new(2),
+        Health::new(50),
+    ));
+    let _friendly = world.spawn((
+        Position::new(room),
+        Name::new("Villager"),
+        Npc::new("villager"),
+        oxide_core::Friendly,
+        Health::new(50),
+    ));
+    let _staff = world.spawn((
+        Position::new(room),
+        Name::new("Admin"),
+        Player::new(3),
+        oxide_core::Immortal,
+        oxide_core::Wizin(4),
+        Health::new(50),
+    ));
+
+    let engine = ScriptEngine::new("../content/scripts");
+    let _guard = push_script_context(caster, Some(caster), None, &mut world);
+    let targets = engine
+        .engine()
+        .eval::<rhai::Array>("hostile_targets_in_room()")
+        .expect("hostile_targets_in_room should succeed");
+    assert_eq!(targets.len(), 1);
+    let hit = targets[0].clone().cast::<oxide_core::Entity>();
+    assert_eq!(hit, goblin);
+}

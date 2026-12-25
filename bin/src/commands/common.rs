@@ -320,6 +320,7 @@ pub fn is_player_ghost(world: &core::World, entity: core::Entity) -> bool {
 }
 
 /// Returns true if `observer` has an active effect enabling ghost/invisible detection.
+#[allow(dead_code)]
 pub fn can_detect_ghost(world: &core::World, observer: core::Entity) -> bool {
     if let Ok(mut q) = world.query_one::<&Vec<core::ActiveEffect>>(observer) {
         if let Some(effects) = q.get() {

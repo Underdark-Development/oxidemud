@@ -480,6 +480,9 @@ impl Server {
         let ip_counts: Arc<
             std::sync::Mutex<std::collections::HashMap<std::net::IpAddr, (u32, u8)>>,
         > = Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
+        let max_clients = crate::config::get().max_clients as usize;
+        let client_semaphore =
+            (max_clients > 0).then(|| Arc::new(tokio::sync::Semaphore::new(max_clients)));
         let mut conn_tasks = tokio::task::JoinSet::new();
 
         loop {
@@ -494,7 +497,29 @@ impl Server {
                 }
                 accept = listener.accept() => {
                     while conn_tasks.try_join_next().is_some() {}
-                    let (stream, addr) = accept?;
+                    let (mut stream, addr) = match accept {
+                        Ok(pair) => pair,
+                        Err(e) => {
+                            tracing::warn!(error = %e, "TCP accept error; backing off briefly");
+                            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                            continue;
+                        }
+                    };
+                    let client_permit = if let Some(ref sem) = client_semaphore {
+                        match sem.clone().try_acquire_owned() {
+                            Ok(permit) => Some(permit),
+                            Err(_) => {
+                                tracing::warn!(%addr, max_clients, "Rejecting connection: server full");
+                                let _ = stream
+                                    .write_all(b"Server is full. Please try again later.\r\n")
+                                    .await;
+                                let _ = stream.shutdown().await;
+                                continue;
+                            }
+                        }
+                    } else {
+                        None
+                    };
                     let ip = addr.ip();
                     let index = {
                         let mut counts = ip_counts.lock().unwrap_or_else(|e| e.into_inner());
@@ -517,6 +542,7 @@ impl Server {
                     let on_entity_spawned = self.on_entity_spawned.clone();
                     let ip_counts_task = Arc::clone(&ip_counts);
                     conn_tasks.spawn(async move {
+                        let _client_permit = client_permit;
                         struct IpCountGuard {
                             ip: std::net::IpAddr,
                             counts: Arc<std::sync::Mutex<std::collections::HashMap<std::net::IpAddr, (u32, u8)>>>,

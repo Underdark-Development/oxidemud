@@ -2,8 +2,6 @@ use oxide_core as core;
 use oxide_core::{get_pos_room, AccessLevel, World};
 use oxide_server::{Command, CommandHelp, Connection, ConnectionRegistry, Server};
 
-use super::common::*;
-
 pub fn register(server: &mut Server) {
     server.register_command(Command {
         name: "craft",
@@ -302,10 +300,7 @@ pub fn cmd_use(
         return;
     }
 
-    let is_offensive = matches!(
-        skill_def.effect,
-        Some(core::EffectTemplate::Damage { .. } | core::EffectTemplate::Debuff { .. })
-    );
+    let is_offensive = core::is_skill_offensive(skill_def);
     if is_offensive {
         let is_imm_plus = conn.access_level() >= AccessLevel::Immortal
             || core::effective_access_level(world, entity) >= AccessLevel::Immortal;
@@ -378,38 +373,37 @@ pub fn cmd_use(
             if let Some(name) = q_name.get() {
                 if let Some(room) = get_pos_room(world, entity) {
                     let msg = format!("{} begins casting {}...", name.0, skill_def.name);
-                    broadcast_to_room_except(world, registry, room, entity, &msg);
+                    let someone_msg = format!("Someone begins casting {}...", skill_def.name);
+                    registry.broadcast_to_room_perceived(
+                        world,
+                        room,
+                        entity,
+                        false,
+                        &format!("{msg}\r\n"),
+                        Some(&format!("{someone_msg}\r\n")),
+                    );
                 }
             }
         }
         return;
     }
 
-    let resolved_targets = match skill_def.targeting {
-        core::Targeting::Room | core::Targeting::Area { .. } => {
-            let list = core::resolve_skill_targets(world, entity, skill_def, target_entity);
-            if list.is_empty() && is_offensive {
-                conn.send_line("There are no valid targets here.");
-                return;
-            }
-            list
+    let is_aoe = matches!(
+        skill_def.targeting,
+        core::Targeting::Room | core::Targeting::Area { .. }
+    );
+    let resolved_targets = if is_aoe {
+        let list = core::resolve_skill_targets(world, entity, skill_def, target_entity);
+        if list.is_empty() && is_offensive {
+            conn.send_line("There are no valid targets here.");
+            return;
         }
-        _ => vec![target_entity.unwrap_or(entity)],
+        list
+    } else {
+        vec![target_entity.unwrap_or(entity)]
     };
 
     let _ = core::deduct_resource_cost(world, entity, &skill_def.cost);
-
-    if skill_def.cooldown_secs > 0 {
-        let mut cd_comp = world
-            .query_one::<&core::SkillCooldowns>(entity)
-            .ok()
-            .and_then(|mut q| q.get().cloned())
-            .unwrap_or_default();
-        cd_comp
-            .cooldowns
-            .insert(skill_def.id.clone(), skill_def.cooldown_secs);
-        let _ = world.insert(entity, (cd_comp, core::Dirty));
-    }
 
     conn.send_line(&format!("You use {}!", skill_def.name));
 
@@ -417,29 +411,61 @@ pub fn cmd_use(
         if let Some(name) = q_name.get() {
             if let Some(room) = get_pos_room(world, entity) {
                 let msg = format!("{} uses {}!", name.0, skill_def.name);
-                broadcast_to_room_except(world, registry, room, entity, &msg);
+                let someone_msg = format!("Someone uses {}!", skill_def.name);
+                registry.broadcast_to_room_perceived(
+                    world,
+                    room,
+                    entity,
+                    false,
+                    &format!("{msg}\r\n"),
+                    Some(&format!("{someone_msg}\r\n")),
+                );
             }
         }
     }
 
-    for target_ent in resolved_targets {
-        let eff_target = if matches!(skill_def.targeting, core::Targeting::SelfTarget) {
-            target_entity
-        } else {
-            Some(target_ent)
-        };
-        if skill_def.effect.is_some() {
+    if skill_def.effect.is_some() {
+        for &target_ent in &resolved_targets {
+            let eff_target = if matches!(skill_def.targeting, core::Targeting::SelfTarget) {
+                target_entity
+            } else {
+                Some(target_ent)
+            };
             let msgs =
                 core::apply_skill_def_effect(world, entity, eff_target, skill_def, &templates);
             for msg in msgs {
                 conn.send_line(&msg);
             }
         }
+        let is_player_attacker = world
+            .query_one::<&core::Player>(entity)
+            .is_ok_and(|mut q| q.get().is_some());
+        if is_player_attacker {
+            for recipient in core::eligible_group_members_in_room(world, entity) {
+                if world
+                    .query_one::<&core::Player>(recipient)
+                    .is_ok_and(|mut q| q.get().is_some())
+                {
+                    for msg in oxide_server::award_xp(world, recipient) {
+                        if recipient == entity {
+                            conn.send_line(&msg);
+                        } else if let Some(tx) = registry.sender(recipient) {
+                            let _ = tx.send(format!("{msg}\r\n").into_bytes());
+                        }
+                    }
+                }
+            }
+        }
+    }
 
-        if let Some(ref script) = skill_def.script {
-            if !script.is_empty() {
-                if let Some(bridge) = core::get_scripting_bridge() {
-                    if let Err(e) = bridge.execute_use_skill(script, entity, eff_target, world) {
+    // Invoke AoE scripts once (they iterate targets themselves) and set fallback
+    // cooldown AFTER script execution so scripts checking `is_on_cooldown` don't
+    // immediately abort on their own cooldown.
+    if let Some(ref script) = skill_def.script {
+        if !script.is_empty() {
+            if let Some(bridge) = core::get_scripting_bridge() {
+                if is_aoe {
+                    if let Err(e) = bridge.execute_use_skill(script, entity, target_entity, world) {
                         tracing::warn!(
                             skill = %skill_def.id,
                             script = %script,
@@ -448,8 +474,41 @@ pub fn cmd_use(
                         );
                         conn.send_line(&format!("{} failed to take effect.", skill_def.name));
                     }
+                } else {
+                    for &target_ent in &resolved_targets {
+                        let eff_target =
+                            if matches!(skill_def.targeting, core::Targeting::SelfTarget) {
+                                target_entity
+                            } else {
+                                Some(target_ent)
+                            };
+                        if let Err(e) = bridge.execute_use_skill(script, entity, eff_target, world)
+                        {
+                            tracing::warn!(
+                                skill = %skill_def.id,
+                                script = %script,
+                                error = %e,
+                                "Skill script execution failed"
+                            );
+                            conn.send_line(&format!("{} failed to take effect.", skill_def.name));
+                        }
+                    }
                 }
             }
+        }
+    }
+
+    if skill_def.cooldown_secs > 0 {
+        let mut cd_comp = world
+            .query_one::<&core::SkillCooldowns>(entity)
+            .ok()
+            .and_then(|mut q| q.get().cloned())
+            .unwrap_or_default();
+        if cd_comp.cooldowns.get(&skill_def.id).copied().unwrap_or(0) == 0 {
+            cd_comp
+                .cooldowns
+                .insert(skill_def.id.clone(), skill_def.cooldown_secs);
+            let _ = world.insert(entity, (cd_comp, core::Dirty));
         }
     }
 }

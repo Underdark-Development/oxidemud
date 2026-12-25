@@ -19,6 +19,10 @@ impl ScriptingBridge for ScriptEngine {
         target: Option<Entity>,
         world: &mut World,
     ) -> Result<bool, String> {
+        let script_params = world
+            .query_one::<&oxide_core::ScriptParams>(entity)
+            .ok()
+            .and_then(|mut q| q.get().map(|p| p.0.clone()));
         let _guard = push_script_context(entity, actor, target, world);
         let ast = self.get_ast(script)?;
         let mut scope = Scope::new();
@@ -26,11 +30,9 @@ impl ScriptingBridge for ScriptEngine {
         scope.push("actor", actor);
         scope.push("target", target);
 
-        if let Ok(mut q) = world.query_one::<&oxide_core::ScriptParams>(entity) {
-            if let Some(params) = q.get() {
-                for (k, v) in &params.0 {
-                    scope.push(k.clone(), v.clone());
-                }
+        if let Some(params) = script_params {
+            for (k, v) in params {
+                scope.push(k, v);
             }
         }
 
@@ -51,6 +53,12 @@ impl ScriptingBridge for ScriptEngine {
         is_offhand: bool,
         world: &mut World,
     ) -> Result<HitContext, String> {
+        let mut skill_scripts = collect_learned_skill_scripts(world, attacker);
+        for s in collect_learned_skill_scripts(world, target) {
+            if !skill_scripts.contains(&s) {
+                skill_scripts.push(s);
+            }
+        }
         let _guard = push_script_context(target, Some(attacker), Some(target), world);
         let mut hit_ctx = HitContext {
             attacker,
@@ -62,7 +70,6 @@ impl ScriptingBridge for ScriptEngine {
             override_hit: None,
         };
 
-        let skill_scripts = collect_learned_skill_scripts(world, target);
         for script_path in skill_scripts {
             if hit_ctx.is_aborted {
                 break;
@@ -99,11 +106,16 @@ impl ScriptingBridge for ScriptEngine {
         damage_type: DamageType,
         world: &mut World,
     ) -> Result<(i32, DamageType), String> {
+        let mut skill_scripts = collect_learned_skill_scripts(world, attacker);
+        for s in collect_learned_skill_scripts(world, target) {
+            if !skill_scripts.contains(&s) {
+                skill_scripts.push(s);
+            }
+        }
         let _guard = push_script_context(target, Some(attacker), Some(target), world);
         let mut final_damage = damage;
         let final_type = damage_type;
 
-        let skill_scripts = collect_learned_skill_scripts(world, target);
         for script_path in skill_scripts {
             if let Ok(ast) = self.get_ast(&script_path) {
                 let mut scope = Scope::new();
@@ -137,16 +149,18 @@ impl ScriptingBridge for ScriptEngine {
         entity: Entity,
         world: &mut World,
     ) -> Result<Option<String>, String> {
+        let script_params = world
+            .query_one::<&oxide_core::ScriptParams>(entity)
+            .ok()
+            .and_then(|mut q| q.get().map(|p| p.0.clone()));
         let _guard = push_script_context(entity, None, None, world);
         let ast = self.get_ast(script)?;
         let mut scope = Scope::new();
         scope.push("self", entity);
 
-        if let Ok(mut q) = world.query_one::<&oxide_core::ScriptParams>(entity) {
-            if let Some(params) = q.get() {
-                for (k, v) in &params.0 {
-                    scope.push(k.clone(), v.clone());
-                }
+        if let Some(params) = script_params {
+            for (k, v) in params {
+                scope.push(k, v);
             }
         }
 
@@ -162,8 +176,8 @@ impl ScriptingBridge for ScriptEngine {
         message: &str,
         world: &mut World,
     ) -> Result<(), String> {
-        let _guard = push_script_context(script_entity, Some(speaker), None, world);
         let scripts_to_run = collect_say_scripts(world, script_entity);
+        let _guard = push_script_context(script_entity, Some(speaker), None, world);
 
         for (script_path, params) in scripts_to_run {
             let ast = self.get_ast(&script_path)?;

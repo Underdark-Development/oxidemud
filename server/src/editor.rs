@@ -241,16 +241,31 @@ impl LineEditorSession {
     }
 }
 
-fn stage_toml<T: serde::Serialize>(conn: &dyn Connection, rel_path: &str, value: &T) {
+fn area_rel_dir(area_id: &str) -> String {
+    let parts: Vec<&str> = area_id.split('.').filter(|p| !p.is_empty()).collect();
+    if parts.is_empty() {
+        format!("areas/{area_id}")
+    } else {
+        format!("areas/{}", parts.join("/areas/"))
+    }
+}
+
+fn stage_toml<T: serde::Serialize>(
+    conn: &dyn Connection,
+    rel_path: &str,
+    value: &T,
+) -> Result<(), String> {
     if !conn.is_in_preview() {
-        return;
+        return Ok(());
     }
     let Some(dir) = crate::get_content_path() else {
-        return;
+        return Ok(());
     };
-    if let Ok(raw) = toml::to_string_pretty(value) {
-        let _ = crate::api::staging::stage_write_public(&dir, rel_path, &raw);
-    }
+    let raw =
+        toml::to_string_pretty(value).map_err(|e| format!("Failed to serialize TOML: {e}"))?;
+    crate::api::staging::stage_write_public(&dir, rel_path, &raw)
+        .map(|_| ())
+        .map_err(|e| format!("Failed to stage {rel_path}: {e}"))
 }
 
 /// Apply a saved [`EditorTarget`] directly to the given world and template registry,
@@ -279,9 +294,9 @@ pub fn apply_editor_target(
                             room.description = text;
                             stage_toml(
                                 conn,
-                                &format!("areas/{area_id}/rooms/{room_id}.toml"),
+                                &format!("{}/rooms/{room_id}.toml", area_rel_dir(area_id)),
                                 room,
-                            );
+                            )?;
                         }
                     }
                 }
@@ -296,7 +311,7 @@ pub fn apply_editor_target(
                 return Err(format!("Mob template '{template_id}' not found."));
             };
             mob.description = text;
-            stage_toml(conn, &format!("mobs/{template_id}.toml"), mob);
+            stage_toml(conn, &format!("mobs/{template_id}.toml"), mob)?;
             Ok(format!("Mob '{template_id}' description updated."))
         }
         EditorTarget::ItemDescription { template_id } => {
@@ -307,7 +322,7 @@ pub fn apply_editor_target(
                 return Err(format!("Item template '{template_id}' not found."));
             };
             item.description = text;
-            stage_toml(conn, &format!("items/{template_id}.toml"), item);
+            stage_toml(conn, &format!("items/{template_id}.toml"), item)?;
             Ok(format!("Item '{template_id}' description updated."))
         }
         EditorTarget::AreaDescription { area_id } => {
@@ -320,7 +335,11 @@ pub fn apply_editor_target(
             area.description = text;
             let mut meta = area.clone();
             meta.rooms.clear();
-            stage_toml(conn, &format!("areas/{area_id}/area.toml"), &meta);
+            stage_toml(
+                conn,
+                &format!("{}/area.toml", area_rel_dir(&area_id)),
+                &meta,
+            )?;
             Ok(format!("Area '{area_id}' description updated."))
         }
         EditorTarget::PortalDescription {
@@ -368,9 +387,9 @@ pub fn apply_editor_target(
                                 }
                                 stage_toml(
                                     conn,
-                                    &format!("areas/{area_id}/rooms/{room_id}.toml"),
+                                    &format!("{}/rooms/{room_id}.toml", area_rel_dir(area_id)),
                                     room,
-                                );
+                                )?;
                             }
                         }
                     }

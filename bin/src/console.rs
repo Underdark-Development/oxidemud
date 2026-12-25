@@ -639,10 +639,16 @@ async fn cmd_account_set_password(reader: &mut BufReader<tokio::io::Stdin>, user
         return;
     }
 
-    let hash = match oxide_data::hash_password(password) {
-        Ok(h) => h,
-        Err(e) => {
+    let pw_owned = password.to_string();
+    let hash = match tokio::task::spawn_blocking(move || oxide_data::hash_password(&pw_owned)).await
+    {
+        Ok(Ok(h)) => h,
+        Ok(Err(e)) => {
             println!("Password hashing error: {e}");
+            return;
+        }
+        Err(e) => {
+            println!("Password hashing task failed: {e}");
             return;
         }
     };
@@ -1074,10 +1080,16 @@ async fn cmd_account_create(args: &str) {
         }
     };
 
-    let hash = match oxide_data::hash_password(password) {
-        Ok(h) => h,
-        Err(e) => {
+    let pw_owned = password.to_string();
+    let hash = match tokio::task::spawn_blocking(move || oxide_data::hash_password(&pw_owned)).await
+    {
+        Ok(Ok(h)) => h,
+        Ok(Err(e)) => {
             println!("Password hashing error: {e}");
+            return;
+        }
+        Err(e) => {
+            println!("Password hashing task failed: {e}");
             return;
         }
     };

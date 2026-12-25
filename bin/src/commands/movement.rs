@@ -927,7 +927,7 @@ fn send_leave_broadcast(
         }
         if let Some(tx) = registry.sender(other) {
             let bytes = if is_ghost {
-                if super::common::can_detect_ghost(world, other) {
+                if vis.can_see {
                     ghost_detector_bytes.clone()
                 } else {
                     chill_bytes.clone()
@@ -991,7 +991,7 @@ fn send_enter_broadcast(
         }
         if let Some(tx) = registry.sender(other) {
             let bytes = if is_ghost {
-                if super::common::can_detect_ghost(world, other) {
+                if vis.can_see {
                     ghost_detector_bytes.clone()
                 } else {
                     chill_bytes.clone()

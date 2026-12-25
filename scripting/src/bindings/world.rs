@@ -493,6 +493,111 @@ pub fn register(engine: &mut Engine) {
         .unwrap_or_default()
     });
 
+    // Filtered hostile targets in the current room for AoE scripts.
+    engine.register_fn("hostile_targets_in_room", || -> rhai::Array {
+        let Some(ctx) = current_script_context() else {
+            return Vec::new();
+        };
+        let Some(room) = ctx.room else {
+            return Vec::new();
+        };
+        let actor = ctx.actor.unwrap_or(ctx.entity);
+        with_current_world(|w| {
+            let actor_is_player = w
+                .query_one::<&oxide_core::Player>(actor)
+                .is_ok_and(|mut q| q.get().is_some());
+            let actor_switched_orig = w
+                .query_one::<&oxide_core::Switched>(actor)
+                .ok()
+                .and_then(|mut q| q.get().map(|s| s.original_entity));
+            let actor_group = w
+                .query_one::<&oxide_core::GroupMember>(actor)
+                .ok()
+                .and_then(|mut q| q.get().map(|gm| gm.group_id));
+
+            oxide_core::util::entities_in_room(w, room)
+                .into_iter()
+                .filter(|&ent| {
+                    if ent == actor || actor_switched_orig == Some(ent) {
+                        return false;
+                    }
+                    let alive = w
+                        .query_one::<&oxide_core::Health>(ent)
+                        .ok()
+                        .and_then(|mut q| q.get().map(|h| h.current > 0))
+                        .unwrap_or(false);
+                    if !alive {
+                        return false;
+                    }
+                    let obs_orig = oxide_core::resolve_original_entity(w, actor);
+                    let obs_access = oxide_core::effective_access_level(w, actor);
+                    let obs_holylight = w
+                        .query_one::<&oxide_core::HolyLight>(obs_orig)
+                        .is_ok_and(|mut q| q.get().is_some());
+                    if !oxide_core::evaluate_visibility(
+                        w,
+                        Some(actor),
+                        obs_access,
+                        obs_holylight,
+                        ent,
+                    )
+                    .can_see
+                    {
+                        return false;
+                    }
+                    let is_imm = w
+                        .query_one::<&oxide_core::Immortal>(ent)
+                        .is_ok_and(|mut q| q.get().is_some());
+                    if is_imm {
+                        return false;
+                    }
+                    let is_friendly = w
+                        .query_one::<&oxide_core::Friendly>(ent)
+                        .is_ok_and(|mut q| q.get().is_some())
+                        || w.query_one::<&oxide_core::Shopkeeper>(ent)
+                            .is_ok_and(|mut q| q.get().is_some())
+                        || w.query_one::<&oxide_core::Banker>(ent)
+                            .is_ok_and(|mut q| q.get().is_some())
+                        || w.query_one::<&oxide_core::Trainer>(ent)
+                            .is_ok_and(|mut q| q.get().is_some());
+                    if is_friendly {
+                        return false;
+                    }
+                    let target_is_player = w
+                        .query_one::<&oxide_core::Player>(ent)
+                        .is_ok_and(|mut q| q.get().is_some());
+                    let target_is_npc = w
+                        .query_one::<&oxide_core::Npc>(ent)
+                        .is_ok_and(|mut q| q.get().is_some());
+                    if actor_is_player {
+                        if target_is_player {
+                            return false;
+                        }
+                        if let Some(gid) = actor_group {
+                            let same_group = w
+                                .query_one::<&oxide_core::GroupMember>(ent)
+                                .ok()
+                                .and_then(|mut q| q.get().map(|gm| gm.group_id == gid))
+                                .unwrap_or(false);
+                            if same_group {
+                                return false;
+                            }
+                        }
+                        true
+                    } else if target_is_npc {
+                        // NPCs do not hit other NPCs with AoE by default
+                        false
+                    } else {
+                        // Matches players when actor is NPC, and plain test entities in Rhai tests
+                        true
+                    }
+                })
+                .map(rhai::Dynamic::from)
+                .collect()
+        })
+        .unwrap_or_default()
+    });
+
     // Combat-integrated damage dealing
     fn apply_script_damage(target: Entity, amount: i64, dtype: DamageType) -> i64 {
         let attacker = current_script_context()
@@ -500,7 +605,64 @@ pub fn register(engine: &mut Engine) {
             .unwrap_or(target);
 
         with_current_world(|w| {
-            let (final_dmg, killed, _unconscious, _xp, _corpse) =
+            if attacker != target {
+                let is_imm_plus = oxide_core::effective_access_level(w, attacker)
+                    >= oxide_core::AccessLevel::Immortal;
+                if !is_imm_plus {
+                    if let Some(room) = oxide_core::get_pos_room(w, attacker) {
+                        let is_safe = w
+                            .query_one::<&oxide_core::RoomFlags>(room)
+                            .ok()
+                            .and_then(|mut q| q.get().map(|f| f.is_safe()))
+                            .unwrap_or(false);
+                        if is_safe {
+                            if let Some(bridge) = oxide_core::get_message_bridge() {
+                                bridge.send_to_entity(attacker, "Violence is not permitted here.");
+                            }
+                            return 0;
+                        }
+                    }
+                    let target_is_imm = w
+                        .query_one::<&oxide_core::Immortal>(target)
+                        .is_ok_and(|mut q| q.get().is_some());
+                    if target_is_imm {
+                        return 0;
+                    }
+                    let attacker_is_player = w
+                        .query_one::<&oxide_core::Player>(attacker)
+                        .is_ok_and(|mut q| q.get().is_some());
+                    let target_is_player = w
+                        .query_one::<&oxide_core::Player>(target)
+                        .is_ok_and(|mut q| q.get().is_some());
+                    if attacker_is_player && target_is_player {
+                        if let Some(bridge) = oxide_core::get_message_bridge() {
+                            bridge.send_to_entity(attacker, "You cannot attack other players yet.");
+                        }
+                        return 0;
+                    }
+                }
+                let switched_orig = w
+                    .query_one::<&oxide_core::Switched>(attacker)
+                    .ok()
+                    .and_then(|mut q| q.get().map(|s| s.original_entity));
+                if switched_orig == Some(target) {
+                    if let Some(bridge) = oxide_core::get_message_bridge() {
+                        bridge.send_to_entity(attacker, "You cannot attack your own body.");
+                    }
+                    return 0;
+                }
+            }
+
+            let (mob_template_id, mob_level) = w
+                .query_one::<(&oxide_core::Npc, Option<&oxide_core::Level>)>(target)
+                .ok()
+                .and_then(|mut q| {
+                    q.get()
+                        .map(|(npc, lvl)| (Some(npc.template_id.clone()), lvl.map_or(1, |l| l.0)))
+                })
+                .unwrap_or((None, 1));
+
+            let (final_dmg, killed, _unconscious, _xp, corpse) =
                 oxide_core::systems::combat::apply_damage(
                     w,
                     attacker,
@@ -509,6 +671,27 @@ pub fn register(engine: &mut Engine) {
                     dtype,
                 );
             if killed && attacker != target {
+                if let Some(ref mob_id) = mob_template_id {
+                    if let Some(templates) = oxide_core::templates::get_global_templates() {
+                        if let Some(corpse_ent) = corpse {
+                            oxide_core::spawn_corpse_loot(
+                                w, corpse_ent, mob_id, mob_level, &templates,
+                            );
+                        }
+                        let is_player_attacker = w
+                            .query_one::<&oxide_core::Player>(attacker)
+                            .is_ok_and(|mut q| q.get().is_some());
+                        if is_player_attacker {
+                            let hook_msgs =
+                                oxide_core::resolve_npc_kill_hooks(w, attacker, mob_id, &templates);
+                            if let Some(bridge) = oxide_core::get_message_bridge() {
+                                for (player, msg) in hook_msgs {
+                                    bridge.send_to_entity(player, &msg);
+                                }
+                            }
+                        }
+                    }
+                }
                 let is_player_attacker = w
                     .query_one::<&oxide_core::Player>(attacker)
                     .is_ok_and(|mut q| q.get().is_some());

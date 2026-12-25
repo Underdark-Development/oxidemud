@@ -16,6 +16,8 @@ pub fn register_runtime(engine: &mut Engine) {
     engine.set_max_operations(50_000);
     engine.set_max_call_levels(32);
     engine.set_max_string_size(10_000);
+    engine.set_max_array_size(1_024);
+    engine.set_max_map_size(512);
     engine.set_max_expr_depths(128, 64);
 
     // Register custom types

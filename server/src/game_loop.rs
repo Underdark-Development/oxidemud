@@ -145,14 +145,8 @@ pub fn spawn_game_loop(
                                 .and_then(|mut q| q.get().map(|n| n.as_str().to_string()))
                                 .unwrap_or_else(|| "Someone".to_string());
                             let room_msg = format!("{} bleeds to death.\r\n{} is dead! R.I.P.\r\n", name, name);
-                            let room_msg_bytes = room_msg.into_bytes();
-                            for &other in &reg.occupants(&w, room_entity) {
-                                if other != player {
-                                    if let Some(other_tx) = reg.sender(other) {
-                                        let _ = other_tx.send(room_msg_bytes.clone());
-                                    }
-                                }
-                            }
+                            let someone_msg = "Someone bleeds to death.\r\nR.I.P.\r\n";
+                            reg.broadcast_to_room_perceived(&w, room_entity, player, false, &room_msg, Some(someone_msg));
                         }
                     }
                     crate::prompt::broadcast_prompts(&w, &reg);
@@ -361,29 +355,61 @@ pub fn spawn_game_loop(
                                         if let Some(skill_def) = templates.skills.get(&pending.skill_id) {
                                             match oxide_core::can_use_skill(&w, entity, skill_def, pending.target) {
                                                 Ok(()) => {
-                                                    let _ = oxide_core::deduct_resource_cost(&mut w, entity, &skill_def.cost);
-                                                    if skill_def.cooldown_secs > 0 {
-                                                        let mut cd_comp = w
-                                                            .query_one::<&oxide_core::SkillCooldowns>(entity)
-                                                            .ok()
-                                                            .and_then(|mut q| q.get().cloned())
-                                                            .unwrap_or_default();
-                                                        cd_comp.cooldowns.insert(skill_def.id.clone(), skill_def.cooldown_secs);
-                                                        let _ = w.insert(entity, (cd_comp, oxide_core::Dirty));
+                                                    let is_offensive = oxide_core::is_skill_offensive(skill_def);
+                                                    let mut block_reason: Option<&str> = None;
+                                                    if is_offensive {
+                                                        let is_imm_plus = oxide_core::effective_access_level(&w, entity)
+                                                            >= oxide_core::AccessLevel::Immortal;
+                                                        if !is_imm_plus {
+                                                            if let Some(r) = room {
+                                                                if w.query_one::<&oxide_core::RoomFlags>(r)
+                                                                    .ok()
+                                                                    .and_then(|mut q| q.get().map(|f| f.is_safe()))
+                                                                    .unwrap_or(false)
+                                                                {
+                                                                    block_reason = Some("Violence is not permitted here.");
+                                                                }
+                                                            }
+                                                        }
+                                                        if block_reason.is_none() {
+                                                            if let Some(t) = pending.target {
+                                                                if w.query_one::<&oxide_core::Switched>(entity)
+                                                                    .ok()
+                                                                    .and_then(|mut q| q.get().map(|s| s.original_entity))
+                                                                    == Some(t)
+                                                                {
+                                                                    block_reason = Some("You cannot attack your own body.");
+                                                                } else if !is_imm_plus
+                                                                    && w.query_one::<&oxide_core::Player>(t)
+                                                                        .is_ok_and(|mut q| q.get().is_some())
+                                                                {
+                                                                    block_reason = Some("You cannot attack other players yet.");
+                                                                }
+                                                            }
+                                                        }
                                                     }
+                                                    if let Some(reason) = block_reason {
+                                                        cast_output.push(reason.to_string());
+                                                    } else {
+                                                    let _ = oxide_core::deduct_resource_cost(&mut w, entity, &skill_def.cost);
                                                     cast_output.push(format!("You cast {}!", skill_def.name));
                                                     if let (Some(name), Some(room)) = (&name, room) {
                                                         let msg = format!("{} casts {}!\r\n", name, skill_def.name);
-                                                        reg.broadcast_to_room(&w, room, &msg, Some(entity));
+                                                        let someone_msg = format!("Someone casts {}!\r\n", skill_def.name);
+                                                        reg.broadcast_to_room_perceived(&w, room, entity, false, &msg, Some(someone_msg.as_str()));
                                                     }
                                                     let resolved = oxide_core::resolve_skill_targets(&w, entity, skill_def, pending.target);
-                                                    for target_ent in resolved {
-                                                        let eff_target = if matches!(skill_def.targeting, oxide_core::Targeting::SelfTarget) {
-                                                            pending.target
-                                                        } else {
-                                                            Some(target_ent)
-                                                        };
-                                                        if skill_def.effect.is_some() {
+                                                    let is_aoe = matches!(
+                                                        skill_def.targeting,
+                                                        oxide_core::Targeting::Room | oxide_core::Targeting::Area { .. }
+                                                    );
+                                                    if skill_def.effect.is_some() {
+                                                        for &target_ent in &resolved {
+                                                            let eff_target = if matches!(skill_def.targeting, oxide_core::Targeting::SelfTarget) {
+                                                                pending.target
+                                                            } else {
+                                                                Some(target_ent)
+                                                            };
                                                             cast_output.extend(oxide_core::apply_skill_def_effect(
                                                                 &mut w,
                                                                 entity,
@@ -392,13 +418,50 @@ pub fn spawn_game_loop(
                                                                 &templates,
                                                             ));
                                                         }
-                                                        if let Some(ref script) = skill_def.script {
-                                                            if !script.is_empty() {
-                                                                if let Some(bridge) = oxide_core::get_scripting_bridge() {
-                                                                    let _ = bridge.execute_use_skill(script, entity, eff_target, &mut w);
+                                                        let is_player_attacker = w
+                                                            .query_one::<&oxide_core::Player>(entity)
+                                                            .is_ok_and(|mut q| q.get().is_some());
+                                                        if is_player_attacker {
+                                                            for recipient in oxide_core::eligible_group_members_in_room(&w, entity) {
+                                                                if w.query_one::<&oxide_core::Player>(recipient)
+                                                                    .is_ok_and(|mut q| q.get().is_some())
+                                                                {
+                                                                    cast_output.extend(crate::award_xp(&mut w, recipient));
                                                                 }
                                                             }
                                                         }
+                                                    }
+                                                    // Invoke AoE scripts once (they iterate targets themselves)
+                                                    // and apply fallback cooldown only AFTER the script runs.
+                                                    if let Some(ref script) = skill_def.script {
+                                                        if !script.is_empty() {
+                                                            if let Some(bridge) = oxide_core::get_scripting_bridge() {
+                                                                if is_aoe {
+                                                                    let _ = bridge.execute_use_skill(script, entity, pending.target, &mut w);
+                                                                } else {
+                                                                    for &target_ent in &resolved {
+                                                                        let eff_target = if matches!(skill_def.targeting, oxide_core::Targeting::SelfTarget) {
+                                                                            pending.target
+                                                                        } else {
+                                                                            Some(target_ent)
+                                                                        };
+                                                                        let _ = bridge.execute_use_skill(script, entity, eff_target, &mut w);
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                    if skill_def.cooldown_secs > 0 {
+                                                        let mut cd_comp = w
+                                                            .query_one::<&oxide_core::SkillCooldowns>(entity)
+                                                            .ok()
+                                                            .and_then(|mut q| q.get().cloned())
+                                                            .unwrap_or_default();
+                                                        if cd_comp.cooldowns.get(&skill_def.id).copied().unwrap_or(0) == 0 {
+                                                            cd_comp.cooldowns.insert(skill_def.id.clone(), skill_def.cooldown_secs);
+                                                            let _ = w.insert(entity, (cd_comp, oxide_core::Dirty));
+                                                        }
+                                                    }
                                                     }
                                                 }
                                                 Err(err) => {

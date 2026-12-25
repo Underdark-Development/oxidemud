@@ -3,6 +3,29 @@ use crate::{
     ResourceCost, RestState, SkillCooldowns, SkillDef, Stamina, Targeting, TemporaryEffect, World,
 };
 
+/// Determine whether a skill is offensive (should trigger safe-room, PvP, and
+/// switched-body checks).
+pub fn is_skill_offensive(skill: &SkillDef) -> bool {
+    match skill.effect {
+        Some(EffectTemplate::Damage { .. } | EffectTemplate::Debuff { .. }) => true,
+        Some(_) => false,
+        None => {
+            let has_script = skill.script.as_deref().is_some_and(|s| !s.is_empty());
+            if !has_script {
+                return false;
+            }
+            if let Some(flag) = skill.params.get("offensive") {
+                return matches!(flag.to_lowercase().as_str(), "true" | "1" | "yes");
+            }
+            !matches!(skill.targeting, Targeting::SelfTarget)
+                && matches!(
+                    skill.skill_type,
+                    crate::SkillType::Combat | crate::SkillType::Magic
+                )
+        }
+    }
+}
+
 /// Verify if the actor is allowed and able to use the skill.
 pub fn can_use_skill(
     world: &World,
@@ -22,20 +45,27 @@ pub fn can_use_skill(
         }
     }
 
-    // 2. Class/Race restrictions
+    // 2. Class/Race restrictions (supports MultiClassInfo)
     if !skill.allowed_classes.is_empty() {
-        let is_allowed = world
-            .query_one::<&crate::components::Class>(entity)
-            .ok()
-            .and_then(|mut q| {
-                q.get().map(|c| {
-                    skill
-                        .allowed_classes
-                        .iter()
-                        .any(|ac| ac.to_lowercase() == c.0.to_lowercase())
-                })
-            })
-            .unwrap_or(false);
+        let mut class_names: Vec<String> = Vec::new();
+        if let Ok(mut q_mc) = world.query_one::<&crate::components::MultiClassInfo>(entity) {
+            if let Some(mc) = q_mc.get() {
+                for entry in &mc.classes {
+                    class_names.push(entry.id.to_lowercase());
+                }
+            }
+        }
+        if class_names.is_empty() {
+            if let Ok(mut q_c) = world.query_one::<&crate::components::Class>(entity) {
+                if let Some(c) = q_c.get() {
+                    class_names.push(c.0.to_lowercase());
+                }
+            }
+        }
+        let is_allowed = skill
+            .allowed_classes
+            .iter()
+            .any(|ac| class_names.iter().any(|cn| cn == &ac.to_lowercase()));
         if !is_allowed {
             return Err("Your class cannot use this skill.".to_string());
         }
@@ -604,7 +634,17 @@ fn apply_skill_effect_inner(
                     }
                 }
 
-                let (final_damage, killed, unconscious, xp_gained, _corpse) =
+                let (mob_template_id, mob_level) = world
+                    .query_one::<(&crate::Npc, Option<&crate::Level>)>(resolved_target)
+                    .ok()
+                    .and_then(|mut q| {
+                        q.get().map(|(npc, lvl)| {
+                            (Some(npc.template_id.clone()), lvl.map_or(1, |l| l.0))
+                        })
+                    })
+                    .unwrap_or((None, 1));
+
+                let (final_damage, killed, unconscious, xp_gained, corpse) =
                     crate::systems::combat::apply_damage_with_triggers(
                         world,
                         actor,
@@ -621,6 +661,23 @@ fn apply_skill_effect_inner(
                     ));
                     if killed {
                         msgs.push(format!("{} has been defeated!", target_name));
+                        if let Some(ref mob_id) = mob_template_id {
+                            if let Some(corpse_ent) = corpse {
+                                crate::systems::combat::spawn_corpse_loot(
+                                    world, corpse_ent, mob_id, mob_level, templates,
+                                );
+                            }
+                            let is_player_attacker = world
+                                .query_one::<&crate::Player>(actor)
+                                .is_ok_and(|mut q| q.get().is_some());
+                            if is_player_attacker {
+                                for (_player, msg) in crate::systems::combat::resolve_npc_kill_hooks(
+                                    world, actor, mob_id, templates,
+                                ) {
+                                    msgs.push(msg);
+                                }
+                            }
+                        }
                         if xp_gained > 0 {
                             msgs.push(format!("You gain {} experience.", xp_gained));
                         }

@@ -187,31 +187,29 @@ pub fn simulate_combat(
     let mut world = World::new();
     let room = world.spawn(());
 
-    // 1. Attacker Setup
-    let (atk_level, atk_attrs) = if let Some(tmpl_id) = &params.attacker_template {
+    // 1. Attacker Setup (use MobTemplate::spawn so equipment, ArmorDef, and unarmed attacks apply)
+    let attacker = if let Some(tmpl_id) = &params.attacker_template {
         let mob = registry
             .mobs
             .get(tmpl_id.as_str())
             .ok_or_else(|| format!("Attacker template '{}' not found", tmpl_id))?;
-        (
-            params.attacker_level.unwrap_or(mob.level),
-            Attributes::new(
-                mob.attributes.strength,
-                mob.attributes.dexterity,
-                mob.attributes.intelligence,
-                mob.attributes.wisdom,
-                mob.attributes.constitution,
-                mob.attributes.charisma,
-            ),
-        )
+        let ent = mob.spawn(&mut world, room, registry);
+        if let Some(lvl) = params.attacker_level {
+            let _ = world.insert(ent, (Level(lvl),));
+        }
+        let _ = world.insert(ent, (Health::new(1000),));
+        ent
     } else {
-        (
-            params.attacker_level.unwrap_or(1),
+        world.spawn((
+            Level(params.attacker_level.unwrap_or(1)),
+            Health::new(1000),
             Attributes::new(10, 10, 10, 10, 10, 10),
-        )
+            Position::new(room),
+            Equipment::new(),
+        ))
     };
 
-    let mut attacker_eq = Equipment::new();
+    let mut attacker_weapon_speed: Option<f32> = None;
     if let Some(wep_id) = &params.attacker_weapon {
         let wep_tmpl = registry
             .items
@@ -244,66 +242,70 @@ pub fn simulate_combat(
                     }
                 }
             };
+            let range = if wpn_def.range.trim().is_empty() {
+                crate::WeaponRange::Melee
+            } else {
+                crate::WeaponRange::from_str_lossy(&wpn_def.range)
+            };
+            attacker_weapon_speed = Some(wpn_def.speed);
 
             let wep_entity = world.spawn((Weapon {
                 damage_dice: dice,
                 damage_type,
                 speed: wpn_def.speed,
-                range: crate::WeaponRange::Melee,
+                range,
                 hands,
             },));
+            let mut attacker_eq = world
+                .query_one::<&Equipment>(attacker)
+                .ok()
+                .and_then(|mut q| q.get().cloned())
+                .unwrap_or_default();
             attacker_eq.equip(EquipmentSlot::Weapon, wep_entity);
+            let _ = world.insert(attacker, (attacker_eq,));
+        }
+    } else if let Ok(mut q_eq) = world.query_one::<&Equipment>(attacker) {
+        if let Some(wep_ent) = q_eq.get().and_then(|eq| {
+            eq.slots
+                .iter()
+                .find(|(s, _)| *s == EquipmentSlot::Weapon)
+                .map(|(_, e)| *e)
+        }) {
+            attacker_weapon_speed = world
+                .query_one::<&Weapon>(wep_ent)
+                .ok()
+                .and_then(|mut q| q.get().map(|w| w.speed));
         }
     }
 
-    let attacker = world.spawn((
-        Level(atk_level),
-        Health::new(1000),
-        atk_attrs,
-        Position::new(room),
-        attacker_eq,
-    ));
-
-    // 2. Defender Setup
-    let (def_level, def_attrs, def_armor) = if let Some(tmpl_id) = &params.defender_template {
+    // 2. Defender Setup (use MobTemplate::spawn so equipped ArmorDef gear applies)
+    let defender = if let Some(tmpl_id) = &params.defender_template {
         let mob = registry
             .mobs
             .get(tmpl_id.as_str())
             .ok_or_else(|| format!("Defender template '{}' not found", tmpl_id))?;
-        (
-            params.defender_level.unwrap_or(mob.level),
-            Attributes::new(
-                mob.attributes.strength,
-                mob.attributes.dexterity,
-                mob.attributes.intelligence,
-                mob.attributes.wisdom,
-                mob.attributes.constitution,
-                mob.attributes.charisma,
-            ),
-            Armor {
-                base: params.defender_ac_override.unwrap_or(mob.armor),
-                bonus: 0,
-            },
-        )
+        let ent = mob.spawn(&mut world, room, registry);
+        if let Some(lvl) = params.defender_level {
+            let _ = world.insert(ent, (Level(lvl),));
+        }
+        if let Some(ac) = params.defender_ac_override {
+            let _ = world.insert(ent, (Armor { base: ac, bonus: 0 },));
+        }
+        let _ = world.insert(ent, (Health::new(1000),));
+        ent
     } else {
-        (
-            params.defender_level.unwrap_or(1),
+        world.spawn((
+            Level(params.defender_level.unwrap_or(1)),
+            Health::new(1000),
             Attributes::new(10, 10, 10, 10, 10, 10),
+            Position::new(room),
             Armor {
                 base: params.defender_ac_override.unwrap_or(0),
                 bonus: 0,
             },
-        )
+            Equipment::new(),
+        ))
     };
-
-    let defender = world.spawn((
-        Level(def_level),
-        Health::new(1000),
-        def_attrs,
-        Position::new(room),
-        def_armor,
-        Equipment::new(),
-    ));
 
     // 3. Run Rounds
     let mut hits = 0;
@@ -354,9 +356,13 @@ pub fn simulate_combat(
     ));
     out.push_str(&format!("*   **Total Damage**: {}\n", total_damage));
     out.push_str(&format!(
-        "*   **Average Damage/Round**: {:.2}\n\n",
+        "*   **Average Damage/Round**: {:.2}\n",
         total_damage as f64 / params.rounds as f64
     ));
+    if let Some(speed) = attacker_weapon_speed {
+        out.push_str(&format!("*   **Attacker Weapon Speed**: {:.2}s\n", speed));
+    }
+    out.push('\n');
 
     out.push_str("#### Combat Log\n\n");
     out.push_str("| Round | Outcome | Damage | Damage Type |\n");
@@ -541,42 +547,16 @@ pub fn simulate_gear_loadout(
     apply_all_passives(&mut world, char_entity, registry);
     evaluate_set_bonuses(&mut world, char_entity, &registry.sets);
 
-    let mut final_str = base_str as i32;
-    let mut final_dex = base_dex as i32;
-    let mut final_int = base_int as i32;
-    let mut final_wis = base_wis as i32;
-    let mut final_con = base_con as i32;
-    let mut final_cha = base_cha as i32;
-    let mut bonus_ac = 0;
+    let final_attrs = crate::get_modified_attributes(&world, char_entity);
+    let final_str = final_attrs.strength as i32;
+    let final_dex = final_attrs.dexterity as i32;
+    let final_int = final_attrs.intelligence as i32;
+    let final_wis = final_attrs.wisdom as i32;
+    let final_con = final_attrs.constitution as i32;
+    let final_cha = final_attrs.charisma as i32;
 
-    let active_effects = world
-        .query_one::<&Vec<ActiveEffect>>(char_entity)
-        .ok()
-        .and_then(|mut q| q.get().cloned())
-        .unwrap_or_default();
-
-    for eff in &active_effects {
-        if let (Some(stat), Some(amount)) = (&eff.stat, eff.amount) {
-            match stat.to_lowercase().as_str() {
-                "strength" | "str" => final_str += amount,
-                "dexterity" | "dex" => final_dex += amount,
-                "intelligence" | "int" => final_int += amount,
-                "wisdom" | "wis" => final_wis += amount,
-                "constitution" | "con" => final_con += amount,
-                "charisma" | "cha" => final_cha += amount,
-                "ac" | "armor_class" => bonus_ac += amount,
-                _ => {}
-            }
-        }
-    }
-
-    let _ = world.insert(
-        char_entity,
-        (Armor {
-            base: 0,
-            bonus: bonus_ac,
-        },),
-    );
+    // Leave Armor.bonus = 0 so calculate_ac does not double-count ActiveEffect AC bonuses.
+    let _ = world.insert(char_entity, (Armor { base: 0, bonus: 0 },));
     let final_ac = calculate_ac(&world, char_entity);
     let max_hp = world
         .query_one::<&Health>(char_entity)

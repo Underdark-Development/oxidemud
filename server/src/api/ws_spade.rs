@@ -608,31 +608,37 @@ pub(super) async fn ws_spade_handler(
                         let proc_metrics = crate::get_process_metrics();
 
                         if last_slow_refresh.is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(30)) {
-                            slow_stats = collect_slow_db_stats(&slow_stats);
+                            let prev = slow_stats.clone();
+                            if let Ok(updated) = tokio::task::spawn_blocking(move || collect_slow_db_stats(&prev)).await {
+                                slow_stats = updated;
+                            }
                             last_slow_refresh = Some(std::time::Instant::now());
                         }
 
-                        let wal_size_bytes = slow_stats
-                            .db_path
-                            .as_ref()
-                            .map(|path| {
+                        let wal_size_bytes = if let Some(path) = slow_stats.db_path.clone() {
+                            tokio::task::spawn_blocking(move || {
                                 let wal_path = format!("{}-wal", path.display());
                                 std::fs::metadata(&wal_path).map(|m| m.len()).unwrap_or(0)
                             })
-                            .unwrap_or(0);
+                            .await
+                            .unwrap_or(0)
+                        } else {
+                            0
+                        };
 
                         let staging_rev = super::staging::current_revision_public();
                         if cached_staging_rev != Some(staging_rev) {
                             if let Some(content_dir) = crate::get_content_path() {
-                                let st = super::staging::status_sync(&content_dir);
-                                cached_staging = serde_json::json!({
-                                    "dirty": st.get("dirty").and_then(|v| v.as_bool()).unwrap_or(false),
-                                    "added": st.get("added").and_then(|v| v.as_array()).map(|a| a.len()).unwrap_or(0),
-                                    "modified": st.get("modified").and_then(|v| v.as_array()).map(|a| a.len()).unwrap_or(0),
-                                    "deleted": st.get("deleted").and_then(|v| v.as_array()).map(|a| a.len()).unwrap_or(0),
-                                    "classification": st.get("classification").cloned().unwrap_or(serde_json::Value::Null),
-                                    "pending_restart": crate::is_pending_restart(),
-                                });
+                                if let Ok(st) = tokio::task::spawn_blocking(move || super::staging::status_sync(&content_dir)).await {
+                                    cached_staging = serde_json::json!({
+                                        "dirty": st.get("dirty").and_then(|v| v.as_bool()).unwrap_or(false),
+                                        "added": st.get("added").and_then(|v| v.as_array()).map(|a| a.len()).unwrap_or(0),
+                                        "modified": st.get("modified").and_then(|v| v.as_array()).map(|a| a.len()).unwrap_or(0),
+                                        "deleted": st.get("deleted").and_then(|v| v.as_array()).map(|a| a.len()).unwrap_or(0),
+                                        "classification": st.get("classification").cloned().unwrap_or(serde_json::Value::Null),
+                                        "pending_restart": crate::is_pending_restart(),
+                                    });
+                                }
                             }
                             cached_staging_rev = Some(staging_rev);
                         } else if let Some(obj) = cached_staging.as_object_mut() {

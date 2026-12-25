@@ -763,7 +763,12 @@ pub fn validate_content_id(id: &str) -> Result<(), String> {
     if id.contains('\0') {
         return Err("ID must not contain null bytes".to_string());
     }
-    if id.contains("..") || id.contains('/') || id.contains('\\') {
+    if id.contains("..")
+        || id.contains('/')
+        || id.contains('\\')
+        || id.starts_with('.')
+        || id.ends_with('.')
+    {
         return Err(format!("ID '{}' contains invalid path characters", id));
     }
     if !id

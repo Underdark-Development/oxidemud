@@ -23,8 +23,9 @@ mod ws_spade;
 mod tests;
 
 use content_rpc::{
-    content_commit_method, content_delete_method, content_discard_method, content_list_method,
-    content_read_method, content_snapshot_method, content_status_method, content_write_method,
+    content_commit_method, content_delete_batch_method, content_delete_method,
+    content_discard_method, content_list_method, content_read_method, content_snapshot_method,
+    content_status_method, content_write_method,
 };
 #[cfg(test)]
 use content_rpc::{
@@ -32,8 +33,8 @@ use content_rpc::{
     validate_content_write_bounds, write_content_sync,
 };
 use rest::{
-    get_character_state, get_character_state_for_user, imm_advance, imm_advance_core,
-    imm_cancel_shutdown_core, imm_damage, imm_damage_core, imm_force_command,
+    access_level_from_str, get_character_state, get_character_state_for_user, imm_advance,
+    imm_advance_core, imm_cancel_shutdown_core, imm_damage, imm_damage_core, imm_force_command,
     imm_force_command_core, imm_gecho, imm_gecho_core, imm_heal, imm_heal_core, imm_kick,
     imm_kick_core, imm_kill, imm_kill_core, imm_load_item, imm_load_item_core, imm_load_mob,
     imm_load_mob_core, imm_purge_room, imm_purge_room_core, imm_put_item, imm_put_item_core,

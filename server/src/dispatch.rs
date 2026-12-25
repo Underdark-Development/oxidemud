@@ -1,5 +1,5 @@
 use oxide_core::systems::combat::{CombatOutcome, CombatOutcomeKind};
-use oxide_core::{Entity, Health, Inventory, World};
+use oxide_core::{Entity, Health, World};
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
@@ -56,21 +56,14 @@ pub fn process_combat_pulse_results(
 
                 if let Some(templates) = crate::get_templates() {
                     if let Some(ref mob_id) = mob_template_id {
-                        for &player in &players_to_award {
-                            let quest_msgs =
-                                oxide_core::handle_kill_event(world, player, mob_id, &templates);
-                            for msg in &quest_msgs {
-                                if let Some(tx) = registry.sender(player) {
-                                    let _ = tx.send(format!("{msg}\r\n").into_bytes());
-                                }
-                            }
-
-                            let faction_msgs =
-                                oxide_core::handle_faction_kill(world, player, mob_id, &templates);
-                            for msg in &faction_msgs {
-                                if let Some(tx) = registry.sender(player) {
-                                    let _ = tx.send(format!("{msg}\r\n").into_bytes());
-                                }
+                        for (player, msg) in oxide_core::resolve_npc_kill_hooks(
+                            world,
+                            outcome.attacker,
+                            mob_id,
+                            &templates,
+                        ) {
+                            if let Some(tx) = registry.sender(player) {
+                                let _ = tx.send(format!("{msg}\r\n").into_bytes());
                             }
                         }
                     }
@@ -323,33 +316,13 @@ pub fn dispatch_combat_outcomes(
                 if let Some(corpse_ent) = corpse {
                     if let Some(ref mob_tmpl_id) = mob_template_id {
                         if let Some(templates) = crate::get_templates() {
-                            if let Some(mob_tmpl) = templates.get_mob(mob_tmpl_id) {
-                                if !mob_tmpl.loot.entries.is_empty() {
-                                    let spawns = oxide_core::systems::loot::roll_loot(
-                                        &mob_tmpl.loot,
-                                        mob_level,
-                                        &templates,
-                                    );
-                                    for spawn in spawns {
-                                        for _ in 0..spawn.count.max(1) {
-                                            if let Some(item) =
-                                                oxide_core::systems::loot::spawn_loot_item(
-                                                    world, &spawn, &templates,
-                                                )
-                                            {
-                                                // Add item to corpse's inventory
-                                                if let Ok(mut q) =
-                                                    world.query_one::<&mut Inventory>(corpse_ent)
-                                                {
-                                                    if let Some(inv) = q.get() {
-                                                        inv.0.push(item);
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                            oxide_core::spawn_corpse_loot(
+                                world,
+                                corpse_ent,
+                                mob_tmpl_id,
+                                mob_level,
+                                &templates,
+                            );
                         }
                     }
                 }

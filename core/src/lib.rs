@@ -51,7 +51,10 @@ pub use systems::area_reset::{
     effective_reset_interval, run_area_reset_pulse, spawn_room_mob, AreaResetTracker,
     DEFAULT_RESET_INTERVAL_SECS,
 };
-pub use systems::combat::{roll_saving_throw, transition_combat_state, HitResult, SaveType};
+pub use systems::combat::{
+    resolve_npc_kill_hooks, roll_saving_throw, spawn_corpse_loot, transition_combat_state,
+    HitResult, SaveType,
+};
 pub use systems::crafting::{can_craft_recipe, craft_recipe};
 pub use systems::faction::{adjust_faction_standing, handle_faction_kill};
 pub use systems::group::{
@@ -80,8 +83,8 @@ pub use systems::shop::{
 pub use systems::skill_gate::run_skill_gate_pulse;
 pub use systems::skill_use::{
     apply_skill_def_effect, apply_skill_effect, can_use_skill, deduct_resource_cost,
-    get_modified_attributes, get_stat_bonus, resolve_skill_targets, run_cooldown_decay,
-    run_temporary_effect_decay,
+    get_modified_attributes, get_stat_bonus, is_skill_offensive, resolve_skill_targets,
+    run_cooldown_decay, run_temporary_effect_decay,
 };
 pub use systems::stance::{get_active_stance, get_stance_modifiers, StanceModifiers};
 pub use systems::time::{advance_time, GameTime, Season, TimeConfig, TimeEvent};

@@ -39,17 +39,25 @@ pub(crate) fn check_item_restrictions(
     }
 
     if !tmpl.allowed_classes.is_empty() {
-        let class_ok = world
-            .query_one::<&core::Class>(entity)
-            .ok()
-            .and_then(|mut q| {
-                q.get().map(|c| {
-                    tmpl.allowed_classes
-                        .iter()
-                        .any(|ac| ac.eq_ignore_ascii_case(&c.0))
-                })
-            })
-            .unwrap_or(false);
+        let mut class_names: Vec<String> = Vec::new();
+        if let Ok(mut q_mc) = world.query_one::<&core::MultiClassInfo>(entity) {
+            if let Some(mc) = q_mc.get() {
+                for entry in &mc.classes {
+                    class_names.push(entry.id.to_lowercase());
+                }
+            }
+        }
+        if class_names.is_empty() {
+            if let Ok(mut q_c) = world.query_one::<&core::Class>(entity) {
+                if let Some(c) = q_c.get() {
+                    class_names.push(c.0.to_lowercase());
+                }
+            }
+        }
+        let class_ok = tmpl
+            .allowed_classes
+            .iter()
+            .any(|ac| class_names.iter().any(|cn| cn.eq_ignore_ascii_case(ac)));
         if !class_ok {
             return Err("Your class cannot use that.".to_string());
         }

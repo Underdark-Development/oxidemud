@@ -43,7 +43,10 @@ pub(super) async fn ws_rpc_handler(
     ws: WebSocketUpgrade,
     Extension(user): Extension<AuthedUser>,
 ) -> Response {
-    let max_msg_size = crate::config::get().websocket.max_message_size_bytes;
+    let max_msg_size = crate::config::get()
+        .websocket
+        .max_message_size_bytes
+        .max(MAX_CONTENT_BYTES + 65_536);
     ws.max_message_size(max_msg_size)
         .on_upgrade(move |socket: WebSocket| async move {
             tracing::info!(
@@ -77,13 +80,26 @@ async fn dispatch_loop(mut socket: WebSocket, user: AuthedUser) {
                     Some(Ok(AxumWsMessage::Text(text))) => {
                         match serde_json::from_str::<RpcRequest>(&text) {
                             Ok(req) => {
+                                let Ok(permit) = semaphore.clone().try_acquire_owned() else {
+                                    let busy = rpc_response_error(
+                                        req.id,
+                                        rpc_error(
+                                            ERR_INTERNAL,
+                                            "server busy: too many concurrent RPC requests",
+                                            None,
+                                        ),
+                                    );
+                                    if let Ok(out) = serde_json::to_string(&busy) {
+                                        if socket.send(AxumWsMessage::Text(out)).await.is_err() {
+                                            break;
+                                        }
+                                    }
+                                    continue;
+                                };
                                 let tx = resp_tx.clone();
                                 let user_clone = user.clone();
-                                let sem = semaphore.clone();
                                 tokio::spawn(async move {
-                                    let Ok(_permit) = sem.acquire_owned().await else {
-                                        return;
-                                    };
+                                    let _permit = permit;
                                     let response = handle_request(&req, &user_clone).await;
                                     if let Ok(out) = serde_json::to_string(&response) {
                                         let _ = tx.send(out).await;
@@ -166,6 +182,15 @@ pub(super) async fn handle_request(req: &RpcRequest, user: &AuthedUser) -> RpcRe
                 Err(e)
             } else {
                 content_delete_method(user, req).await
+            }
+        }
+        "content.delete_batch" => {
+            if let Err(e) = require_immortal(user) {
+                Err(e)
+            } else if let Err(e) = require_confirm(&req.params) {
+                Err(e)
+            } else {
+                content_delete_batch_method(user, req).await
             }
         }
         "content.snapshot" => {
@@ -411,6 +436,7 @@ async fn imm_dispatch(
 pub(super) fn rpc_status_error(code: StatusCode, msg: String) -> RpcErrorBody {
     let rpc_code = match code {
         StatusCode::BAD_REQUEST => ERR_INVALID_PARAMS,
+        StatusCode::FORBIDDEN => ERR_FORBIDDEN,
         StatusCode::NOT_FOUND => ERR_INVALID_PARAMS,
         StatusCode::CONFLICT => ERR_INVALID_PARAMS,
         StatusCode::INTERNAL_SERVER_ERROR => ERR_INTERNAL,
@@ -419,10 +445,10 @@ pub(super) fn rpc_status_error(code: StatusCode, msg: String) -> RpcErrorBody {
     rpc_error(rpc_code, msg, None)
 }
 
-/// `players.list` — mirrors REST `list_players`, filtering Wizin for non-immortals.
+/// `players.list` — mirrors REST `list_players`, filtering Wizin via core policy.
 async fn players_list_method(user: &AuthedUser) -> Result<serde_json::Value, RpcErrorBody> {
-    let include_wizin = require_immortal(user).is_ok();
-    list_players_filtered(include_wizin)
+    let observer_access = access_level_from_str(&user.access_level);
+    list_players_filtered(observer_access)
         .await
         .map(|j| j.0)
         .map_err(|e| {

@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 pub mod bindings;
 pub mod bridge;
 pub mod context;

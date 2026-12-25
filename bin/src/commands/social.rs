@@ -128,7 +128,16 @@ fn cmd_social(
         let room_msg = interpolate(room_tpl, &actor_name, &actor_gender, None, None);
         send_to_conn(conn, &char_msg);
         let rendered_room = core::format::parse_tags(&room_msg).render(true, true);
-        broadcast_to_room_except(world, registry, room, actor, &rendered_room);
+        let someone_room = interpolate(room_tpl, "Someone", &actor_gender, None, None);
+        let rendered_someone = core::format::parse_tags(&someone_room).render(true, true);
+        registry.broadcast_to_room_perceived(
+            world,
+            room,
+            actor,
+            false,
+            &format!("{rendered_room}\r\n"),
+            Some(&format!("{rendered_someone}\r\n")),
+        );
         return;
     }
 
@@ -153,7 +162,16 @@ fn cmd_social(
             let room_msg = interpolate(room_tpl, &actor_name, &actor_gender, None, None);
             send_to_conn(conn, &char_msg);
             let rendered_room = core::format::parse_tags(&room_msg).render(true, true);
-            broadcast_to_room_except(world, registry, room, actor, &rendered_room);
+            let someone_room = interpolate(room_tpl, "Someone", &actor_gender, None, None);
+            let rendered_someone = core::format::parse_tags(&someone_room).render(true, true);
+            registry.broadcast_to_room_perceived(
+                world,
+                room,
+                actor,
+                false,
+                &format!("{rendered_room}\r\n"),
+                Some(&format!("{rendered_someone}\r\n")),
+            );
             return;
         }
         Some(e) => e,

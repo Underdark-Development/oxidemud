@@ -13,13 +13,7 @@ fn on_use() {
         return;
     }
 
-    let occupants = entities_in_room();
-    let targets = [];
-    for ent in occupants {
-        if ent != actor && get_hp(ent) > 0 {
-            targets.push(ent);
-        }
-    }
+    let targets = hostile_targets_in_room();
 
     if targets.len() == 0 {
         send("There are no foes here to engulf in flame.");

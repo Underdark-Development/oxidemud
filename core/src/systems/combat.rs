@@ -33,6 +33,63 @@ impl SaveType {
     }
 }
 
+/// Roll and spawn an NPC template's loot table into a corpse entity's inventory.
+pub fn spawn_corpse_loot(
+    world: &mut World,
+    corpse: Entity,
+    mob_template_id: &str,
+    mob_level: u8,
+    templates: &crate::templates::TemplateRegistry,
+) {
+    let Some(mob_tmpl) = templates.get_mob(mob_template_id) else {
+        return;
+    };
+    if mob_tmpl.loot.entries.is_empty() {
+        return;
+    }
+    let spawns = crate::systems::loot::roll_loot(&mob_tmpl.loot, mob_level, templates);
+    for spawn in spawns {
+        for _ in 0..spawn.count.max(1) {
+            if let Some(item) = crate::systems::loot::spawn_loot_item(world, &spawn, templates) {
+                if let Ok(mut q) = world.query_one::<&mut Inventory>(corpse) {
+                    if let Some(inv) = q.get() {
+                        inv.0.push(item);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Process kill quests and faction standing adjustments for all eligible player
+/// group members in the killer's room. Returns `(player_entity, message)` pairs.
+pub fn resolve_npc_kill_hooks(
+    world: &mut World,
+    attacker: Entity,
+    mob_template_id: &str,
+    templates: &crate::templates::TemplateRegistry,
+) -> Vec<(Entity, String)> {
+    let players_to_award: Vec<Entity> = crate::eligible_group_members_in_room(world, attacker)
+        .into_iter()
+        .filter(|&ent| {
+            world
+                .query_one::<&Player>(ent)
+                .is_ok_and(|mut q| q.get().is_some())
+        })
+        .collect();
+
+    let mut out = Vec::new();
+    for player in players_to_award {
+        for msg in crate::handle_kill_event(world, player, mob_template_id, templates) {
+            out.push((player, msg));
+        }
+        for msg in crate::handle_faction_kill(world, player, mob_template_id, templates) {
+            out.push((player, msg));
+        }
+    }
+    out
+}
+
 /// Roll a d20 saving throw (`1d20 + base_save + ability_mod >= dc`).
 pub fn roll_saving_throw(world: &World, target: Entity, save_type: SaveType, dc: i32) -> bool {
     let level = world

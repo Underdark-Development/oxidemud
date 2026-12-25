@@ -1,7 +1,12 @@
 use oxide_core::{Entity, World};
 
+struct ScriptFrame {
+    ctx: ScriptExecContext,
+    world: Option<World>,
+}
+
 thread_local! {
-    pub(crate) static CURRENT_SCRIPT_CONTEXT: std::cell::RefCell<Vec<ScriptExecContext>> = const { std::cell::RefCell::new(Vec::new()) };
+    pub(crate) static CURRENT_SCRIPT_CONTEXT: std::cell::RefCell<Vec<ScriptFrame>> = const { std::cell::RefCell::new(Vec::new()) };
     pub(crate) static CURRENT_TEST_VARS: std::cell::RefCell<std::collections::HashMap<String, rhai::Dynamic>> = std::cell::RefCell::new(std::collections::HashMap::new());
     pub(crate) static CAPTURED_MESSAGES: std::cell::RefCell<Vec<(Option<Entity>, String)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
@@ -66,18 +71,22 @@ pub struct ScriptExecContext {
     pub actor: Option<Entity>,
     pub target: Option<Entity>,
     pub room: Option<Entity>,
-    world_ptr: *mut World,
 }
 
-pub struct ScriptContextGuard;
+pub struct ScriptContextGuard<'a> {
+    target_world: &'a mut World,
+}
 
-impl Drop for ScriptContextGuard {
+impl Drop for ScriptContextGuard<'_> {
     fn drop(&mut self) {
-        let is_empty = CURRENT_SCRIPT_CONTEXT.with(|c| {
+        let (restored, is_empty) = CURRENT_SCRIPT_CONTEXT.with(|c| {
             let mut stack = c.borrow_mut();
-            stack.pop();
-            stack.is_empty()
+            let frame = stack.pop();
+            (frame.and_then(|f| f.world), stack.is_empty())
         });
+        if let Some(world) = restored {
+            *self.target_world = world;
+        }
         if is_empty {
             clear_test_vars();
             clear_captured_messages();
@@ -86,23 +95,23 @@ impl Drop for ScriptContextGuard {
 }
 
 pub fn current_script_context() -> Option<ScriptExecContext> {
-    CURRENT_SCRIPT_CONTEXT.with(|c| c.borrow().last().copied())
+    CURRENT_SCRIPT_CONTEXT.with(|c| c.borrow().last().map(|f| f.ctx))
 }
 
 pub fn update_current_script_context(f: impl FnOnce(&mut ScriptExecContext)) {
     CURRENT_SCRIPT_CONTEXT.with(|c| {
-        if let Some(ctx) = c.borrow_mut().last_mut() {
-            f(ctx);
+        if let Some(frame) = c.borrow_mut().last_mut() {
+            f(&mut frame.ctx);
         }
     });
 }
 
-pub fn push_script_context(
+pub fn push_script_context<'a>(
     entity: Entity,
     actor: Option<Entity>,
     target: Option<Entity>,
-    world: &mut World,
-) -> ScriptContextGuard {
+    world: &'a mut World,
+) -> ScriptContextGuard<'a> {
     let active_entity = actor.unwrap_or(entity);
     let room = world
         .query_one::<&oxide_core::Position>(active_entity)
@@ -115,29 +124,51 @@ pub fn push_script_context(
                 .and_then(|mut q| q.get().map(|p| p.room))
         });
 
+    let owned_world = std::mem::replace(world, World::new());
+
     CURRENT_SCRIPT_CONTEXT.with(|c| {
-        c.borrow_mut().push(ScriptExecContext {
-            entity,
-            actor,
-            target,
-            room,
-            world_ptr: world as *mut World,
+        c.borrow_mut().push(ScriptFrame {
+            ctx: ScriptExecContext {
+                entity,
+                actor,
+                target,
+                room,
+            },
+            world: Some(owned_world),
         });
     });
 
-    ScriptContextGuard
+    ScriptContextGuard {
+        target_world: world,
+    }
+}
+
+struct RestoreWorldGuard(Option<World>);
+
+impl Drop for RestoreWorldGuard {
+    fn drop(&mut self) {
+        if let Some(world) = self.0.take() {
+            CURRENT_SCRIPT_CONTEXT.with(|c| {
+                if let Some(frame) = c.borrow_mut().last_mut() {
+                    if frame.world.is_none() {
+                        frame.world = Some(world);
+                    }
+                }
+            });
+        }
+    }
 }
 
 pub fn with_current_world<R>(f: impl FnOnce(&mut World) -> R) -> Option<R> {
-    // Copy the top context and release the RefCell borrow before invoking `f`,
-    // so nested script executions inside `f` can push/pop safely.
-    let ctx = current_script_context()?;
-    // SAFETY: `world_ptr` is set from a valid `&mut World` in `push_script_context`
-    // on the current thread, and popped when `ScriptContextGuard` drops at the end of
-    // the script execution scope. Any nested script invocation receives `&mut World`
-    // derived from `w` and pushes its own frame onto the stack.
-    unsafe {
-        let w = &mut *ctx.world_ptr;
-        Some(f(w))
-    }
+    // Move the top frame's `World` out and release the RefCell borrow before
+    // invoking `f`, so nested `push_script_context` calls can push/pop safely
+    // while same-frame reentrancy sees `None` instead of aliasing.
+    let world = CURRENT_SCRIPT_CONTEXT.with(|c| {
+        c.borrow_mut()
+            .last_mut()
+            .and_then(|frame| frame.world.take())
+    })?;
+    let mut guard = RestoreWorldGuard(Some(world));
+    let res = f(guard.0.as_mut()?);
+    Some(res)
 }

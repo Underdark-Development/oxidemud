@@ -449,3 +449,87 @@ pub(super) async fn content_delete_method(
         })?
         .map(|message| serde_json::json!({ "success": true, "message": message }))
 }
+
+/// `content.delete_batch` — params `{ paths: [String], confirm: true }`.
+/// Atomically validates removal of all paths together against the merged tree
+/// (so mutually-linked multi-room areas delete cleanly).
+pub(super) async fn content_delete_batch_method(
+    _user: &AuthedUser,
+    req: &RpcRequest,
+) -> Result<serde_json::Value, RpcErrorBody> {
+    let paths: Vec<String> = req
+        .params
+        .as_ref()
+        .and_then(|p| p.get("paths"))
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| {
+            rpc_error(
+                ERR_INVALID_PARAMS,
+                "invalid params: missing array 'paths'",
+                None,
+            )
+        })?
+        .iter()
+        .map(|v| {
+            v.as_str().map(str::to_string).ok_or_else(|| {
+                rpc_error(
+                    ERR_INVALID_PARAMS,
+                    "invalid params: 'paths' entries must be strings",
+                    None,
+                )
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if paths.is_empty() {
+        return Err(rpc_error(
+            ERR_INVALID_PARAMS,
+            "invalid params: 'paths' must not be empty",
+            None,
+        ));
+    }
+    for rel in &paths {
+        if rel.chars().count() > MAX_PATH_LEN {
+            return Err(rpc_error(
+                ERR_INVALID_PARAMS,
+                format!("path too long: exceeds limit of {MAX_PATH_LEN} chars"),
+                None,
+            ));
+        }
+        if FsPath::new(rel).components().count() > MAX_PATH_DEPTH {
+            return Err(rpc_error(
+                ERR_INVALID_PARAMS,
+                "path has too many components",
+                None,
+            ));
+        }
+    }
+
+    let content_dir = crate::get_content_path().ok_or_else(|| {
+        rpc_error(
+            ERR_CONTENT_NOT_CONFIGURED,
+            "content path not configured",
+            None,
+        )
+    })?;
+
+    let content_dir = content_dir.clone();
+    tokio::task::spawn_blocking(move || {
+        super::staging::stage_delete_batch_public(&content_dir, &paths)
+    })
+    .await
+    .map_err(|e| {
+        rpc_error(
+            ERR_INTERNAL,
+            format!("content delete_batch task failed: {e}"),
+            None,
+        )
+    })?
+    .map_err(|e| rpc_error(ERR_CONTENT_VALIDATION, e, None))
+    .map(|revision| {
+        serde_json::json!({
+            "success": true,
+            "revision": revision,
+            "message": "Staged batch deletion."
+        })
+    })
+}
