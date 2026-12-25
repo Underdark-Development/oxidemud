@@ -2,6 +2,42 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## 0.17.0 - 2026-12-25
+#### Features
+- (**account**) overhaul character creation, add reserved names, audit logs, and log rotation - (540c523) - Kevin Lanni
+- (**combat**) wire stances, BAB/saves, weapon speed, crits, and spell casting - (bdabcc9) - Kevin Lanni
+- (**content**) expand showcase world to 58 rooms and harden template validation - (77141e5) - Kevin Lanni
+- (**deploy**) add --merge and --overwrite content flags to install and deploy scripts - (8aa6082) - Kevin Lanni
+- (**gameplay**) add Diku/Merc visibility policy, linkdead combat persistence, and audit fixes - (a12ab3e) - Kevin Lanni
+- (**gameplay**) add ruled score sheet, multiline editor, staff QoL, immersive portals, exact quit, and help usage - (12de303) - Kevin Lanni
+- (**mcp**) require confirm on delete tools, fix traversal/batch delete, and sync docs - (84c3cd1) - Kevin Lanni
+- (**spade**) harden API/telemetry, upgrade live dashboard, and clear workspace clippy warnings - (2ef27b3) - Kevin Lanni
+#### Bug Fixes
+- (**combat**) eliminate scripting unsafe, repair scripted skills/AoE/hooks, and harden server - (f96d845) - Kevin Lanni
+- (**combat**) repair combat, AI, passives, skills, loot, and add ArmorDef - (c186479) - Kevin Lanni
+- (**content**) overhaul mob stats, equipment kits, and thematic gear templates - (aff592e) - Kevin Lanni
+- (**core**) harden path traversal, markup parsing, passives, AI, simulator, and SQLite - (7693c2f) - Kevin Lanni
+- (**deploy**) drop Docker root privileges and harden deploy scripts and workflows - (9c82133) - Kevin Lanni
+- (**deploy**) fix archive extraction, systemd ordering, and WAL-safe backup - (77781dc) - Kevin Lanni
+- (**economy**) repair shops, banking, crafting, consumables, containers, and item restrictions - (cc91b90) - Kevin Lanni
+- (**gameplay**) repair mob possession, unarmed attacks, get all, bank/report colors, and @load - (e175280) - Kevin Lanni
+- (**gameplay**) add state gating, broadcasts, look/info/group polish, and per-area weather - (19ce94f) - Kevin Lanni
+- (**mcp**) harden SnapshotCache boot_id, CLI flags, and area validation - (54a5b56) - Kevin Lanni
+- (**persistence**) add transactional saves, item instance persistence, and lifecycle cleanup - (62b7d6b) - Kevin Lanni
+- (**scripting**) harden Rhai sandbox, clamp bindings, and repair content scripts - (79edc7e) - Kevin Lanni
+- (**server**) add RAM-aware OOM guard, rate limits, bounded channels, and gameplay fixes - (16b2604) - Kevin Lanni
+- (**server**) harden concurrency, scripting security, session takeover, and runtime safety - (0ce11d2) - Kevin Lanni
+- (**spade**) harden ws-rpc lifecycle, form editor, dialogs, staging scroll, and CRUD - (ee8488b) - Kevin Lanni
+- (**spade**) fix dialog bounds, modal mouse, defaults, validation, and form alignment - (b8171c5) - Kevin Lanni
+- (**world**) repair regen, progression, quests, factions, groups, area reset, and channels - (a371061) - Kevin Lanni
+#### Documentation
+- (**meta**) synchronize manuals, architecture guide, and content README - (c83979f) - Kevin Lanni
+- (**meta**) update dev workflows skill and add content authoring skill - (acea267) - Kevin Lanni
+- (**meta**) record visibility, tag rendering, and workspace gotchas in agent rules and skill - (af7d252) - Kevin Lanni
+- (**meta**) update agent rules, dev workflow skill, and architecture decisions - (7f4e630) - Kevin Lanni
+
+- - -
+
 ## 0.16.1 - 2026-12-13
 #### Bug Fixes
 - (**spade**) exclude prototype gallery from release builds - (4b45569) - Kevin Lanni
