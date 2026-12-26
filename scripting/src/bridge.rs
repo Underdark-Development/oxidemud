@@ -14,6 +14,18 @@ fn notify_script_error(entity: Entity, script: &str, err: &str) {
     }
 }
 
+fn is_missing_entrypoint(err: &rhai::EvalAltResult, entrypoint: &str) -> bool {
+    match err {
+        rhai::EvalAltResult::ErrorFunctionNotFound(sig, _) => {
+            sig == entrypoint
+                || sig
+                    .strip_prefix(entrypoint)
+                    .is_some_and(|rest| rest.trim_start().starts_with('('))
+        }
+        _ => false,
+    }
+}
+
 impl ScriptingBridge for ScriptEngine {
     fn execute_trigger(
         &self,
@@ -181,6 +193,42 @@ impl ScriptingBridge for ScriptEngine {
             })
     }
 
+    fn execute_room_pulse(
+        &self,
+        script: &str,
+        room: Entity,
+        world: &mut World,
+    ) -> Result<(), String> {
+        let script_params = world
+            .query_one::<&oxide_core::ScriptParams>(room)
+            .ok()
+            .and_then(|mut q| q.get().map(|p| p.0.clone()));
+        let _guard = push_script_context(room, None, None, world);
+        let ast = self.get_ast(script)?;
+        let mut scope = Scope::new();
+        scope.push("self", room);
+        scope.push("room", room);
+
+        if let Some(params) = script_params {
+            for (k, v) in params {
+                scope.push(k, v);
+            }
+        }
+
+        match self
+            .engine
+            .call_fn::<()>(&mut scope, &ast, "on_room_pulse", ())
+        {
+            Ok(()) => Ok(()),
+            Err(e) if is_missing_entrypoint(&e, "on_room_pulse") => Ok(()),
+            Err(e) => {
+                let err_str = e.to_string();
+                log_script_error("on_room_pulse", script, &err_str);
+                Err(err_str)
+            }
+        }
+    }
+
     fn execute_say_hook(
         &self,
         script_entity: Entity,
@@ -202,13 +250,15 @@ impl ScriptingBridge for ScriptEngine {
                 scope.push(k, v);
             }
 
-            self.engine
-                .call_fn::<()>(&mut scope, &ast, "on_say", ())
-                .map_err(|e| {
+            match self.engine.call_fn::<()>(&mut scope, &ast, "on_say", ()) {
+                Ok(()) => {}
+                Err(e) if is_missing_entrypoint(&e, "on_say") => {}
+                Err(e) => {
                     let err_str = e.to_string();
                     log_script_error("on_say", &script_path, &err_str);
-                    err_str
-                })?;
+                    return Err(err_str);
+                }
+            }
         }
 
         Ok(())

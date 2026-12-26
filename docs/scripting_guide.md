@@ -136,18 +136,19 @@ All messaging calls are capped at **64 messages per script execution frame**:
 
 ## 5. Hook & Entrypoint Reference
 
-| Trigger / Context                             | Entrypoint Called                                  | Scope Variables Provided                                                           |
-| :-------------------------------------------- | :------------------------------------------------- | :--------------------------------------------------------------------------------- |
-| Item trigger (`on_hit`/`on_wear`/`on_remove`) | `fn on_trigger()`                                  | `self` (item), `actor`, `target`, plus trigger/entity `params`.                    |
-| Combat hit hook                               | `fn on_combat_hit()` returning `hit_ctx`           | `hit_ctx` (runs across learned skill scripts of both sides).                       |
-| Combat damage hook                            | `fn on_combat_damage(damage, damage_type)`         | Returns modified damage integer (clamped `>= 0`).                                  |
-| Mob AI pulse (`event = "ai"`)                 | `fn on_ai_pulse()`                                 | `self`, plus mob `params`. Returning a value suppresses default AI for that pulse. |
-| Room / NPC / Item say hook                    | `fn on_say()`                                      | `self`, `speaker`, `message`, plus `params`.                                       |
-| Template skill / spell use                    | `fn on_use()`                                      | `actor`, `target`.                                                                 |
-| Dynamic skill / spell                         | `on_use()` → `on_cast()` → `main()` → top-level    | `actor`, `args`.                                                                   |
-| Contextual entity command                     | `on_command()` → `main()` → top-level              | `self`, `actor`, `args`.                                                           |
-| Quest lifecycle script                        | **Top-level script body** (not a function)         | `player`, `quest_id`, `rewards` (`xp`, `gold`, `items`, `faction`).                |
-| Command `script_predicate`                    | Inline expression, or file `can_use()` → top-level | `actor`, `target`.                                                                 |
+| Trigger / Context                             | Entrypoint Called                                  | Scope Variables Provided                                                                                                         |
+| :-------------------------------------------- | :------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------- |
+| Item trigger (`on_hit`/`on_wear`/`on_remove`) | `fn on_trigger()`                                  | `self` (item), `actor`, `target`, plus trigger/entity `params`.                                                                  |
+| Combat hit hook                               | `fn on_combat_hit()` returning `hit_ctx`           | `hit_ctx` (runs across learned skill scripts of both sides).                                                                     |
+| Combat damage hook                            | `fn on_combat_damage(damage, damage_type)`         | Returns modified damage integer (clamped `>= 0`).                                                                                |
+| Mob AI pulse (`event = "ai"`)                 | `fn on_ai_pulse()`                                 | `self`, plus mob `params`. Returning a value suppresses default AI for that pulse.                                               |
+| Room pulse (room `script`)                    | `fn on_room_pulse()`                               | `self`, `room`, plus room `params` (`pulse_interval_secs` default `10`, clamped `2..=3600`; `pulse_when_empty = "true"` opt-in). |
+| Room / NPC / Item say hook                    | `fn on_say()`                                      | `self`, `speaker`, `message`, plus `params`.                                                                                     |
+| Template skill / spell use                    | `fn on_use()`                                      | `actor`, `target`.                                                                                                               |
+| Dynamic skill / spell                         | `on_use()` → `on_cast()` → `main()` → top-level    | `actor`, `args`.                                                                                                                 |
+| Contextual entity command                     | `on_command()` → `main()` → top-level              | `self`, `actor`, `args`.                                                                                                         |
+| Quest lifecycle script                        | **Top-level script body** (not a function)         | `player`, `quest_id`, `rewards` (`xp`, `gold`, `items`, `faction`).                                                              |
+| Command `script_predicate`                    | Inline expression, or file `can_use()` → top-level | `actor`, `target`.                                                                                                               |
 
 ---
 
@@ -182,7 +183,7 @@ Each test runs in an isolated sandbox world pre-populated with:
 
 **Test/simulation-only helpers** (never exposed on the live production server):
 
-- Drivers: `simulate_skill_use([target|()])`, `simulate_combat_hit([attacker, target])`, `simulate_combat_damage([attacker, target,] dmg, dtype)`, `simulate_say([speaker,] msg)`, `simulate_command([actor,] [args])`, `simulate_trigger([actor, target])`, `simulate_ai_pulse([mob])`.
+- Drivers: `simulate_skill_use([target|()])`, `simulate_combat_hit([attacker, target])`, `simulate_combat_damage([attacker, target,] dmg, dtype)`, `simulate_say([speaker,] msg)`, `simulate_command([actor,] [args])`, `simulate_trigger([actor, target])`, `simulate_ai_pulse([mob])`, `simulate_room_pulse([room])`.
 - Message capture: `get_last_message([entity])`, `get_messages([entity])`, `clear_messages()`.
 - Setup helpers: `spawn_test_room(name)`, `add_test_exit(room, dir, dest, closed, locked)`, `set_self(e)`, `set_target(e)`, `set_item(e)`, `set_hit_ctx(ctx)`, `set_message(msg)`.
 
@@ -400,5 +401,22 @@ fn on_say() {
             echo("At the magic words, the " + dir + " door opens with a grinding rumble!");
         }
     }
+}
+```
+
+### 8.7 Ambient Room Pulse (`on_room_pulse`)
+
+Runs on a dedicated 2-second scheduler (`room_pulse_tick`, decoupled from combat). Each room defaults to a **10-second** interval and skips empty rooms; override via room `params` (`pulse_interval_secs` clamped `2..=3600`, `pulse_when_empty = "true"`).
+
+```rhai
+fn on_room_pulse() {
+    if rand(1, 6) == 1 {
+        echo("A warm draft carries the faint scent of beeswax across the stone.");
+    }
+}
+
+fn test_ambiance_runs() {
+    simulate_room_pulse();
+    assert(get_messages().len() <= 1);
 }
 ```

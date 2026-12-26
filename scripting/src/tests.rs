@@ -834,3 +834,150 @@ fn test_sandbox_clamps_cooldown_hp_and_protects_entities() {
         .is_on_cooldown("bash");
     assert!(!on_cd, "negative cooldown must clamp to 0, not wrap");
 }
+
+#[test]
+fn test_room_pulse_hook_execution_and_params() {
+    use oxide_core::{Direction, Exit, RoomExits, ScriptParams, ScriptingBridge};
+
+    let temp_dir = std::env::current_dir()
+        .unwrap()
+        .join("target")
+        .join(format!("temp_room_pulse_test_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(&temp_dir).unwrap();
+
+    let script_path = temp_dir.join("ambiance.rhai");
+    std::fs::write(
+        &script_path,
+        r#"
+fn on_room_pulse() {
+    set_exit_closed(room, exit_dir, false);
+    echo("Breeze: " + flavor);
+}
+"#,
+    )
+    .unwrap();
+
+    let engine = ScriptEngine::new(&temp_dir);
+    let mut world = World::new();
+    let mut params = HashMap::new();
+    params.insert("flavor".to_string(), "incense".to_string());
+    params.insert("exit_dir".to_string(), "north".to_string());
+    let room = world.spawn((
+        Room::new("Sanctum", "Quiet").with_script(Some("ambiance.rhai".to_string())),
+        ScriptParams(params),
+    ));
+    let mut exits = RoomExits(vec![Exit::new(Direction::North, room)]);
+    exits.0[0].set_closed(true);
+    world.insert(room, (exits,)).unwrap();
+
+    let res = engine.execute_room_pulse("ambiance.rhai", room, &mut world);
+    assert!(res.is_ok(), "execute_room_pulse failed: {res:?}");
+    let is_closed = world
+        .query_one::<&RoomExits>(room)
+        .unwrap()
+        .get()
+        .unwrap()
+        .0[0]
+        .is_closed();
+    assert!(
+        !is_closed,
+        "room pulse must receive `room` and `ScriptParams`"
+    );
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn test_room_pulse_ignores_missing_entrypoint_on_say_only_script() {
+    use oxide_core::ScriptingBridge;
+
+    let engine = ScriptEngine::new("../content/scripts");
+    let mut world = World::new();
+    let room =
+        world
+            .spawn((Room::new("Door Room", "Desc")
+                .with_script(Some("rooms/open_sesame.rhai".to_string())),));
+
+    assert!(engine
+        .execute_room_pulse("rooms/open_sesame.rhai", room, &mut world)
+        .is_ok());
+}
+
+#[test]
+fn test_say_hook_ignores_missing_entrypoint_on_pulse_only_script() {
+    use oxide_core::ScriptingBridge;
+
+    let temp_dir = std::env::current_dir()
+        .unwrap()
+        .join("target")
+        .join(format!("temp_say_skip_test_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(&temp_dir).unwrap();
+
+    std::fs::write(temp_dir.join("pulse_only.rhai"), "fn on_room_pulse() {}").unwrap();
+
+    let engine = ScriptEngine::new(&temp_dir);
+    let mut world = World::new();
+    let room =
+        world.spawn((Room::new("Quiet", "Desc").with_script(Some("pulse_only.rhai".to_string())),));
+    let speaker = world.spawn(());
+
+    assert!(engine
+        .execute_say_hook(room, speaker, "hello", &mut world)
+        .is_ok());
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn test_room_pulse_reports_missing_inner_function_error() {
+    use oxide_core::ScriptingBridge;
+
+    let temp_dir = std::env::current_dir()
+        .unwrap()
+        .join("target")
+        .join(format!("temp_pulse_err_test_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(&temp_dir).unwrap();
+
+    std::fs::write(
+        temp_dir.join("broken_pulse.rhai"),
+        "fn on_room_pulse() { nonexistent_helper(); }",
+    )
+    .unwrap();
+
+    let engine = ScriptEngine::new(&temp_dir);
+    let mut world = World::new();
+    let room = world
+        .spawn((Room::new("Broken", "Desc").with_script(Some("broken_pulse.rhai".to_string())),));
+
+    assert!(engine
+        .execute_room_pulse("broken_pulse.rhai", room, &mut world)
+        .is_err());
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn test_simulate_room_pulse_in_script_test() {
+    let script = r#"
+fn on_room_pulse() {
+    echo("A soft chime drifts across the courtyard.");
+}
+
+fn test_ambiance() {
+    simulate_room_pulse();
+    assert(get_last_message().contains("soft chime"));
+}
+"#;
+
+    let engine = ScriptEngine::new("src");
+    let results = engine.run_tests(script);
+    assert_eq!(results.len(), 1);
+    assert!(
+        results[0].success,
+        "{}",
+        results[0].error.clone().unwrap_or_default()
+    );
+}

@@ -73,6 +73,10 @@ pub use systems::quest::{
     abandon_quest, accept_quest, complete_quest, handle_explore_event, handle_kill_event,
     handle_talk_event, reconcile_gather_objectives,
 };
+pub use systems::room_pulse::{
+    run_room_pulse, RoomPulseTracker, DEFAULT_ROOM_PULSE_INTERVAL_SECS,
+    MAX_ROOM_PULSE_INTERVAL_SECS, MIN_ROOM_PULSE_INTERVAL_SECS,
+};
 pub use systems::shop::{
     asking_price, base_price, charisma_bonus, charisma_of, evaluate_counter, haggle_floor,
     haggle_on_cooldown, init_stock, insult_threshold, pending_haggle_valid, reputation_multiplier,

@@ -258,4 +258,35 @@ pub fn register(engine: &mut Engine) {
                 .unwrap_or(rhai::Dynamic::UNIT)
         },
     );
+
+    // -------------------------------------------------------------------------
+    // simulate_room_pulse
+    // -------------------------------------------------------------------------
+    engine.register_fn("simulate_room_pulse", |ctx: NativeCallContext| {
+        let room = get_entity_var("room").unwrap_or_else(|| {
+            current_script_context()
+                .and_then(|c| c.room)
+                .unwrap_or(Entity::DANGLING)
+        });
+        set_test_var("self", rhai::Dynamic::from(room));
+        set_test_var("room", rhai::Dynamic::from(room));
+        update_current_script_context(|exec| {
+            exec.entity = room;
+            exec.room = Some(room);
+        });
+        let _ = ctx.call_fn::<()>("on_room_pulse", ());
+    });
+
+    engine.register_fn(
+        "simulate_room_pulse",
+        |ctx: NativeCallContext, room: Entity| {
+            set_test_var("self", rhai::Dynamic::from(room));
+            set_test_var("room", rhai::Dynamic::from(room));
+            update_current_script_context(|exec| {
+                exec.entity = room;
+                exec.room = Some(room);
+            });
+            let _ = ctx.call_fn::<()>("on_room_pulse", ());
+        },
+    );
 }

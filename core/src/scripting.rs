@@ -52,6 +52,19 @@ pub trait ScriptingBridge: Send + Sync {
         world: &mut World,
     ) -> Result<Option<String>, String>;
 
+    /// Execute a periodic pulse script for a room entity.
+    fn execute_room_pulse(
+        &self,
+        script: &str,
+        room: Entity,
+        world: &mut World,
+    ) -> Result<(), String> {
+        let _ = script;
+        let _ = room;
+        let _ = world;
+        Ok(())
+    }
+
     /// Execute a say script when a player speaks in a room.
     fn execute_say_hook(
         &self,

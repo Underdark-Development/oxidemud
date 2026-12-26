@@ -187,6 +187,12 @@ pub fn push_script_context<'a>(
                 .query_one::<&oxide_core::Position>(entity)
                 .ok()
                 .and_then(|mut q| q.get().map(|p| p.room))
+        })
+        .or_else(|| {
+            world
+                .query_one::<&oxide_core::Room>(entity)
+                .ok()
+                .and_then(|mut q| q.get().map(|_| entity))
         });
 
     let owned_world = std::mem::replace(world, World::new());

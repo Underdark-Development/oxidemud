@@ -38,6 +38,9 @@ pub fn spawn_game_loop(
         let real_mins = crate::config::get().time.real_minutes_per_game_hour.max(1);
         let mut time_tick = interval(Duration::from_secs(real_mins));
         let mut weather_tick = interval(Duration::from_secs(300));
+        let mut room_pulse_tick = interval(Duration::from_secs(2));
+        room_pulse_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut room_pulse_tracker = oxide_core::RoomPulseTracker::new();
         let mut area_reset_tracker = oxide_core::AreaResetTracker::new();
 
         loop {
@@ -294,6 +297,14 @@ pub fn spawn_game_loop(
                             });
                         }
                     }
+                }
+                _ = room_pulse_tick.tick() => {
+                    let mut w = world.lock().await;
+                    let reg = registry.lock().await;
+                    systems::room_pulse::run_room_pulse(&mut w, &mut room_pulse_tracker, Instant::now());
+                    crate::flush_pending_messages(&w, &reg);
+                    drop(reg);
+                    drop(w);
                 }
                 _ = set_bonus_tick.tick() => {
                     let mut w = world.lock().await;

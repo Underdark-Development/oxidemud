@@ -13,6 +13,7 @@ pub mod player_state;
 pub mod prayer;
 pub mod quest;
 pub mod regen;
+pub mod room_pulse;
 pub mod set_bonus;
 pub mod shop;
 pub mod skill_gate;
