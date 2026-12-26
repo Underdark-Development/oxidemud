@@ -4,11 +4,11 @@ use crate::params::*;
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{
-    AnnotateAble, CallToolResult, Content, GetPromptRequestParams, GetPromptResult, Implementation,
-    ListPromptsResult, ListResourceTemplatesResult, ListResourcesResult, PaginatedRequestParams,
-    Prompt, PromptArgument, PromptMessage, PromptMessageRole, RawResource, RawResourceTemplate,
-    ReadResourceRequestParams, ReadResourceResult, ResourceContents, ServerCapabilities,
-    ServerInfo,
+    CallToolResult, ContentBlock, GetPromptRequestParams, GetPromptResponse, GetPromptResult,
+    Implementation, ListPromptsResult, ListResourceTemplatesResult, ListResourcesResult,
+    PaginatedRequestParams, Prompt, PromptArgument, PromptMessage, ReadResourceRequestParams,
+    ReadResourceResponse, ReadResourceResult, Resource, ResourceContents, ResourceTemplate, Role,
+    ServerCapabilities, ServerConfig,
 };
 use rmcp::service::RequestContext;
 use rmcp::{
@@ -21,7 +21,7 @@ fn to_tool_result(text: String) -> CallToolResult {
         || text.starts_with("Error ")
         || text.starts_with("Failed to ")
         || text.starts_with("Offline mode:");
-    let content = vec![Content::text(text)];
+    let content = vec![ContentBlock::text(text)];
     if is_err {
         CallToolResult::error(content)
     } else {
@@ -1612,14 +1612,14 @@ impl OxideMcpServer {
 
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for OxideMcpServer {
-    fn get_info(&self) -> ServerInfo {
+    fn get_info(&self) -> ServerConfig {
         let capabilities = ServerCapabilities::builder()
             .enable_tools()
             .enable_resources()
             .enable_prompts()
             .build();
 
-        ServerInfo::new(capabilities)
+        ServerConfig::new(capabilities)
             .with_server_info(Implementation::from_build_env())
             .with_instructions(
                 "OxideMUD MCP Server: inspect, create, validate, and simulate OxideMUD game content.\n\
@@ -1675,18 +1675,16 @@ impl ServerHandler for OxideMcpServer {
         let resources = items
             .into_iter()
             .map(|(uri, name, title, desc, mime)| {
-                let mut raw = RawResource::new(uri, name);
-                raw.title = Some(title.to_string());
-                raw.description = Some(desc.to_string());
-                raw.mime_type = Some(mime.to_string());
-                raw.no_annotation()
+                Resource::new(uri, name)
+                    .with_title(title)
+                    .with_description(desc)
+                    .with_mime_type(mime)
             })
             .collect();
 
         Ok(ListResourcesResult {
             resources,
-            next_cursor: None,
-            meta: None,
+            ..Default::default()
         })
     }
 
@@ -1722,22 +1720,16 @@ impl ServerHandler for OxideMcpServer {
         let resource_templates = templates
             .into_iter()
             .map(|(uri_template, name, title, desc, mime)| {
-                RawResourceTemplate {
-                    uri_template: uri_template.to_string(),
-                    name: name.to_string(),
-                    title: Some(title.to_string()),
-                    description: Some(desc.to_string()),
-                    mime_type: Some(mime.to_string()),
-                    icons: None,
-                }
-                .no_annotation()
+                ResourceTemplate::new(uri_template, name)
+                    .with_title(title)
+                    .with_description(desc)
+                    .with_mime_type(mime)
             })
             .collect();
 
         Ok(ListResourceTemplatesResult {
             resource_templates,
-            next_cursor: None,
-            meta: None,
+            ..Default::default()
         })
     }
 
@@ -1745,9 +1737,11 @@ impl ServerHandler for OxideMcpServer {
         &self,
         request: ReadResourceRequestParams,
         _context: RequestContext<RoleServer>,
-    ) -> Result<ReadResourceResult, ErrorData> {
+    ) -> Result<ReadResourceResponse, ErrorData> {
         let ctx = self.handler_context();
-        read_resource_by_uri(&ctx, &request.uri).await
+        read_resource_by_uri(&ctx, &request.uri)
+            .await
+            .map(Into::into)
     }
 
     async fn list_prompts(
@@ -1789,8 +1783,7 @@ impl ServerHandler for OxideMcpServer {
 
         Ok(ListPromptsResult {
             prompts,
-            next_cursor: None,
-            meta: None,
+            ..Default::default()
         })
     }
 
@@ -1798,8 +1791,8 @@ impl ServerHandler for OxideMcpServer {
         &self,
         request: GetPromptRequestParams,
         _context: RequestContext<RoleServer>,
-    ) -> Result<GetPromptResult, ErrorData> {
-        render_prompt_by_name(&request.name, request.arguments)
+    ) -> Result<GetPromptResponse, ErrorData> {
+        render_prompt_by_name(&request.name, request.arguments).map(Into::into)
     }
 }
 
@@ -1954,11 +1947,12 @@ fn render_prompt_by_name(
                  3. Run `validate`, `validate_content_dag`, `simulate_combat`, and `simulate_loot` (real `oxide-core` systems) to verify pacing and drops.\n\
                  4. Call `content_status` to summarize staged additions/classification before asking whether to run `content_commit` or inspect in `@preview enter`."
             );
-            Ok(GetPromptResult::new(vec![PromptMessage::new_text(
-                PromptMessageRole::User,
-                prompt_text,
-            )])
-            .with_description("Workflow to design, validate, and simulate a new OxideMUD area"))
+            Ok(
+                GetPromptResult::new(vec![PromptMessage::new_text(Role::User, prompt_text)])
+                    .with_description(
+                        "Workflow to design, validate, and simulate a new OxideMUD area",
+                    ),
+            )
         }
         "balance_encounter" => {
             let mob_id = arg_str("mob_id");
@@ -1979,22 +1973,24 @@ fn render_prompt_by_name(
                  3. Compare TTK, win rate, damage per round, and drop rates; propose or stage adjustments with `update_template` without over-tuning.\n\
                  4. Re-run `validate` and `simulate_combat` to verify the tuned encounter."
             );
-            Ok(GetPromptResult::new(vec![PromptMessage::new_text(
-                PromptMessageRole::User,
-                prompt_text,
-            )])
-            .with_description("Workflow to balance an encounter using real game simulators"))
+            Ok(
+                GetPromptResult::new(vec![PromptMessage::new_text(Role::User, prompt_text)])
+                    .with_description(
+                        "Workflow to balance an encounter using real game simulators",
+                    ),
+            )
         }
         "review_staged_changes" => {
             let prompt_text = "Review all currently staged OxideMUD content changes:\n\
                  1. Call `content_status` to inspect added, modified, and deleted files plus `classification` (`hot_safe` vs `restart_required`) and `pending_restart`.\n\
                  2. Run `validate` and `validate_content_dag` to confirm 0 parse, cross-reference, or DAG errors.\n\
                  3. Summarize the changes clearly for the admin/immortal, highlighting whether `content_commit` will apply live (`hot_safe`) or require Admin + restart (`restart_required`), and ask before committing or discarding.";
-            Ok(GetPromptResult::new(vec![PromptMessage::new_text(
-                PromptMessageRole::User,
-                prompt_text,
-            )])
-            .with_description("Checklist for reviewing and safely committing .staging/ edits"))
+            Ok(
+                GetPromptResult::new(vec![PromptMessage::new_text(Role::User, prompt_text)])
+                    .with_description(
+                        "Checklist for reviewing and safely committing .staging/ edits",
+                    ),
+            )
         }
         other => Err(ErrorData::invalid_params(
             format!("Unknown prompt: {other}"),
