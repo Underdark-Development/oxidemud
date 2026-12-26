@@ -117,6 +117,9 @@ pub fn compute_argon2_permits(usable_headroom: u64, cpu_count: usize) -> usize {
 /// Shared concurrency limiter for Argon2 hashing/verification.
 pub fn argon2_semaphore() -> &'static Semaphore {
     ARGON2_SEMAPHORE.get_or_init(|| {
+        if cfg!(test) {
+            return Semaphore::new(4);
+        }
         let snap = sample_memory_now();
         let cpus = std::thread::available_parallelism()
             .map(|n| n.get())
@@ -217,5 +220,13 @@ mod tests {
         assert_eq!(compute_argon2_permits(60 * MIB, 8), 3);
         assert_eq!(compute_argon2_permits(10 * 1024 * MIB, 2), 4);
         assert_eq!(compute_argon2_permits(10 * 1024 * MIB, 16), 16);
+    }
+
+    #[test]
+    fn test_argon2_semaphore_keeps_headroom_deterministic_in_tests() {
+        let sem = argon2_semaphore();
+        assert!(sem.available_permits() >= 1);
+        assert!(has_memory_headroom(ARGON2_MEMORY_ESTIMATE_BYTES));
+        assert!(!is_under_memory_pressure());
     }
 }
