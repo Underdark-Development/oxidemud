@@ -2,6 +2,7 @@ id = "magic_missile"
 name = "Magic Missile"
 description = "Hurl a bolt of pure arcane energy at your target."
 skill_type = "magic"
+is_spell = true
 max_rank = 100
 level_requirement = 1
 cooldown_secs = 2

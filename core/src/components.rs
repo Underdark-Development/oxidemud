@@ -44,6 +44,7 @@ pub use script_params::ScriptParams;
 pub use shop::{HaggleCooldown, LastRestock, PendingHaggle, ShopStock, Shopkeeper};
 pub use skills::{
     ActiveScriptEffect, ActiveScriptEffects, Banker, CommandRestrictions, EffectExpireCondition,
-    EffectTemplate, EntityCommandDef, EntityCommands, LearnedSkills, PermanentItemAffects,
-    ResourceCost, SkillCooldowns, SkillDef, SkillType, Targeting, TemporaryEffect, Trainer,
+    EffectTemplate, EntityCommandDef, EntityCommands, LearnedGroups, LearnedSkills,
+    PermanentItemAffects, ResourceCost, SkillCooldowns, SkillDef, SkillType, Targeting,
+    TemporaryEffect, Trainer, MAX_SKILL_RANK, PRACTICE_CAP_DEFAULT,
 };

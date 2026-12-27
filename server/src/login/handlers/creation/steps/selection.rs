@@ -160,7 +160,7 @@ fn start_character_creation(
     db_guard: &oxide_data::Database,
     char_count: usize,
 ) -> Vec<String> {
-    const MAX_PLAYER_CHARACTERS: usize = 10;
+    let max_player_characters = oxide_core::game_rules().creation.max_characters_per_account;
     let is_staff = flow.account_access >= AccessLevel::Immortal
         || oxide_data::get_account_by_id(db_guard.conn(), account_id)
             .ok()
@@ -171,9 +171,9 @@ fn start_character_creation(
                     "immortal" | "god" | "admin"
                 )
             });
-    if !is_staff && char_count >= MAX_PLAYER_CHARACTERS {
+    if !is_staff && char_count >= max_player_characters {
         return vec![format!(
-            "{{yellow}}You have reached the maximum of {MAX_PLAYER_CHARACTERS} characters per account.{{/}}"
+            "{{yellow}}You have reached the maximum of {max_player_characters} characters per account.{{/}}"
         )];
     }
     clear_create_buffer(flow);
@@ -640,6 +640,10 @@ pub fn handle_character_create_race_state(
             if !class_ok {
                 flow.create_buffer.class = None;
                 flow.create_buffer.selected_skills.clear();
+                flow.create_buffer.customize_skills = None;
+                flow.create_buffer.selected_groups.clear();
+                flow.create_buffer.selected_standalone_skills.clear();
+                flow.create_buffer.creation_points_spent = 0;
                 flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
                     CharacterCreateSubstate::Class(Vec::new()),
                 ));
@@ -922,6 +926,10 @@ pub fn handle_character_create_class_state(
     }
     if flow.return_to_confirm && changed {
         flow.create_buffer.selected_skills.clear();
+        flow.create_buffer.customize_skills = None;
+        flow.create_buffer.selected_groups.clear();
+        flow.create_buffer.selected_standalone_skills.clear();
+        flow.create_buffer.creation_points_spent = 0;
         if let Some(t) = templates {
             let allowed_aligns = allowed_alignments_for_flow(flow, Some(t));
             let align_ok = flow
@@ -975,7 +983,7 @@ pub fn handle_character_create_class_state(
             flow.create_buffer.pronoun_object = Some("them".into());
             flow.create_buffer.pronoun_possessive = Some("their".into());
             flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
-                CharacterCreateSubstate::AttributesPickMethod,
+                initial_attribute_substate(),
             ));
             return Vec::new();
         }
@@ -986,7 +994,7 @@ pub fn handle_character_create_class_state(
                 flow.create_buffer.pronoun_object = Some(pronouns.object);
                 flow.create_buffer.pronoun_possessive = Some(pronouns.possessive);
                 flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
-                    CharacterCreateSubstate::AttributesPickMethod,
+                    initial_attribute_substate(),
                 ));
                 return vec![format!("Gender set to: {gid}.")];
             }
@@ -1044,7 +1052,7 @@ pub fn handle_character_create_gender_state(
             return_to_confirm_state(flow);
         } else {
             flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
-                CharacterCreateSubstate::AttributesPickMethod,
+                initial_attribute_substate(),
             ));
         }
         return Vec::new();
@@ -1064,7 +1072,7 @@ pub fn handle_character_create_gender_state(
             return_to_confirm_state(flow);
         } else {
             flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
-                CharacterCreateSubstate::AttributesPickMethod,
+                initial_attribute_substate(),
             ));
         }
         return Vec::new();
@@ -1242,6 +1250,12 @@ pub(super) fn transition_from_deity(flow: &mut LoginFlow, templates: Option<&Tem
         .class
         .as_deref()
         .and_then(|class_id| templates.and_then(|t| t.get_class(class_id)));
+    if class.is_some_and(|c| c.uses_skill_groups()) {
+        flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+            CharacterCreateSubstate::SkillCustomizeChoice,
+        ));
+        return;
+    }
     let has_pool = class.is_some_and(|c| !c.skill_pool.is_empty() && c.starting_skill_slots > 0);
 
     if let Some(c) = class.filter(|_| has_pool) {

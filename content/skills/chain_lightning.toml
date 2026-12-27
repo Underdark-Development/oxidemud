@@ -2,6 +2,7 @@ id = "chain_lightning"
 name = "Chain Lightning"
 description = "Unleash a bolt of electric energy that arcs to multiple targets."
 skill_type = "magic"
+is_spell = true
 max_rank = 100
 level_requirement = 3
 cooldown_secs = 10

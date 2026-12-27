@@ -21,10 +21,14 @@ pub fn spawn_game_loop(
     mut shutdown: tokio::sync::watch::Receiver<bool>,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
-        let mut combat_tick = interval(Duration::from_secs(2));
+        let startup_rules = oxide_core::game_rules();
+        let combat_pulse_secs = startup_rules.combat.pulse_secs.max(0.25);
+        let mut combat_tick = interval(Duration::from_secs_f32(combat_pulse_secs));
 
-        // Big tick: regen + prompt broadcast (Merc-style, 30-90s randomized)
-        let initial_secs = fastrand::u64(30..=90);
+        // Big tick: regen + prompt broadcast (Merc-style, randomized range from rules)
+        let tick_min = startup_rules.regen.tick_min_secs.max(1);
+        let tick_max = startup_rules.regen.tick_max_secs.max(tick_min);
+        let initial_secs = fastrand::u64(tick_min..=tick_max);
         let mut next_big_tick = tokio::time::Instant::now() + Duration::from_secs(initial_secs);
         let mut last_tick_time = Instant::now();
 
@@ -37,7 +41,9 @@ pub fn spawn_game_loop(
         let mut last_log_prune = Instant::now();
         let real_mins = crate::config::get().time.real_minutes_per_game_hour.max(1);
         let mut time_tick = interval(Duration::from_secs(real_mins));
-        let mut weather_tick = interval(Duration::from_secs(300));
+        let mut weather_tick = interval(Duration::from_secs(
+            startup_rules.world.weather_tick_secs.max(10),
+        ));
         let mut room_pulse_tick = interval(Duration::from_secs(2));
         room_pulse_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut room_pulse_tracker = oxide_core::RoomPulseTracker::new();
@@ -157,8 +163,11 @@ pub fn spawn_game_loop(
                     drop(reg);
                     drop(w);
 
-                    next_big_tick = tokio::time::Instant::now()
-                        + Duration::from_secs(fastrand::u64(30..=90));
+                    let r = oxide_core::game_rules();
+                    let min_s = r.regen.tick_min_secs.max(1);
+                    let max_s = r.regen.tick_max_secs.max(min_s);
+                    next_big_tick =
+                        tokio::time::Instant::now() + Duration::from_secs(fastrand::u64(min_s..=max_s));
                 }
                 _ = maintenance_tick.tick() => {
                     {
@@ -177,11 +186,11 @@ pub fn spawn_game_loop(
                         oxide_core::run_skill_gate_pulse(&mut w);
                         oxide_core::run_group_cleanup(&mut w, Instant::now());
 
-                        // Linkdead combat persistence expiration:
-                        // - 15s after combat ends (or death)
-                        // - 180s hard cap from disconnect
-                        const LINKDEAD_POST_COMBAT_GRACE_SECS: u64 = 15;
-                        const LINKDEAD_HARD_CAP_SECS: u64 = 180;
+                        // Linkdead combat persistence expiration (from rules.world)
+                        let ld_rules = oxide_core::game_rules();
+                        let linkdead_post_combat_grace_secs =
+                            ld_rules.world.linkdead_post_combat_grace_secs;
+                        let linkdead_hard_cap_secs = ld_rules.world.linkdead_hard_cap_secs;
                         let now_ld = Instant::now();
                         let mut expired_linkdead = Vec::new();
                         let ld_entries: Vec<(oxide_core::Entity, oxide_core::Linkdead)> = w
@@ -220,10 +229,10 @@ pub fn spawn_game_loop(
                                 let _ = w.insert(ent, (ld.clone(),));
                             }
                             let hard_expired = now_ld.duration_since(ld.disconnected_at)
-                                >= Duration::from_secs(LINKDEAD_HARD_CAP_SECS);
+                                >= Duration::from_secs(linkdead_hard_cap_secs);
                             let grace_expired = ld.combat_ended_at.is_some_and(|t| {
                                 now_ld.duration_since(t)
-                                    >= Duration::from_secs(LINKDEAD_POST_COMBAT_GRACE_SECS)
+                                    >= Duration::from_secs(linkdead_post_combat_grace_secs)
                             });
                             if hard_expired || grace_expired {
                                 expired_linkdead.push(ent);
@@ -391,6 +400,7 @@ pub fn spawn_game_loop(
                                                                 {
                                                                     block_reason = Some("You cannot attack your own body.");
                                                                 } else if !is_imm_plus
+                                                                    && !oxide_core::game_rules().combat.pvp_enabled
                                                                     && w.query_one::<&oxide_core::Player>(t)
                                                                         .is_ok_and(|mut q| q.get().is_some())
                                                                 {
@@ -472,6 +482,12 @@ pub fn spawn_game_loop(
                                                             cd_comp.cooldowns.insert(skill_def.id.clone(), skill_def.cooldown_secs);
                                                             let _ = w.insert(entity, (cd_comp, oxide_core::Dirty));
                                                         }
+                                                    }
+                                                    if let Some(new_rank) = oxide_core::try_improve_skill_on_use(&mut w, entity, skill_def, true) {
+                                                        cast_output.push(format!(
+                                                            "You have become better at {}! ({}%)",
+                                                            skill_def.name, new_rank
+                                                        ));
                                                     }
                                                     }
                                                 }

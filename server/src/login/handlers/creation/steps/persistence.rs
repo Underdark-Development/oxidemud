@@ -105,7 +105,11 @@ fn jump_to_edit_section(
                 .class
                 .as_deref()
                 .and_then(|cid| templates.and_then(|t| t.get_class(cid)));
-            if let Some(c) =
+            if class.is_some_and(|c| c.uses_skill_groups()) {
+                flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+                    CharacterCreateSubstate::SkillCustomizeChoice,
+                ));
+            } else if let Some(c) =
                 class.filter(|c| !c.skill_pool.is_empty() && c.starting_skill_slots > 0)
             {
                 flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
@@ -226,11 +230,60 @@ async fn finalize_character(
         compute_final_attributes(templates, &race_id, &class_id, &player_base_attrs);
     let mana = Mana::from_formula(1, attrs.intelligence as u16, attrs.wisdom as u16);
     let stamina = Stamina::from_formula(1, attrs.strength as u16, attrs.dexterity as u16);
-    for skill_id in &flow.create_buffer.selected_skills {
-        skills.grant(skill_id);
+    let class = templates.and_then(|t| t.get_class(&class_id));
+    let mut learned_groups = oxide_core::LearnedGroups::new();
+    if let (Some(c), Some(t)) = (class, templates) {
+        if c.uses_skill_groups() {
+            let chosen_groups: Vec<String> = if flow.create_buffer.customize_skills == Some(true) {
+                flow.create_buffer.selected_groups.clone()
+            } else {
+                c.default_groups.clone()
+            };
+            let chosen_standalone: Vec<String> =
+                if flow.create_buffer.customize_skills == Some(true) {
+                    flow.create_buffer.selected_standalone_skills.clone()
+                } else {
+                    c.default_skills.clone()
+                };
+            for g in &c.base_groups {
+                learned_groups.add_group(g.clone());
+            }
+            for g in &chosen_groups {
+                learned_groups.add_group(g.clone());
+            }
+            for s in &chosen_standalone {
+                learned_groups.add_standalone(s.clone());
+            }
+            learned_groups.creation_points = if flow.create_buffer.customize_skills == Some(true) {
+                flow.create_buffer.creation_points_spent
+            } else {
+                oxide_core::calculate_creation_cp(t, &class_id, &chosen_groups, &chosen_standalone)
+            };
+            let initial = oxide_core::initial_skills_for_groups(
+                t,
+                &class_id,
+                &c.base_groups,
+                &chosen_groups,
+                &chosen_standalone,
+                1,
+            );
+            for (skill_id, rank) in initial {
+                let existing = skills.rank(&skill_id);
+                if rank > existing {
+                    skills.set_rank(&skill_id, rank);
+                }
+            }
+        } else {
+            for skill_id in &flow.create_buffer.selected_skills {
+                skills.grant(skill_id);
+            }
+        }
+    } else {
+        for skill_id in &flow.create_buffer.selected_skills {
+            skills.grant(skill_id);
+        }
     }
     let starting_gold = class_starting_gold(templates, &class_id);
-    let class = templates.and_then(|t| t.get_class(&class_id));
     let combat_stats = if let Some(c) = class {
         c.calculate_combat_stats(1)
     } else {
@@ -310,7 +363,7 @@ async fn finalize_character(
         80
     };
     let tx_result = db_guard.with_transaction(|conn_db| {
-        const MAX_PLAYER_CHARACTERS: usize = 10;
+        let max_player_characters = oxide_core::game_rules().creation.max_characters_per_account;
         let access_level = oxide_data::get_account_by_id(conn_db, account_id)?
             .map(|a| a.access_level)
             .unwrap_or_else(|| "player".to_string());
@@ -320,9 +373,9 @@ async fn finalize_character(
         );
         if !is_staff {
             let count = oxide_data::get_characters_by_account(conn_db, account_id)?.len();
-            if count >= MAX_PLAYER_CHARACTERS {
+            if count >= max_player_characters {
                 return Err(oxide_data::DbError::InvalidParameterName(format!(
-                    "MAX_CHARACTERS:{MAX_PLAYER_CHARACTERS}"
+                    "MAX_CHARACTERS:{max_player_characters}"
                 )));
             }
         }
@@ -367,6 +420,11 @@ async fn finalize_character(
             starting_gold.platinum as i64,
         )?;
         oxide_data::save_skills(conn_db, entity_id, &skills.skills)?;
+        if !learned_groups.is_empty() {
+            if let Ok(json) = serde_json::to_string(&learned_groups) {
+                oxide_data::save_learned_groups_component(conn_db, entity_id, &json)?;
+            }
+        }
         oxide_data::save_appearance_component(conn_db, entity_id, &appearance)?;
         oxide_data::save_age_component(conn_db, entity_id, age)?;
         if let Some(ref deity_id) = flow.create_buffer.deity {
@@ -502,6 +560,7 @@ async fn finalize_character(
             oxide_core::QuestLog::default(),
             oxide_core::FactionStanding::default(),
             oxide_core::LearnedRecipes::default(),
+            learned_groups,
             multiclass_info,
             LastActivity(std::time::Instant::now()),
         ),
@@ -765,6 +824,22 @@ pub async fn load_character(
         })
         .unwrap_or_default();
 
+    let learned_groups = oxide_data::load_learned_groups_component(conn_db, entity_id)
+        .ok()
+        .flatten()
+        .map(|json| {
+            serde_json::from_str::<oxide_core::LearnedGroups>(&json).unwrap_or_else(|e| {
+                tracing::warn!(
+                    entity_id,
+                    component = "learned_groups",
+                    error = %e,
+                    "Failed to deserialize character component JSON; using default"
+                );
+                oxide_core::LearnedGroups::default()
+            })
+        })
+        .unwrap_or_default();
+
     let multiclass_json = oxide_data::load_multiclass_component(conn_db, entity_id)
         .ok()
         .flatten();
@@ -1019,6 +1094,7 @@ pub async fn load_character(
             quest_log,
             faction_standing,
             learned_recipes,
+            learned_groups,
             multiclass_info,
         ),
     );

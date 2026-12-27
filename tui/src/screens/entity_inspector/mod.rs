@@ -1133,7 +1133,7 @@ pub fn singularize(s: &str) -> String {
 pub(super) fn is_raw_content_category(category: &str) -> bool {
     matches!(
         category,
-        "socials" | "weather" | "reserved_names" | "motd" | "banner"
+        "rules" | "socials" | "weather" | "reserved_names" | "motd" | "banner"
     )
 }
 

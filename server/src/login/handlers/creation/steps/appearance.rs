@@ -160,7 +160,12 @@ pub fn handle_appearance_menu_state(
                 .class
                 .as_deref()
                 .and_then(|cid| templates.and_then(|t| t.get_class(cid)));
-            if let Some(c) =
+            if let Some(c) = class.filter(|c| c.uses_skill_groups()) {
+                let _ = c;
+                flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+                    CharacterCreateSubstate::SkillCustomizeChoice,
+                ));
+            } else if let Some(c) =
                 class.filter(|c| !c.skill_pool.is_empty() && c.starting_skill_slots > 0)
             {
                 flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
@@ -641,9 +646,6 @@ pub fn handle_age_state(
 // Multi-line Description Editor
 // ---------------------------------------------------------------------------
 
-const MAX_DESC_LINES: usize = 20;
-const MAX_DESC_BYTES: usize = 4096;
-
 pub fn handle_description_state(
     flow: &mut LoginFlow,
     input: &str,
@@ -772,16 +774,20 @@ pub fn handle_description_state(
         return transition_to_spawn(flow, templates);
     }
 
-    if state_lines.len() >= MAX_DESC_LINES {
+    let creation_rules = &oxide_core::game_rules().creation;
+    let max_desc_lines = creation_rules.max_description_lines;
+    let max_desc_bytes = creation_rules.max_description_bytes;
+
+    if state_lines.len() >= max_desc_lines {
         return vec![format!(
-            "{{yellow}}Description cannot exceed {MAX_DESC_LINES} lines.{{/}} Enter '.' to finish or '/d' to remove a line."
+            "{{yellow}}Description cannot exceed {max_desc_lines} lines.{{/}} Enter '.' to finish or '/d' to remove a line."
         )];
     }
 
     let current_bytes: usize = state_lines.iter().map(|l| l.len() + 1).sum();
-    if current_bytes + input.len() + 1 > MAX_DESC_BYTES {
+    if current_bytes + input.len() + 1 > max_desc_bytes {
         return vec![format!(
-            "{{yellow}}Description cannot exceed {MAX_DESC_BYTES} bytes.{{/}} Enter '.' to finish or '/d' to remove a line."
+            "{{yellow}}Description cannot exceed {max_desc_bytes} bytes.{{/}} Enter '.' to finish or '/d' to remove a line."
         )];
     }
 

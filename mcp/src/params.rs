@@ -196,6 +196,14 @@ pub(crate) struct SimulateCharacterCreationParams {
     pub(crate) charisma: u8,
     #[schemars(description = "Optional list of additional selected skill IDs to include")]
     pub(crate) selected_skills: Option<Vec<String>>,
+    #[schemars(
+        description = "Optional list of selected ROM skill group IDs (implies customize=true)"
+    )]
+    #[serde(default)]
+    pub(crate) selected_groups: Option<Vec<String>>,
+    #[schemars(description = "Whether to use ROM Customize mode instead of class Default bundle")]
+    #[serde(default)]
+    pub(crate) customize: Option<bool>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -575,6 +583,18 @@ pub(crate) struct UpdateReservedNamesParams {
     pub(crate) creatures: Option<Vec<String>>,
     #[schemars(description = "Realm-specific custom reserved names blocked for everyone")]
     pub(crate) custom: Option<Vec<String>>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct UpdateGameRulesParams {
+    #[schemars(
+        description = "Nested JSON object of rules.toml sections and keys to update, e.g. { \"progression\": { \"max_level\": 60 }, \"combat\": { \"pvp_enabled\": true } }. Set a key to null to remove optional keys (such as progression.xp_table)."
+    )]
+    pub(crate) updates: Option<serde_json::Map<String, serde_json::Value>>,
+    #[schemars(
+        description = "When true, reset rules.toml to the built-in annotated DEFAULT_RULES_TOML before applying any updates."
+    )]
+    pub(crate) reset_to_defaults: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]

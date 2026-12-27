@@ -548,6 +548,40 @@ script = "skills/power_strike.rhai"
 | `must_train`         | Bool    | No       | Requires visiting a trainer to learn/advance.                                                   |
 | `trainer_types`      | Array   | No       | Trainer categories that can teach this skill.                                                   |
 | `use_while_fighting` | Bool    | No       | Whether usable during combat.                                                                   |
+| `is_spell`           | Bool    | No       | `true` for spells (`spells` list, `cast '<spell>'`); `false` for skills (`skills` list, direct commands/passives). |
+| `class_levels`       | Map     | No       | Per-class unlock level overrides (`1..=50`), falling back to `level_requirement`.                 |
+| `class_costs`        | Map     | No       | Per-class Creation Point (CP) cost when bought standalone during Customize or `gain`.           |
+
+### Skill & Spell Groups (ROM 2.4)
+
+Stored in `content/skill_groups/<group_id>.toml`.
+
+### World Gameplay Rules (`content/rules.toml`)
+
+Server-wide gameplay constants (such as `max_level`, XP curve, creation stat methods, practice caps, PvP toggle, death/corpse rules, regen multipliers, group limits, economy limits, and built-in `recall` settings) live in `content/rules.toml` (`format_version = 1`). All comments should be placed on lines above each section or key (no trailing inline comments). Staged edits to `content/rules.toml` are classified as `RestartRequired` and take effect after restarting `oxide-server`.
+
+Worlds do not need to—and **cannot**—define a skill with `id = "recall"`. `recall` is a non-overridable built-in engine skill configured through `[world]` in `content/rules.toml`.
+
+```toml
+id = "combat"
+name = "Combat"
+kind = "spell_school" # "skill_group" | "spell_school"
+description = "Offensive elemental and arcane force magic."
+
+[class_costs]
+mage = 4
+
+[[entries]]
+skill_id = "magic_missile"
+level = 1
+
+[[entries]]
+skill_id = "fireball"
+level = 22
+# Optional per-class unlock override & starting proficiency (%):
+# class_levels = { mage = 22 }
+# starting_rank = 1
+```
 | `use_while_sitting`  | Bool    | No       | Whether usable while sitting/resting.                                                           |
 | `script`             | String  | No       | Rhai script path relative to `content/scripts/`.                                                |
 | `params`             | Table   | No       | Optional string key-value parameters.                                                           |
@@ -686,6 +720,7 @@ Stored in `content/races/<race_id>.toml`.
 Stored in `content/classes/<class_id>.toml`.
 
 - Core fields: `id`, `name`, `description`, `prestige` (bool), `hit_die` (default `8`), `[attribute_mods]`, `bab` (`full`/`medium`/`poor`), `fort_save`/`ref_save`/`will_save` (`good`/`poor`), `allowed_races`, `allowed_alignments`, `auto_skills`, `skill_pool`, `starting_skill_slots` (default `3`), `starting_items`, `[starting_gold]` (`copper`, `silver`, `gold`, `platinum`), `params`.
+- Optional ROM 2.4 skill group fields: `base_groups` (granted free at creation), `default_groups` (default creation bundle), `allowed_groups` (available for Customize / `gain`), `default_skills` (standalone default skills), `creation_points` (CP budget, default `40`). When any of `base_groups`/`default_groups`/`allowed_groups` is non-empty, character creation uses the Default vs. Customize flow instead of `skill_pool`.
 - `deity_policy`: `"any"`, `"none"`, `"required"`, or `{ subset = ["deity_a", "deity_b"] }`.
 - `[prestige_gate]` (for prestige classes): `requires_class`, `requires_skills`, `requires_race`, `requires_alignment`, `requires_quest`, `requires_faction`, `requires_level`.
 

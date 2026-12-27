@@ -16,7 +16,7 @@ pub const HELP_PRAY: &str =
 pub fn register(server: &mut Server) {
     server.register_command(Command {
         name: "affects",
-        aliases: &["effects", "spells"],
+        aliases: &["effects"],
         access: AccessLevel::Player,
         topic: "Character",
         help: CommandHelp {
@@ -24,6 +24,41 @@ pub fn register(server: &mut Server) {
             body: Some("Usage:\n  affects"),
         },
         handler: cmd_affects,
+    });
+    server.register_command(Command {
+        name: "skills",
+        aliases: &["sk"],
+        access: AccessLevel::Player,
+        topic: "Character",
+        help: CommandHelp {
+            short: "Display your known and upcoming skills by level",
+            body: Some("Usage:\n  skills"),
+        },
+        handler: cmd_skills,
+    });
+    server.register_command(Command {
+        name: "spells",
+        aliases: &["sp"],
+        access: AccessLevel::Player,
+        topic: "Character",
+        help: CommandHelp {
+            short: "Display your known and upcoming spells by level",
+            body: Some("Usage:\n  spells"),
+        },
+        handler: cmd_spells,
+    });
+    server.register_command(Command {
+        name: "gain",
+        aliases: &[],
+        access: AccessLevel::Player,
+        topic: "Character",
+        help: CommandHelp {
+            short: "Learn additional skill/spell groups or standalone skills at a trainer",
+            body: Some(
+                "Usage:\n  gain [list]         — list available groups and standalone skills\n  gain info <name>    — inspect a group or skill\n  gain <name>         — spend practice points to learn a group or skill",
+            ),
+        },
+        handler: cmd_gain,
     });
     server.register_command(Command {
         name: "score",
@@ -904,7 +939,8 @@ pub fn cmd_score(
 }
 
 fn max_rank_for_level(level: u8) -> u16 {
-    (level as u16 * 5) + 5
+    let s = &core::game_rules().skills;
+    s.legacy_practice_base_cap + level as u16 * s.legacy_practice_per_level
 }
 
 fn resolve_skill_name_for_practicing(
@@ -942,6 +978,402 @@ fn resolve_skill_name_for_practicing(
     }
 }
 
+fn is_rom_skill_mode(
+    world: &World,
+    entity: core::Entity,
+    templates: Option<&core::templates::TemplateRegistry>,
+) -> bool {
+    let has_groups = world
+        .query_one::<&core::LearnedGroups>(entity)
+        .ok()
+        .and_then(|mut q| q.get().map(|g| !g.is_empty()))
+        .unwrap_or(false);
+    if has_groups {
+        return true;
+    }
+    let class_id = world
+        .query_one::<&core::Class>(entity)
+        .ok()
+        .and_then(|mut q| q.get().map(|c| c.0.clone()));
+    if let (Some(cid), Some(t)) = (class_id, templates) {
+        if let Some(c) = t.get_class(&cid) {
+            return c.uses_skill_groups();
+        }
+    }
+    false
+}
+
+fn send_skills_or_spells(world: &World, conn: &mut dyn Connection, is_spell: bool) {
+    let Some(entity) = conn.entity() else {
+        conn.send_line("You have no form.");
+        return;
+    };
+    let Some(templates) = oxide_server::get_templates() else {
+        conn.send_line("Error: Template registry not loaded.");
+        return;
+    };
+    let class_id = world
+        .query_one::<&core::Class>(entity)
+        .ok()
+        .and_then(|mut q| q.get().map(|c| c.0.clone()))
+        .unwrap_or_default();
+    let learned_groups = world
+        .query_one::<&core::LearnedGroups>(entity)
+        .ok()
+        .and_then(|mut q| q.get().cloned())
+        .unwrap_or_default();
+    let learned_skills = world
+        .query_one::<&core::LearnedSkills>(entity)
+        .ok()
+        .and_then(|mut q| q.get().cloned())
+        .unwrap_or_default();
+
+    let entries = core::accessible_skills_for_character(
+        &templates,
+        &class_id,
+        &learned_groups,
+        &learned_skills,
+        is_spell,
+    );
+
+    let heading = if is_spell { "Spells" } else { "Skills" };
+    conn.send_line("");
+    conn.send_line(&format!("--- {heading} ---"));
+    if entries.is_empty() {
+        conn.send_line(if is_spell {
+            "You do not have access to any spells."
+        } else {
+            "You do not have access to any skills."
+        });
+        conn.send_line("");
+        return;
+    }
+
+    let mut current_level: Option<u8> = None;
+    for (lvl, skill_id, rank) in entries {
+        if current_level != Some(lvl) {
+            current_level = Some(lvl);
+            conn.send_line(&format!("Level {lvl:>2}:"));
+        }
+        let def = templates.get_skill(&skill_id);
+        let name = def.map(|s| s.name.as_str()).unwrap_or(skill_id.as_str());
+        let rank_str = if rank > 0 {
+            format!("{rank:>3}%")
+        } else {
+            " n/a".to_string()
+        };
+        if is_spell {
+            let mana_str = match def.map(|s| &s.cost) {
+                Some(core::ResourceCost::Mana(m)) => format!(" ({m} mana)"),
+                _ => String::new(),
+            };
+            conn.send_line(&format!("  {:<24} {rank_str}{mana_str}", name));
+        } else {
+            let kind_str = if def.is_some_and(|s| s.is_passive()) {
+                " [passive]"
+            } else {
+                ""
+            };
+            conn.send_line(&format!("  {:<24} {rank_str}{kind_str}", name));
+        }
+    }
+    conn.send_line("");
+}
+
+pub fn cmd_skills(
+    world: &mut World,
+    conn: &mut dyn Connection,
+    _name: &str,
+    _args: &str,
+    _registry: &ConnectionRegistry,
+) {
+    send_skills_or_spells(world, conn, false);
+}
+
+pub fn cmd_spells(
+    world: &mut World,
+    conn: &mut dyn Connection,
+    _name: &str,
+    _args: &str,
+    _registry: &ConnectionRegistry,
+) {
+    send_skills_or_spells(world, conn, true);
+}
+
+pub fn cmd_gain(
+    world: &mut World,
+    conn: &mut dyn Connection,
+    _name: &str,
+    args: &str,
+    _registry: &ConnectionRegistry,
+) {
+    let Some(entity) = conn.entity() else {
+        conn.send_line("You have no form.");
+        return;
+    };
+    let Some(templates) = oxide_server::get_templates() else {
+        conn.send_line("Error: Template registry not loaded.");
+        return;
+    };
+    let Some(room) = get_pos_room(world, entity) else {
+        conn.send_line("You can't do that here. Seek out a trainer.");
+        return;
+    };
+    let has_trainer = core::util::entities_in_room(world, room).iter().any(|e| {
+        world
+            .query_one::<&core::Trainer>(*e)
+            .is_ok_and(|mut q| q.get().is_some())
+    });
+    if !has_trainer {
+        conn.send_line("You can't do that here. Seek out a trainer.");
+        return;
+    }
+    let class_id = match world
+        .query_one::<&core::Class>(entity)
+        .ok()
+        .and_then(|mut q| q.get().map(|c| c.0.clone()))
+    {
+        Some(c) => c,
+        None => {
+            conn.send_line("You have no class.");
+            return;
+        }
+    };
+    let Some(class) = templates.get_class(&class_id) else {
+        conn.send_line("Class template not found.");
+        return;
+    };
+    if !class.uses_skill_groups() {
+        conn.send_line("Your class does not use skill groups.");
+        return;
+    }
+
+    let mut learned_groups = world
+        .query_one::<&core::LearnedGroups>(entity)
+        .ok()
+        .and_then(|mut q| q.get().cloned())
+        .unwrap_or_default();
+    let mut practice_pts = world
+        .query_one::<&core::PracticePoints>(entity)
+        .ok()
+        .and_then(|mut q| q.get().copied())
+        .unwrap_or_default();
+    let level = world
+        .query_one::<&core::Level>(entity)
+        .ok()
+        .and_then(|mut q| q.get().map(|l| l.0))
+        .unwrap_or(1);
+
+    let trimmed = args.trim();
+    let lower = trimmed.to_ascii_lowercase();
+
+    if lower.is_empty() || lower == "list" {
+        conn.send_line("");
+        conn.send_line(&format!(
+            "--- Available to Gain (Practice points: {}) ---",
+            practice_pts.0
+        ));
+        let mut shown = false;
+        let available_groups: Vec<_> = class
+            .allowed_groups
+            .iter()
+            .filter(|gid| {
+                !class.base_groups.contains(*gid) && !learned_groups.has_group(gid.as_str())
+            })
+            .filter_map(|gid| templates.get_skill_group(gid))
+            .collect();
+        if !available_groups.is_empty() {
+            shown = true;
+            conn.send_line("Groups:");
+            for g in available_groups {
+                let cost = g.cp_cost_for_class(&class_id).unwrap_or(1).max(1) as u32;
+                conn.send_line(&format!(
+                    "  {:<22} {:>2} pt(s) — {}",
+                    g.name, cost, g.description
+                ));
+            }
+        }
+        let available_skills: Vec<_> =
+            core::class_available_standalone_skills(&templates, &class_id)
+                .into_iter()
+                .filter(|s| !learned_groups.has_standalone(&s.id))
+                .collect();
+        if !available_skills.is_empty() {
+            shown = true;
+            conn.send_line("Standalone skills:");
+            for s in available_skills {
+                let cost = s.cp_cost_for_class(&class_id).unwrap_or(1).max(1) as u32;
+                let lvl = s.unlock_level_for_class(&class_id);
+                conn.send_line(&format!(
+                    "  {:<22} L{lvl:<2} {:>2} pt(s) — {}",
+                    s.name, cost, s.description
+                ));
+            }
+        }
+        if !shown {
+            conn.send_line("You have already learned every available group and skill.");
+        }
+        conn.send_line("");
+        conn.send_line("Use 'gain <name>' to learn, or 'gain info <name>' for details.");
+        conn.send_line("");
+        return;
+    }
+
+    if let Some(target) = lower.strip_prefix("info ").map(str::trim) {
+        if let Ok(gid) = templates.resolve_skill_group(target, Some(&class.allowed_groups)) {
+            if let Some(g) = templates.get_skill_group(&gid) {
+                conn.send_line(&format!("{} ({}): {}", g.name, g.id, g.description));
+                for entry in &g.entries {
+                    let sname = templates
+                        .get_skill(&entry.skill_id)
+                        .map(|s| s.name.as_str())
+                        .unwrap_or(&entry.skill_id);
+                    conn.send_line(&format!(
+                        "  L{:<2}  {sname}",
+                        entry.unlock_level_for_class(&class_id)
+                    ));
+                }
+                return;
+            }
+        }
+        let standalone_ids: Vec<String> =
+            core::class_available_standalone_skills(&templates, &class_id)
+                .into_iter()
+                .map(|s| s.id.clone())
+                .collect();
+        if let Ok(sid) = templates.resolve_skill(target, Some(&standalone_ids)) {
+            if let Some(s) = templates.get_skill(&sid) {
+                conn.send_line(&format!(
+                    "{} (L{}): {}",
+                    s.name,
+                    s.unlock_level_for_class(&class_id),
+                    s.description
+                ));
+                return;
+            }
+        }
+        conn.send_line(&format!("No available group or skill matching '{target}'."));
+        return;
+    }
+
+    // Purchase group or standalone skill
+    if let Ok(gid) = templates.resolve_skill_group(&lower, Some(&class.allowed_groups)) {
+        if class.base_groups.contains(&gid) || learned_groups.has_group(&gid) {
+            conn.send_line(&format!("You already know the '{gid}' group."));
+            return;
+        }
+        let cost = templates
+            .get_skill_group(&gid)
+            .and_then(|g| g.cp_cost_for_class(&class_id))
+            .unwrap_or(1)
+            .max(1) as u32;
+        if practice_pts.0 < cost {
+            conn.send_line(&format!(
+                "Learning '{gid}' costs {cost} practice point(s), but you only have {}.",
+                practice_pts.0
+            ));
+            return;
+        }
+        practice_pts.0 -= cost;
+        learned_groups.add_group(gid.clone());
+        let mut learned_skills = world
+            .query_one::<&core::LearnedSkills>(entity)
+            .ok()
+            .and_then(|mut q| q.get().cloned())
+            .unwrap_or_default();
+        let unlocked = core::unlock_skills_for_level(
+            &templates,
+            &class_id,
+            &learned_groups,
+            &mut learned_skills,
+            level,
+        );
+        let _ = world.insert(
+            entity,
+            (learned_groups, learned_skills, practice_pts, core::Dirty),
+        );
+        let gname = templates
+            .get_skill_group(&gid)
+            .map(|g| g.name.as_str())
+            .unwrap_or(&gid);
+        conn.send_line(&format!(
+            "You gain the '{gname}' group for {cost} practice point(s). ({} remaining)",
+            practice_pts.0
+        ));
+        if !unlocked.is_empty() {
+            let names: Vec<String> = unlocked
+                .iter()
+                .map(|id| {
+                    templates
+                        .get_skill(id)
+                        .map(|s| s.name.clone())
+                        .unwrap_or_else(|| id.clone())
+                })
+                .collect();
+            conn.send_line(&format!("Newly unlocked: {}.", names.join(", ")));
+        }
+        return;
+    }
+
+    let standalone_ids: Vec<String> =
+        core::class_available_standalone_skills(&templates, &class_id)
+            .into_iter()
+            .map(|s| s.id.clone())
+            .collect();
+    if let Ok(sid) = templates.resolve_skill(&lower, Some(&standalone_ids)) {
+        if learned_groups.has_standalone(&sid) {
+            conn.send_line(&format!("You already know '{sid}'."));
+            return;
+        }
+        let cost = templates
+            .get_skill(&sid)
+            .and_then(|s| s.cp_cost_for_class(&class_id))
+            .unwrap_or(1)
+            .max(1) as u32;
+        if practice_pts.0 < cost {
+            conn.send_line(&format!(
+                "Learning '{sid}' costs {cost} practice point(s), but you only have {}.",
+                practice_pts.0
+            ));
+            return;
+        }
+        practice_pts.0 -= cost;
+        learned_groups.add_standalone(sid.clone());
+        let mut learned_skills = world
+            .query_one::<&core::LearnedSkills>(entity)
+            .ok()
+            .and_then(|mut q| q.get().cloned())
+            .unwrap_or_default();
+        let unlocked = core::unlock_skills_for_level(
+            &templates,
+            &class_id,
+            &learned_groups,
+            &mut learned_skills,
+            level,
+        );
+        let _ = world.insert(
+            entity,
+            (learned_groups, learned_skills, practice_pts, core::Dirty),
+        );
+        let sname = templates
+            .get_skill(&sid)
+            .map(|s| s.name.as_str())
+            .unwrap_or(&sid);
+        conn.send_line(&format!(
+            "You learn '{sname}' for {cost} practice point(s). ({} remaining)",
+            practice_pts.0
+        ));
+        if !unlocked.is_empty() {
+            conn.send_line(&format!("'{sname}' is now available to practice."));
+        }
+        return;
+    }
+
+    conn.send_line(&format!(
+        "No available group or skill matching '{trimmed}'. Type 'gain' to list options."
+    ));
+}
+
 pub fn cmd_practice(
     world: &mut World,
     conn: &mut dyn Connection,
@@ -971,6 +1403,8 @@ pub fn cmd_practice(
         }
     };
 
+    let templates = oxide_server::get_templates();
+    let rom_mode = is_rom_skill_mode(world, entity, templates.as_deref());
     let args = args.trim();
 
     if args.is_empty() || args.eq_ignore_ascii_case("list") {
@@ -1009,6 +1443,23 @@ pub fn cmd_practice(
 
         if skills.skills.is_empty() {
             conn.send_line("You know no skills.");
+        } else if rom_mode {
+            let skill_rules = &core::game_rules().skills;
+            conn.send_line("Known skills & spells:");
+            let mut entries: Vec<_> = skills.skills.iter().collect();
+            entries.sort_by_key(|(id, _)| id.as_str());
+            for (id, rank) in entries {
+                let def = templates.as_ref().and_then(|t| t.get_skill(id));
+                let max_rank = def
+                    .map(|d| d.max_rank)
+                    .unwrap_or(skill_rules.max_skill_rank);
+                let practice_cap = skill_rules.rom_practice_cap.min(max_rank);
+                let name = def.map(|d| d.name.as_str()).unwrap_or(id.as_str());
+                conn.send_line(&format!(
+                    "  {:<22} {:>3}% / {:>3}% (max {:>3}%)",
+                    name, rank, practice_cap, max_rank
+                ));
+            }
         } else {
             conn.send_line("Known skills:");
             let max_rank = max_rank_for_level(level.0);
@@ -1017,8 +1468,16 @@ pub fn cmd_practice(
             }
         }
         conn.send_line("");
-        conn.send_line("  Skills are granted through race/class selection.");
-        conn.send_line("  Use 'practice <skill>' to increase a known skill's rank.");
+        if rom_mode {
+            let cap = core::game_rules().skills.rom_practice_cap;
+            conn.send_line(&format!(
+                "  Use 'practice <skill|spell>' at a trainer (up to {cap}%)."
+            ));
+            conn.send_line("  Use 'gain' at a trainer to acquire new groups or skills.");
+        } else {
+            conn.send_line("  Skills are granted through race/class selection.");
+            conn.send_line("  Use 'practice <skill>' to increase a known skill's rank.");
+        }
         conn.send_line("");
         return;
     }
@@ -1089,7 +1548,6 @@ pub fn cmd_practice(
         return;
     }
 
-    let templates = oxide_server::get_templates();
     let skill_def = templates.as_ref().and_then(|t| t.get_skill(&skill_id));
     let skill_type_str = skill_def
         .map(|def| format!("{:?}", def.skill_type).to_lowercase())
@@ -1109,6 +1567,43 @@ pub fn cmd_practice(
 
     if !can_train_skill {
         conn.send_line("You can't practice that here.");
+        return;
+    }
+
+    if rom_mode {
+        let skill_rules = &core::game_rules().skills;
+        let max_rank = skill_def
+            .map(|d| d.max_rank)
+            .unwrap_or(skill_rules.max_skill_rank);
+        let practice_cap = skill_rules.rom_practice_cap.min(max_rank);
+        if current_rank >= practice_cap {
+            conn.send_line(&format!(
+                "You are already learned at '{skill_id}' ({current_rank}%). You must improve it further through use."
+            ));
+            return;
+        }
+        let cost = 1;
+        if practice_pts.0 < cost {
+            conn.send_line(&format!(
+                "Practicing '{skill_id}' costs {cost} point(s), but you only have {}.",
+                practice_pts.0
+            ));
+            return;
+        }
+        let intelligence = world
+            .query_one::<&core::Attributes>(entity)
+            .ok()
+            .and_then(|mut q| q.get().map(|a| a.intelligence))
+            .unwrap_or(10);
+        let gain = core::rom_practice_gain(intelligence);
+        let new_rank = current_rank.saturating_add(gain).min(practice_cap);
+        practice_pts.0 -= cost;
+        skills.set_rank(&skill_id, new_rank);
+        let remaining = practice_pts.0;
+        let _ = world.insert(entity, (skills, practice_pts, core::Dirty));
+        conn.send_line(&format!(
+            "You practice '{skill_id}' to {new_rank}%. ({remaining} point(s) remaining)"
+        ));
         return;
     }
 
@@ -1192,6 +1687,11 @@ pub fn cmd_train(
 
     let templates = oxide_server::get_templates();
 
+    let prog_rules = &core::game_rules().progression;
+    let prime_cost = prog_rules.train_prime_cost;
+    let non_prime_cost = prog_rules.train_non_prime_cost;
+    let attr_max = prog_rules.attribute_max;
+
     let get_attr_cost = |attr_name: &str| -> u32 {
         if let (Some(c_id), Some(t)) = (&class_id, &templates) {
             if let Some(class_template) = t.get_class(c_id) {
@@ -1216,12 +1716,12 @@ pub fn cmd_train(
                         _ => false,
                     };
                     if is_prime {
-                        return 3;
+                        return prime_cost;
                     }
                 }
             }
         }
-        5
+        non_prime_cost
     };
 
     if args.is_empty() {
@@ -1329,11 +1829,10 @@ pub fn cmd_train(
         _ => unreachable!(),
     };
 
-    if current_val >= core::Attributes::MAX {
+    if current_val >= attr_max {
         conn.send_line(&format!(
             "Your {} is already at the maximum of {}.",
-            attr_name_cap,
-            core::Attributes::MAX
+            attr_name_cap, attr_max
         ));
         return;
     }
@@ -2082,7 +2581,8 @@ pub fn cmd_reclaim(
 
     if let Ok(mut q) = world.query_one::<&mut core::Health>(entity) {
         if let Some(hp) = q.get() {
-            hp.current = hp.max;
+            let pct = core::game_rules().death.reclaim_hp_percent;
+            hp.current = ((hp.max as f32 * pct).round() as i32).clamp(1, hp.max);
         }
     }
 
@@ -2173,7 +2673,8 @@ pub fn cmd_revive(
 
     if let Ok(mut q) = world.query_one::<&mut core::Health>(entity) {
         if let Some(hp) = q.get() {
-            hp.current = hp.max;
+            let pct = core::game_rules().death.revive_hp_percent;
+            hp.current = ((hp.max as f32 * pct).round() as i32).clamp(1, hp.max);
         }
     }
 
@@ -2922,6 +3423,11 @@ pub fn cmd_multi_class(
         return;
     }
 
+    if !core::game_rules().progression.multiclass_enabled {
+        conn.send_line("Multiclassing is disabled on this server.");
+        return;
+    }
+
     let templates = match oxide_server::get_templates() {
         Some(t) => t,
         None => {
@@ -3005,7 +3511,7 @@ pub fn cmd_multi_class(
         true,
         &templates,
     ) {
-        Ok((next_level, hp_gain, practice_gain, class_name)) => {
+        Ok((next_level, hp_gain, practice_gain, class_name, unlocked_names)) => {
             conn.send_line(&format!(
                 "You successfully multi-classed into {}!",
                 class_name
@@ -3018,6 +3524,12 @@ pub fn cmd_multi_class(
                 "You gained {} max HP and {} practice point(s).",
                 hp_gain, practice_gain
             ));
+            if !unlocked_names.is_empty() {
+                conn.send_line(&format!(
+                    "You have unlocked new abilities: {}! Visit a guildmaster to practice them.",
+                    unlocked_names.join(", ")
+                ));
+            }
         }
         Err(msg) => {
             conn.send_line(&format!("Error: {msg}"));
@@ -3097,7 +3609,7 @@ pub fn cmd_prestige(
         true,
         &templates,
     ) {
-        Ok((next_level, hp_gain, practice_gain, class_name)) => {
+        Ok((next_level, hp_gain, practice_gain, class_name, unlocked_names)) => {
             conn.send_line(&format!(
                 "You successfully unlocked prestige class {}!",
                 class_name
@@ -3110,6 +3622,12 @@ pub fn cmd_prestige(
                 "You gained {} max HP and {} practice point(s).",
                 hp_gain, practice_gain
             ));
+            if !unlocked_names.is_empty() {
+                conn.send_line(&format!(
+                    "You have unlocked new abilities: {}! Visit a guildmaster to practice them.",
+                    unlocked_names.join(", ")
+                ));
+            }
         }
         Err(msg) => {
             conn.send_line(&format!("Error: {msg}"));
@@ -3792,6 +4310,11 @@ mod tests {
                     starting_items: vec![],
                     starting_gold: core::templates::WalletAmount::default(),
                     deity_policy: core::templates::DeityPolicy::None,
+                    base_groups: vec![],
+                    default_groups: vec![],
+                    allowed_groups: vec![],
+                    default_skills: vec![],
+                    creation_points: 40,
                 },
             );
             reg.classes.insert(
@@ -3817,6 +4340,11 @@ mod tests {
                     starting_items: vec![],
                     starting_gold: core::templates::WalletAmount::default(),
                     deity_policy: core::templates::DeityPolicy::Any,
+                    base_groups: vec![],
+                    default_groups: vec![],
+                    allowed_groups: vec![],
+                    default_skills: vec![],
+                    creation_points: 40,
                 },
             );
         })
@@ -4295,5 +4823,303 @@ value = 10
         assert!(section_pos("Wealth & Inventory") < section_pos("Combat & Defenses"));
         assert!(section_pos("Combat & Defenses") < section_pos("Attributes"));
         assert!(section_pos("Attributes") < section_pos("Character"));
+    }
+
+    #[test]
+    fn test_rom_skills_spells_practice_and_gain() {
+        use oxide_core::templates::{SkillGroupDef, SkillGroupEntry, SkillGroupKind};
+        let _guard = init_test_templates();
+        oxide_server::update_templates(|reg| {
+            let mut mm = core::SkillDef::new(
+                "magic_missile",
+                "Magic Missile",
+                "Bolt.",
+                core::SkillType::Magic,
+            );
+            mm.is_spell = true;
+            mm.cost = core::ResourceCost::Mana(10);
+            mm.max_rank = 100;
+            reg.skills.insert("magic_missile".into(), mm);
+
+            let mut fb =
+                core::SkillDef::new("fireball", "Fireball", "Boom.", core::SkillType::Magic);
+            fb.is_spell = true;
+            fb.cost = core::ResourceCost::Mana(25);
+            fb.max_rank = 100;
+            reg.skills.insert("fireball".into(), fb);
+
+            let mut basics = SkillGroupDef::new("basics", "Basics", SkillGroupKind::SkillGroup);
+            basics.entries.push(SkillGroupEntry {
+                skill_id: "recall".into(),
+                level: 1,
+                class_levels: std::collections::HashMap::new(),
+                starting_rank: 50,
+            });
+            reg.skill_groups.insert("basics".into(), basics);
+
+            let mut combat = SkillGroupDef::new("combat", "Combat", SkillGroupKind::SpellSchool);
+            combat.class_costs.insert("rom_mage".into(), 2);
+            combat.entries.push(SkillGroupEntry {
+                skill_id: "magic_missile".into(),
+                level: 1,
+                class_levels: std::collections::HashMap::new(),
+                starting_rank: 1,
+            });
+            combat.entries.push(SkillGroupEntry {
+                skill_id: "fireball".into(),
+                level: 22,
+                class_levels: std::collections::HashMap::new(),
+                starting_rank: 1,
+            });
+            reg.skill_groups.insert("combat".into(), combat);
+
+            reg.classes.insert(
+                "rom_mage".into(),
+                core::templates::ClassTemplate {
+                    id: "rom_mage".into(),
+                    name: "ROM Mage".into(),
+                    description: "".into(),
+                    prestige: false,
+                    prestige_gate: None,
+                    hit_die: 6,
+                    attribute_mods: core::templates::ClassAttributeMods::default(),
+                    bab: "poor".into(),
+                    fort_save: "poor".into(),
+                    ref_save: "poor".into(),
+                    will_save: "good".into(),
+                    allowed_races: vec![],
+                    allowed_alignments: vec![],
+                    auto_skills: vec![],
+                    params: std::collections::HashMap::new(),
+                    skill_pool: vec![],
+                    starting_skill_slots: 0,
+                    starting_items: vec![],
+                    starting_gold: core::templates::WalletAmount::default(),
+                    deity_policy: core::templates::DeityPolicy::None,
+                    base_groups: vec!["basics".into()],
+                    default_groups: vec!["combat".into()],
+                    allowed_groups: vec!["combat".into()],
+                    default_skills: vec![],
+                    creation_points: 40,
+                },
+            );
+        })
+        .unwrap();
+
+        let (mut world, _void, room_a, _room_b) = test_world();
+        let (player, mut conn, conn_reg) = test_player(&mut world, room_a);
+        let _trainer = world.spawn((
+            Position::new(room_a),
+            core::Trainer {
+                trainer_types: vec![],
+            },
+        ));
+
+        let mut lg = core::LearnedGroups::new();
+        lg.add_group("basics");
+        let mut ls = core::LearnedSkills::new();
+        ls.set_rank("recall", 50);
+        world
+            .insert(
+                player,
+                (
+                    core::Class("rom_mage".into()),
+                    core::Level(1),
+                    core::Attributes::new(10, 10, 18, 14, 12, 10),
+                    core::PracticePoints(10),
+                    lg,
+                    ls,
+                ),
+            )
+            .unwrap();
+
+        // Gain `combat` group for 2 practice points -> immediately unlocks magic_missile at L1
+        cmd_gain(&mut world, &mut conn, "gain", "list", &conn_reg);
+        let list_lines = conn.take_lines();
+        assert!(list_lines.iter().any(|l| l.contains("Combat")));
+
+        cmd_gain(&mut world, &mut conn, "gain", "combat", &conn_reg);
+        let gain_lines = conn.take_lines();
+        assert!(gain_lines.iter().any(|l| l.contains("Magic Missile")));
+
+        // Verify strict separation in `skills` vs `spells`
+        cmd_skills(&mut world, &mut conn, "skills", "", &conn_reg);
+        let sk_lines = conn.take_lines();
+        assert!(sk_lines
+            .iter()
+            .any(|l| l.contains("Recall") && l.contains("50%")));
+        assert!(!sk_lines.iter().any(|l| l.contains("Magic Missile")));
+
+        cmd_spells(&mut world, &mut conn, "spells", "", &conn_reg);
+        let sp_lines = conn.take_lines();
+        assert!(sp_lines
+            .iter()
+            .any(|l| l.contains("Magic Missile") && l.contains("10 mana")));
+        assert!(sp_lines
+            .iter()
+            .any(|l| l.contains("Fireball") && l.contains("n/a")));
+        assert!(!sp_lines.iter().any(|l| l.contains("Recall")));
+
+        // Practice caps at 75% in ROM mode with INT-scaled gains
+        for _ in 0..5 {
+            cmd_practice(
+                &mut world,
+                &mut conn,
+                "practice",
+                "magic_missile",
+                &conn_reg,
+            );
+        }
+        let rank = world
+            .query_one::<&core::LearnedSkills>(player)
+            .unwrap()
+            .get()
+            .unwrap()
+            .rank("magic_missile");
+        assert_eq!(rank, 75);
+        let _ = conn.take_lines();
+        cmd_practice(
+            &mut world,
+            &mut conn,
+            "practice",
+            "magic_missile",
+            &conn_reg,
+        );
+        let capped_lines = conn.take_lines();
+        assert!(capped_lines
+            .iter()
+            .any(|l| l.contains("improve it further through use")));
+    }
+
+    #[test]
+    fn test_phase1_game_rules_in_commands() {
+        let _guard = init_test_templates();
+        oxide_server::update_templates(|reg| {
+            reg.rules.progression.attribute_max = 15;
+            reg.rules.progression.train_non_prime_cost = 7;
+            reg.rules.progression.multiclass_enabled = false;
+            reg.rules.skills.rom_practice_cap = 50;
+            reg.skills.insert(
+                "magic_missile".into(),
+                core::SkillDef::new(
+                    "magic_missile",
+                    "Magic Missile",
+                    "Bolt.",
+                    core::SkillType::Magic,
+                ),
+            );
+            reg.classes.insert(
+                "mage".into(),
+                oxide_core::templates::ClassTemplate {
+                    id: "mage".into(),
+                    name: "Mage".into(),
+                    description: "Caster.".into(),
+                    hit_die: 6,
+                    attribute_mods: oxide_core::templates::ClassAttributeMods {
+                        intelligence: 2,
+                        ..Default::default()
+                    },
+                    bab: "poor".into(),
+                    fort_save: "poor".into(),
+                    ref_save: "poor".into(),
+                    will_save: "good".into(),
+                    allowed_races: vec![],
+                    allowed_alignments: vec![],
+                    auto_skills: vec![],
+                    skill_pool: vec![],
+                    starting_skill_slots: 0,
+                    starting_items: vec![],
+                    starting_gold: oxide_core::templates::WalletAmount::default(),
+                    deity_policy: oxide_core::templates::DeityPolicy::Any,
+                    params: std::collections::HashMap::new(),
+                    prestige: false,
+                    prestige_gate: None,
+                    base_groups: vec![],
+                    default_groups: vec!["combat".into()],
+                    allowed_groups: vec!["combat".into()],
+                    default_skills: vec![],
+                    creation_points: 40,
+                },
+            );
+        })
+        .unwrap();
+
+        let (mut world, _void, room, _room_b) = test_world();
+        let (player, mut conn, conn_reg) = test_player(&mut world, room);
+        let _trainer = world.spawn((
+            core::Position::new(room),
+            core::Trainer {
+                trainer_types: vec!["attributes".into(), "magic".into()],
+            },
+        ));
+        let mut skills = core::LearnedSkills::new();
+        skills.set_rank("magic_missile", 40);
+        let mut lg = core::LearnedGroups::new();
+        lg.add_group("combat");
+        world
+            .insert(
+                player,
+                (
+                    core::Class("mage".into()),
+                    core::Level(5),
+                    core::Attributes::new(10, 10, 14, 10, 10, 10),
+                    core::Health::new(100),
+                    core::Mana::new(50),
+                    core::Stamina::new(50),
+                    core::PracticePoints(10),
+                    lg,
+                    skills,
+                ),
+            )
+            .unwrap();
+
+        // Custom train_non_prime_cost (7) and attribute_max (15)
+        cmd_train(&mut world, &mut conn, "train", "str", &conn_reg);
+        let train_lines = conn.take_lines();
+        assert!(train_lines.iter().any(|l| l.contains("Strength")));
+        let pts = world
+            .query_one::<&core::PracticePoints>(player)
+            .unwrap()
+            .get()
+            .unwrap()
+            .0;
+        assert_eq!(pts, 3);
+
+        cmd_train(&mut world, &mut conn, "train", "int", &conn_reg);
+        let _ = conn.take_lines();
+        cmd_train(&mut world, &mut conn, "train", "int", &conn_reg);
+        let cap_lines = conn.take_lines();
+        assert!(cap_lines.iter().any(|l| l.contains("maximum of 15")));
+
+        // Custom rom_practice_cap (50%)
+        world.insert(player, (core::PracticePoints(1),)).unwrap();
+        cmd_practice(
+            &mut world,
+            &mut conn,
+            "practice",
+            "magic_missile",
+            &conn_reg,
+        );
+        let _ = conn.take_lines();
+        let rank = world
+            .query_one::<&core::LearnedSkills>(player)
+            .unwrap()
+            .get()
+            .unwrap()
+            .rank("magic_missile");
+        assert_eq!(rank, 50);
+
+        // multiclass_enabled = false
+        cmd_multi_class(&mut world, &mut conn, "@multi_class", "mage", &conn_reg);
+        let mc_lines = conn.take_lines();
+        assert!(mc_lines
+            .iter()
+            .any(|l| l.contains("Multiclassing is disabled")));
+
+        // Restore default rules for subsequent tests
+        oxide_server::update_templates(|reg| {
+            reg.rules = core::GameRules::default();
+        })
+        .unwrap();
     }
 }

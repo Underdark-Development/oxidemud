@@ -40,16 +40,29 @@ impl Health {
         self.current <= 0
     }
 
+    pub fn is_incapacitated_with(&self, rules: &crate::GameRules) -> bool {
+        self.current <= 0 && self.current >= rules.death.incapacitated_min_hp
+    }
+
+    pub fn is_mortally_wounded_with(&self, rules: &crate::GameRules) -> bool {
+        self.current < rules.death.incapacitated_min_hp
+            && self.current >= rules.death.mortally_wounded_min_hp
+    }
+
+    pub fn is_truly_dead_with(&self, rules: &crate::GameRules) -> bool {
+        self.current <= rules.death.true_death_hp
+    }
+
     pub fn is_incapacitated(&self) -> bool {
-        self.current <= 0 && self.current >= -3
+        self.is_incapacitated_with(&crate::game_rules())
     }
 
     pub fn is_mortally_wounded(&self) -> bool {
-        self.current < -3 && self.current >= -9
+        self.is_mortally_wounded_with(&crate::game_rules())
     }
 
     pub fn is_truly_dead(&self) -> bool {
-        self.current <= -10
+        self.is_truly_dead_with(&crate::game_rules())
     }
 }
 
@@ -61,7 +74,7 @@ impl Health {
             return 0;
         }
         let con_bonus = (constitution as i32 - 10) / 2;
-        let base_per_6s = Self::BASE_REGEN + con_bonus.max(0);
+        let base_per_6s = crate::game_rules().regen.hp_base_regen + con_bonus.max(0);
         let ticks = tick_duration.as_secs_f32() / 6.0;
         let amount = (base_per_6s as f32 * rest_mult * ticks).round() as i32;
         (self.max - self.current).max(0).min(amount.max(1))
@@ -85,13 +98,18 @@ pub struct UnarmedAttack {
 
 impl Default for UnarmedAttack {
     fn default() -> Self {
+        let cb = &crate::game_rules().combat;
+        let damage_dice = cb
+            .unarmed_default_damage
+            .parse::<DiceRoll>()
+            .unwrap_or_else(|_| DiceRoll::new(1, 4, 0));
         Self {
-            damage_dice: DiceRoll::new(1, 4, 0),
+            damage_dice,
             damage_type: DamageType::Bludgeon,
             verb_first: "punch".to_string(),
             verb_third: "punches".to_string(),
             instrument: None,
-            speed: 2.0,
+            speed: cb.unarmed_default_speed,
         }
     }
 }

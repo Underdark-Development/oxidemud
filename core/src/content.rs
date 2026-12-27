@@ -6,7 +6,7 @@ use crate::components::SkillDef;
 use crate::templates::{
     AffixDef, AreaTemplate, ClassTemplate, DeityTemplate, FactionDef, ItemTemplate, MobTemplate,
     PassiveDef, QuestDef, RaceTemplate, RecipeDef, ReservedNamesConfig, RoomTemplate, SetDef,
-    ShopTemplate, SocialDef, StanceDef, TemplateRegistry, WeatherConfig,
+    ShopTemplate, SkillGroupDef, SocialDef, StanceDef, TemplateRegistry, WeatherConfig,
 };
 
 pub type FileMap = HashMap<String, HashMap<String, PathBuf>>;
@@ -49,6 +49,7 @@ pub fn load_registry_report(content_path: &Path) -> ContentLoad {
     registry.passives = load_dir(content_path, "passives", &mut file_map, &mut errors);
     registry.areas = load_areas(content_path, &mut file_map, &mut errors);
     registry.skills = load_dir(content_path, "skills", &mut file_map, &mut errors);
+    registry.skill_groups = load_dir(content_path, "skill_groups", &mut file_map, &mut errors);
     registry.shops = load_dir(content_path, "shops", &mut file_map, &mut errors);
     registry.deities = load_dir(content_path, "deities", &mut file_map, &mut errors);
     registry.quests = load_dir(content_path, "quests", &mut file_map, &mut errors);
@@ -73,6 +74,11 @@ pub fn load_registry_report(content_path: &Path) -> ContentLoad {
         content_path,
         "reserved_names.toml",
     );
+
+    // Load standalone rules.toml
+    registry.rules =
+        load_standalone_toml(content_path, "rules.toml", &mut errors).unwrap_or_default();
+    insert_standalone_file_map(&mut file_map, "rules", content_path, "rules.toml");
 
     // Raw text assets (path-only registration for edit/save path resolution).
     insert_standalone_file_map(&mut file_map, "motd", content_path, "motd.txt");
@@ -191,6 +197,22 @@ pub fn load_registry_from_memory(files: &[(String, String)]) -> ContentLoad {
                 }
                 Err(e) => errors.push(ContentLoadError {
                     category: "reserved_names".into(),
+                    path: PathBuf::from(rel_path),
+                    message: e,
+                }),
+            }
+        } else if first == "rules.toml" {
+            match crate::content_version::parse_versioned_toml::<crate::GameRules>("rules", content)
+            {
+                Ok(r) => {
+                    registry.rules = r;
+                    file_map
+                        .entry("rules".to_string())
+                        .or_default()
+                        .insert("rules".to_string(), PathBuf::from(rel_path));
+                }
+                Err(e) => errors.push(ContentLoadError {
+                    category: "rules".into(),
                     path: PathBuf::from(rel_path),
                     message: e,
                 }),
@@ -354,6 +376,21 @@ pub fn load_registry_from_memory(files: &[(String, String)]) -> ContentLoad {
                     match crate::content_version::parse_versioned_toml::<SkillDef>(cat, content) {
                         Ok(t) => {
                             registry.skills.insert(id.clone(), t);
+                            insert_file_map = true;
+                        }
+                        Err(e) => errors.push(ContentLoadError {
+                            category: cat.into(),
+                            path: PathBuf::from(rel_path),
+                            message: e,
+                        }),
+                    }
+                }
+                "skill_groups" => {
+                    match crate::content_version::parse_versioned_toml::<SkillGroupDef>(
+                        cat, content,
+                    ) {
+                        Ok(t) => {
+                            registry.skill_groups.insert(id.clone(), t);
                             insert_file_map = true;
                         }
                         Err(e) => errors.push(ContentLoadError {

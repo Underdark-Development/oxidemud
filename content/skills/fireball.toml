@@ -2,6 +2,7 @@ id = "fireball"
 name = "Fireball"
 description = "Conjure a roaring sphere of flame that engulfs every foe in the room."
 skill_type = "magic"
+is_spell = true
 max_rank = 100
 level_requirement = 3
 cooldown_secs = 6

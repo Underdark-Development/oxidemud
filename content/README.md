@@ -11,6 +11,7 @@ The following server-level data and text asset files live in the root of `conten
 - **`motd.txt`** — Message of the Day banner displayed to players immediately after logging into the game.
 - **`banner.txt`** — Welcome ASCII art banner displayed on initial socket connection before authentication.
 - **`reserved_names.toml`** — Reserved character names and staff prefixes blocked during character creation (`system`, `imm_only`, `blocked_prefixes`, `creatures`, and `custom`).
+- **`rules.toml`** — Configurable world gameplay rules (`format_version = 1`), covering all 9 gameplay domains: `[progression]`, `[creation]`, `[skills]`, `[combat]`, `[death]`, `[regen]`, `[groups]`, `[economy]`, and `[world]`. Comments are placed strictly on lines above each section/key. Note that `recall` is a non-overridable built-in engine skill whose behavior knobs (`recall_starting_rank`, `recall_stamina_cost_percent`, `recall_skill_check_enabled`) live under `[world]`.
 - **`socials.toml`** — Social emote verb definitions (`bounce`, `nod`, `smile`, `giggle`, etc.) supporting target and untargeted messaging.
 - **`weather.toml`** — World weather system data definitions, seasonal climate weight matrices, base weather types, and room/area weather modifiers.
 
@@ -39,5 +40,6 @@ Game content is organized into subdirectories by template category. All content 
 - **`scripts/`** — Rhai dynamic script files (`.rhai`) organized into `items/`, `mobs/`, `quests/`, `rooms/`, `skills/`, and `spells/` subdirectories.
 - **`sets/`** — Item set bonus threshold specifications.
 - **`shops/`** — Vendor shop definitions (inventory lists, buy/sell rates, faction price modifiers, haggling parameters, and restock policies).
-- **`skills/`** — Unified skill and spell templates (resource costs, cooldowns, trainer prerequisites, gates).
+- **`skills/`** — Unified skill and spell templates (resource costs, cooldowns, trainer prerequisites, gates, `is_spell`, `class_levels`, `class_costs`).
+- **`skill_groups/`** — ROM 2.4 skill group and spell school definitions (`entries` with unlock levels and starting ranks, per-class CP costs).
 - **`stances/`** — Martial and combat stance definitions.

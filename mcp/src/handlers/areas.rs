@@ -986,6 +986,11 @@ pub async fn update_template(
         "races" => patch_typed_template::<RaceTemplate>("races", &content, &p.fields),
         "classes" => patch_typed_template::<ClassTemplate>("classes", &content, &p.fields),
         "skills" => patch_typed_template::<SkillDef>("skills", &content, &p.fields),
+        "skill_groups" => patch_typed_template::<oxide_core::templates::SkillGroupDef>(
+            "skill_groups",
+            &content,
+            &p.fields,
+        ),
         "stances" => patch_typed_template::<StanceDef>("stances", &content, &p.fields),
         "sets" => patch_typed_template::<SetDef>("sets", &content, &p.fields),
         "affixes" => patch_typed_template::<AffixDef>("affixes", &content, &p.fields),

@@ -218,6 +218,11 @@ mod tests {
             deity_policy: policy,
             prestige: false,
             prestige_gate: None,
+            base_groups: vec![],
+            default_groups: vec![],
+            allowed_groups: vec![],
+            default_skills: vec![],
+            creation_points: 40,
         }
     }
 

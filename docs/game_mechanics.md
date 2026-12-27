@@ -209,7 +209,18 @@ Stun, casting, unconscious, and dead block rest commands. Combat does not block 
 
 ## Skills, Practice & Stances
 
-- **Max Skill Rank:** `level × 5 + 5` (lvl 1 = 10, lvl 10 = 55, lvl 50 = 255).
+> **Note:** Default gameplay constants documented below (`max_level = 50`, XP formula, practice caps, PvP toggle, death/corpse rules, regen multipliers, economy limits, and `recall` settings) are configurable in `content/rules.toml`. The `recall` skill itself is a non-overridable built-in engine skill.
+
+- **Legacy Mode (no `skill_groups`):** Classes that do not define `base_groups`/`default_groups`/`allowed_groups` use `auto_skills` + `skill_pool`/`starting_skill_slots` at creation, with max practice rank `legacy_practice_base_cap + level × legacy_practice_per_level` (default `level × 5 + 5`, `+1` per practice point).
+- **ROM 2.4 Skill & Spell Groups Mode:**
+  - **Base Groups (`base_groups`):** Granted free at character creation (built-in `recall` is always seeded at `world.recall_starting_rank`, default `50%`, plus any class weapon basic in `base_groups` at `40%`).
+  - **Default vs. Customize Creation:** Players choose either the class's Default bundle (`default_groups` + `default_skills`) or Customize by spending Creation Points (`creation_points`, default `40`) across `allowed_groups` and standalone skills with `class_costs`.
+  - **Level-Gated Unlocks (`1–50`):** Entries unlock at `1%` (or `starting_rank`) as the character reaches their class unlock level during creation or level-up.
+  - **Strict `skills` vs. `spells` Separation:**
+    - `skills` (`sk`): Lists non-spell skills (`is_spell = false`) grouped by level with `%` proficiency (or `n/a` if not yet unlocked). Active skills can be invoked directly as commands (or via `use <skill> [target]`); passive skills trigger automatically.
+    - `spells` (`sp`): Lists spells (`is_spell = true`) grouped by level with `%` proficiency and mana cost. Cast via `cast '<spell>' [target]` (supports quoted multi-word names and unquoted single-word names).
+  - **Practice & Improve-by-Use:** At a matching trainer, `practice <skill|spell>` spends 1 practice point for an INT-scaled gain (`10–30%`) up to the **`75%`** practice cap. Beyond `75%`, abilities improve organically through live use up to `max_rank` (`100%`).
+  - **Gain (`gain [list|info <name>|<name>]`):** At a trainer, spend practice points (`cp_cost.max(1)`) to purchase additional allowed groups or standalone skills post-creation, immediately unlocking entries at or below your current level.
 - **`practice [skill]`** — Lists skills or spends 1 practice point at a matching trainer.
 - **`train [attribute]`** — Lists costs or raises an attribute by 1 (3 points for prime attribute, 5 for others, cap **`50`**). Immediately recalculates max HP/Mana/Stamina.
 - **Skill Gates:** Checked on equip **and** every 5s maintenance tick; items failing a requirement are auto-unequipped back to inventory and set bonuses recalculate.
@@ -255,7 +266,7 @@ Stun, casting, unconscious, and dead block rest commands. Combat does not block 
 - **Directions:** `n`, `s`, `e`, `w`, `u`, `d`, `ne`, `nw`, `se`, `sw`.
 - **Doors & Containers:** `open`, `close`, `lock`, and `unlock` work on both door exits (template fields `door`, `closed`, `locked`, `key_id`) and closable/lockable containers.
 - **Portals:** `enter <portal>` moves through keyword portals and brings followers.
-- **Recall & Bind:** `recall`/`rec`/`/` costs 50% current stamina, disengages combat, and respects `no_recall` and the Void. `bind`/`setrecall` sets recall in `safe` rooms only.
+- **Recall & Bind:** `recall`/`rec`/`/` costs `world.recall_stamina_cost_percent` of current stamina (default 50%), disengages combat, and respects `no_recall` and the Void. `recall` is a non-overridable built-in engine skill. `bind`/`setrecall` sets recall in `safe` rooms only.
 - **Follow:** `follow <player>` / `unfollow` (respects `toggle follow`).
 
 ---

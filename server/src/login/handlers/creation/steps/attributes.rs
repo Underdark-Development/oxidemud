@@ -55,27 +55,45 @@ pub fn handle_attributes_pick_method_state(
         return Vec::new();
     }
 
-    match lower.as_str() {
-        "1" => {
+    let rules = oxide_core::game_rules();
+    let methods = &rules.creation.allowed_stat_methods;
+    let choice_idx = match lower.parse::<usize>() {
+        Ok(n) if n >= 1 && n <= methods.len() => n - 1,
+        _ => {
+            return vec![format!(
+                "{{red}}Invalid selection.{{/}} Pick 1-{}.",
+                methods.len()
+            )];
+        }
+    };
+    let method = methods[choice_idx].as_str();
+    match method {
+        "point_buy" => {
             flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
                 CharacterCreateSubstate::AttributesPointBuy {
-                    remaining: MAX_POINT_BUY_POINTS,
+                    remaining: rules.creation.point_buy_budget,
                     attrs: [8u8; 6],
                 },
             ));
             Vec::new()
         }
-        "2" => {
+        "standard_array" => {
+            let values: [u8; 6] = rules
+                .creation
+                .standard_array
+                .clone()
+                .try_into()
+                .unwrap_or(STANDARD_ARRAY);
             flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
                 CharacterCreateSubstate::AttributesArray {
-                    values: STANDARD_ARRAY,
+                    values,
                     assign_idx: 0,
                     attrs: [0u8; 6],
                 },
             ));
             Vec::new()
         }
-        "3" => {
+        "roll" => {
             let rolls = roll_all_stats();
             flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
                 CharacterCreateSubstate::AttributesRoll {
@@ -83,12 +101,15 @@ pub fn handle_attributes_pick_method_state(
                     assign_idx: 0,
                     attrs: [0u8; 6],
                     assign_order: [0usize; 6],
-                    rerolls: MAX_REROLLS,
+                    rerolls: rules.creation.max_rerolls,
                 },
             ));
             Vec::new()
         }
-        _ => vec!["{red}Invalid selection.{/} Pick 1, 2, or 3.".to_string()],
+        _ => vec![format!(
+            "{{red}}Invalid selection.{{/}} Pick 1-{}.",
+            methods.len()
+        )],
     }
 }
 
@@ -132,7 +153,7 @@ pub fn handle_point_buy_state(
     if input == "reset" {
         flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
             CharacterCreateSubstate::AttributesPointBuy {
-                remaining: MAX_POINT_BUY_POINTS,
+                remaining: oxide_core::game_rules().creation.point_buy_budget,
                 attrs: [8u8; 6],
             },
         ));
@@ -339,9 +360,15 @@ pub fn handle_standard_array_state(
     };
 
     if input == "reset" {
+        let values: [u8; 6] = oxide_core::game_rules()
+            .creation
+            .standard_array
+            .clone()
+            .try_into()
+            .unwrap_or(STANDARD_ARRAY);
         flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
             CharacterCreateSubstate::AttributesArray {
-                values: STANDARD_ARRAY,
+                values,
                 assign_idx: 0,
                 attrs: [0u8; 6],
             },
@@ -731,4 +758,468 @@ fn resolve_skill_token(
             Err(format!("Which skill did you mean? {}", names.join(", ")))
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// ROM 2.4 Skill & Spell Group Selection (Default vs. Customize)
+// ---------------------------------------------------------------------------
+
+pub fn handle_skill_customize_choice_state(
+    flow: &mut LoginFlow,
+    input: &str,
+    templates: Option<&TemplateRegistry>,
+) -> Vec<String> {
+    let lower = input.trim().to_ascii_lowercase();
+
+    if lower == "cancel" {
+        return cancel_creation(flow);
+    }
+    if lower == "back" {
+        if flow.return_to_confirm {
+            flow.return_to_confirm = false;
+            flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+                CharacterCreateSubstate::Confirm,
+            ));
+        } else {
+            flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+                CharacterCreateSubstate::Alignment,
+            ));
+        }
+        return Vec::new();
+    }
+
+    let Some(class_id) = flow.create_buffer.class.clone() else {
+        transition_to_appearance_menu(flow);
+        return Vec::new();
+    };
+    let Some(class) = templates.and_then(|t| t.get_class(&class_id)) else {
+        transition_to_appearance_menu(flow);
+        return Vec::new();
+    };
+
+    match lower.as_str() {
+        "" | "n" | "no" | "default" | "d" => {
+            let default_groups = class.default_groups.clone();
+            let default_skills = class.default_skills.clone();
+            let spent = templates
+                .map(|t| {
+                    oxide_core::calculate_creation_cp(
+                        t,
+                        &class_id,
+                        &default_groups,
+                        &default_skills,
+                    )
+                })
+                .unwrap_or(0);
+            flow.create_buffer.customize_skills = Some(false);
+            flow.create_buffer.selected_groups = default_groups;
+            flow.create_buffer.selected_standalone_skills = default_skills;
+            flow.create_buffer.creation_points_spent = spent;
+            if flow.return_to_confirm {
+                flow.return_to_confirm = false;
+                flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+                    CharacterCreateSubstate::Confirm,
+                ));
+            } else {
+                transition_to_appearance_menu(flow);
+            }
+            Vec::new()
+        }
+        "y" | "yes" | "customize" | "custom" | "c" => {
+            let cp_budget = class.creation_points;
+            let (selected_groups, selected_skills) =
+                if flow.create_buffer.customize_skills == Some(true) {
+                    (
+                        flow.create_buffer.selected_groups.clone(),
+                        flow.create_buffer.selected_standalone_skills.clone(),
+                    )
+                } else {
+                    (Vec::new(), Vec::new())
+                };
+            let cp_spent = templates
+                .map(|t| {
+                    oxide_core::calculate_creation_cp(
+                        t,
+                        &class_id,
+                        &selected_groups,
+                        &selected_skills,
+                    )
+                })
+                .unwrap_or(0);
+            flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+                CharacterCreateSubstate::SkillGroupCustomize {
+                    selected_groups,
+                    selected_skills,
+                    cp_budget,
+                    cp_spent,
+                },
+            ));
+            Vec::new()
+        }
+        _ => vec![
+            "{yellow}Enter 'Y' to customize your skill groups and spells, or 'N' to accept the default package.{/}"
+                .to_string(),
+        ],
+    }
+}
+
+pub fn handle_skill_group_customize_state(
+    flow: &mut LoginFlow,
+    input: &str,
+    templates: Option<&TemplateRegistry>,
+) -> Vec<String> {
+    let trimmed = input.trim();
+    let lower = trimmed.to_ascii_lowercase();
+
+    if lower == "cancel" {
+        return cancel_creation(flow);
+    }
+    if lower == "back" {
+        flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+            CharacterCreateSubstate::SkillCustomizeChoice,
+        ));
+        return Vec::new();
+    }
+
+    let (mut selected_groups, mut selected_skills, cp_budget, _cp_spent) = match &flow.state {
+        LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+            CharacterCreateSubstate::SkillGroupCustomize {
+                selected_groups,
+                selected_skills,
+                cp_budget,
+                cp_spent,
+            },
+        )) => (
+            selected_groups.clone(),
+            selected_skills.clone(),
+            *cp_budget,
+            *cp_spent,
+        ),
+        _ => return Vec::new(),
+    };
+
+    let Some(class_id) = flow.create_buffer.class.clone() else {
+        transition_to_appearance_menu(flow);
+        return Vec::new();
+    };
+    let (Some(templates), Some(class)) =
+        (templates, templates.and_then(|t| t.get_class(&class_id)))
+    else {
+        transition_to_appearance_menu(flow);
+        return Vec::new();
+    };
+
+    if lower == "done" || lower == "d" {
+        let spent = oxide_core::calculate_creation_cp(
+            templates,
+            &class_id,
+            &selected_groups,
+            &selected_skills,
+        );
+        flow.create_buffer.customize_skills = Some(true);
+        flow.create_buffer.selected_groups = selected_groups;
+        flow.create_buffer.selected_standalone_skills = selected_skills;
+        flow.create_buffer.creation_points_spent = spent;
+        if flow.return_to_confirm {
+            flow.return_to_confirm = false;
+            flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+                CharacterCreateSubstate::Confirm,
+            ));
+        } else {
+            transition_to_appearance_menu(flow);
+        }
+        return Vec::new();
+    }
+
+    if lower == "default" {
+        selected_groups = class.default_groups.clone();
+        selected_skills = class.default_skills.clone();
+        let cp_spent = oxide_core::calculate_creation_cp(
+            templates,
+            &class_id,
+            &selected_groups,
+            &selected_skills,
+        );
+        flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+            CharacterCreateSubstate::SkillGroupCustomize {
+                selected_groups,
+                selected_skills,
+                cp_budget,
+                cp_spent,
+            },
+        ));
+        return vec!["Loaded your class's default skill groups and skills.".to_string()];
+    }
+
+    if lower == "list" || lower == "l" {
+        return format_customize_choices(
+            templates,
+            class,
+            &selected_groups,
+            &selected_skills,
+            cp_budget,
+        );
+    }
+
+    if let Some(rest) = lower.strip_prefix("info ") {
+        let target = rest.trim();
+        let allowed_groups: Vec<String> = class
+            .base_groups
+            .iter()
+            .chain(class.allowed_groups.iter())
+            .cloned()
+            .collect();
+        if let Ok(group_id) = templates.resolve_skill_group(target, Some(&allowed_groups)) {
+            if let Some(g) = templates.get_skill_group(&group_id) {
+                let mut lines = vec![
+                    format!("{{bold}}{{cyan}}{}{{/}} ({})", g.name, g.id),
+                    format!("  {}", g.description),
+                ];
+                let mut entries: Vec<_> = g.entries.iter().collect();
+                entries.sort_by_key(|e| (e.unlock_level_for_class(&class_id), e.skill_id.as_str()));
+                for entry in entries {
+                    let sname = templates
+                        .get_skill(&entry.skill_id)
+                        .map(|s| s.name.as_str())
+                        .unwrap_or(&entry.skill_id);
+                    let lvl = entry.unlock_level_for_class(&class_id);
+                    lines.push(format!("    L{lvl:<2}  {sname}"));
+                }
+                return lines;
+            }
+        }
+        let standalone_ids: Vec<String> =
+            oxide_core::class_available_standalone_skills(templates, &class_id)
+                .into_iter()
+                .map(|s| s.id.clone())
+                .collect();
+        if let Ok(skill_id) = templates.resolve_skill(target, Some(&standalone_ids)) {
+            if let Some(s) = templates.get_skill(&skill_id) {
+                let lvl = s.unlock_level_for_class(&class_id);
+                let cost = s.cp_cost_for_class(&class_id).unwrap_or(0);
+                return vec![
+                    format!("{{bold}}{{cyan}}{}{{/}} (L{lvl}, {cost} CP)", s.name),
+                    format!("  {}", s.description),
+                ];
+            }
+        }
+        return vec![format!(
+            "{{red}}No allowed group or skill found matching '{}'.{{/}}",
+            escape_tags(target)
+        )];
+    }
+
+    let parts: Vec<&str> = lower.splitn(2, ' ').collect();
+    if parts.len() != 2 {
+        return vec![
+            "{yellow}Commands:{/} add <group|skill>, drop <group|skill>, list, info <name>, default, done, back, cancel."
+                .to_string(),
+        ];
+    }
+    let (action, raw_target) = (parts[0], parts[1].trim());
+    let standalone_ids: Vec<String> =
+        oxide_core::class_available_standalone_skills(templates, &class_id)
+            .into_iter()
+            .map(|s| s.id.clone())
+            .collect();
+
+    match action {
+        "add" | "a" | "take" | "t" => {
+            if let Ok(group_id) =
+                templates.resolve_skill_group(raw_target, Some(&class.allowed_groups))
+            {
+                if class.base_groups.contains(&group_id) {
+                    return vec![format!("'{group_id}' is already included free with your class.")];
+                }
+                if selected_groups.contains(&group_id) {
+                    return vec![format!("You have already added group '{group_id}'.")];
+                }
+                let cost = templates
+                    .get_skill_group(&group_id)
+                    .and_then(|g| g.cp_cost_for_class(&class_id))
+                    .unwrap_or(0);
+                let cur_spent = oxide_core::calculate_creation_cp(
+                    templates,
+                    &class_id,
+                    &selected_groups,
+                    &selected_skills,
+                );
+                if cur_spent.saturating_add(cost) > cp_budget {
+                    return vec![format!(
+                        "{{red}}Not enough Creation Points!{{/}} '{group_id}' costs {cost} CP, and you have {} CP left.",
+                        cp_budget.saturating_sub(cur_spent)
+                    )];
+                }
+                selected_groups.push(group_id.clone());
+                let cp_spent = cur_spent.saturating_add(cost);
+                flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+                    CharacterCreateSubstate::SkillGroupCustomize {
+                        selected_groups,
+                        selected_skills,
+                        cp_budget,
+                        cp_spent,
+                    },
+                ));
+                return vec![format!(
+                    "{{green}}Added group '{group_id}' ({cost} CP).{{/}} {} CP remaining.",
+                    cp_budget.saturating_sub(cp_spent)
+                )];
+            }
+            if let Ok(skill_id) = templates.resolve_skill(raw_target, Some(&standalone_ids)) {
+                if selected_skills.contains(&skill_id) {
+                    return vec![format!("You have already added skill '{skill_id}'.")];
+                }
+                let cost = templates
+                    .get_skill(&skill_id)
+                    .and_then(|s| s.cp_cost_for_class(&class_id))
+                    .unwrap_or(0);
+                let cur_spent = oxide_core::calculate_creation_cp(
+                    templates,
+                    &class_id,
+                    &selected_groups,
+                    &selected_skills,
+                );
+                if cur_spent.saturating_add(cost) > cp_budget {
+                    return vec![format!(
+                        "{{red}}Not enough Creation Points!{{/}} '{skill_id}' costs {cost} CP, and you have {} CP left.",
+                        cp_budget.saturating_sub(cur_spent)
+                    )];
+                }
+                selected_skills.push(skill_id.clone());
+                let cp_spent = cur_spent.saturating_add(cost);
+                flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+                    CharacterCreateSubstate::SkillGroupCustomize {
+                        selected_groups,
+                        selected_skills,
+                        cp_budget,
+                        cp_spent,
+                    },
+                ));
+                return vec![format!(
+                    "{{green}}Added skill '{skill_id}' ({cost} CP).{{/}} {} CP remaining.",
+                    cp_budget.saturating_sub(cp_spent)
+                )];
+            }
+            vec![format!(
+                "{{red}}'{}' is not an allowed group or skill for your class.{{/}}",
+                escape_tags(raw_target)
+            )]
+        }
+        "drop" | "remove" | "r" | "rm" => {
+            if let Ok(group_id) = templates.resolve_skill_group(raw_target, Some(&class.base_groups))
+            {
+                return vec![format!(
+                    "{{red}}You cannot drop base class group '{group_id}'.{{/}}"
+                )];
+            }
+            if let Ok(group_id) = templates.resolve_skill_group(raw_target, Some(&selected_groups))
+            {
+                selected_groups.retain(|g| g != &group_id);
+                let cp_spent = oxide_core::calculate_creation_cp(
+                    templates,
+                    &class_id,
+                    &selected_groups,
+                    &selected_skills,
+                );
+                flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+                    CharacterCreateSubstate::SkillGroupCustomize {
+                        selected_groups,
+                        selected_skills,
+                        cp_budget,
+                        cp_spent,
+                    },
+                ));
+                return vec![format!(
+                    "Dropped group '{group_id}'. {} CP remaining.",
+                    cp_budget.saturating_sub(cp_spent)
+                )];
+            }
+            if let Ok(skill_id) = templates.resolve_skill(raw_target, Some(&selected_skills)) {
+                selected_skills.retain(|s| s != &skill_id);
+                let cp_spent = oxide_core::calculate_creation_cp(
+                    templates,
+                    &class_id,
+                    &selected_groups,
+                    &selected_skills,
+                );
+                flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+                    CharacterCreateSubstate::SkillGroupCustomize {
+                        selected_groups,
+                        selected_skills,
+                        cp_budget,
+                        cp_spent,
+                    },
+                ));
+                return vec![format!(
+                    "Dropped skill '{skill_id}'. {} CP remaining.",
+                    cp_budget.saturating_sub(cp_spent)
+                )];
+            }
+            vec![format!(
+                "{{red}}'{}' is not currently selected.{{/}}",
+                escape_tags(raw_target)
+            )]
+        }
+        _ => vec![
+            "{yellow}Commands:{/} add <group|skill>, drop <group|skill>, list, info <name>, default, done, back, cancel."
+                .to_string(),
+        ],
+    }
+}
+
+pub(crate) fn format_customize_choices(
+    templates: &TemplateRegistry,
+    class: &oxide_core::templates::ClassTemplate,
+    selected_groups: &[String],
+    selected_skills: &[String],
+    cp_budget: u16,
+) -> Vec<String> {
+    let cp_spent =
+        oxide_core::calculate_creation_cp(templates, &class.id, selected_groups, selected_skills);
+    let mut lines = Vec::new();
+    lines.push(format!(
+        "Creation Points: {{bold}}{cp_spent}/{cp_budget}{{/}} ({} remaining)",
+        cp_budget.saturating_sub(cp_spent)
+    ));
+    if !class.base_groups.is_empty() {
+        lines.push(format!("  Included free: {}", class.base_groups.join(", ")));
+    }
+    if !class.allowed_groups.is_empty() {
+        lines.push(String::new());
+        lines.push("  {bold}Groups:{/}".to_string());
+        for gid in &class.allowed_groups {
+            let Some(g) = templates.get_skill_group(gid) else {
+                continue;
+            };
+            let cost = g.cp_cost_for_class(&class.id).unwrap_or(0);
+            let marker = if selected_groups.contains(gid) {
+                "{green}[x]{/}"
+            } else {
+                "[ ]"
+            };
+            lines.push(format!(
+                "    {marker} {:<16} ({cost:>2} CP) — {}",
+                g.name, g.description
+            ));
+        }
+    }
+    let standalones = oxide_core::class_available_standalone_skills(templates, &class.id);
+    if !standalones.is_empty() {
+        lines.push(String::new());
+        lines.push("  {bold}Standalone Skills:{/}".to_string());
+        for s in standalones {
+            let cost = s.cp_cost_for_class(&class.id).unwrap_or(0);
+            let lvl = s.unlock_level_for_class(&class.id);
+            let marker = if selected_skills.contains(&s.id) {
+                "{green}[x]{/}"
+            } else {
+                "[ ]"
+            };
+            lines.push(format!(
+                "    {marker} {:<16} (L{lvl:<2}, {cost:>2} CP) — {}",
+                s.name, s.description
+            ));
+        }
+    }
+    lines
 }

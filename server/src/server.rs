@@ -1970,13 +1970,15 @@ fn send_server_greeting(conn: &mut dyn Connection, registry: &ConnectionRegistry
 /// Grant XP to a player entity, checking for level-ups.
 /// Returns level-up messages to be sent to the player.
 pub fn award_xp(world: &mut World, entity: Entity) -> Vec<String> {
+    let rules = oxide_core::game_rules();
+    let max_level = rules.progression.max_level;
     let level = get_level(world, entity);
-    if level == u8::MAX {
+    if level >= max_level {
         return Vec::new();
     }
     let xp = get_experience(world, entity);
 
-    let threshold = oxide_core::Experience::for_next_level(level);
+    let threshold = oxide_core::Experience::for_next_level_with(level, &rules);
     if xp < threshold {
         return Vec::new();
     }
@@ -1998,11 +2000,11 @@ pub fn award_xp(world: &mut World, entity: Entity) -> Vec<String> {
 
     loop {
         let current_level = get_level(world, entity);
-        if current_level == u8::MAX {
+        if current_level >= max_level {
             break;
         }
         let current_xp = get_experience(world, entity);
-        let next_threshold = oxide_core::Experience::for_next_level(current_level);
+        let next_threshold = oxide_core::Experience::for_next_level_with(current_level, &rules);
         if current_xp < next_threshold {
             break;
         }
@@ -2020,7 +2022,9 @@ pub fn award_xp(world: &mut World, entity: Entity) -> Vec<String> {
             if let Some(health) = q.get() {
                 let hp_gain = (hit_die + con_mod).max(1);
                 health.max += hp_gain;
-                health.current = health.max; // Full heal on level-up
+                if rules.progression.full_heal_on_level_up {
+                    health.current = health.max;
+                }
             }
         }
 
@@ -2062,15 +2066,45 @@ pub fn award_xp(world: &mut World, entity: Entity) -> Vec<String> {
             }
         }
 
-        // Recalculate CombatStats per class progression
+        // Recalculate CombatStats per class progression & unlock ROM group skills
         let class_id = world
             .query_one::<&oxide_core::Class>(entity)
             .ok()
             .and_then(|mut q| q.get().map(|c| c.0.clone()));
+        let mut unlocked_names: Vec<String> = Vec::new();
         if let (Some(c_id), Some(t)) = (class_id, get_templates()) {
             if let Some(class_template) = t.get_class(&c_id) {
                 let new_combat_stats = class_template.calculate_combat_stats(new_level);
                 let _ = world.insert(entity, (new_combat_stats,));
+            }
+            let learned_groups = world
+                .query_one::<&oxide_core::LearnedGroups>(entity)
+                .ok()
+                .and_then(|mut q| q.get().cloned())
+                .unwrap_or_default();
+            if !learned_groups.is_empty() {
+                let mut learned = world
+                    .query_one::<&oxide_core::LearnedSkills>(entity)
+                    .ok()
+                    .and_then(|mut q| q.get().cloned())
+                    .unwrap_or_default();
+                let newly_unlocked = oxide_core::unlock_skills_for_level(
+                    &t,
+                    &c_id,
+                    &learned_groups,
+                    &mut learned,
+                    new_level,
+                );
+                if !newly_unlocked.is_empty() {
+                    for sid in &newly_unlocked {
+                        let display = t
+                            .get_skill(sid)
+                            .map(|s| s.name.clone())
+                            .unwrap_or_else(|| sid.clone());
+                        unlocked_names.push(display);
+                    }
+                    let _ = world.insert(entity, (learned, oxide_core::Dirty));
+                }
             }
         }
 
@@ -2104,10 +2138,11 @@ pub fn award_xp(world: &mut World, entity: Entity) -> Vec<String> {
             }
         }
 
-        // Grant practice points on level-up: (2 + WIS_mod + INT_mod).max(1)
+        // Grant practice points on level-up: (base + WIS_mod + INT_mod).max(min)
         let wis_mod = (attrs.wisdom as i32 - 10) / 2;
         let int_mod = (attrs.intelligence as i32 - 10) / 2;
-        let practice_gain = (2 + wis_mod + int_mod).max(1) as u32;
+        let practice_gain = (rules.progression.practice_points_base + wis_mod + int_mod)
+            .max(rules.progression.practice_points_min as i32) as u32;
         if let Ok(mut q) = world.query_one::<&mut oxide_core::PracticePoints>(entity) {
             if let Some(pp) = q.get() {
                 pp.0 = pp.0.saturating_add(practice_gain);
@@ -2121,12 +2156,20 @@ pub fn award_xp(world: &mut World, entity: Entity) -> Vec<String> {
             (hit_die + con_mod).max(1),
             pp_msg,
         ));
+        if !unlocked_names.is_empty() {
+            messages.push(format!(
+                "You have unlocked new abilities: {}! Visit a guildmaster to practice them.",
+                unlocked_names.join(", ")
+            ));
+        }
     }
 
     if !messages.is_empty() {
-        if let Ok(mut q) = world.query_one::<&mut oxide_core::Health>(entity) {
-            if let Some(health) = q.get() {
-                health.current = health.max; // Ensure full heal
+        if rules.progression.full_heal_on_level_up {
+            if let Ok(mut q) = world.query_one::<&mut oxide_core::Health>(entity) {
+                if let Some(health) = q.get() {
+                    health.current = health.max; // Ensure full heal
+                }
             }
         }
 
@@ -2568,18 +2611,20 @@ pub fn apply_class_progression(
     class_id: &str,
     is_new_class: bool,
     templates: &TemplateRegistry,
-) -> Result<(u8, i32, u32, String), String> {
+) -> Result<(u8, i32, u32, String, Vec<String>), String> {
     let class_template = templates
         .get_class(class_id)
         .ok_or_else(|| format!("Class template for '{}' not found.", class_id))?;
 
+    let rules = oxide_core::game_rules();
+    let max_level = rules.progression.max_level;
     let current_level = mc_info.total_level().max(get_level(world, player));
-    if current_level == u8::MAX {
+    if current_level >= max_level {
         return Err("You have reached the maximum level.".to_string());
     }
     let next_level = current_level + 1;
     let xp = get_experience(world, player);
-    let threshold = oxide_core::Experience::for_next_level(current_level);
+    let threshold = oxide_core::Experience::for_next_level_with(current_level, &rules);
 
     if xp < threshold {
         return Err(format!(
@@ -2601,7 +2646,9 @@ pub fn apply_class_progression(
     if let Ok(mut q) = world.query_one::<&mut oxide_core::Health>(player) {
         if let Some(health) = q.get() {
             health.max += hp_gain;
-            health.current = health.max;
+            if rules.progression.full_heal_on_level_up {
+                health.current = health.max;
+            }
         }
     }
 
@@ -2647,7 +2694,8 @@ pub fn apply_class_progression(
 
     let wis_mod = (attrs.wisdom as i32 - 10) / 2;
     let int_mod = (attrs.intelligence as i32 - 10) / 2;
-    let practice_gain = (2 + wis_mod + int_mod).max(1) as u32;
+    let practice_gain = (rules.progression.practice_points_base + wis_mod + int_mod)
+        .max(rules.progression.practice_points_min as i32) as u32;
     let mut updated_pp = false;
     if let Ok(mut q) = world.query_one::<&mut oxide_core::PracticePoints>(player) {
         if let Some(pp) = q.get() {
@@ -2659,7 +2707,14 @@ pub fn apply_class_progression(
         let _ = world.insert(player, (oxide_core::PracticePoints(practice_gain),));
     }
 
-    if !class_template.auto_skills.is_empty() {
+    let mut unlocked_names: Vec<String> = Vec::new();
+    let learned_groups = world
+        .query_one::<&oxide_core::LearnedGroups>(player)
+        .ok()
+        .and_then(|mut q| q.get().cloned())
+        .unwrap_or_default();
+
+    if !class_template.auto_skills.is_empty() || !learned_groups.is_empty() {
         let mut learned = world
             .query_one::<&oxide_core::LearnedSkills>(player)
             .ok()
@@ -2668,6 +2723,23 @@ pub fn apply_class_progression(
         for skill_id in &class_template.auto_skills {
             if learned.rank(skill_id) == 0 {
                 learned.set_rank(skill_id, 1);
+            }
+        }
+        if !learned_groups.is_empty() {
+            let class_level = mc_info.class_level(class_id).max(next_level);
+            let newly_unlocked = oxide_core::unlock_skills_for_level(
+                templates,
+                class_id,
+                &learned_groups,
+                &mut learned,
+                class_level,
+            );
+            for sid in newly_unlocked {
+                let display = templates
+                    .get_skill(&sid)
+                    .map(|s| s.name.clone())
+                    .unwrap_or(sid);
+                unlocked_names.push(display);
             }
         }
         let _ = world.insert(player, (learned,));
@@ -2713,6 +2785,7 @@ pub fn apply_class_progression(
         hp_gain,
         practice_gain,
         class_template.name.clone(),
+        unlocked_names,
     ))
 }
 
@@ -2732,10 +2805,10 @@ pub fn advance_player_class(
     }
 
     let templates = crate::get_templates().ok_or("Template registry not found.")?;
-    let (next_level, hp_gain, practice_gain, class_name) =
+    let (next_level, hp_gain, practice_gain, class_name, unlocked_names) =
         apply_class_progression(world, player, &mut mc_info, class_id, false, &templates)?;
 
-    let msgs = vec![
+    let mut msgs = vec![
         format!("You successfully advance your class: {}!", class_name),
         format!("You are now level {}.", next_level),
         format!(
@@ -2743,6 +2816,12 @@ pub fn advance_player_class(
             hp_gain, practice_gain
         ),
     ];
+    if !unlocked_names.is_empty() {
+        msgs.push(format!(
+            "You have unlocked new abilities: {}! Visit a guildmaster to practice them.",
+            unlocked_names.join(", ")
+        ));
+    }
     Ok(msgs)
 }
 
@@ -2904,6 +2983,11 @@ mod tests {
             params: HashMap::new(),
             prestige: false,
             prestige_gate: None,
+            base_groups: vec![],
+            default_groups: vec![],
+            allowed_groups: vec![],
+            default_skills: vec![],
+            creation_points: 40,
         };
         registry.classes.insert("warrior".to_string(), warrior);
         let registry = Arc::new(registry);
@@ -2939,6 +3023,11 @@ mod tests {
             params: HashMap::new(),
             prestige: false,
             prestige_gate: None,
+            base_groups: vec![],
+            default_groups: vec![],
+            allowed_groups: vec![],
+            default_skills: vec![],
+            creation_points: 40,
         };
 
         // Level 1
@@ -2983,6 +3072,11 @@ mod tests {
             params: HashMap::new(),
             prestige: false,
             prestige_gate: None,
+            base_groups: vec![],
+            default_groups: vec![],
+            allowed_groups: vec![],
+            default_skills: vec![],
+            creation_points: 40,
         };
 
         // Level 5
@@ -3221,5 +3315,139 @@ description = "Default spawn point"
                 assert_eq!(decoded.1, index, "Index must match after roundtrip");
             }
         }
+    }
+
+    #[test]
+    fn test_award_xp_unlocks_rom_group_skills_on_level_up() {
+        use oxide_core::templates::{SkillGroupDef, SkillGroupEntry, SkillGroupKind};
+        let _guard = TEMPLATE_TEST_LOCK.blocking_lock();
+
+        let mut registry = TemplateRegistry::new();
+        let mut fb = oxide_core::SkillDef::new(
+            "fireball",
+            "Fireball",
+            "Blazing orb.",
+            oxide_core::SkillType::Magic,
+        );
+        fb.is_spell = true;
+        registry.skills.insert("fireball".into(), fb);
+
+        let mut med = oxide_core::SkillDef::new(
+            "meditation",
+            "Meditation",
+            "Mana regen.",
+            oxide_core::SkillType::Magic,
+        );
+        med.class_levels.insert("mage".into(), 2);
+        registry.skills.insert("meditation".into(), med);
+
+        let mut combat = SkillGroupDef::new("combat", "Combat", SkillGroupKind::SpellSchool);
+        combat.entries.push(SkillGroupEntry {
+            skill_id: "fireball".into(),
+            level: 2,
+            class_levels: HashMap::new(),
+            starting_rank: 1,
+        });
+        registry.skill_groups.insert("combat".into(), combat);
+
+        let mage = ClassTemplate {
+            id: "mage".into(),
+            name: "Mage".into(),
+            description: "Caster.".into(),
+            prestige: false,
+            prestige_gate: None,
+            hit_die: 6,
+            attribute_mods: ClassAttributeMods::default(),
+            bab: "poor".into(),
+            fort_save: "poor".into(),
+            ref_save: "poor".into(),
+            will_save: "good".into(),
+            allowed_races: vec![],
+            allowed_alignments: vec![],
+            auto_skills: vec![],
+            params: HashMap::new(),
+            skill_pool: vec![],
+            starting_skill_slots: 0,
+            starting_items: vec![],
+            starting_gold: WalletAmount::default(),
+            deity_policy: DeityPolicy::Any,
+            base_groups: vec![],
+            default_groups: vec!["combat".into()],
+            allowed_groups: vec!["combat".into()],
+            default_skills: vec![],
+            creation_points: 40,
+        };
+        registry.classes.insert("mage".into(), mage);
+
+        let arc_reg = Arc::new(registry);
+        if let Some(lock) = TEMPLATES.get() {
+            let mut w = lock.write().unwrap_or_else(|e| e.into_inner());
+            *w = arc_reg;
+        } else {
+            let _ = TEMPLATES.set(std::sync::RwLock::new(arc_reg));
+        }
+
+        let mut world = World::new();
+        let mut lg = oxide_core::LearnedGroups::new();
+        lg.add_group("combat");
+        lg.add_standalone("meditation");
+
+        let e = world.spawn((
+            oxide_core::Level(1),
+            oxide_core::Experience(oxide_core::Experience::for_next_level(1)),
+            oxide_core::Class("mage".into()),
+            Health::new(20),
+            Attributes::new(10, 10, 14, 12, 10, 10),
+            PracticePoints(0),
+            oxide_core::LearnedSkills::new(),
+            lg,
+        ));
+
+        let msgs = award_xp(&mut world, e);
+        assert!(
+            msgs.iter()
+                .any(|m| m.contains("Fireball") && m.contains("Meditation")),
+            "expected unlock notification in {msgs:?}"
+        );
+
+        let skills = world
+            .query_one::<&oxide_core::LearnedSkills>(e)
+            .unwrap()
+            .get()
+            .unwrap()
+            .clone();
+        assert_eq!(skills.rank("fireball"), 1);
+        assert_eq!(skills.rank("meditation"), 1);
+    }
+
+    #[test]
+    fn test_award_xp_stops_at_configured_max_level() {
+        let _lock_guard = init_test_templates();
+        crate::update_templates(|reg| {
+            reg.rules.progression.max_level = 5;
+        })
+        .unwrap();
+
+        let mut world = World::new();
+        let e = world.spawn((
+            oxide_core::Level(1),
+            oxide_core::Experience(oxide_core::Experience::for_level(20)),
+            Health::new(20),
+            Attributes::new(10, 10, 10, 10, 10, 10),
+            PracticePoints(0),
+        ));
+
+        let _msgs = award_xp(&mut world, e);
+        let level = world
+            .query_one::<&oxide_core::Level>(e)
+            .unwrap()
+            .get()
+            .unwrap()
+            .0;
+        crate::update_templates(|reg| {
+            reg.rules = oxide_core::GameRules::default();
+        })
+        .unwrap();
+        assert_eq!(level, 5);
     }
 }

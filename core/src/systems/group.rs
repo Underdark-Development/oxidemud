@@ -123,10 +123,11 @@ pub fn handle_group_invite(
             group_id_opt = Some(gm.group_id);
 
             // Check group size limit
+            let max_members = crate::game_rules().groups.max_members;
             if let Ok(mut q_group) = world.query_one::<&Group>(gm.group_id) {
                 if let Some(group) = q_group.get() {
-                    if group.members.len() >= 6 {
-                        return Err("The group is full (max 6 members).".to_string());
+                    if group.members.len() >= max_members {
+                        return Err(format!("The group is full (max {max_members} members)."));
                     }
                 }
             }
@@ -145,7 +146,8 @@ pub fn handle_group_invite(
                 target,
                 from: inviter,
                 group_id: group_id_opt,
-                expires_at: Instant::now() + Duration::from_secs(30),
+                expires_at: Instant::now()
+                    + Duration::from_secs(crate::game_rules().groups.invite_timeout_secs),
             });
         }
     }
@@ -201,7 +203,7 @@ pub fn handle_group_accept(
 
         if let Ok(mut q_group) = world.query_one::<&mut Group>(group_entity) {
             if let Some(group) = q_group.get() {
-                if group.members.len() >= 6 {
+                if group.members.len() >= crate::game_rules().groups.max_members {
                     return Err("The group is full.".to_string());
                 }
                 group.members.push(GroupMemberInfo {

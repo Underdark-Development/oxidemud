@@ -34,6 +34,11 @@ fn test_deity_filtering() {
         params: HashMap::new(),
         prestige: false,
         prestige_gate: None,
+        base_groups: vec![],
+        default_groups: vec![],
+        allowed_groups: vec![],
+        default_skills: vec![],
+        creation_points: 40,
     };
     registry.classes.insert(warrior.id.clone(), warrior);
 
@@ -211,6 +216,11 @@ async fn test_spawn_key_healing() {
         params: HashMap::new(),
         prestige: false,
         prestige_gate: None,
+        base_groups: vec![],
+        default_groups: vec![],
+        allowed_groups: vec![],
+        default_skills: vec![],
+        creation_points: 40,
     };
     registry.classes.insert("warrior".to_string(), warrior);
 
@@ -728,6 +738,11 @@ async fn test_finalize_character_attaches_all_expected_components() {
         starting_items: vec![],
         starting_gold: oxide_core::templates::WalletAmount::default(),
         deity_policy: oxide_core::templates::DeityPolicy::Any,
+        base_groups: vec![],
+        default_groups: vec![],
+        allowed_groups: vec![],
+        default_skills: vec![],
+        creation_points: 40,
     };
     registry.classes.insert("warrior".to_string(), class_t);
     let race_t = oxide_core::templates::RaceTemplate {
@@ -985,4 +1000,234 @@ fn test_description_editor_commands_and_single_banner() {
         flow.create_buffer.description.as_deref(),
         Some("Wears a dark cloak.")
     );
+}
+
+#[tokio::test]
+async fn test_rom_skill_groups_default_and_customize_creation() {
+    use oxide_core::templates::{SkillGroupDef, SkillGroupEntry, SkillGroupKind};
+    let _lock_guard = crate::server::TEMPLATE_TEST_LOCK.lock().await;
+
+    let mut registry = TemplateRegistry::new();
+    let mut staff = oxide_core::SkillDef::new(
+        "staff",
+        "Staff",
+        "Wield staves.",
+        oxide_core::SkillType::Combat,
+    );
+    staff.max_rank = 100;
+    registry.skills.insert("staff".into(), staff);
+
+    let mut magic_missile = oxide_core::SkillDef::new(
+        "magic_missile",
+        "Magic Missile",
+        "Arcane bolt.",
+        oxide_core::SkillType::Magic,
+    );
+    magic_missile.is_spell = true;
+    registry
+        .skills
+        .insert("magic_missile".into(), magic_missile);
+
+    let mut fireball = oxide_core::SkillDef::new(
+        "fireball",
+        "Fireball",
+        "Flaming orb.",
+        oxide_core::SkillType::Magic,
+    );
+    fireball.is_spell = true;
+    registry.skills.insert("fireball".into(), fireball);
+
+    let mut basics = SkillGroupDef::new("basics", "Basics", SkillGroupKind::SkillGroup);
+    basics.entries.push(SkillGroupEntry {
+        skill_id: "recall".into(),
+        level: 1,
+        class_levels: HashMap::new(),
+        starting_rank: 50,
+    });
+    registry.skill_groups.insert("basics".into(), basics);
+
+    let mut mage_basics =
+        SkillGroupDef::new("mage_basics", "Mage Basics", SkillGroupKind::SkillGroup);
+    mage_basics.entries.push(SkillGroupEntry {
+        skill_id: "staff".into(),
+        level: 1,
+        class_levels: HashMap::new(),
+        starting_rank: 40,
+    });
+    registry
+        .skill_groups
+        .insert("mage_basics".into(), mage_basics);
+
+    let mut combat = SkillGroupDef::new("combat", "Combat", SkillGroupKind::SpellSchool);
+    combat.class_costs.insert("mage".into(), 4);
+    combat.entries.push(SkillGroupEntry {
+        skill_id: "magic_missile".into(),
+        level: 1,
+        class_levels: HashMap::new(),
+        starting_rank: 1,
+    });
+    combat.entries.push(SkillGroupEntry {
+        skill_id: "fireball".into(),
+        level: 22,
+        class_levels: HashMap::new(),
+        starting_rank: 1,
+    });
+    registry.skill_groups.insert("combat".into(), combat);
+
+    let mut pricey = SkillGroupDef::new("pricey", "Pricey", SkillGroupKind::SpellSchool);
+    pricey.class_costs.insert("mage".into(), 10);
+    registry.skill_groups.insert("pricey".into(), pricey);
+
+    let mage = ClassTemplate {
+        id: "mage".into(),
+        name: "Mage".into(),
+        description: "Arcane student.".into(),
+        prestige: false,
+        prestige_gate: None,
+        hit_die: 6,
+        attribute_mods: ClassAttributeMods::default(),
+        bab: "poor".into(),
+        fort_save: "poor".into(),
+        ref_save: "poor".into(),
+        will_save: "good".into(),
+        allowed_races: vec![],
+        allowed_alignments: vec![],
+        auto_skills: vec![],
+        params: HashMap::new(),
+        skill_pool: vec![],
+        starting_skill_slots: 0,
+        starting_items: vec![],
+        starting_gold: WalletAmount::default(),
+        deity_policy: DeityPolicy::None,
+        base_groups: vec!["basics".into(), "mage_basics".into()],
+        default_groups: vec!["combat".into()],
+        allowed_groups: vec!["combat".into(), "pricey".into()],
+        default_skills: vec![],
+        creation_points: 8,
+    };
+    registry.classes.insert("mage".into(), mage);
+
+    let race = oxide_core::templates::RaceTemplate {
+        id: "human".into(),
+        name: "Human".into(),
+        description: "Human.".into(),
+        attributes: Default::default(),
+        allowed_classes: vec![],
+        allowed_alignments: vec![],
+        racial_abilities: vec![],
+        allowed_genders: Default::default(),
+        appearance_bounds: Default::default(),
+        age_default: 20,
+        age_max: 100,
+        unarmed_attack: None,
+        params: Default::default(),
+    };
+    registry.races.insert("human".into(), race);
+
+    // Customize flow: Y -> reject drop base group -> reject over-budget -> add combat -> done
+    let mut flow = LoginFlow::new();
+    flow.create_buffer.race = Some("human".into());
+    flow.create_buffer.class = Some("mage".into());
+    flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+        CharacterCreateSubstate::SkillCustomizeChoice,
+    ));
+
+    let _ = handle_skill_customize_choice_state(&mut flow, "y", Some(&registry));
+    assert!(matches!(
+        flow.state,
+        LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+            CharacterCreateSubstate::SkillGroupCustomize { .. }
+        ))
+    ));
+
+    let drop_base = handle_skill_group_customize_state(&mut flow, "drop basics", Some(&registry));
+    assert!(drop_base
+        .iter()
+        .any(|l| l.contains("cannot drop base class group")));
+
+    let over_cp = handle_skill_group_customize_state(&mut flow, "add pricey", Some(&registry));
+    assert!(over_cp
+        .iter()
+        .any(|l| l.contains("Not enough Creation Points")));
+
+    let add_ok = handle_skill_group_customize_state(&mut flow, "add combat", Some(&registry));
+    assert!(add_ok.iter().any(|l| l.contains("Added group 'combat'")));
+
+    let info_out = handle_skill_group_customize_state(&mut flow, "info combat", Some(&registry));
+    assert!(info_out.iter().any(|l| l.contains("Magic Missile")));
+
+    let _ = handle_skill_group_customize_state(&mut flow, "done", Some(&registry));
+    assert_eq!(flow.create_buffer.customize_skills, Some(true));
+    assert_eq!(flow.create_buffer.selected_groups, vec!["combat"]);
+    assert_eq!(flow.create_buffer.creation_points_spent, 4);
+
+    // Default flow: N -> persists LearnedGroups + base_groups starting ranks + level-1 entries
+    let db = Mutex::new(oxide_data::Database::open_in_memory().unwrap());
+    let account_id = {
+        let g = db.lock().await;
+        oxide_data::create_account(g.conn(), "romuser", "password123").unwrap()
+    };
+    let mut world = World::new();
+    let _ = oxide_core::ensure_void_room(&mut world);
+
+    let mut default_flow = LoginFlow::new();
+    default_flow.account_id = Some(account_id);
+    default_flow.account_username = Some("romuser".into());
+    default_flow.create_buffer.name = Some("Zara".into());
+    default_flow.create_buffer.race = Some("human".into());
+    default_flow.create_buffer.class = Some("mage".into());
+    default_flow.create_buffer.attributes =
+        Some(oxide_core::Attributes::new(10, 10, 15, 14, 12, 8));
+    default_flow.create_buffer.alignment = Some("true_neutral".into());
+    default_flow.create_buffer.spawn_key = Some(oxide_core::VOID_ROOM_KEY.into());
+    default_flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+        CharacterCreateSubstate::SkillCustomizeChoice,
+    ));
+
+    let _ = handle_skill_customize_choice_state(&mut default_flow, "n", Some(&registry));
+    assert_eq!(default_flow.create_buffer.customize_skills, Some(false));
+    default_flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+        CharacterCreateSubstate::Confirm,
+    ));
+    let _ = handle_character_create_confirm_state(
+        &mut default_flow,
+        "y",
+        Some(&db),
+        &mut world,
+        Some(&registry),
+    )
+    .await;
+
+    let player = default_flow.entity().expect("player entity spawned");
+    let skills = world
+        .query_one::<&oxide_core::LearnedSkills>(player)
+        .unwrap()
+        .get()
+        .unwrap()
+        .clone();
+    assert_eq!(skills.rank("recall"), 50);
+    assert_eq!(skills.rank("staff"), 40);
+    assert_eq!(skills.rank("magic_missile"), 1);
+    assert_eq!(skills.rank("fireball"), 0);
+
+    let groups = world
+        .query_one::<&oxide_core::LearnedGroups>(player)
+        .unwrap()
+        .get()
+        .unwrap()
+        .clone();
+    assert!(groups.has_group("basics"));
+    assert!(groups.has_group("mage_basics"));
+    assert!(groups.has_group("combat"));
+    assert_eq!(groups.creation_points, 4);
+
+    let db_id = world.query_one::<&DbId>(player).unwrap().get().unwrap().0;
+    let saved_json = {
+        let g = db.lock().await;
+        oxide_data::load_learned_groups_component(g.conn(), db_id)
+            .unwrap()
+            .expect("saved learned groups JSON")
+    };
+    let roundtrip: oxide_core::LearnedGroups = serde_json::from_str(&saved_json).unwrap();
+    assert_eq!(roundtrip, groups);
 }

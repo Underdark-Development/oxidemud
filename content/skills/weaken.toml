@@ -2,6 +2,7 @@ id = "weaken"
 name = "Weaken"
 description = "Cloud a foe's strength with hexed lethargy, lowering their attack accuracy."
 skill_type = "magic"
+is_spell = true
 max_rank = 100
 level_requirement = 3
 cooldown_secs = 8

@@ -2,6 +2,7 @@ id = "identify"
 name = "Identify"
 description = "Reveal the hidden properties of a magical item."
 skill_type = "magic"
+is_spell = true
 max_rank = 100
 level_requirement = 3
 cooldown_secs = 10

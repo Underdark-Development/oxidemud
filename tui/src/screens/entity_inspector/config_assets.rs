@@ -9,6 +9,18 @@ use crate::screens::entity_inspector::EntityInspectorScreen;
 impl EntityInspectorScreen {
     pub(super) fn load_config_asset(&self, table: &mut Table) {
         match self.category.as_str() {
+            "rules" => {
+                let rules = &self.registry.rules;
+                Self::add_field(table, "category", "rules");
+                Self::add_field(table, "max_level", rules.progression.max_level);
+                Self::add_field(table, "pvp_enabled", rules.combat.pvp_enabled);
+                Self::add_field(
+                    table,
+                    "multiclass_enabled",
+                    rules.progression.multiclass_enabled,
+                );
+                Self::add_field(table, "edit_mode", "shared rules.toml (Raw TOML)");
+            }
             "socials" => {
                 Self::add_field(table, "category", "socials");
                 Self::add_field(table, "definitions", self.registry.socials.len());

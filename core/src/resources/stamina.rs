@@ -11,9 +11,21 @@ impl Stamina {
         Stamina { current: max, max }
     }
 
-    pub fn from_formula(level: u16, strength: u16, dexterity: u16) -> Self {
-        let max = level * 12 + strength * 2 + dexterity * 2;
+    pub fn from_formula_with(
+        level: u16,
+        strength: u16,
+        dexterity: u16,
+        rules: &crate::GameRules,
+    ) -> Self {
+        let r = &rules.regen;
+        let max = level.saturating_mul(r.stamina_per_level)
+            + strength.saturating_mul(r.stamina_str_mult)
+            + dexterity.saturating_mul(r.stamina_dex_mult);
         Stamina { current: max, max }
+    }
+
+    pub fn from_formula(level: u16, strength: u16, dexterity: u16) -> Self {
+        Self::from_formula_with(level, strength, dexterity, &crate::game_rules())
     }
 
     pub fn fraction(&self) -> f32 {
@@ -39,7 +51,7 @@ impl PoolRegen for Stamina {
     }
 
     fn base_regen() -> u16 {
-        3
+        crate::game_rules().regen.stamina_base_regen
     }
 }
 

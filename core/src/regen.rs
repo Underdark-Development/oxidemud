@@ -38,12 +38,13 @@ pub trait PoolRegen {
 /// Rest state multiplier for regen rates.
 /// Standing: 1x, Sitting: 2x, Resting: 3x, Sleeping: 5x
 pub fn rest_multiplier(rest_state: &crate::RestState) -> f32 {
+    let r = &crate::game_rules().regen;
     match rest_state {
-        crate::RestState::Standing => 1.0,
-        crate::RestState::Sitting => 2.0,
-        crate::RestState::Resting => 3.0,
-        crate::RestState::Sleeping => 5.0,
-        crate::RestState::Unconscious => 0.5,
+        crate::RestState::Standing => r.rest_mult_standing,
+        crate::RestState::Sitting => r.rest_mult_sitting,
+        crate::RestState::Resting => r.rest_mult_resting,
+        crate::RestState::Sleeping => r.rest_mult_sleeping,
+        crate::RestState::Unconscious => r.rest_mult_unconscious,
         crate::RestState::Dead => 0.0,
     }
 }

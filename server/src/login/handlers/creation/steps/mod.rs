@@ -16,6 +16,7 @@ pub use appearance::{
 };
 pub use attributes::{
     handle_attributes_pick_method_state, handle_point_buy_state, handle_roll_state,
+    handle_skill_customize_choice_state, handle_skill_group_customize_state,
     handle_skill_selection_state, handle_standard_array_state,
 };
 pub use persistence::{handle_character_create_confirm_state, load_character};
@@ -26,6 +27,7 @@ pub use selection::{
     handle_character_select_state, handle_spawn_select_state,
 };
 
+pub(crate) use attributes::format_customize_choices;
 pub(crate) use selection::allowed_alignments_for_flow;
 use selection::{
     get_allowed_deities, get_race_appearance_bounds, transition_from_attributes,
@@ -55,4 +57,8 @@ pub fn clear_create_buffer(flow: &mut LoginFlow) {
     flow.create_buffer.age = None;
     flow.create_buffer.description = None;
     flow.create_buffer.selected_skills.clear();
+    flow.create_buffer.customize_skills = None;
+    flow.create_buffer.selected_groups.clear();
+    flow.create_buffer.selected_standalone_skills.clear();
+    flow.create_buffer.creation_points_spent = 0;
 }

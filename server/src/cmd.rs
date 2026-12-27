@@ -261,6 +261,43 @@ impl CommandDispatch {
                 return;
             }
             (cmd.handler)(world, conn, &name, &args, registry);
+        } else if let Some(entity) = conn.entity() {
+            if let Some(templates) = crate::get_templates() {
+                let learned_ids: Vec<String> = world
+                    .query_one::<&oxide_core::LearnedSkills>(entity)
+                    .ok()
+                    .and_then(|mut q| {
+                        q.get()
+                            .map(|ls| ls.skills.keys().cloned().collect::<Vec<_>>())
+                    })
+                    .unwrap_or_default();
+                if !learned_ids.is_empty() {
+                    if let Ok(skill_id) = templates.resolve_skill(&name, Some(&learned_ids)) {
+                        if let Some(skill) = templates.get_skill(&skill_id) {
+                            if skill.is_spell {
+                                conn.send_line("You must use 'cast' to cast that spell.");
+                                return;
+                            }
+                            if skill.is_passive() {
+                                conn.send_line(
+                                    "That is a passive skill and triggers automatically.",
+                                );
+                                return;
+                            }
+                            if let Some(use_cmd) = self.find("use") {
+                                let forwarded = if args.is_empty() {
+                                    skill.id.clone()
+                                } else {
+                                    format!("{} {}", skill.id, args)
+                                };
+                                (use_cmd.handler)(world, conn, "use", &forwarded, registry);
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
+            conn.send_line("Huh? Type 'help' for a list of commands.");
         } else {
             conn.send_line("Huh? Type 'help' for a list of commands.");
         }
@@ -1212,5 +1249,158 @@ mod tests {
         assert!(dispatch
             .find_accessible("qui", AccessLevel::Player)
             .is_none());
+    }
+
+    #[test]
+    fn test_direct_skill_command_dispatch_separates_skills_spells_and_passives() {
+        struct CaptureConn {
+            entity: Option<oxide_core::Entity>,
+            lines: Vec<String>,
+            flags: crate::connection::ConnectionFlags,
+            access: AccessLevel,
+        }
+        impl Connection for CaptureConn {
+            fn send_line(&mut self, text: &str) {
+                self.lines.push(text.to_string());
+            }
+            fn send(&mut self, text: &str) {
+                self.lines.push(text.to_string());
+            }
+            fn send_raw(&mut self, _bytes: &[u8]) {}
+            fn id(&self) -> &str {
+                "capture"
+            }
+            fn entity(&self) -> Option<oxide_core::Entity> {
+                self.entity
+            }
+            fn set_entity(&mut self, entity: oxide_core::Entity) {
+                self.entity = Some(entity);
+            }
+            fn disconnect(&mut self) {}
+            fn is_disconnected(&self) -> bool {
+                false
+            }
+            fn flags(&self) -> crate::connection::ConnectionFlags {
+                self.flags
+            }
+            fn set_flags(&mut self, flags: crate::connection::ConnectionFlags) {
+                self.flags = flags;
+            }
+            fn screen_width(&self) -> u16 {
+                80
+            }
+            fn set_screen_width(&mut self, _width: u16) {}
+            fn access_level(&self) -> AccessLevel {
+                self.access
+            }
+            fn set_access_level(&mut self, level: AccessLevel) {
+                self.access = level;
+            }
+            fn output_sender(&self) -> Option<crate::connection::ClientSender> {
+                None
+            }
+            fn is_in_preview(&self) -> bool {
+                false
+            }
+            fn set_in_preview(&mut self, _in_preview: bool) {}
+            fn request_preview_action(&mut self, _action: crate::connection::PreviewAction) {}
+            fn take_preview_action(&mut self) -> Option<crate::connection::PreviewAction> {
+                None
+            }
+            fn has_pending_preview_action(&self) -> bool {
+                false
+            }
+        }
+
+        fn mock_use(
+            _world: &mut World,
+            conn: &mut dyn Connection,
+            _name: &str,
+            args: &str,
+            _registry: &ConnectionRegistry,
+        ) {
+            conn.send_line(&format!("USED:{args}"));
+        }
+
+        let _guard = crate::server::TEMPLATE_TEST_LOCK.blocking_lock();
+        let mut reg = oxide_core::templates::TemplateRegistry::new();
+
+        let mut bash = oxide_core::SkillDef::new(
+            "bash",
+            "Bash",
+            "Slam target.",
+            oxide_core::SkillType::Combat,
+        );
+        bash.cost = oxide_core::ResourceCost::Stamina(5);
+        reg.skills.insert("bash".into(), bash);
+
+        let mut fireball = oxide_core::SkillDef::new(
+            "fireball",
+            "Fireball",
+            "Hurl flame.",
+            oxide_core::SkillType::Magic,
+        );
+        fireball.is_spell = true;
+        fireball.cost = oxide_core::ResourceCost::Mana(10);
+        reg.skills.insert("fireball".into(), fireball);
+
+        let parry = oxide_core::SkillDef::new(
+            "parry",
+            "Parry",
+            "Deflect attacks.",
+            oxide_core::SkillType::Combat,
+        );
+        reg.skills.insert("parry".into(), parry);
+
+        let arc_reg = std::sync::Arc::new(reg);
+        if let Some(lock) = crate::server::TEMPLATES.get() {
+            let mut w = lock.write().unwrap_or_else(|e| e.into_inner());
+            *w = arc_reg;
+        } else {
+            let _ = crate::server::TEMPLATES.set(std::sync::RwLock::new(arc_reg));
+        }
+
+        let mut dispatch = CommandDispatch::new();
+        dispatch.register(Command {
+            name: "use",
+            aliases: &[],
+            access: AccessLevel::Player,
+            topic: "Abilities",
+            help: CommandHelp {
+                short: "Use a skill",
+                body: None,
+            },
+            handler: mock_use,
+        });
+
+        let mut world = World::new();
+        let mut ls = oxide_core::LearnedSkills::new();
+        ls.set_rank("bash", 50);
+        ls.set_rank("fireball", 50);
+        ls.set_rank("parry", 50);
+        let player = world.spawn((ls,));
+
+        let conn_reg = ConnectionRegistry::new();
+        let mut conn = CaptureConn {
+            entity: Some(player),
+            lines: Vec::new(),
+            flags: crate::connection::ConnectionFlags::new(),
+            access: AccessLevel::Player,
+        };
+
+        dispatch.execute(&mut world, &mut conn, "bash goblin", &conn_reg);
+        assert_eq!(conn.lines.pop().as_deref(), Some("USED:bash goblin"));
+
+        dispatch.execute(&mut world, &mut conn, "fireball goblin", &conn_reg);
+        assert_eq!(
+            conn.lines.pop().as_deref(),
+            Some("You must use 'cast' to cast that spell.")
+        );
+
+        dispatch.execute(&mut world, &mut conn, "parry", &conn_reg);
+        assert_eq!(
+            conn.lines.pop().as_deref(),
+            Some("That is a passive skill and triggers automatically.")
+        );
     }
 }

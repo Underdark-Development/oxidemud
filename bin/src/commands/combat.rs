@@ -164,7 +164,7 @@ pub fn cmd_kill(
         return;
     }
 
-    if !is_imm_plus {
+    if !is_imm_plus && !core::game_rules().combat.pvp_enabled {
         if let Ok(mut q) = world.query_one::<&core::Player>(target) {
             if q.get().is_some() {
                 conn.send_line("You cannot attack other players yet.");
@@ -471,5 +471,61 @@ mod tests {
             .effects
             .len();
         assert_eq!(remaining, 0);
+    }
+
+    #[test]
+    fn test_cmd_attack_respects_pvp_enabled_rule() {
+        use crate::commands::test_helpers::*;
+        let _guard = init_test_templates();
+        let (mut world, _void, room_a, _room_b) = test_world();
+        let (p1, mut conn, conn_reg) = test_player(&mut world, room_a);
+        let (p2, _, _) = test_player(&mut world, room_a);
+        world
+            .insert(
+                p1,
+                (
+                    core::Name("Alice".into()),
+                    core::Health::new(50),
+                    core::CombatState::NotInCombat,
+                ),
+            )
+            .unwrap();
+        world
+            .insert(
+                p2,
+                (
+                    core::Name("Bob".into()),
+                    core::Health::new(50),
+                    core::CombatState::NotInCombat,
+                ),
+            )
+            .unwrap();
+
+        oxide_server::update_templates(|reg| {
+            reg.rules.combat.pvp_enabled = false;
+        })
+        .unwrap();
+        cmd_kill(&mut world, &mut conn, "kill", "Bob", &conn_reg);
+        let blocked_lines = conn.take_lines();
+        assert!(blocked_lines
+            .iter()
+            .any(|l| l.contains("cannot attack other players")));
+
+        oxide_server::update_templates(|reg| {
+            reg.rules.combat.pvp_enabled = true;
+        })
+        .unwrap();
+        cmd_kill(&mut world, &mut conn, "kill", "Bob", &conn_reg);
+        let state = world
+            .query_one::<&core::CombatState>(p1)
+            .unwrap()
+            .get()
+            .cloned()
+            .unwrap();
+        oxide_server::update_templates(|reg| {
+            reg.rules = core::GameRules::default();
+        })
+        .unwrap();
+        assert!(matches!(state, core::CombatState::Engaged { target, .. } if target == p2));
     }
 }

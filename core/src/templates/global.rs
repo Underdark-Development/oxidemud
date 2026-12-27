@@ -5,6 +5,7 @@ static GLOBAL_TEMPLATES: OnceLock<RwLock<Option<Arc<TemplateRegistry>>>> = OnceL
 
 /// Register or replace the global template registry singleton.
 pub fn register_global_templates(templates: Arc<TemplateRegistry>) {
+    crate::set_game_rules(Arc::new(templates.rules.clone()));
     let cell = GLOBAL_TEMPLATES.get_or_init(|| RwLock::new(None));
     let mut writer = cell.write().unwrap_or_else(|e| e.into_inner());
     *writer = Some(templates);

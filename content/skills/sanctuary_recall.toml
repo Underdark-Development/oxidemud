@@ -2,6 +2,7 @@ id = "sanctuary_recall"
 name = "Sanctuary Recall"
 description = "Weave a brief tether of sacred light that returns you to the Temple of Light."
 skill_type = "magic"
+is_spell = true
 max_rank = 100
 level_requirement = 5
 cooldown_secs = 60

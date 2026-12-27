@@ -18,8 +18,21 @@ pub const CURRENT_CONFIG_VERSION: u32 = 1;
 
 /// Standard subdirectory template categories under `content/`.
 pub const SUBDIR_CATEGORIES: &[&str] = &[
-    "races", "classes", "items", "mobs", "stances", "sets", "affixes", "passives", "skills",
-    "shops", "deities", "quests", "factions", "recipes",
+    "races",
+    "classes",
+    "items",
+    "mobs",
+    "stances",
+    "sets",
+    "affixes",
+    "passives",
+    "skills",
+    "skill_groups",
+    "shops",
+    "deities",
+    "quests",
+    "factions",
+    "recipes",
 ];
 
 /// Return the current format version for a content category.
@@ -141,6 +154,7 @@ pub fn migrate_content_dir(content_path: &Path, write: bool) -> MigrationReport 
         ("weather.toml", "weather"),
         ("socials.toml", "socials"),
         ("reserved_names.toml", "reserved_names"),
+        ("rules.toml", "rules"),
     ] {
         let path = content_path.join(filename);
         if path.exists() && !is_symlink(&path) {

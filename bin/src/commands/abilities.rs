@@ -187,6 +187,25 @@ pub fn cmd_craft(
     }
 }
 
+fn parse_quoted_or_first_token(input: &str) -> Option<(&str, &str)> {
+    let trimmed = input.trim_start();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(quote) = trimmed.chars().next().filter(|&c| c == '\'' || c == '"') {
+        let rest = &trimmed[quote.len_utf8()..];
+        if let Some(end_idx) = rest.find(quote) {
+            let token = &rest[..end_idx];
+            let after = rest[end_idx + quote.len_utf8()..].trim_start();
+            return Some((token, after));
+        }
+    }
+    match trimmed.split_once(char::is_whitespace) {
+        Some((tok, rest)) => Some((tok, rest.trim())),
+        None => Some((trimmed, "")),
+    }
+}
+
 pub fn cmd_use(
     world: &mut World,
     conn: &mut dyn Connection,
@@ -210,16 +229,15 @@ pub fn cmd_use(
         }
     };
 
-    let mut parts = args.split_whitespace();
-    let skill_input = match parts.next() {
-        Some(s) => s,
+    let (skill_input, remaining_args) = match parse_quoted_or_first_token(args) {
+        Some(pair) => pair,
         None => {
             conn.send_line("Use what skill?");
             return;
         }
     };
 
-    let target_arg = parts.next();
+    let target_arg = remaining_args.split_whitespace().next();
 
     let skill_id = match templates.resolve_skill(skill_input, None) {
         Ok(id) => id,
@@ -245,6 +263,33 @@ pub fn cmd_use(
         }
     };
 
+    if skill_def.is_spell {
+        conn.send_line("That is a spell! Use 'cast' instead.");
+        return;
+    }
+
+    if skill_def.is_passive() {
+        conn.send_line("That is a passive skill and triggers automatically.");
+        return;
+    }
+
+    execute_skill_or_spell(
+        world, conn, entity, &templates, skill_def, target_arg, args, registry, false,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn execute_skill_or_spell(
+    world: &mut World,
+    conn: &mut dyn Connection,
+    entity: core::Entity,
+    templates: &core::templates::TemplateRegistry,
+    skill_def: &core::SkillDef,
+    target_arg: Option<&str>,
+    args: &str,
+    registry: &ConnectionRegistry,
+    is_cast: bool,
+) {
     let target_entity = if let Some(target_name) = target_arg {
         let room = match get_pos_room(world, entity) {
             Some(r) => r,
@@ -328,6 +373,7 @@ pub fn cmd_use(
                 return;
             }
             if !is_imm_plus
+                && !core::game_rules().combat.pvp_enabled
                 && world
                     .query_one::<&core::Player>(t)
                     .is_ok_and(|mut q| q.get().is_some())
@@ -405,13 +451,15 @@ pub fn cmd_use(
 
     let _ = core::deduct_resource_cost(world, entity, &skill_def.cost);
 
-    conn.send_line(&format!("You use {}!", skill_def.name));
+    let verb = if is_cast { "cast" } else { "use" };
+    let verb_third = if is_cast { "casts" } else { "uses" };
+    conn.send_line(&format!("You {verb} {}!", skill_def.name));
 
     if let Ok(mut q_name) = world.query_one::<&core::Name>(entity) {
         if let Some(name) = q_name.get() {
             if let Some(room) = get_pos_room(world, entity) {
-                let msg = format!("{} uses {}!", name.0, skill_def.name);
-                let someone_msg = format!("Someone uses {}!", skill_def.name);
+                let msg = format!("{} {verb_third} {}!", name.0, skill_def.name);
+                let someone_msg = format!("Someone {verb_third} {}!", skill_def.name);
                 registry.broadcast_to_room_perceived(
                     world,
                     room,
@@ -432,7 +480,7 @@ pub fn cmd_use(
                 Some(target_ent)
             };
             let msgs =
-                core::apply_skill_def_effect(world, entity, eff_target, skill_def, &templates);
+                core::apply_skill_def_effect(world, entity, eff_target, skill_def, templates);
             for msg in msgs {
                 conn.send_line(&msg);
             }
@@ -504,15 +552,30 @@ pub fn cmd_use(
             let _ = world.insert(entity, (cd_comp, core::Dirty));
         }
     }
+
+    if let Some(new_rank) = core::try_improve_skill_on_use(world, entity, skill_def, true) {
+        conn.send_line(&format!(
+            "You have become better at {}! ({}%)",
+            skill_def.name, new_rank
+        ));
+    }
 }
 
 pub fn cmd_cast(
     world: &mut World,
     conn: &mut dyn Connection,
-    name: &str,
+    _name: &str,
     args: &str,
     registry: &ConnectionRegistry,
 ) {
+    let entity = match conn.entity() {
+        Some(e) => e,
+        None => {
+            conn.send_line("You have no form.");
+            return;
+        }
+    };
+
     let templates = match oxide_server::get_templates() {
         Some(t) => t,
         None => {
@@ -521,10 +584,8 @@ pub fn cmd_cast(
         }
     };
 
-    let trimmed_args = args.trim_start();
-    let (skill_input, remaining_args) = match trimmed_args.split_once(char::is_whitespace) {
-        Some((skill, rest)) => (skill, rest.trim()),
-        None if !trimmed_args.is_empty() => (trimmed_args, ""),
+    let (skill_input, remaining_args) = match parse_quoted_or_first_token(args) {
+        Some(pair) => pair,
         None => {
             conn.send_line("Cast what spell?");
             return;
@@ -533,51 +594,48 @@ pub fn cmd_cast(
 
     let dynamic_spell = core::with_dynamic_skills(|reg| reg.find_spell(skill_input).cloned());
     if let Some(spell) = dynamic_spell {
-        if let Some(entity) = conn.entity() {
-            if core::is_void_isolated(world, entity) {
-                conn.send_line("You cannot do that right now");
-                return;
-            }
-            if let Ok(mut q_state) = world.query_one::<&core::PlayerState>(entity) {
-                if let Some(ps) = q_state.get() {
-                    match ps {
-                        core::PlayerState::Dead
-                        | core::PlayerState::Resting(core::RestState::Dead) => {
-                            conn.send_line("You cannot do that while dead.");
-                            return;
-                        }
-                        core::PlayerState::Stunned { .. } => {
-                            conn.send_line("You are stunned!");
-                            return;
-                        }
-                        core::PlayerState::Casting { .. } => {
-                            conn.send_line("You are already casting a spell.");
-                            return;
-                        }
-                        core::PlayerState::Resting(
-                            core::RestState::Sleeping | core::RestState::Unconscious,
-                        ) => {
-                            conn.send_line("You cannot do that while sleeping or unconscious.");
-                            return;
-                        }
-                        _ => {}
+        if core::is_void_isolated(world, entity) {
+            conn.send_line("You cannot do that right now");
+            return;
+        }
+        if let Ok(mut q_state) = world.query_one::<&core::PlayerState>(entity) {
+            if let Some(ps) = q_state.get() {
+                match ps {
+                    core::PlayerState::Dead | core::PlayerState::Resting(core::RestState::Dead) => {
+                        conn.send_line("You cannot do that while dead.");
+                        return;
                     }
+                    core::PlayerState::Stunned { .. } => {
+                        conn.send_line("You are stunned!");
+                        return;
+                    }
+                    core::PlayerState::Casting { .. } => {
+                        conn.send_line("You are already casting a spell.");
+                        return;
+                    }
+                    core::PlayerState::Resting(
+                        core::RestState::Sleeping | core::RestState::Unconscious,
+                    ) => {
+                        conn.send_line("You cannot do that while sleeping or unconscious.");
+                        return;
+                    }
+                    _ => {}
                 }
             }
-            if let Err(msg) = oxide_server::check_command_restrictions(
-                world,
-                entity,
-                None,
-                false,
-                &spell.restrictions,
-            ) {
-                conn.send_line(&msg);
-                return;
-            }
-            if let Some(bridge) = core::get_scripting_bridge() {
-                let _ = bridge.execute_script_skill(&spell.script, entity, remaining_args, world);
-                return;
-            }
+        }
+        if let Err(msg) = oxide_server::check_command_restrictions(
+            world,
+            entity,
+            None,
+            false,
+            &spell.restrictions,
+        ) {
+            conn.send_line(&msg);
+            return;
+        }
+        if let Some(bridge) = core::get_scripting_bridge() {
+            let _ = bridge.execute_script_skill(&spell.script, entity, remaining_args, world);
+            return;
         }
     }
 
@@ -605,12 +663,15 @@ pub fn cmd_cast(
         }
     };
 
-    if !matches!(skill_def.skill_type, core::SkillType::Magic) {
-        conn.send_line("That is not a magic spell! Use 'use' instead.");
+    if !skill_def.is_spell {
+        conn.send_line("That is not a spell! Use the skill directly instead.");
         return;
     }
 
-    cmd_use(world, conn, name, args, registry);
+    let target_arg = remaining_args.split_whitespace().next();
+    execute_skill_or_spell(
+        world, conn, entity, &templates, skill_def, target_arg, args, registry, true,
+    );
 }
 
 struct ConsumeRequest {
@@ -1585,10 +1646,10 @@ mod tests {
             core::Npc::new("goblin"),
         ));
 
-        cmd_use(
+        cmd_cast(
             &mut world,
             &mut conn,
-            "use",
+            "cast",
             "scroll_fireball Goblin",
             &conn_reg,
         );
@@ -1596,7 +1657,7 @@ mod tests {
         let lines = conn.take_lines();
         assert!(lines
             .iter()
-            .any(|l| l.contains("You use Scroll of Fireball!")));
+            .any(|l| l.contains("You cast Scroll of Fireball!")));
 
         let mut mob_hp = world.query_one::<&core::Health>(mob).unwrap();
         assert!(mob_hp.get().unwrap().current < 50);
@@ -1637,7 +1698,7 @@ mod tests {
         );
 
         let lines = conn.take_lines();
-        assert!(lines.iter().any(|l| l.contains("You use Fireball!")));
+        assert!(lines.iter().any(|l| l.contains("You cast Fireball!")));
 
         let mut mob_hp = world.query_one::<&core::Health>(mob).unwrap();
         assert!(mob_hp.get().unwrap().current < 100);
@@ -1721,7 +1782,7 @@ mod tests {
             &conn_reg,
         );
         let lines = conn.take_lines();
-        assert!(lines.iter().any(|l| l.contains("You use Fireball!")));
+        assert!(lines.iter().any(|l| l.contains("You cast Fireball!")));
         assert!(
             world
                 .query_one::<&core::Health>(mob)
@@ -1772,10 +1833,10 @@ mod tests {
         ));
         let _ = other_player;
 
-        cmd_use(
+        cmd_cast(
             &mut world,
             &mut conn,
-            "use",
+            "cast",
             "spell_fireball Bob",
             &conn_reg,
         );
@@ -1794,10 +1855,10 @@ mod tests {
         world
             .insert(room_a, (core::RoomFlags(core::ROOM_SAFE),))
             .unwrap();
-        cmd_use(
+        cmd_cast(
             &mut world,
             &mut conn,
-            "use",
+            "cast",
             "spell_fireball Goblin",
             &conn_reg,
         );
@@ -1821,7 +1882,7 @@ mod tests {
             )
             .unwrap();
 
-        cmd_use(&mut world, &mut conn, "use", "slow_heal", &conn_reg);
+        cmd_cast(&mut world, &mut conn, "cast", "slow_heal", &conn_reg);
         let lines = conn.take_lines();
         assert!(lines.iter().any(|l| l.contains("You begin casting")));
 
@@ -2221,5 +2282,84 @@ mod tests {
         cmd_quaff(&mut world, &mut conn, "quaff", "potion", &conn_reg);
         let lines = conn.take_lines();
         assert!(lines.iter().any(|l| l.contains("stunned")));
+    }
+
+    #[test]
+    fn test_cmd_cast_quoted_and_strict_skill_spell_separation() {
+        let _guard = init_test_templates();
+        oxide_server::update_templates(|reg| {
+            let mut mm = core::SkillDef::new(
+                "magic_missile",
+                "Magic Missile",
+                "Arcane bolt.",
+                core::SkillType::Magic,
+            );
+            mm.is_spell = true;
+            mm.cost = core::ResourceCost::Mana(5);
+            mm.targeting = core::Targeting::Single { range: 1 };
+            mm.effect = Some(core::EffectTemplate::Damage { dice: "1d4".into() });
+            reg.skills.insert("magic_missile".into(), mm);
+
+            let mut bash =
+                core::SkillDef::new("bash", "Bash", "Heavy slam.", core::SkillType::Combat);
+            bash.is_spell = false;
+            bash.cost = core::ResourceCost::Stamina(5);
+            bash.targeting = core::Targeting::Single { range: 1 };
+            bash.effect = Some(core::EffectTemplate::Damage { dice: "1d4".into() });
+            reg.skills.insert("bash".into(), bash);
+
+            let passive =
+                core::SkillDef::new("parry", "Parry", "Auto parry.", core::SkillType::Combat);
+            reg.skills.insert("parry".into(), passive);
+        })
+        .unwrap();
+
+        let (mut world, _void, room_a, _room_b) = test_world();
+        let (player, mut conn, conn_reg) = test_player(&mut world, room_a);
+        let mut ls = core::LearnedSkills::new();
+        ls.set_rank("magic_missile", 50);
+        ls.set_rank("bash", 50);
+        ls.set_rank("parry", 50);
+        world
+            .insert(player, (ls, core::Mana::new(50), core::Stamina::new(50)))
+            .unwrap();
+        let _mob = world.spawn((
+            core::Position::new(room_a),
+            core::Name::new("Goblin"),
+            core::Health::new(50),
+            core::Npc::new("goblin"),
+        ));
+
+        // Quoted multi-word spell works with cmd_cast
+        cmd_cast(
+            &mut world,
+            &mut conn,
+            "cast",
+            "'magic missile' goblin",
+            &conn_reg,
+        );
+        let lines = conn.take_lines();
+        assert!(lines.iter().any(|l| l.contains("You cast Magic Missile!")));
+
+        // cmd_cast rejects non-spell skill
+        cmd_cast(&mut world, &mut conn, "cast", "bash goblin", &conn_reg);
+        let lines = conn.take_lines();
+        assert!(lines.iter().any(|l| l.contains("not a spell")));
+
+        // cmd_use rejects spell
+        cmd_use(
+            &mut world,
+            &mut conn,
+            "use",
+            "magic_missile goblin",
+            &conn_reg,
+        );
+        let lines = conn.take_lines();
+        assert!(lines.iter().any(|l| l.contains("That is a spell")));
+
+        // cmd_use rejects passive skill
+        cmd_use(&mut world, &mut conn, "use", "parry", &conn_reg);
+        let lines = conn.take_lines();
+        assert!(lines.iter().any(|l| l.contains("passive skill")));
     }
 }

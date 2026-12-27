@@ -57,6 +57,13 @@ pub enum CharacterCreateSubstate {
         selected: Vec<String>,
         slots: u8,
     },
+    SkillCustomizeChoice,
+    SkillGroupCustomize {
+        selected_groups: Vec<String>,
+        selected_skills: Vec<String>,
+        cp_budget: u16,
+        cp_spent: u16,
+    },
     AppearanceMenu,
     AppearanceHeight,
     AppearanceWeight,

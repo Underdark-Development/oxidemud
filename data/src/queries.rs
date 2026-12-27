@@ -1890,6 +1890,31 @@ pub fn load_learned_recipes_component(
     }
 }
 
+pub fn save_learned_groups_component(
+    conn: &Connection,
+    entity_id: i64,
+    json: &str,
+) -> Result<(), rusqlite::Error> {
+    conn.execute(
+        "INSERT OR REPLACE INTO components_learned_groups (entity_id, groups_json) VALUES (?1, ?2)",
+        params![entity_id, json],
+    )?;
+    Ok(())
+}
+
+pub fn load_learned_groups_component(
+    conn: &Connection,
+    entity_id: i64,
+) -> Result<Option<String>, rusqlite::Error> {
+    let mut stmt =
+        conn.prepare("SELECT groups_json FROM components_learned_groups WHERE entity_id = ?1")?;
+    let mut rows = stmt.query(params![entity_id])?;
+    match rows.next()? {
+        Some(row) => Ok(Some(row.get(0)?)),
+        None => Ok(None),
+    }
+}
+
 pub fn save_channel_prefs(
     conn: &Connection,
     entity_id: i64,
@@ -3050,5 +3075,16 @@ mod tests {
         )
         .unwrap_err();
         assert!(is_unique_constraint_error(&char_dup_err));
+    }
+
+    #[test]
+    fn test_learned_groups_round_trip() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch(crate::schema::SCHEMA).unwrap();
+        let eid = insert_entity(&conn, "player").unwrap();
+        let json = r#"{"groups":["basics","combat"],"standalone_skills":["meditation"],"creation_points":7}"#;
+        save_learned_groups_component(&conn, eid, json).unwrap();
+        let loaded = load_learned_groups_component(&conn, eid).unwrap();
+        assert_eq!(loaded.as_deref(), Some(json));
     }
 }

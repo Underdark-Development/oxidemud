@@ -834,11 +834,12 @@ pub async fn get_skill(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) ->
     };
     match registry.skills.get(&p.id) {
             Some(s) => format!(
-                "id: {}\nname: {}\ndescription: {}\nskill_type: {:?}\nmax_rank: {}\nlevel_requirement: {}\ncooldown_secs: {}\ncast_time_ms: {}\ntargeting: {:?}\ncost: {:?}\nallowed_classes: {:?}\nallowed_races: {:?}\nrequires_skill: {}\nmust_train: {}",
-                p.id, s.name, s.description, s.skill_type, s.max_rank,
+                "id: {}\nname: {}\ndescription: {}\nskill_type: {:?}\nis_spell: {}\nmax_rank: {}\nlevel_requirement: {}\ncooldown_secs: {}\ncast_time_ms: {}\ntargeting: {:?}\ncost: {:?}\nallowed_classes: {:?}\nallowed_races: {:?}\nrequires_skill: {}\nmust_train: {}\nclass_levels: {:?}\nclass_costs: {:?}",
+                p.id, s.name, s.description, s.skill_type, s.is_spell, s.max_rank,
                 s.level_requirement, s.cooldown_secs, s.cast_time_ms, s.targeting, s.cost,
                 s.allowed_classes, s.allowed_races,
                 s.requires_skill.as_deref().unwrap_or("none"), s.must_train,
+                s.class_levels, s.class_costs,
             ),
             None => format!("Error: skill '{}' not found", p.id),
         }
@@ -862,6 +863,62 @@ pub async fn create_skill(
 pub async fn delete_skill(ctx: &HandlerContext<'_>, params: Parameters<DeleteIdParam>) -> String {
     let p = params.0;
     crate::crud::delete(ctx, &p.id, p.confirm, "skills", "skill").await
+}
+
+pub async fn list_skill_groups(ctx: &HandlerContext<'_>) -> String {
+    crate::crud::list(ctx, "Skill Groups", |r| {
+        r.skill_groups
+            .iter()
+            .map(|(k, v)| (k.clone(), v.name.clone()))
+            .collect()
+    })
+    .await
+}
+
+pub async fn get_skill_group(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -> String {
+    let p = params.0;
+    let (registry, _file_map) = match ctx.load().await {
+        Ok(v) => v,
+        Err(e) => return format!("Error: {e}"),
+    };
+    match registry.skill_groups.get(&p.id) {
+        Some(g) => {
+            let mut out = format!(
+                "id: {}\nname: {}\nkind: {:?}\ndescription: {}\nclass_costs: {:?}\nentries:",
+                p.id, g.name, g.kind, g.description, g.class_costs
+            );
+            for e in &g.entries {
+                out.push_str(&format!(
+                    "\n  - {} (level {}, starting_rank {}, class_levels {:?})",
+                    e.skill_id, e.level, e.starting_rank, e.class_levels
+                ));
+            }
+            out
+        }
+        None => format!("Error: skill group '{}' not found", p.id),
+    }
+}
+
+pub async fn create_skill_group(
+    ctx: &HandlerContext<'_>,
+    params: Parameters<CreateEntityParams>,
+) -> String {
+    let p = params.0;
+    let name = p.name.unwrap_or_else(|| p.id.clone());
+    let group = oxide_core::templates::SkillGroupDef::new(
+        p.id.clone(),
+        name,
+        oxide_core::templates::SkillGroupKind::SkillGroup,
+    );
+    crate::crud::create(ctx, &p.id, "skill_groups", "skill_group", group).await
+}
+
+pub async fn delete_skill_group(
+    ctx: &HandlerContext<'_>,
+    params: Parameters<DeleteIdParam>,
+) -> String {
+    let p = params.0;
+    crate::crud::delete(ctx, &p.id, p.confirm, "skill_groups", "skill_group").await
 }
 
 pub async fn list_races(ctx: &HandlerContext<'_>) -> String {
@@ -949,11 +1006,13 @@ pub async fn get_class(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) ->
     };
     match registry.classes.get(&p.id) {
             Some(c) => format!(
-                "id: {}\nname: {}\ndescription: {}\nprestige: {}\nhit_die: {}\nbab: {}\nfort_save: {}\nref_save: {}\nwill_save: {}\nallowed_races: {:?}\nallowed_alignments: {:?}\nauto_skills: {:?}\nstarting_skill_slots: {}\ndeity_policy: {:?}",
+                "id: {}\nname: {}\ndescription: {}\nprestige: {}\nhit_die: {}\nbab: {}\nfort_save: {}\nref_save: {}\nwill_save: {}\nallowed_races: {:?}\nallowed_alignments: {:?}\nauto_skills: {:?}\nstarting_skill_slots: {}\ndeity_policy: {:?}\nbase_groups: {:?}\ndefault_groups: {:?}\nallowed_groups: {:?}\ndefault_skills: {:?}\ncreation_points: {}",
                 p.id, c.name, c.description, c.prestige, c.hit_die,
                 c.bab, c.fort_save, c.ref_save, c.will_save,
                 c.allowed_races, c.allowed_alignments, c.auto_skills,
                 c.starting_skill_slots, c.deity_policy,
+                c.base_groups, c.default_groups, c.allowed_groups,
+                c.default_skills, c.creation_points,
             ),
             None => format!("Error: class '{}' not found", p.id),
         }
@@ -986,6 +1045,11 @@ pub async fn create_class(
         starting_items: Vec::new(),
         starting_gold: oxide_core::templates::WalletAmount::default(),
         deity_policy: oxide_core::templates::DeityPolicy::Any,
+        base_groups: Vec::new(),
+        default_groups: Vec::new(),
+        allowed_groups: Vec::new(),
+        default_skills: Vec::new(),
+        creation_points: 40,
     };
     crate::crud::create(ctx, &p.id, "classes", "class", class).await
 }
@@ -993,4 +1057,59 @@ pub async fn create_class(
 pub async fn delete_class(ctx: &HandlerContext<'_>, params: Parameters<DeleteIdParam>) -> String {
     let p = params.0;
     crate::crud::delete(ctx, &p.id, p.confirm, "classes", "class").await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    #[tokio::test]
+    async fn test_skill_group_crud_round_trip() {
+        let dir = std::env::temp_dir().join(format!(
+            "oxide_mcp_skill_group_test_{}_{}",
+            std::process::id(),
+            fastrand::u64(..)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pool = Arc::new(tokio::sync::Mutex::new(None));
+        let url = None;
+        let key = None;
+        let ctx = HandlerContext::new(&dir, &url, &key, &pool);
+
+        let created = create_skill_group(
+            &ctx,
+            Parameters(CreateEntityParams {
+                id: "combat".into(),
+                name: Some("Combat".into()),
+            }),
+        )
+        .await;
+        assert_eq!(created, "Created skill_group 'combat'");
+
+        let listed = list_skill_groups(&ctx).await;
+        assert!(listed.contains("combat: Combat"));
+
+        let got = get_skill_group(
+            &ctx,
+            Parameters(IdParam {
+                id: "combat".into(),
+            }),
+        )
+        .await;
+        assert!(got.contains("id: combat"));
+        assert!(got.contains("name: Combat"));
+
+        let deleted = delete_skill_group(
+            &ctx,
+            Parameters(DeleteIdParam {
+                id: "combat".into(),
+                confirm: true,
+            }),
+        )
+        .await;
+        assert_eq!(deleted, "Deleted skill_group 'combat'");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

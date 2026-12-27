@@ -19,6 +19,6 @@ pub use creation::{
     handle_character_create_deity_state, handle_character_create_gender_state,
     handle_character_create_name_state, handle_character_create_race_state,
     handle_character_select_state, handle_description_state, handle_point_buy_state,
-    handle_roll_state, handle_skill_selection_state, handle_spawn_select_state,
-    handle_standard_array_state,
+    handle_roll_state, handle_skill_customize_choice_state, handle_skill_group_customize_state,
+    handle_skill_selection_state, handle_spawn_select_state, handle_standard_array_state,
 };

@@ -330,12 +330,19 @@ impl DynamicSkillRegistry {
 
 static DYNAMIC_SKILLS: OnceLock<RwLock<DynamicSkillRegistry>> = OnceLock::new();
 
-const MAX_DYNAMIC_SKILLS: usize = 128;
-
 pub fn register_dynamic_skill(skill: ScriptSkill) {
+    if crate::is_builtin_skill_id(&skill.id)
+        || skill
+            .command
+            .as_deref()
+            .is_some_and(crate::is_builtin_skill_id)
+    {
+        return;
+    }
+    let max_dynamic = crate::game_rules().skills.max_dynamic_skills;
     let registry = DYNAMIC_SKILLS.get_or_init(|| RwLock::new(DynamicSkillRegistry::new()));
     let mut writer = registry.write().unwrap_or_else(|e| e.into_inner());
-    if !writer.skills.contains_key(&skill.id) && writer.skills.len() >= MAX_DYNAMIC_SKILLS {
+    if !writer.skills.contains_key(&skill.id) && writer.skills.len() >= max_dynamic {
         return;
     }
     writer.register(skill);

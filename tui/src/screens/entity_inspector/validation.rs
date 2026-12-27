@@ -625,6 +625,19 @@ pub(super) fn try_parse_category(
             std::collections::HashMap<String, oxide_core::templates::SocialDef>,
         >(content)
         .map(|_| ()),
+        "rules" => toml::from_str::<oxide_core::GameRules>(content).and_then(|r| {
+            let errs = r.validate();
+            if errs.is_empty() {
+                Ok(())
+            } else {
+                let msg = errs
+                    .into_iter()
+                    .map(|(k, m)| format!("{k}: {m}"))
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                Err(serde::de::Error::custom(msg))
+            }
+        }),
         "weather" => toml::from_str::<oxide_core::templates::WeatherConfig>(content).map(|_| ()),
         "reserved_names" => {
             toml::from_str::<oxide_core::templates::ReservedNamesConfig>(content).map(|_| ())
@@ -688,6 +701,19 @@ pub(super) fn try_parse_category_versioned(
             std::collections::HashMap<String, oxide_core::templates::SocialDef>,
         >(category, content)
         .map(|_| ()),
+        "rules" => parse_versioned_toml::<oxide_core::GameRules>(category, content).and_then(|r| {
+            let errs = r.validate();
+            if errs.is_empty() {
+                Ok(())
+            } else {
+                let msg = errs
+                    .into_iter()
+                    .map(|(k, m)| format!("{k}: {m}"))
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                Err(msg)
+            }
+        }),
         "weather" => {
             parse_versioned_toml::<oxide_core::templates::WeatherConfig>(category, content)
                 .map(|_| ())
@@ -720,6 +746,7 @@ pub(super) fn category_type_label(category: &str) -> Option<&'static str> {
         "rooms" => Some("RoomTemplate"),
         "shops" => Some("ShopTemplate"),
         "deities" => Some("DeityTemplate"),
+        "rules" => Some("GameRules"),
         "socials" => Some("socials.toml"),
         "weather" => Some("WeatherConfig"),
         "reserved_names" => Some("ReservedNamesConfig"),

@@ -228,6 +228,7 @@ pub struct TemplateRegistry {
     pub passives: HashMap<String, PassiveDef>,
     pub areas: HashMap<String, AreaTemplate>,
     pub skills: HashMap<String, SkillDef>,
+    pub skill_groups: HashMap<String, SkillGroupDef>,
     pub shops: HashMap<String, ShopTemplate>,
     pub deities: HashMap<String, DeityTemplate>,
     pub quests: HashMap<String, QuestDef>,
@@ -236,6 +237,7 @@ pub struct TemplateRegistry {
     pub socials: HashMap<String, SocialDef>,
     pub weather: Option<WeatherConfig>,
     pub reserved_names: ReservedNamesConfig,
+    pub rules: crate::GameRules,
     pub indices: DerivedIndices,
 }
 
@@ -247,6 +249,17 @@ impl TemplateRegistry {
     /// Validate all templates and return any errors found.
     pub fn validate(&self) -> Vec<ValidationError> {
         let mut errors = Vec::new();
+        let max_level = self.rules.progression.max_level;
+
+        // Validate world gameplay rules (content/rules.toml)
+        for (field, message) in self.rules.validate() {
+            errors.push(ValidationError {
+                template_type: "rules",
+                template_id: "rules".into(),
+                field,
+                message,
+            });
+        }
 
         // Validate race ↔ class cross-references
         for (id, race) in &self.races {
@@ -292,7 +305,7 @@ impl TemplateRegistry {
                 ("skill_pool", &class.skill_pool),
             ] {
                 for skill_id in skill_list {
-                    let Some(skill) = self.skills.get(skill_id) else {
+                    let Some(skill) = self.get_skill(skill_id) else {
                         errors.push(ValidationError {
                             template_type: "class",
                             template_id: id.clone(),
@@ -314,6 +327,62 @@ impl TemplateRegistry {
                             ),
                         });
                     }
+                }
+            }
+
+            // ROM 2.4 skill group references
+            for (field, group_list) in [
+                ("base_groups", &class.base_groups),
+                ("default_groups", &class.default_groups),
+                ("allowed_groups", &class.allowed_groups),
+            ] {
+                for group_id in group_list {
+                    if !self.skill_groups.contains_key(group_id) {
+                        errors.push(ValidationError {
+                            template_type: "class",
+                            template_id: id.clone(),
+                            field: field.into(),
+                            message: format!("references unknown skill group: {group_id}"),
+                        });
+                    }
+                }
+            }
+            if !class.allowed_groups.is_empty() {
+                for group_id in &class.default_groups {
+                    if !class.allowed_groups.iter().any(|g| g == group_id) {
+                        errors.push(ValidationError {
+                            template_type: "class",
+                            template_id: id.clone(),
+                            field: "default_groups".into(),
+                            message: format!(
+                                "includes group '{group_id}' which is not listed in allowed_groups"
+                            ),
+                        });
+                    }
+                }
+            }
+            for skill_id in &class.default_skills {
+                let Some(skill) = self.get_skill(skill_id) else {
+                    errors.push(ValidationError {
+                        template_type: "class",
+                        template_id: id.clone(),
+                        field: "default_skills".into(),
+                        message: format!("references unknown skill: {skill_id}"),
+                    });
+                    continue;
+                };
+                if !skill.allowed_classes.is_empty()
+                    && !skill.allowed_classes.iter().any(|c| c == id)
+                {
+                    errors.push(ValidationError {
+                        template_type: "class",
+                        template_id: id.clone(),
+                        field: "default_skills".into(),
+                        message: format!(
+                            "includes skill '{skill_id}', whose allowed_classes {:?} excludes '{id}'",
+                            skill.allowed_classes
+                        ),
+                    });
                 }
             }
 
@@ -535,6 +604,15 @@ impl TemplateRegistry {
 
         // Validate skills
         for (id, skill) in &self.skills {
+            if crate::is_builtin_skill_id(id) || crate::is_builtin_skill_id(&skill.id) {
+                errors.push(ValidationError {
+                    template_type: "skill",
+                    template_id: id.clone(),
+                    field: "id".into(),
+                    message: "skill 'recall' is a built-in engine skill and cannot be overridden"
+                        .into(),
+                });
+            }
             for class_id in &skill.allowed_classes {
                 if !self.classes.contains_key(class_id) {
                     errors.push(ValidationError {
@@ -565,6 +643,110 @@ impl TemplateRegistry {
                         field: "effect.stat".into(),
                         message: format_invalid_stat_msg(stat),
                     });
+                }
+            }
+            for (class_id, &lvl) in &skill.class_levels {
+                if !self.classes.contains_key(class_id) {
+                    errors.push(ValidationError {
+                        template_type: "skill",
+                        template_id: id.clone(),
+                        field: "class_levels".into(),
+                        message: format!("references unknown class: {class_id}"),
+                    });
+                }
+                if lvl == 0 || lvl > max_level {
+                    errors.push(ValidationError {
+                        template_type: "skill",
+                        template_id: id.clone(),
+                        field: format!("class_levels.{class_id}"),
+                        message: format!("unlock level {lvl} must be between 1 and {max_level}"),
+                    });
+                }
+            }
+            for class_id in skill.class_costs.keys() {
+                if !self.classes.contains_key(class_id) {
+                    errors.push(ValidationError {
+                        template_type: "skill",
+                        template_id: id.clone(),
+                        field: "class_costs".into(),
+                        message: format!("references unknown class: {class_id}"),
+                    });
+                }
+            }
+        }
+
+        // Validate skill groups (ROM 2.4)
+        for (id, group) in &self.skill_groups {
+            for class_id in group.class_costs.keys() {
+                if !self.classes.contains_key(class_id) {
+                    errors.push(ValidationError {
+                        template_type: "skill_group",
+                        template_id: id.clone(),
+                        field: "class_costs".into(),
+                        message: format!("references unknown class: {class_id}"),
+                    });
+                }
+            }
+            for (idx, entry) in group.entries.iter().enumerate() {
+                let skill = self.get_skill(&entry.skill_id);
+                if skill.is_none() {
+                    errors.push(ValidationError {
+                        template_type: "skill_group",
+                        template_id: id.clone(),
+                        field: format!("entries[{idx}].skill_id"),
+                        message: format!("references unknown skill: {}", entry.skill_id),
+                    });
+                }
+                if entry.level == 0 || entry.level > max_level {
+                    errors.push(ValidationError {
+                        template_type: "skill_group",
+                        template_id: id.clone(),
+                        field: format!("entries[{idx}].level"),
+                        message: format!(
+                            "unlock level {} must be between 1 and {max_level}",
+                            entry.level
+                        ),
+                    });
+                }
+                if entry.starting_rank == 0 {
+                    errors.push(ValidationError {
+                        template_type: "skill_group",
+                        template_id: id.clone(),
+                        field: format!("entries[{idx}].starting_rank"),
+                        message: "starting_rank must be at least 1".into(),
+                    });
+                } else if let Some(s) = skill {
+                    if entry.starting_rank > s.max_rank {
+                        errors.push(ValidationError {
+                            template_type: "skill_group",
+                            template_id: id.clone(),
+                            field: format!("entries[{idx}].starting_rank"),
+                            message: format!(
+                                "starting_rank {} exceeds skill '{}' max_rank {}",
+                                entry.starting_rank, entry.skill_id, s.max_rank
+                            ),
+                        });
+                    }
+                }
+                for (class_id, &lvl) in &entry.class_levels {
+                    if !self.classes.contains_key(class_id) {
+                        errors.push(ValidationError {
+                            template_type: "skill_group",
+                            template_id: id.clone(),
+                            field: format!("entries[{idx}].class_levels"),
+                            message: format!("references unknown class: {class_id}"),
+                        });
+                    }
+                    if lvl == 0 || lvl > max_level {
+                        errors.push(ValidationError {
+                            template_type: "skill_group",
+                            template_id: id.clone(),
+                            field: format!("entries[{idx}].class_levels.{class_id}"),
+                            message: format!(
+                                "unlock level {lvl} must be between 1 and {max_level}"
+                            ),
+                        });
+                    }
                 }
             }
         }
@@ -1671,7 +1853,58 @@ impl TemplateRegistry {
     // ── Skill helpers ──
 
     pub fn get_skill(&self, id: &str) -> Option<&SkillDef> {
+        if crate::is_builtin_skill_id(id) {
+            return Some(crate::builtin_recall_skill());
+        }
         self.skills.get(id)
+    }
+
+    pub fn get_skill_group(&self, id: &str) -> Option<&SkillGroupDef> {
+        self.skill_groups.get(id)
+    }
+
+    pub fn resolve_skill_group(
+        &self,
+        input: &str,
+        pool: Option<&[String]>,
+    ) -> Result<String, SkillResolveError> {
+        let input_lower = input.to_lowercase();
+
+        let candidates: Vec<&SkillGroupDef> = if let Some(pool) = pool {
+            pool.iter()
+                .filter_map(|id| self.skill_groups.get(id.as_str()))
+                .collect()
+        } else {
+            self.skill_groups.values().collect()
+        };
+
+        for group in &candidates {
+            if group.id.to_lowercase() == input_lower || group.name.to_lowercase() == input_lower {
+                return Ok(group.id.clone());
+            }
+        }
+
+        let mut matches: Vec<&SkillGroupDef> = Vec::new();
+        let mut seen_ids = std::collections::HashSet::new();
+        for group in candidates {
+            if seen_ids.insert(group.id.as_str())
+                && (group.id.to_lowercase().starts_with(&input_lower)
+                    || group.name.to_lowercase().starts_with(&input_lower))
+            {
+                matches.push(group);
+            }
+        }
+
+        match matches.len() {
+            0 => Err(SkillResolveError::NotFound),
+            1 => Ok(matches[0].id.clone()),
+            _ => Err(SkillResolveError::Multiple(
+                matches
+                    .into_iter()
+                    .map(|g| (g.id.clone(), g.name.clone()))
+                    .collect(),
+            )),
+        }
     }
 
     pub fn resolve_skill(
@@ -1683,10 +1916,14 @@ impl TemplateRegistry {
 
         let candidates: Vec<&SkillDef> = if let Some(pool) = pool {
             pool.iter()
-                .filter_map(|id| self.skills.get(id.as_str()))
+                .filter_map(|id| self.get_skill(id.as_str()))
                 .collect()
         } else {
-            self.skills.values().collect()
+            let mut all: Vec<&SkillDef> = self.skills.values().collect();
+            if !all.iter().any(|s| crate::is_builtin_skill_id(&s.id)) {
+                all.push(crate::builtin_recall_skill());
+            }
+            all
         };
 
         for skill in &candidates {
@@ -1905,6 +2142,11 @@ mod tests {
             params: HashMap::new(),
             prestige: false,
             prestige_gate: None,
+            base_groups: Vec::new(),
+            default_groups: Vec::new(),
+            allowed_groups: Vec::new(),
+            default_skills: Vec::new(),
+            creation_points: 40,
         }
     }
 

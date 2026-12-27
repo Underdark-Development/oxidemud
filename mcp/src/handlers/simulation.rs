@@ -496,6 +496,8 @@ pub async fn simulate_character_creation(
             constitution: p.constitution,
             charisma: p.charisma,
             selected_skills: p.selected_skills,
+            selected_groups: p.selected_groups,
+            customize: p.customize,
         },
     ) {
         Ok(result) => result,

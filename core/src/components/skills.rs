@@ -1,5 +1,11 @@
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+
+/// Default practice cap (%) for ROM 2.4-style skill/spell groups.
+pub const PRACTICE_CAP_DEFAULT: u16 = 75;
+
+/// Default maximum proficiency (%) reachable through live use.
+pub const MAX_SKILL_RANK: u16 = 100;
 
 /// Marker component for NPC mobiles that can train skills.
 /// Attached to NPC entities spawned from mob templates with `trainer_types`.
@@ -181,6 +187,13 @@ pub struct SkillDef {
     pub script: Option<String>,
     #[serde(default)]
     pub params: HashMap<String, String>,
+
+    #[serde(default)]
+    pub is_spell: bool,
+    #[serde(default)]
+    pub class_levels: HashMap<String, u8>,
+    #[serde(default)]
+    pub class_costs: HashMap<String, u16>,
 }
 
 impl SkillDef {
@@ -195,7 +208,7 @@ impl SkillDef {
             name: name.into(),
             description: description.into(),
             skill_type,
-            max_rank: 100,
+            max_rank: MAX_SKILL_RANK,
             level_requirement: 1,
             cooldown_secs: 0,
             cast_time_ms: 0,
@@ -211,7 +224,27 @@ impl SkillDef {
             use_while_sitting: false,
             script: None,
             params: HashMap::new(),
+            is_spell: false,
+            class_levels: HashMap::new(),
+            class_costs: HashMap::new(),
         }
+    }
+
+    pub fn unlock_level_for_class(&self, class_id: &str) -> u8 {
+        self.class_levels
+            .get(class_id)
+            .copied()
+            .unwrap_or_else(|| self.level_requirement.max(1))
+    }
+
+    pub fn cp_cost_for_class(&self, class_id: &str) -> Option<u16> {
+        self.class_costs.get(class_id).copied()
+    }
+
+    pub fn is_passive(&self) -> bool {
+        self.effect.is_none()
+            && self.script.as_deref().is_none_or(str::is_empty)
+            && matches!(self.cost, ResourceCost::None)
     }
 }
 
@@ -248,6 +281,43 @@ impl LearnedSkills {
 impl Default for LearnedSkills {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// Tracks a character's chosen ROM 2.4 skill/spell groups and standalone picks.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LearnedGroups {
+    #[serde(default)]
+    pub groups: HashSet<String>,
+    #[serde(default)]
+    pub standalone_skills: HashSet<String>,
+    #[serde(default)]
+    pub creation_points: u16,
+}
+
+impl LearnedGroups {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.groups.is_empty() && self.standalone_skills.is_empty()
+    }
+
+    pub fn add_group(&mut self, id: impl Into<String>) {
+        self.groups.insert(id.into());
+    }
+
+    pub fn has_group(&self, id: &str) -> bool {
+        self.groups.contains(id)
+    }
+
+    pub fn add_standalone(&mut self, id: impl Into<String>) {
+        self.standalone_skills.insert(id.into());
+    }
+
+    pub fn has_standalone(&self, id: &str) -> bool {
+        self.standalone_skills.contains(id)
     }
 }
 

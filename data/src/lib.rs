@@ -662,10 +662,24 @@ impl Database {
             )?;
         }
 
-        if current < 33 {
+        if current < 34 {
+            // Migration 34: add components_learned_groups table for ROM 2.4 skill/spell groups
+            self.conn.execute_batch(
+                "CREATE TABLE IF NOT EXISTS components_learned_groups (
+                    entity_id INTEGER PRIMARY KEY REFERENCES entities(id) ON DELETE CASCADE,
+                    groups_json TEXT NOT NULL
+                );",
+            )?;
+            self.conn.execute(
+                "INSERT OR IGNORE INTO schema_version (version) VALUES (34)",
+                [],
+            )?;
+        }
+
+        if current < 34 {
             tracing::info!(
                 from = current,
-                to = 33,
+                to = 34,
                 "Applied SQLite database migrations"
             );
         }

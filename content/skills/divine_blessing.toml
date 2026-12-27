@@ -2,6 +2,7 @@ id = "divine_blessing"
 name = "Divine Blessing"
 description = "Invoke sacred protection that hardens your armor class for a time."
 skill_type = "magic"
+is_spell = true
 max_rank = 100
 level_requirement = 2
 cooldown_secs = 10

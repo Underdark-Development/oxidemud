@@ -347,6 +347,9 @@ pub fn init_test_templates() -> std::sync::MutexGuard<'static, ()> {
         use_while_sitting: true,
         script: None,
         params: std::collections::HashMap::new(),
+        is_spell: false,
+        class_levels: std::collections::HashMap::new(),
+        class_costs: std::collections::HashMap::new(),
     };
     registry
         .skills
@@ -373,6 +376,9 @@ pub fn init_test_templates() -> std::sync::MutexGuard<'static, ()> {
         use_while_sitting: false,
         script: None,
         params: std::collections::HashMap::new(),
+        is_spell: true,
+        class_levels: std::collections::HashMap::new(),
+        class_costs: std::collections::HashMap::new(),
     };
     registry
         .skills
@@ -399,6 +405,9 @@ pub fn init_test_templates() -> std::sync::MutexGuard<'static, ()> {
         use_while_sitting: false,
         script: None,
         params: std::collections::HashMap::new(),
+        is_spell: true,
+        class_levels: std::collections::HashMap::new(),
+        class_costs: std::collections::HashMap::new(),
     };
     registry
         .skills
@@ -411,6 +420,7 @@ pub fn init_test_templates() -> std::sync::MutexGuard<'static, ()> {
         core::SkillType::Magic,
     );
     slow_heal.cast_time_ms = 2000;
+    slow_heal.is_spell = true;
     slow_heal.effect = Some(core::EffectTemplate::Heal { dice: "2d6".into() });
     registry.skills.insert("slow_heal".into(), slow_heal);
 

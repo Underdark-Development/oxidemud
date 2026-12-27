@@ -2,6 +2,7 @@ id = "invisibility"
 name = "Invisibility"
 description = "Bend light around yourself to vanish from ordinary sight until you strike."
 skill_type = "magic"
+is_spell = true
 max_rank = 100
 level_requirement = 4
 cooldown_secs = 15

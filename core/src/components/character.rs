@@ -388,13 +388,16 @@ impl Attributes {
         constitution: u8,
         charisma: u8,
     ) -> Self {
+        let rules = crate::game_rules();
+        let min = rules.progression.attribute_min;
+        let max = rules.progression.attribute_max.max(min);
         Attributes {
-            strength: strength.clamp(Self::MIN, Self::MAX),
-            dexterity: dexterity.clamp(Self::MIN, Self::MAX),
-            intelligence: intelligence.clamp(Self::MIN, Self::MAX),
-            wisdom: wisdom.clamp(Self::MIN, Self::MAX),
-            constitution: constitution.clamp(Self::MIN, Self::MAX),
-            charisma: charisma.clamp(Self::MIN, Self::MAX),
+            strength: strength.clamp(min, max),
+            dexterity: dexterity.clamp(min, max),
+            intelligence: intelligence.clamp(min, max),
+            wisdom: wisdom.clamp(min, max),
+            constitution: constitution.clamp(min, max),
+            charisma: charisma.clamp(min, max),
         }
     }
 }
@@ -407,6 +410,10 @@ impl Default for Attributes {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Level(pub u8);
+
+impl Level {
+    pub const MAX: u8 = 50;
+}
 
 impl Default for Level {
     fn default() -> Self {
@@ -591,19 +598,42 @@ impl From<&str> for Name {
 }
 
 impl Experience {
+    pub fn for_level_with(level: u8, rules: &crate::GameRules) -> u64 {
+        let p = &rules.progression;
+        if let Some(ref table) = p.xp_table {
+            if let Some(&val) = table.get(level as usize) {
+                return val;
+            }
+            if let Some(&last) = table.last() {
+                return last;
+            }
+        }
+        (level as u64)
+            .saturating_pow(p.xp_curve_exponent)
+            .saturating_mul(p.xp_curve_multiplier)
+    }
+
+    pub fn for_next_level_with(level: u8, rules: &crate::GameRules) -> u64 {
+        Self::for_level_with(level.saturating_add(1), rules)
+    }
+
+    pub fn to_next_level_with(&self, level: u8, rules: &crate::GameRules) -> u64 {
+        if level >= rules.progression.max_level {
+            return 0;
+        }
+        Self::for_next_level_with(level, rules).saturating_sub(self.0)
+    }
+
     pub fn for_level(level: u8) -> u64 {
-        (level as u64).saturating_pow(3).saturating_mul(100)
+        Self::for_level_with(level, &crate::game_rules())
     }
 
     pub fn for_next_level(level: u8) -> u64 {
-        (level as u64 + 1).saturating_pow(3).saturating_mul(100)
+        Self::for_next_level_with(level, &crate::game_rules())
     }
 
     pub fn to_next_level(&self, level: u8) -> u64 {
-        if level == u8::MAX {
-            return 0;
-        }
-        Self::for_next_level(level).saturating_sub(self.0)
+        self.to_next_level_with(level, &crate::game_rules())
     }
 }
 
@@ -690,8 +720,9 @@ impl MultiClassInfo {
         if non_favored_count <= 1 {
             1.0
         } else {
-            let penalty = (non_favored_count - 1) as f32 * 0.20;
-            (1.0 - penalty).max(0.20)
+            let p = &crate::game_rules().progression;
+            let penalty = (non_favored_count - 1) as f32 * p.multiclass_xp_penalty_per_class;
+            (1.0 - penalty).max(p.multiclass_xp_min_multiplier)
         }
     }
 }

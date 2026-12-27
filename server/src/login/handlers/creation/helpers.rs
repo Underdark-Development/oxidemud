@@ -8,10 +8,9 @@ use oxide_core::{LearnedSkills, Wallet};
 // Constants
 // ---------------------------------------------------------------------------
 
-pub const POINT_BUY_COST: [u8; 11] = [1, 1, 1, 1, 1, 2, 2, 3, 3, 4, 4];
 pub const STANDARD_ARRAY: [u8; 6] = [15, 14, 13, 12, 10, 8];
+#[cfg(test)]
 pub const MAX_POINT_BUY_POINTS: u8 = 27;
-pub const MAX_REROLLS: u8 = 3;
 pub const STAT_NAMES: [&str; 6] = [
     "Strength",
     "Dexterity",
@@ -20,6 +19,49 @@ pub const STAT_NAMES: [&str; 6] = [
     "Constitution",
     "Charisma",
 ];
+
+/// Return the initial attribute-creation substate for the active game rules.
+/// When only one stat method is configured in `allowed_stat_methods`, skip
+/// the method picker menu and jump straight into that method.
+pub fn initial_attribute_substate() -> crate::login::state::CharacterCreateSubstate {
+    use crate::login::state::CharacterCreateSubstate;
+    let rules = oxide_core::game_rules();
+    let methods = &rules.creation.allowed_stat_methods;
+    if methods.len() == 1 {
+        match methods[0].as_str() {
+            "point_buy" => {
+                return CharacterCreateSubstate::AttributesPointBuy {
+                    remaining: rules.creation.point_buy_budget,
+                    attrs: [8u8; 6],
+                };
+            }
+            "standard_array" => {
+                let values: [u8; 6] = rules
+                    .creation
+                    .standard_array
+                    .clone()
+                    .try_into()
+                    .unwrap_or(STANDARD_ARRAY);
+                return CharacterCreateSubstate::AttributesArray {
+                    values,
+                    assign_idx: 0,
+                    attrs: [0u8; 6],
+                };
+            }
+            "roll" => {
+                return CharacterCreateSubstate::AttributesRoll {
+                    rolls: roll_all_stats(),
+                    assign_idx: 0,
+                    attrs: [0u8; 6],
+                    assign_order: [0usize; 6],
+                    rerolls: rules.creation.max_rerolls,
+                };
+            }
+            _ => {}
+        }
+    }
+    CharacterCreateSubstate::AttributesPickMethod
+}
 
 // ---------------------------------------------------------------------------
 // Text / Markup / Formatting helpers
@@ -407,7 +449,12 @@ pub fn point_buy_cost(current: u8) -> Option<u8> {
     if !(8..18).contains(&current) {
         return None;
     }
-    Some(POINT_BUY_COST[(current - 8) as usize])
+    let rules = oxide_core::game_rules();
+    rules
+        .creation
+        .point_buy_costs
+        .get((current - 8) as usize)
+        .copied()
 }
 
 /// Signed `[STR, DEX, INT, WIS, CON, CHA]` offsets for the character's chosen

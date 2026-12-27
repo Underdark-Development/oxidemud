@@ -61,7 +61,7 @@ pub async fn get_stats(ctx: &HandlerContext<'_>) -> String {
     let r = &registry;
     let room_count: usize = r.areas.values().map(|a| a.rooms.len()).sum();
     format!(
-            "Areas: {}\nRooms: {}\nItems: {}\nMobs: {}\nRaces: {}\nClasses: {}\nSkills: {}\nQuests: {}\nFactions: {}\nRecipes: {}\nShops: {}\nDeities: {}\nStances: {}\nSets: {}\nAffixes: {}\nPassives: {}",
+            "Areas: {}\nRooms: {}\nItems: {}\nMobs: {}\nRaces: {}\nClasses: {}\nSkills: {}\nSkill Groups: {}\nQuests: {}\nFactions: {}\nRecipes: {}\nShops: {}\nDeities: {}\nStances: {}\nSets: {}\nAffixes: {}\nPassives: {}",
             r.areas.len(),
             room_count,
             r.items.len(),
@@ -69,6 +69,7 @@ pub async fn get_stats(ctx: &HandlerContext<'_>) -> String {
             r.races.len(),
             r.classes.len(),
             r.skills.len(),
+            r.skill_groups.len(),
             r.quests.len(),
             r.factions.len(),
             r.recipes.len(),
@@ -145,6 +146,14 @@ pub async fn search(ctx: &HandlerContext<'_>, params: Parameters<SearchParams>) 
             || skill.description.to_lowercase().contains(&q)
         {
             results.push(format!("skill:{id} - {name}", name = skill.name));
+        }
+    }
+    for (id, group) in &r.skill_groups {
+        if id.to_lowercase().contains(&q)
+            || group.name.to_lowercase().contains(&q)
+            || group.description.to_lowercase().contains(&q)
+        {
+            results.push(format!("skill_group:{id} - {name}", name = group.name));
         }
     }
     for (id, quest) in &r.quests {

@@ -402,21 +402,36 @@ pub fn show_attribute_method_prompt(
     flow: &LoginFlow,
     templates: Option<&TemplateRegistry>,
 ) -> Vec<String> {
+    let methods = &oxide_core::game_rules().creation.allowed_stat_methods;
     let mut lines = vec![
         String::new(),
         step_header(flow, "Step 5: Choose Your Approach"),
-        "  1. {bold}Distribute carefully{/} — Tailor each attribute using a shared pool of points."
-            .to_string(),
-        "  2. {bold}Choose from a set{/}    — Assign a balanced set of six values.".to_string(),
-        "  3. {bold}Let fate decide{/}      — Roll six random values (with a few rerolls)."
-            .to_string(),
     ];
+    for (i, method) in methods.iter().enumerate() {
+        let idx = i + 1;
+        let desc = match method.as_str() {
+            "point_buy" => {
+                "{bold}Distribute carefully{/} — Tailor each attribute using a shared pool of points."
+            }
+            "standard_array" => {
+                "{bold}Choose from a set{/}    — Assign a balanced set of six values."
+            }
+            "roll" => {
+                "{bold}Let fate decide{/}      — Roll six random values (with a few rerolls)."
+            }
+            _ => continue,
+        };
+        lines.push(format!("  {idx}. {desc}"));
+    }
     if let Some(hint) = favored_hint(flow, templates) {
         lines.push(String::new());
         lines.push(format!("  {{dim}}{hint}{{/}}"));
     }
     lines.push(String::new());
-    lines.push("{yellow}Pick an approach (1-3):{/}".to_string());
+    lines.push(format!(
+        "{{yellow}}Pick an approach (1-{}):{{/}}",
+        methods.len()
+    ));
     lines.push(nav_hint(flow));
     lines
 }
@@ -724,6 +739,102 @@ pub fn show_skill_selection_prompt(
     lines.push(format!("  Remaining picks: {remaining}"));
     lines.push(
         "{yellow}Commands:{/} <num|skill> to toggle, 'info <num|skill>', 'list', 'done'"
+            .to_string(),
+    );
+    lines.push(nav_hint(flow));
+    lines
+}
+
+pub fn show_skill_customize_choice_prompt(
+    flow: &LoginFlow,
+    templates: Option<&TemplateRegistry>,
+) -> Vec<String> {
+    let mut lines = vec![
+        String::new(),
+        step_header(flow, "Skills & Spell Groups"),
+        String::new(),
+    ];
+    if let (Some(class_id), Some(t)) = (flow.create_buffer.class.as_deref(), templates) {
+        if let Some(class) = t.get_class(class_id) {
+            if !class.base_groups.is_empty() {
+                let names: Vec<String> = class
+                    .base_groups
+                    .iter()
+                    .map(|id| {
+                        t.get_skill_group(id)
+                            .map(|g| g.name.clone())
+                            .unwrap_or_else(|| id.clone())
+                    })
+                    .collect();
+                lines.push(format!("  Included free:   {}", names.join(", ")));
+            }
+            if !class.default_groups.is_empty() {
+                let names: Vec<String> = class
+                    .default_groups
+                    .iter()
+                    .map(|id| {
+                        t.get_skill_group(id)
+                            .map(|g| g.name.clone())
+                            .unwrap_or_else(|| id.clone())
+                    })
+                    .collect();
+                lines.push(format!("  Default groups:  {}", names.join(", ")));
+            }
+            if !class.default_skills.is_empty() {
+                let names: Vec<String> = class
+                    .default_skills
+                    .iter()
+                    .map(|id| {
+                        t.get_skill(id)
+                            .map(|s| s.name.clone())
+                            .unwrap_or_else(|| id.clone())
+                    })
+                    .collect();
+                lines.push(format!("  Default skills:  {}", names.join(", ")));
+            }
+            lines.push(format!("  CP budget:       {}", class.creation_points));
+        }
+    }
+    lines.push(String::new());
+    lines.push("{yellow}Do you wish to customize this character? (Y/N):{/}".to_string());
+    lines.push(nav_hint(flow));
+    lines
+}
+
+pub fn show_skill_group_customize_prompt(
+    flow: &LoginFlow,
+    templates: Option<&TemplateRegistry>,
+) -> Vec<String> {
+    let (selected_groups, selected_skills, cp_budget) = match &flow.state {
+        LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+            CharacterCreateSubstate::SkillGroupCustomize {
+                selected_groups,
+                selected_skills,
+                cp_budget,
+                ..
+            },
+        )) => (selected_groups.clone(), selected_skills.clone(), *cp_budget),
+        _ => return Vec::new(),
+    };
+    let mut lines = vec![
+        String::new(),
+        step_header(flow, "Customize Skill Groups & Skills"),
+        String::new(),
+    ];
+    if let (Some(class_id), Some(t)) = (flow.create_buffer.class.as_deref(), templates) {
+        if let Some(class) = t.get_class(class_id) {
+            lines.extend(super::handlers::creation::steps::format_customize_choices(
+                t,
+                class,
+                &selected_groups,
+                &selected_skills,
+                cp_budget,
+            ));
+        }
+    }
+    lines.push(String::new());
+    lines.push(
+        "{yellow}Commands:{/} add <group|skill>, drop <group|skill>, list, info <name>, default, done"
             .to_string(),
     );
     lines.push(nav_hint(flow));
@@ -1201,25 +1312,69 @@ pub fn show_character_confirm(flow: &mut LoginFlow, templates: &TemplateRegistry
         }
     }
     if let Some(c) = class {
-        let mut skill_list: Vec<String> = Vec::new();
-        for auto in &c.auto_skills {
-            let n = templates
-                .get_skill(auto)
-                .map(|s| s.name.clone())
-                .unwrap_or_else(|| auto.replace('_', " "));
-            skill_list.push(n);
-        }
-        for selected in &flow.create_buffer.selected_skills {
-            if !c.auto_skills.contains(selected) {
+        if c.uses_skill_groups() {
+            let chosen_groups = if flow.create_buffer.customize_skills == Some(true) {
+                &flow.create_buffer.selected_groups
+            } else {
+                &c.default_groups
+            };
+            let chosen_skills = if flow.create_buffer.customize_skills == Some(true) {
+                &flow.create_buffer.selected_standalone_skills
+            } else {
+                &c.default_skills
+            };
+            let mut group_names: Vec<String> = Vec::new();
+            for gid in c.base_groups.iter().chain(chosen_groups.iter()) {
                 let n = templates
-                    .get_skill(selected)
+                    .get_skill_group(gid)
+                    .map(|g| g.name.clone())
+                    .unwrap_or_else(|| gid.replace('_', " "));
+                if !group_names.contains(&n) {
+                    group_names.push(n);
+                }
+            }
+            if !group_names.is_empty() {
+                lines.push(format!("  Groups:     {}", group_names.join(", ")));
+            }
+            if !chosen_skills.is_empty() {
+                let snames: Vec<String> = chosen_skills
+                    .iter()
+                    .map(|sid| {
+                        templates
+                            .get_skill(sid)
+                            .map(|s| s.name.clone())
+                            .unwrap_or_else(|| sid.replace('_', " "))
+                    })
+                    .collect();
+                lines.push(format!("  Skills:     {}", snames.join(", ")));
+            }
+            let cp = if flow.create_buffer.customize_skills == Some(true) {
+                flow.create_buffer.creation_points_spent
+            } else {
+                oxide_core::calculate_creation_cp(templates, &c.id, chosen_groups, chosen_skills)
+            };
+            lines.push(format!("  CP:         {cp}/{}", c.creation_points));
+        } else {
+            let mut skill_list: Vec<String> = Vec::new();
+            for auto in &c.auto_skills {
+                let n = templates
+                    .get_skill(auto)
                     .map(|s| s.name.clone())
-                    .unwrap_or_else(|| selected.replace('_', " "));
+                    .unwrap_or_else(|| auto.replace('_', " "));
                 skill_list.push(n);
             }
-        }
-        if !skill_list.is_empty() {
-            lines.push(format!("  Skills:     {}", skill_list.join(", ")));
+            for selected in &flow.create_buffer.selected_skills {
+                if !c.auto_skills.contains(selected) {
+                    let n = templates
+                        .get_skill(selected)
+                        .map(|s| s.name.clone())
+                        .unwrap_or_else(|| selected.replace('_', " "));
+                    skill_list.push(n);
+                }
+            }
+            if !skill_list.is_empty() {
+                lines.push(format!("  Skills:     {}", skill_list.join(", ")));
+            }
         }
         if !c.starting_items.is_empty() {
             let item_names: Vec<String> = c

@@ -4,7 +4,6 @@ use oxide_server::{Command, CommandHelp, Connection, ConnectionRegistry, Server}
 
 const MAX_ALIAS_NAME_LEN: usize = 32;
 const MAX_ALIAS_VALUE_LEN: usize = 256;
-const MAX_ALIASES_PER_CHARACTER: usize = 64;
 
 const HELP_ALIAS: &str = r#"Usage: alias [name] [command]
   alias                    List all aliases
@@ -78,11 +77,10 @@ pub fn cmd_alias(
             };
             match q.get() {
                 Some(aliases) => {
-                    if !aliases.0.contains_key(&lower_name)
-                        && aliases.0.len() >= MAX_ALIASES_PER_CHARACTER
-                    {
+                    let max_aliases = core::game_rules().economy.max_aliases_per_character;
+                    if !aliases.0.contains_key(&lower_name) && aliases.0.len() >= max_aliases {
                         return conn.send_line(&format!(
-                            "You have reached the maximum of {MAX_ALIASES_PER_CHARACTER} aliases."
+                            "You have reached the maximum of {max_aliases} aliases."
                         ));
                     }
                     aliases.0.insert(lower_name, alias_value.to_string())

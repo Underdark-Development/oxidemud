@@ -43,7 +43,9 @@ impl AreaResetTracker {
 /// - `secs == 0` explicitly disables resets (`None`).
 pub fn effective_reset_interval(area: &AreaTemplate) -> Option<Duration> {
     match &area.reset_interval {
-        None => Some(Duration::from_secs(DEFAULT_RESET_INTERVAL_SECS)),
+        None => Some(Duration::from_secs(
+            crate::game_rules().world.default_area_reset_secs,
+        )),
         Some(interval) if interval.secs == 0 => None,
         Some(interval) => Some(Duration::from_secs(interval.secs)),
     }

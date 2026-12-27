@@ -131,6 +131,10 @@ impl EntitiesScreen {
         for (path, content) in &files {
             let norm = path.trim_start_matches("./").replace('\\', "/");
             match norm.as_str() {
+                "rules.toml" => {
+                    self.remote_raw_files
+                        .insert("rules".to_string(), content.clone());
+                }
                 "socials.toml" => {
                     self.remote_raw_files
                         .insert("socials".to_string(), content.clone());
@@ -989,6 +993,11 @@ pub(super) fn generate_default_content(
             deity_policy: DeityPolicy::Any,
             prestige: false,
             prestige_gate: None,
+            base_groups: Vec::new(),
+            default_groups: Vec::new(),
+            allowed_groups: Vec::new(),
+            default_skills: Vec::new(),
+            creation_points: 40,
         })?,
         "skills" => toml::to_string_pretty(&oxide_core::SkillDef::new(
             id,
@@ -1429,6 +1438,7 @@ pub(super) fn construct_fallback_path(cat: &str, id: &str, area_id: &str) -> Str
             let id_path = id.replace('.', "/areas/");
             format!("areas/{id_path}/area.toml")
         }
+        "rules" => "rules.toml".to_string(),
         "socials" => "socials.toml".to_string(),
         "weather" => "weather.toml".to_string(),
         "reserved_names" => "reserved_names.toml".to_string(),

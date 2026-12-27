@@ -2,6 +2,7 @@ id = "frost_bolt"
 name = "Frost Bolt"
 description = "Hurl a jagged lance of ice that deals cold damage and chills the target's attacks."
 skill_type = "magic"
+is_spell = true
 max_rank = 100
 level_requirement = 1
 cooldown_secs = 3

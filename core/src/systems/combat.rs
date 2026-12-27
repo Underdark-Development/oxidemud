@@ -1076,8 +1076,8 @@ pub fn run_combat_pulse(world: &mut World) -> Vec<CombatOutcome> {
                     }
                 }
 
-                // Weapon::speed / UnarmedAttack::speed attack cadence (2.0s base combat pulse)
-                const COMBAT_PULSE_SECS: f32 = 2.0;
+                // Weapon::speed / UnarmedAttack::speed attack cadence
+                let base_pulse_secs = crate::game_rules().combat.pulse_secs.max(0.25);
                 let swing_interval = get_weapon_data(world, attacker, EquipmentSlot::Weapon)
                     .map(|(_, w)| w.effective_speed().max(0.5))
                     .or_else(|| {
@@ -1086,15 +1086,14 @@ pub fn run_combat_pulse(world: &mut World) -> Vec<CombatOutcome> {
                             .ok()
                             .and_then(|mut q| q.get().map(|u| u.speed.max(0.5)))
                     })
-                    .unwrap_or(COMBAT_PULSE_SECS);
+                    .unwrap_or(base_pulse_secs);
                 let mut timer = world
                     .query_one::<&crate::AttackTimer>(attacker)
                     .ok()
                     .and_then(|mut q| q.get().map(|t| t.0))
                     .unwrap_or(swing_interval);
                 if timer < swing_interval {
-                    let _ =
-                        world.insert(attacker, (crate::AttackTimer(timer + COMBAT_PULSE_SECS),));
+                    let _ = world.insert(attacker, (crate::AttackTimer(timer + base_pulse_secs),));
                     continue;
                 }
 
@@ -1148,7 +1147,7 @@ pub fn run_combat_pulse(world: &mut World) -> Vec<CombatOutcome> {
                         break;
                     }
                 }
-                let _ = world.insert(attacker, (crate::AttackTimer(timer + COMBAT_PULSE_SECS),));
+                let _ = world.insert(attacker, (crate::AttackTimer(timer + base_pulse_secs),));
             }
             CombatState::Fleeing { target, attempts } => {
                 // Verify target still exists and is in the same room
@@ -1209,12 +1208,12 @@ pub fn run_combat_pulse(world: &mut World) -> Vec<CombatOutcome> {
                     continue;
                 }
 
-                // Flee check: d20 + dex_mod >= 10
+                // Flee check: d20 + dex_mod >= flee_dc
                 let dex = crate::get_modified_attributes(world, attacker).dexterity;
                 let dex_mod = (dex as i32 - 10) / 2;
 
                 let roll = fastrand::i32(1..=20);
-                let success = roll + dex_mod >= 10;
+                let success = roll + dex_mod >= crate::game_rules().combat.flee_dc;
 
                 let dest_opt = if success {
                     world
@@ -1404,11 +1403,12 @@ pub(crate) fn apply_damage_with_triggers(
 
     if killed {
         // Compute base XP before death
+        let rules = crate::game_rules();
         let base_xp = world
             .query_one::<&Level>(target)
             .ok()
             .and_then(|mut q| q.get().copied())
-            .map(|l| (l.0 as u64).saturating_pow(2) * 50)
+            .map(|l| (l.0 as u64).saturating_pow(2) * rules.combat.kill_xp_base_factor)
             .unwrap_or(0);
 
         // Check if attacker is in a group and has members in the same room
@@ -1465,7 +1465,9 @@ pub(crate) fn apply_damage_with_triggers(
 
         if group_members_in_room.len() > 1 {
             let n = group_members_in_room.len();
-            let group_bonus = 1.0 + 0.1 * (n as f32).min(5.0);
+            let group_bonus = 1.0
+                + rules.groups.xp_bonus_per_member
+                    * (n.min(rules.groups.xp_bonus_max_members) as f32);
             let total_xp = ((base_xp as f32) * group_bonus) as u64;
             let xp_share = total_xp / (n as u64);
 
@@ -1532,9 +1534,10 @@ pub(crate) fn apply_damage_with_triggers(
         (final_damage, false, true, 0, None)
     } else {
         // Interrupt active spellcasting on taking damage
-        let was_casting = world
-            .query_one::<&PlayerState>(target)
-            .is_ok_and(|mut q| matches!(q.get(), Some(PlayerState::Casting { .. })));
+        let was_casting = crate::game_rules().combat.interrupt_casting_on_damage
+            && world
+                .query_one::<&PlayerState>(target)
+                .is_ok_and(|mut q| matches!(q.get(), Some(PlayerState::Casting { .. })));
         if was_casting {
             let _ = world.insert(
                 target,
@@ -1647,15 +1650,20 @@ pub fn handle_death(world: &mut World, victim: Entity) -> Option<Entity> {
         .is_ok_and(|mut q| q.get().is_some());
 
     if is_player {
-        if let Ok(mut q) = world.query_one::<&mut Inventory>(victim) {
-            if let Some(inv) = q.get() {
-                inv.0.clear();
+        let rules = crate::game_rules();
+        if rules.death.drop_inventory_on_death {
+            if let Ok(mut q) = world.query_one::<&mut Inventory>(victim) {
+                if let Some(inv) = q.get() {
+                    inv.0.clear();
+                }
             }
         }
 
-        if let Ok(mut q) = world.query_one::<&mut Equipment>(victim) {
-            if let Some(eq) = q.get() {
-                eq.slots.clear();
+        if rules.death.drop_equipment_on_death {
+            if let Ok(mut q) = world.query_one::<&mut Equipment>(victim) {
+                if let Some(eq) = q.get() {
+                    eq.slots.clear();
+                }
             }
         }
 
@@ -1669,12 +1677,13 @@ pub fn handle_death(world: &mut World, victim: Entity) -> Option<Entity> {
         if let Ok(mut q) = world.query_one::<&mut crate::Experience>(victim) {
             if let Some(xp) = q.get() {
                 let current_xp = xp.0;
-                let min_level = if level > 5 { level - 5 } else { 1 };
-                let base_xp_current = (level as u64).pow(3) * 100;
-                let base_xp_min = (min_level as u64).pow(3) * 100;
+                let max_back = rules.death.xp_loss_max_levels_back;
+                let min_level = level.saturating_sub(max_back).max(1);
+                let base_xp_current = crate::Experience::for_level_with(level, &rules);
+                let base_xp_min = crate::Experience::for_level_with(min_level, &rules);
                 let max_loss = base_xp_current.saturating_sub(base_xp_min);
 
-                let loss = ((current_xp as f64) * 0.10).round() as u64;
+                let loss = ((current_xp as f64) * rules.death.xp_loss_percent).round() as u64;
                 let final_loss = loss.min(max_loss);
 
                 xp.0 = current_xp.saturating_sub(final_loss);
@@ -1751,13 +1760,18 @@ pub fn spawn_corpse(world: &mut World, victim: Entity, _killer: Option<Entity>) 
         .query_one::<&crate::Player>(victim)
         .is_ok_and(|mut q| q.get().is_some());
 
-    let inv = world
-        .query_one::<&Inventory>(victim)
-        .ok()
-        .and_then(|mut q| q.get().cloned())
-        .unwrap_or_default();
+    let rules = crate::game_rules();
+    let inv = if !is_player || rules.death.drop_inventory_on_death {
+        world
+            .query_one::<&Inventory>(victim)
+            .ok()
+            .and_then(|mut q| q.get().cloned())
+            .unwrap_or_default()
+    } else {
+        Inventory::new()
+    };
 
-    let eq = if is_player {
+    let eq = if is_player && rules.death.drop_equipment_on_death {
         world
             .query_one::<&Equipment>(victim)
             .ok()
@@ -1794,9 +1808,29 @@ pub fn spawn_corpse(world: &mut World, victim: Entity, _killer: Option<Entity>) 
             .query_one::<&crate::components::DbId>(victim)
             .ok()
             .and_then(|mut q| q.get().map(|d| d.0));
-        (Some(victim), db_id, 1800, LootRule::OwnerOnly)
+        let loot_rule = match rules
+            .death
+            .player_corpse_loot_rule
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "public" => LootRule::Public,
+            "group" => LootRule::GroupOnly,
+            _ => LootRule::OwnerOnly,
+        };
+        (
+            Some(victim),
+            db_id,
+            rules.death.player_corpse_decay_secs,
+            loot_rule,
+        )
     } else {
-        (None, None, 300, LootRule::Public)
+        (
+            None,
+            None,
+            rules.death.npc_corpse_decay_secs,
+            LootRule::Public,
+        )
     };
 
     let faction_id = world
@@ -1829,7 +1863,8 @@ pub fn grant_xp(world: &mut World, attacker: Entity, victim: Entity) {
         .unwrap_or(Level(1))
         .0 as u64;
 
-    let mut xp_gain = victim_level.saturating_pow(2) * 50;
+    let mut xp_gain =
+        victim_level.saturating_pow(2) * crate::game_rules().combat.kill_xp_base_factor;
 
     let penalty_mult = world
         .query_one::<&crate::components::MultiClassInfo>(attacker)

@@ -11,6 +11,7 @@ pub struct DeletedTemplateRefs {
     pub races: Vec<String>,
     pub classes: Vec<String>,
     pub skills: Vec<String>,
+    pub skill_groups: Vec<String>,
     pub deities: Vec<String>,
     pub quests: Vec<String>,
     pub factions: Vec<String>,
@@ -120,6 +121,28 @@ pub fn check_deleted_template_references(
         }
     }
 
+    if !deleted.skill_groups.is_empty() {
+        let mut stmt = conn.prepare("SELECT groups_json FROM components_learned_groups")?;
+        let rows: Vec<String> = stmt
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        for group_id in &deleted.skill_groups {
+            let count = rows
+                .iter()
+                .filter(|raw| learned_groups_references_id(raw, group_id))
+                .count();
+            if count > 0 {
+                issues.push(ReferentialIntegrityIssue {
+                    kind: "skill_group".to_string(),
+                    id: group_id.clone(),
+                    details: format!(
+                        "{count} character group record(s) reference skill group '{group_id}'"
+                    ),
+                });
+            }
+        }
+    }
+
     for deity_id in &deleted.deities {
         let count: i64 = conn.query_row(
             "SELECT COUNT(*) FROM components_deity WHERE LOWER(deity) = LOWER(?1)",
@@ -210,6 +233,15 @@ fn quest_log_references_id(raw: &str, quest_id: &str) -> bool {
     in_active || in_completed
 }
 
+fn learned_groups_references_id(raw: &str, group_id: &str) -> bool {
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(raw) else {
+        return false;
+    };
+    val.get("groups")
+        .and_then(|v| v.as_array())
+        .is_some_and(|arr| arr.iter().any(|v| v.as_str() == Some(group_id)))
+}
+
 fn faction_standing_references_id(raw: &str, faction_id: &str) -> bool {
     let Ok(val) = serde_json::from_str::<serde_json::Value>(raw) else {
         return false;
@@ -264,6 +296,11 @@ mod tests {
             params![ent_id],
         )
         .unwrap();
+        conn.execute(
+            "INSERT INTO components_learned_groups (entity_id, groups_json) VALUES (?1, '{\"groups\":[\"combat\"],\"standalone_skills\":[],\"creation_points\":4}')",
+            params![ent_id],
+        )
+        .unwrap();
 
         let refs = DeletedTemplateRefs {
             rooms: vec!["vale:square".into(), "vale:unused".into()],
@@ -271,13 +308,18 @@ mod tests {
             races: vec!["elf".into()],
             classes: vec!["mage".into()],
             skills: vec!["fireball".into()],
+            skill_groups: vec!["combat".into(), "unused_group".into()],
             deities: vec!["solaris".into()],
             quests: vec![],
             factions: vec![],
         };
 
         let issues = check_deleted_template_references(conn, &refs).unwrap();
-        assert_eq!(issues.len(), 6, "issues: {issues:?}");
+        assert_eq!(issues.len(), 7, "issues: {issues:?}");
+        assert!(issues
+            .iter()
+            .any(|i| i.kind == "skill_group" && i.id == "combat"));
+        assert!(!issues.iter().any(|i| i.id == "unused_group"));
         assert!(issues
             .iter()
             .any(|i| i.kind == "room" && i.id == "vale:square"));

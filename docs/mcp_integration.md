@@ -75,10 +75,11 @@ AI agents can execute the following tools via JSON-RPC calls:
 - `add_portal` / `remove_portal` — Manages keyword-based portals (`add_portal` supports optional `description`, `room_desc`, and `flags`).
 - `list_mobs` / `get_mob` / `create_mob` / `delete_mob` — Manages NPC templates (`delete_*` requires `confirm: true`).
 - `list_items` / `get_item` / `create_item` / `delete_item` — Manages item templates.
-- `list_shops` / `get_shop` / `create_shop` / `delete_shop` — Manages shop templates (similar CRUD sets exist for `quests`, `factions`, `recipes`, `deities`, `stances`, `sets`, `affixes`, `passives`, `skills`, `races`, `classes`, `mobs`, and `items`; all `delete_*` tools require `confirm: true`).
+- `list_shops` / `get_shop` / `create_shop` / `delete_shop` — Manages shop templates (similar CRUD sets exist for `quests`, `factions`, `recipes`, `deities`, `stances`, `sets`, `affixes`, `passives`, `skills`, `skill_groups`, `races`, `classes`, `mobs`, and `items`; all `delete_*` tools require `confirm: true`).
 - `list_socials` / `get_social` / `create_social` / `update_social` / `delete_social` — Manages social emotes in `socials.toml` (comment-preserving via `toml_edit`; `delete_social` requires `confirm: true`).
 - `get_weather` / `update_weather_condition` / `delete_weather_condition` — Reads and updates weather conditions in `weather.toml` (`delete_weather_condition` requires `confirm: true`; `condition_type` is `'base'` or `'modifier'`).
 - `get_reserved_names` / `update_reserved_names` — Reads or updates `system`, `imm_only`, `blocked_prefixes`, `creatures`, and `custom` arrays in `content/reserved_names.toml`.
+- `get_game_rules` / `update_game_rules` — Reads `content/rules.toml` (or built-in defaults if absent) and updates specific `[section]` keys while preserving above-line `#` comments via `toml_edit`. Validates rules before writing; staged changes require a server restart.
 - `update_template` — Updates fields inline on any template (stamps `format_version`; rejects `category == "rooms"` in favor of `update_room`; supports nested dotted sub-area IDs like `vale.sewers`).
 - `create_*` and `create_area` refuse to overwrite existing template IDs.
 
@@ -89,7 +90,7 @@ All `create_*`, `update_*`, and `delete_*` edits in Online Mode write/tombstone 
 - `content_status` — Shows staged additions, modifications, deletions, current `revision`, `pending_restart` flag, and commit classification (`hot_safe` vs `restart_required`).
 - `content_commit` — Validates the merged tree (including SQLite referential integrity on deleted templates) and promotes `.staging/` to committed content (requires `confirm: true`):
   - **`HotSafe` edits** (areas, rooms, items, mobs, shops, recipes, quests, factions, deities, dialogues, socials, weather, etc.; no deletes or structural files): any `Immortal+` key can commit and reconcile changes live into `WORLD`/`TEMPLATES` without restart.
-  - **`RestartRequired` edits** (any template deletion, or additions/edits to `races`, `classes`, `skills`, `passives`, `sets`, `affixes`, `stances`): requires `Admin` access, promotes files to disk, sets `pending_restart = true`, and optionally triggers graceful shutdown when `auto_restart: true` (with optional `delay_mins`).
+  - **`RestartRequired` edits** (any template deletion, or additions/edits to `rules.toml`, `races`, `classes`, `skills`, `skill_groups`, `passives`, `sets`, `affixes`, `stances`): requires `Admin` access, promotes files to disk, sets `pending_restart = true`, and optionally triggers graceful shutdown when `auto_restart: true` (with optional `delay_mins`).
 - `content_discard` — Reverts all uncommitted changes in `.staging/` (requires `confirm: true`).
 
 ### Template Lists & Inspect
@@ -97,11 +98,12 @@ All `create_*`, `update_*`, and `delete_*` edits in Online Mode write/tombstone 
 - `list_classes` — Lists all class templates in the registry.
 - `list_races` — Lists all race templates.
 - `list_skills` — Lists all skill templates.
+- `list_skill_groups` — Lists all ROM 2.4 skill/spell group templates.
 - `list_stances` — Lists all stance templates.
 - `list_passives` — Lists all passive trait definitions.
 - `get_template_raw` — Returns the raw TOML content for any template category + ID.
 - `search` — Performs a substring search across all template IDs, names, and descriptions.
-- `get_stats` — Returns count summaries across all 16 categories (Areas, Rooms, Items, Mobs, Races, Classes, Skills, Quests, Factions, Recipes, Shops, Deities, Stances, Sets, Affixes, Passives).
+- `get_stats` — Returns count summaries across all 17 categories (Areas, Rooms, Items, Mobs, Races, Classes, Skills, Skill Groups, Quests, Factions, Recipes, Shops, Deities, Stances, Sets, Affixes, Passives).
 
 ### Validation
 

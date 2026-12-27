@@ -831,6 +831,56 @@ impl OxideMcpServer {
         to_tool_result(crate::handlers::entities::delete_skill(&ctx, params).await)
     }
     #[tool(
+        description = "List all ROM 2.4 skill/spell group templates",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn list_skill_groups(&self) -> CallToolResult {
+        let ctx = self.handler_context();
+        to_tool_result(crate::handlers::entities::list_skill_groups(&ctx).await)
+    }
+    #[tool(
+        description = "Get skill/spell group template details",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn get_skill_group(&self, params: Parameters<IdParam>) -> CallToolResult {
+        let ctx = self.handler_context();
+        to_tool_result(crate::handlers::entities::get_skill_group(&ctx, params).await)
+    }
+    #[tool(
+        description = "Create a new skill/spell group template",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn create_skill_group(&self, params: Parameters<CreateEntityParams>) -> CallToolResult {
+        let ctx = self.handler_context();
+        to_tool_result(crate::handlers::entities::create_skill_group(&ctx, params).await)
+    }
+    #[tool(
+        description = "Delete a skill/spell group template",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn delete_skill_group(&self, params: Parameters<DeleteIdParam>) -> CallToolResult {
+        let ctx = self.handler_context();
+        to_tool_result(crate::handlers::entities::delete_skill_group(&ctx, params).await)
+    }
+    #[tool(
         description = "List all race templates",
         annotations(
             read_only_hint = true,
@@ -1059,6 +1109,31 @@ impl OxideMcpServer {
     ) -> CallToolResult {
         let ctx = self.handler_context();
         to_tool_result(crate::handlers::world_config::update_reserved_names(&ctx, params).await)
+    }
+    #[tool(
+        description = "Get active gameplay rules from rules.toml (or built-in defaults if absent)",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn get_game_rules(&self) -> CallToolResult {
+        let ctx = self.handler_context();
+        to_tool_result(crate::handlers::world_config::get_game_rules(&ctx).await)
+    }
+    #[tool(
+        description = "Update gameplay rules in rules.toml while preserving above-line comments. Validates rules before saving; staged changes require a server restart.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn update_game_rules(&self, params: Parameters<UpdateGameRulesParams>) -> CallToolResult {
+        let ctx = self.handler_context();
+        to_tool_result(crate::handlers::world_config::update_game_rules(&ctx, params).await)
     }
     #[tool(
         description = "Get template content as TOML for any type",

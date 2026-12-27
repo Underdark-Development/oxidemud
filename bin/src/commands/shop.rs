@@ -127,7 +127,7 @@ fn complete_purchase(
     };
     let item_name = item_tmpl.name.clone();
 
-    const MAX_PLAYER_INVENTORY_ITEMS: usize = 200;
+    let max_player_inventory_items = core::game_rules().economy.max_inventory_items;
     let inv_count = world
         .query_one::<&core::Inventory>(entity)
         .ok()
@@ -136,7 +136,7 @@ fn complete_purchase(
         conn.send_line("You have nowhere to carry that.");
         return false;
     };
-    if inv_count >= MAX_PLAYER_INVENTORY_ITEMS {
+    if inv_count >= max_player_inventory_items {
         conn.send_line("Your inventory is full.");
         return false;
     }

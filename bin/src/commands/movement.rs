@@ -2349,7 +2349,12 @@ pub fn cmd_recall(
     // 50% stamina cost
     if let Ok(mut q_stam) = world.query_one::<&mut core::Stamina>(entity) {
         if let Some(stam) = q_stam.get() {
-            stam.current /= 2;
+            let pct = core::game_rules()
+                .world
+                .recall_stamina_cost_percent
+                .clamp(0.0, 1.0);
+            let cost = (stam.current as f32 * pct).round() as u16;
+            stam.current = stam.current.saturating_sub(cost);
         }
     }
 

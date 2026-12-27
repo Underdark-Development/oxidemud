@@ -6,6 +6,7 @@ pub mod format;
 pub mod prompt;
 pub mod regen;
 pub mod resources;
+pub mod rules;
 pub mod script_dispatch;
 pub mod scripting;
 pub mod simulator;
@@ -27,20 +28,26 @@ pub use components::{
     FactionMember, FactionStanding, FloorItems, Following, Formation, Friendly, Gender, Group,
     GroupInvite, GroupManager, GroupMember, GroupMemberInfo, GroupRole, Health, HolyLight,
     Immortal, Inventory, Item, ItemContainer, ItemFlags, ItemSkillRequirement, LastActivity,
-    LastMessenger, LearnedRecipes, LearnedSkills, Level, Linkdead, LootMode, LootRule,
-    MultiClassInfo, Name, Npc, ObjectiveProgress, PatrolRoute, PendingCast, PermanentItemAffects,
-    Player, PlayerState, PortalExit, Position, PracticePoints, PrayerCooldown, QuestLog,
-    QuestProgress, Race, RecallRoom, Resistance, ResourceCost, RestState, Room, RoomAllowRevive,
-    RoomExits, RoomFlagBits, RoomFlags, RoomKey, RoomPortals, RoomTags, ScriptParams,
-    SetMembership, SetTracker, ShortDesc, SkillCooldowns, SkillDef, SkillType, Switched, Targeting,
-    TemporaryEffect, Trainer, UnarmedAttack, VoidRoom, Wallet, WanderBounds, Weapon, WeaponHands,
-    WeaponRange, Wizin, EXIT_HIDDEN, EXIT_IS_CLOSED, EXIT_IS_DOOR, EXIT_IS_LOCKED, PORTAL_HIDDEN,
-    ROOM_NO_RECALL, ROOM_NO_TELEPORT_IN, ROOM_NO_TELEPORT_OUT, ROOM_PORTAL_IN, ROOM_PORTAL_OUT,
-    ROOM_SAFE, ROOM_SILENT,
+    LastMessenger, LearnedGroups, LearnedRecipes, LearnedSkills, Level, Linkdead, LootMode,
+    LootRule, MultiClassInfo, Name, Npc, ObjectiveProgress, PatrolRoute, PendingCast,
+    PermanentItemAffects, Player, PlayerState, PortalExit, Position, PracticePoints,
+    PrayerCooldown, QuestLog, QuestProgress, Race, RecallRoom, Resistance, ResourceCost, RestState,
+    Room, RoomAllowRevive, RoomExits, RoomFlagBits, RoomFlags, RoomKey, RoomPortals, RoomTags,
+    ScriptParams, SetMembership, SetTracker, ShortDesc, SkillCooldowns, SkillDef, SkillType,
+    Switched, Targeting, TemporaryEffect, Trainer, UnarmedAttack, VoidRoom, Wallet, WanderBounds,
+    Weapon, WeaponHands, WeaponRange, Wizin, EXIT_HIDDEN, EXIT_IS_CLOSED, EXIT_IS_DOOR,
+    EXIT_IS_LOCKED, MAX_SKILL_RANK, PORTAL_HIDDEN, PRACTICE_CAP_DEFAULT, ROOM_NO_RECALL,
+    ROOM_NO_TELEPORT_IN, ROOM_NO_TELEPORT_OUT, ROOM_PORTAL_IN, ROOM_PORTAL_OUT, ROOM_SAFE,
+    ROOM_SILENT,
 };
 pub use components::{HaggleCooldown, LastRestock, PendingHaggle, ShopStock, Shopkeeper};
 pub use prompt::PromptVars;
 pub use resources::{Energy, Mana, Psi, Stamina, WorldName};
+pub use rules::{
+    builtin_recall_skill, game_rules, is_builtin_skill_id, set_game_rules, CombatRules,
+    CreationRules, DeathRules, EconomyRules, GameRules, GroupRules, ProgressionRules, RegenRules,
+    SkillRules, WorldRules, DEFAULT_RULES_TOML,
+};
 pub use scripting::{
     get_message_bridge, get_scripting_bridge, register_dynamic_skill, with_dynamic_skills,
     DynamicSkillRegistry, HitContext, MessageOutputBridge, ScriptSkill, ScriptingBridge,
@@ -85,6 +92,11 @@ pub use systems::shop::{
     DEFAULT_INSULT_FLOOR,
 };
 pub use systems::skill_gate::run_skill_gate_pulse;
+pub use systems::skill_groups::{
+    accessible_skills_for_character, calculate_creation_cp, class_available_standalone_skills,
+    initial_skills_for_groups, rom_practice_gain, rom_practice_gain_with, try_improve_skill_on_use,
+    try_improve_skill_with_roll, try_improve_skill_with_roll_and_rules, unlock_skills_for_level,
+};
 pub use systems::skill_use::{
     apply_skill_def_effect, apply_skill_effect, can_use_skill, deduct_resource_cost,
     get_modified_attributes, get_stat_bonus, is_skill_offensive, resolve_skill_targets,

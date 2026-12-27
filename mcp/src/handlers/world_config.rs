@@ -483,6 +483,177 @@ pub async fn update_reserved_names(
     }
 }
 
+fn json_rule_value_to_toml_item(val: &serde_json::Value) -> Result<Item, String> {
+    match val {
+        serde_json::Value::String(s) => Ok(Item::Value(Value::from(s.as_str()))),
+        serde_json::Value::Bool(b) => Ok(Item::Value(Value::from(*b))),
+        serde_json::Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                Ok(Item::Value(Value::from(i)))
+            } else if let Some(u) = n.as_u64() {
+                let i = i64::try_from(u)
+                    .map_err(|_| format!("Integer value {u} exceeds TOML i64 range"))?;
+                Ok(Item::Value(Value::from(i)))
+            } else if let Some(f) = n.as_f64() {
+                Ok(Item::Value(Value::from(f)))
+            } else {
+                Err(format!("Unsupported numeric value: {n}"))
+            }
+        }
+        serde_json::Value::Array(items) => {
+            let mut arr = toml_edit::Array::new();
+            for item in items {
+                match item {
+                    serde_json::Value::String(s) => arr.push(s.as_str()),
+                    serde_json::Value::Bool(b) => arr.push(*b),
+                    serde_json::Value::Number(n) => {
+                        if let Some(i) = n.as_i64() {
+                            arr.push(i);
+                        } else if let Some(u) = n.as_u64() {
+                            let i = i64::try_from(u)
+                                .map_err(|_| format!("Integer value {u} exceeds TOML i64 range"))?;
+                            arr.push(i);
+                        } else if let Some(f) = n.as_f64() {
+                            arr.push(f);
+                        } else {
+                            return Err(format!("Unsupported array numeric value: {n}"));
+                        }
+                    }
+                    other => {
+                        return Err(format!(
+                            "Unsupported array element in rules.toml update: {other}"
+                        ));
+                    }
+                }
+            }
+            Ok(Item::Value(Value::Array(arr)))
+        }
+        other => Err(format!(
+            "Unsupported value type in rules.toml update: {other}"
+        )),
+    }
+}
+
+pub async fn get_game_rules(ctx: &HandlerContext<'_>) -> String {
+    match read_config_toml(ctx, "rules.toml").await {
+        Ok(Some(raw)) => match parse_versioned_toml::<oxide_core::GameRules>("rules", &raw) {
+            Ok(rules) => {
+                let errs = rules.validate();
+                if !errs.is_empty() {
+                    let formatted: Vec<String> =
+                        errs.iter().map(|(k, m)| format!("{k}: {m}")).collect();
+                    return format!(
+                        "rules.toml loaded with validation warnings:\n- {}\n\n{raw}",
+                        formatted.join("\n- ")
+                    );
+                }
+                raw
+            }
+            Err(e) => format!("Error: Failed to parse rules.toml: {e}"),
+        },
+        Ok(None) => format!(
+            "No rules.toml file found (using built-in defaults).\n\n{}",
+            oxide_core::DEFAULT_RULES_TOML
+        ),
+        Err(e) => format!("Error: {e}"),
+    }
+}
+
+pub async fn update_game_rules(
+    ctx: &HandlerContext<'_>,
+    params: Parameters<UpdateGameRulesParams>,
+) -> String {
+    let p = params.0;
+    let base_raw = if p.reset_to_defaults.unwrap_or(false) {
+        oxide_core::DEFAULT_RULES_TOML.to_string()
+    } else {
+        match read_config_toml(ctx, "rules.toml").await {
+            Ok(Some(s)) => s,
+            Ok(None) => oxide_core::DEFAULT_RULES_TOML.to_string(),
+            Err(e) => return format!("Error: {e}"),
+        }
+    };
+
+    let mut doc = match base_raw.parse::<DocumentMut>() {
+        Ok(d) => d,
+        Err(e) => return format!("Error: Failed to parse rules.toml: {e}"),
+    };
+
+    if !doc.contains_key("format_version") {
+        doc.insert("format_version", Item::Value(Value::from(1)));
+    }
+
+    let mut applied = Vec::new();
+    if let Some(updates) = p.updates {
+        for (section_name, section_val) in updates {
+            let Some(section_map) = section_val.as_object() else {
+                return format!(
+                    "Error: Section '{section_name}' must be a JSON object of key/value pairs."
+                );
+            };
+            if !doc.contains_key(&section_name) {
+                doc.insert(&section_name, Item::Table(Table::new()));
+            }
+            let Some(table) = doc
+                .get_mut(&section_name)
+                .and_then(|item| item.as_table_mut())
+            else {
+                return format!("Error: '{section_name}' in rules.toml is not a table.");
+            };
+            for (key, value) in section_map {
+                if value.is_null() {
+                    table.remove(key);
+                    applied.push(format!("{section_name}.{key} (removed)"));
+                } else {
+                    let toml_item = match json_rule_value_to_toml_item(value) {
+                        Ok(it) => it,
+                        Err(e) => {
+                            return format!("Error: Invalid value for {section_name}.{key}: {e}");
+                        }
+                    };
+                    if let Some(existing) = table.get_mut(key) {
+                        // Preserve leading above-line comments/decor attached to the key.
+                        *existing = toml_item;
+                    } else {
+                        table.insert(key, toml_item);
+                    }
+                    applied.push(format!("{section_name}.{key}"));
+                }
+            }
+        }
+    }
+
+    let rendered = doc.to_string();
+    let parsed = match parse_versioned_toml::<oxide_core::GameRules>("rules", &rendered) {
+        Ok(r) => r,
+        Err(e) => return format!("Error: Invalid rules.toml after update: {e}"),
+    };
+    let errs = parsed.validate();
+    if !errs.is_empty() {
+        let formatted: Vec<String> = errs.iter().map(|(k, m)| format!("{k}: {m}")).collect();
+        return format!(
+            "Error: rules.toml validation failed:\n- {}",
+            formatted.join("\n- ")
+        );
+    }
+
+    match write_config_toml(ctx, "rules.toml", &rendered).await {
+        Ok(()) => {
+            if applied.is_empty() && p.reset_to_defaults.unwrap_or(false) {
+                "Reset rules.toml to built-in defaults. Restart required for staged changes to take effect.".to_string()
+            } else if applied.is_empty() {
+                "No changes requested; validated rules.toml.".to_string()
+            } else {
+                format!(
+                    "Updated rules.toml ({}). Restart required for staged changes to take effect.",
+                    applied.join(", ")
+                )
+            }
+        }
+        Err(e) => format!("Error: {e}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -687,6 +858,65 @@ mod tests {
         assert!(fetched.contains("kobold"));
         assert!(fetched.contains("myboss"));
         assert!(fetched.contains("imm"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn test_game_rules_preserves_comments_and_rejects_invalid() {
+        let dir = temp_dir("game_rules");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let pool = Arc::new(tokio::sync::Mutex::new(None));
+        let (url, key) = (None, None);
+        let ctx = HandlerContext::new(&dir, &url, &key, &pool);
+
+        let initial = get_game_rules(&ctx).await;
+        assert!(initial.contains("No rules.toml file found"));
+
+        let mut updates = serde_json::Map::new();
+        updates.insert("progression".into(), serde_json::json!({ "max_level": 60 }));
+        updates.insert("combat".into(), serde_json::json!({ "pvp_enabled": true }));
+        let res = update_game_rules(
+            &ctx,
+            Parameters(UpdateGameRulesParams {
+                updates: Some(updates),
+                reset_to_defaults: None,
+            }),
+        )
+        .await;
+        assert!(res.contains("Updated rules.toml"), "got: {res}");
+
+        let raw = fs::read_to_string(dir.join("rules.toml")).unwrap();
+        assert!(raw.contains("# Maximum mortal character level"));
+        assert!(raw.contains("max_level = 60"));
+        assert!(raw.contains("pvp_enabled = true"));
+        for (idx, line) in raw.lines().enumerate() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            assert!(
+                !trimmed.contains('#'),
+                "inline comment introduced on line {}: {line}",
+                idx + 1
+            );
+        }
+
+        let mut bad_updates = serde_json::Map::new();
+        bad_updates.insert("progression".into(), serde_json::json!({ "max_level": 0 }));
+        let bad_res = update_game_rules(
+            &ctx,
+            Parameters(UpdateGameRulesParams {
+                updates: Some(bad_updates),
+                reset_to_defaults: None,
+            }),
+        )
+        .await;
+        assert!(bad_res.contains("validation failed"), "got: {bad_res}");
+
+        let after_bad = fs::read_to_string(dir.join("rules.toml")).unwrap();
+        assert!(after_bad.contains("max_level = 60"));
 
         let _ = fs::remove_dir_all(&dir);
     }

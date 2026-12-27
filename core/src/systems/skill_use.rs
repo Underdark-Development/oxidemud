@@ -33,13 +33,45 @@ pub fn can_use_skill(
     skill: &SkillDef,
     target: Option<Entity>,
 ) -> Result<(), String> {
-    // 1. Level check
+    // 1. Level check (respecting per-class level overrides when present)
     if let Ok(mut q_lvl) = world.query_one::<&crate::components::Level>(entity) {
         if let Some(level) = q_lvl.get() {
-            if level.0 < skill.level_requirement {
+            let mut required_level = skill.level_requirement;
+            if !skill.class_levels.is_empty() {
+                let mut class_ids: Vec<String> = Vec::new();
+                if let Ok(mut q_mc) = world.query_one::<&crate::components::MultiClassInfo>(entity)
+                {
+                    if let Some(mc) = q_mc.get() {
+                        for entry in &mc.classes {
+                            class_ids.push(entry.id.to_lowercase());
+                        }
+                    }
+                }
+                if class_ids.is_empty() {
+                    if let Ok(mut q_c) = world.query_one::<&crate::components::Class>(entity) {
+                        if let Some(c) = q_c.get() {
+                            class_ids.push(c.0.to_lowercase());
+                        }
+                    }
+                }
+                if let Some(min_class_lvl) = class_ids
+                    .iter()
+                    .filter_map(|cid| {
+                        skill
+                            .class_levels
+                            .iter()
+                            .find(|(k, _)| k.eq_ignore_ascii_case(cid))
+                            .map(|(_, &lvl)| lvl)
+                    })
+                    .min()
+                {
+                    required_level = min_class_lvl;
+                }
+            }
+            if level.0 < required_level {
                 return Err(format!(
                     "You must be at least level {} to use this skill.",
-                    skill.level_requirement
+                    required_level
                 ));
             }
         }

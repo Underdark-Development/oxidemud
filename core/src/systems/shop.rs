@@ -35,25 +35,27 @@ pub struct ShopParams {
 
 impl Default for ShopParams {
     fn default() -> Self {
+        let e = &crate::game_rules().economy;
         ShopParams {
-            haggle_floor: DEFAULT_HAGGLE_FLOOR,
-            haggle_rounds: DEFAULT_HAGGLE_ROUNDS,
-            insult_floor: DEFAULT_INSULT_FLOOR,
-            haggle_cooldown_secs: DEFAULT_HAGGLE_COOLDOWN_SECS,
+            haggle_floor: e.haggle_default_floor,
+            haggle_rounds: e.haggle_default_rounds,
+            insult_floor: e.haggle_default_insult_floor,
+            haggle_cooldown_secs: e.haggle_default_cooldown_secs,
         }
     }
 }
 
 impl ShopParams {
     pub fn from_shop(shop: &ShopTemplate) -> Self {
+        let defaults = Self::default();
         ShopParams {
-            haggle_floor: param_f64(&shop.params, "haggle_floor", DEFAULT_HAGGLE_FLOOR),
-            haggle_rounds: param_u32(&shop.params, "haggle_rounds", DEFAULT_HAGGLE_ROUNDS),
-            insult_floor: param_f64(&shop.params, "insult_floor", DEFAULT_INSULT_FLOOR),
+            haggle_floor: param_f64(&shop.params, "haggle_floor", defaults.haggle_floor),
+            haggle_rounds: param_u32(&shop.params, "haggle_rounds", defaults.haggle_rounds),
+            insult_floor: param_f64(&shop.params, "insult_floor", defaults.insult_floor),
             haggle_cooldown_secs: param_u64(
                 &shop.params,
                 "haggle_cooldown_secs",
-                DEFAULT_HAGGLE_COOLDOWN_SECS,
+                defaults.haggle_cooldown_secs,
             ),
         }
     }

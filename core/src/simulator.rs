@@ -46,6 +46,10 @@ pub struct SimulateCharacterCreationParams {
     pub constitution: u8,
     pub charisma: u8,
     pub selected_skills: Option<Vec<String>>,
+    #[serde(default)]
+    pub selected_groups: Option<Vec<String>>,
+    #[serde(default)]
+    pub customize: Option<bool>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -396,6 +400,12 @@ pub fn simulate_progression(
         .classes
         .get(class_id)
         .ok_or_else(|| format!("Class template '{}' not found", class_id))?;
+    let max_level = registry.rules.progression.max_level;
+    if end_level > max_level {
+        return Err(format!(
+            "end_level ({end_level}) exceeds configured max_level ({max_level})"
+        ));
+    }
 
     let base_attrs = crate::templates::compute_character_attributes(
         Some(race),
@@ -429,9 +439,20 @@ pub fn simulate_progression(
         }
 
         if level >= start_level {
-            let max_mana = Mana::from_formula(level as u16, base_int as u16, base_wis as u16).max;
-            let max_stamina =
-                Stamina::from_formula(level as u16, base_str as u16, base_dex as u16).max;
+            let max_mana = Mana::from_formula_with(
+                level as u16,
+                base_int as u16,
+                base_wis as u16,
+                &registry.rules,
+            )
+            .max;
+            let max_stamina = Stamina::from_formula_with(
+                level as u16,
+                base_str as u16,
+                base_dex as u16,
+                &registry.rules,
+            )
+            .max;
 
             let combat_stats = class.calculate_combat_stats(level);
 
@@ -452,6 +473,51 @@ pub fn simulate_progression(
                 combat_stats.ref_save,
                 combat_stats.will_save
             ));
+        }
+    }
+
+    if class.uses_skill_groups() {
+        let mut lg = crate::LearnedGroups::new();
+        for g in class.base_groups.iter().chain(class.default_groups.iter()) {
+            lg.add_group(g.clone());
+        }
+        for s in &class.default_skills {
+            lg.add_standalone(s.clone());
+        }
+        let empty_skills = LearnedSkills::new();
+        let mut unlocks: Vec<(u8, &str, String)> = Vec::new();
+        for (lvl, sid, _) in
+            crate::accessible_skills_for_character(registry, class_id, &lg, &empty_skills, false)
+        {
+            if lvl >= start_level && lvl <= end_level {
+                let name = registry
+                    .skills
+                    .get(&sid)
+                    .map(|s| s.name.clone())
+                    .unwrap_or(sid);
+                unlocks.push((lvl, "Skill", name));
+            }
+        }
+        for (lvl, sid, _) in
+            crate::accessible_skills_for_character(registry, class_id, &lg, &empty_skills, true)
+        {
+            if lvl >= start_level && lvl <= end_level {
+                let name = registry
+                    .skills
+                    .get(&sid)
+                    .map(|s| s.name.clone())
+                    .unwrap_or(sid);
+                unlocks.push((lvl, "Spell", name));
+            }
+        }
+        unlocks.sort_by(|a, b| (a.0, a.1, a.2.as_str()).cmp(&(b.0, b.1, b.2.as_str())));
+        if !unlocks.is_empty() {
+            out.push_str("\n#### Skill & Spell Unlock Schedule (Default Bundle):\n");
+            out.push_str("| Level | Kind | Name |\n");
+            out.push_str("|---|---|---|\n");
+            for (lvl, kind, name) in unlocks {
+                out.push_str(&format!("| {lvl} | {kind} | {name} |\n"));
+            }
         }
     }
 
@@ -482,6 +548,12 @@ pub fn simulate_gear_loadout(
         .classes
         .get(class_id)
         .ok_or_else(|| format!("Class template '{}' not found", class_id))?;
+    let max_level = registry.rules.progression.max_level;
+    if level > max_level {
+        return Err(format!(
+            "level ({level}) exceeds configured max_level ({max_level})"
+        ));
+    }
 
     let attrs = crate::templates::compute_character_attributes(
         Some(race),
@@ -1025,12 +1097,23 @@ pub fn simulate_character_creation(
     ];
     let mut sorted_attrs = base_attrs;
     sorted_attrs.sort();
-    let expected_array = [8, 10, 12, 13, 14, 15];
+    let creation_rules = &registry.rules.creation;
+    let mut expected_array = creation_rules.standard_array.clone();
+    expected_array.sort();
 
-    let mut is_valid = sorted_attrs == expected_array;
-    if !is_valid {
+    let mut is_valid = creation_rules
+        .allowed_stat_methods
+        .iter()
+        .any(|m| m == "standard_array")
+        && sorted_attrs.as_slice() == expected_array.as_slice();
+    if !is_valid
+        && creation_rules
+            .allowed_stat_methods
+            .iter()
+            .any(|m| m == "point_buy")
+    {
         // Try point buy check
-        let mut total_cost = 0;
+        let mut total_cost = 0u16;
         let mut point_buy_ok = true;
         for &v in &base_attrs {
             if !(8..=18).contains(&v) {
@@ -1038,25 +1121,28 @@ pub fn simulate_character_creation(
                 break;
             }
             let mut current = 8;
-            let mut cost = 0;
-            const PB_COSTS: [u8; 11] = [1, 1, 1, 1, 1, 2, 2, 3, 3, 4, 4];
+            let mut cost = 0u16;
             while current < v {
-                if !(8..18).contains(&current) {
+                let idx = (current - 8) as usize;
+                let Some(&step) = creation_rules.point_buy_costs.get(idx) else {
                     point_buy_ok = false;
                     break;
-                }
-                cost += PB_COSTS[(current - 8) as usize];
+                };
+                cost += step as u16;
                 current += 1;
             }
             total_cost += cost;
         }
-        if point_buy_ok && total_cost == 27 {
+        if point_buy_ok && total_cost == creation_rules.point_buy_budget as u16 {
             is_valid = true;
         }
     }
 
     if !is_valid {
-        return Err("Attributes must match either Standard Array [15, 14, 13, 12, 10, 8] or Point-Buy (27 points spent, max 18 per stat)".to_string());
+        return Err(format!(
+            "Attributes must match either Standard Array {:?} or Point-Buy ({} points spent, max 18 per stat)",
+            creation_rules.standard_array, creation_rules.point_buy_budget
+        ));
     }
 
     // Compute final attributes (race offset from 10 + class mods + chosen)
@@ -1082,8 +1168,10 @@ pub fn simulate_character_creation(
     let hp = class.hit_die as i32 + (final_con as i32 - 10) / 2;
     let hp = hp.max(1);
 
-    let mana = crate::Mana::from_formula(1, final_int as u16, final_wis as u16);
-    let stamina = crate::Stamina::from_formula(1, final_str as u16, final_dex as u16);
+    let mana =
+        crate::Mana::from_formula_with(1, final_int as u16, final_wis as u16, &registry.rules);
+    let stamina =
+        crate::Stamina::from_formula_with(1, final_str as u16, final_dex as u16, &registry.rules);
 
     let mut auto_skills = HashSet::new();
     for ability in &race.racial_abilities {
@@ -1154,12 +1242,114 @@ pub fn simulate_character_creation(
         "*   Copper: {}, Silver: {}, Gold: {}, Platinum: {}\n\n",
         gold.copper, gold.silver, gold.gold, gold.platinum
     ));
-    out.push_str("#### Auto-Granted Skills:\n");
-    if auto_skills_sorted.is_empty() {
-        out.push_str("*   *(None)*\n");
+    if class.uses_skill_groups() {
+        let customize = params.customize.unwrap_or(false) || params.selected_groups.is_some();
+        let chosen_groups: Vec<String> = if customize {
+            params.selected_groups.clone().unwrap_or_default()
+        } else {
+            class.default_groups.clone()
+        };
+        let chosen_skills: Vec<String> = if customize {
+            params.selected_skills.clone().unwrap_or_default()
+        } else {
+            class.default_skills.clone()
+        };
+
+        if customize {
+            for gid in &chosen_groups {
+                if !registry.skill_groups.contains_key(gid) {
+                    return Err(format!("Unknown skill group '{gid}'"));
+                }
+                if !class.allowed_groups.is_empty()
+                    && !class.base_groups.contains(gid)
+                    && !class.allowed_groups.contains(gid)
+                {
+                    return Err(format!(
+                        "Skill group '{gid}' is not allowed for class '{}'",
+                        params.class_id
+                    ));
+                }
+            }
+        }
+
+        let cp_spent = crate::calculate_creation_cp(
+            registry,
+            &params.class_id,
+            &chosen_groups,
+            &chosen_skills,
+        );
+        if customize && cp_spent > class.creation_points {
+            return Err(format!(
+                "Creation points exceeded: spent {cp_spent}, budget {}",
+                class.creation_points
+            ));
+        }
+
+        let initial_skills = crate::initial_skills_for_groups(
+            registry,
+            &params.class_id,
+            &class.base_groups,
+            &chosen_groups,
+            &chosen_skills,
+            1,
+        );
+
+        let mut all_groups: Vec<String> = class.base_groups.clone();
+        for g in &chosen_groups {
+            if !all_groups.contains(g) {
+                all_groups.push(g.clone());
+            }
+        }
+        all_groups.sort();
+
+        out.push_str(&format!(
+            "#### Skill Groups (CP: {cp_spent}/{}):\n",
+            class.creation_points
+        ));
+        if all_groups.is_empty() {
+            out.push_str("*   *(None)*\n");
+        } else {
+            for g in &all_groups {
+                out.push_str(&format!("*   `{g}`\n"));
+            }
+        }
+
+        let mut start_skills: Vec<(String, u16)> = Vec::new();
+        let mut start_spells: Vec<(String, u16)> = Vec::new();
+        for (sid, rank) in initial_skills {
+            if registry.skills.get(&sid).is_some_and(|s| s.is_spell) {
+                start_spells.push((sid, rank));
+            } else {
+                start_skills.push((sid, rank));
+            }
+        }
+        start_skills.sort();
+        start_spells.sort();
+
+        out.push_str("\n#### Starting Skills (Level 1):\n");
+        if start_skills.is_empty() {
+            out.push_str("*   *(None)*\n");
+        } else {
+            for (s, r) in &start_skills {
+                out.push_str(&format!("*   `{s}` ({r}%)\n"));
+            }
+        }
+        out.push_str("\n#### Starting Spells (Level 1):\n");
+        if start_spells.is_empty() {
+            out.push_str("*   *(None)*\n");
+        } else {
+            for (s, r) in &start_spells {
+                out.push_str(&format!("*   `{s}` ({r}%)\n"));
+            }
+        }
     } else {
-        for s in auto_skills_sorted {
-            out.push_str(&format!("*   `{}`\n", s));
+        out.push_str("#### Auto-Granted Skills:\n");
+        if auto_skills_sorted.is_empty() {
+            out.push_str("*   *(None)*\n");
+        } else {
+            for s in auto_skills_sorted {
+                out.push_str(&format!("*   `{}`\n", s));
+            }
         }
     }
 
@@ -2071,6 +2261,11 @@ mod tests {
             params: HashMap::new(),
             prestige: false,
             prestige_gate: None,
+            base_groups: vec![],
+            default_groups: vec![],
+            allowed_groups: vec![],
+            default_skills: vec![],
+            creation_points: 40,
         };
         registry.races.insert("human".to_string(), race);
         registry.classes.insert("warrior".to_string(), class);
@@ -2137,6 +2332,11 @@ mod tests {
             params: HashMap::new(),
             prestige: false,
             prestige_gate: None,
+            base_groups: vec![],
+            default_groups: vec![],
+            allowed_groups: vec![],
+            default_skills: vec![],
+            creation_points: 40,
         };
         registry.races.insert("human".to_string(), race);
         registry.classes.insert("warrior".to_string(), class);
@@ -2154,6 +2354,8 @@ mod tests {
                 constitution: 10,
                 charisma: 8,
                 selected_skills: Some(vec!["shield_bash".to_string()]),
+                selected_groups: None,
+                customize: None,
             },
         )
         .unwrap();
@@ -2181,6 +2383,8 @@ mod tests {
                 constitution: 18,
                 charisma: 18,
                 selected_skills: None,
+                selected_groups: None,
+                customize: None,
             },
         );
         assert!(fail_res.is_err());
@@ -2225,6 +2429,11 @@ mod tests {
             params: HashMap::new(),
             prestige: false,
             prestige_gate: None,
+            base_groups: vec![],
+            default_groups: vec![],
+            allowed_groups: vec![],
+            default_skills: vec![],
+            creation_points: 40,
         };
         let item = ItemTemplate {
             id: "sword".to_string(),
@@ -2586,6 +2795,11 @@ mod tests {
             deity_policy: DeityPolicy::Any,
             prestige: false,
             prestige_gate: None,
+            base_groups: vec![],
+            default_groups: vec![],
+            allowed_groups: vec![],
+            default_skills: vec![],
+            creation_points: 40,
         };
         let deity = DeityTemplate {
             id: "sol".to_string(),
@@ -2670,6 +2884,11 @@ mod tests {
                 requires_skills: std::collections::HashMap::from([("swordplay".to_string(), 5)]),
                 ..Default::default()
             }),
+            base_groups: vec![],
+            default_groups: vec![],
+            allowed_groups: vec![],
+            default_skills: vec![],
+            creation_points: 40,
         };
         registry.classes.insert("paladin".to_string(), class);
 
@@ -2821,5 +3040,148 @@ mod tests {
             })
             .collect();
         assert!(simulate_group_formation("Line", &too_many_members).is_err());
+    }
+
+    #[test]
+    fn test_simulate_rom_skill_groups_creation_and_progression() {
+        use crate::templates::{SkillGroupDef, SkillGroupEntry, SkillGroupKind};
+        let mut reg = TemplateRegistry::new();
+
+        let mut magic_missile = crate::SkillDef::new(
+            "magic_missile",
+            "Magic Missile",
+            "Bolt.",
+            crate::SkillType::Magic,
+        );
+        magic_missile.is_spell = true;
+        reg.skills.insert("magic_missile".into(), magic_missile);
+
+        let mut fireball =
+            crate::SkillDef::new("fireball", "Fireball", "Boom.", crate::SkillType::Magic);
+        fireball.is_spell = true;
+        reg.skills.insert("fireball".into(), fireball);
+
+        let mut basics = SkillGroupDef::new("basics", "Basics", SkillGroupKind::SkillGroup);
+        basics.entries.push(SkillGroupEntry {
+            skill_id: "recall".into(),
+            level: 1,
+            class_levels: HashMap::new(),
+            starting_rank: 50,
+        });
+        reg.skill_groups.insert("basics".into(), basics);
+
+        let mut combat = SkillGroupDef::new("combat", "Combat", SkillGroupKind::SpellSchool);
+        combat.class_costs.insert("mage".into(), 4);
+        combat.entries.push(SkillGroupEntry {
+            skill_id: "magic_missile".into(),
+            level: 1,
+            class_levels: HashMap::new(),
+            starting_rank: 1,
+        });
+        combat.entries.push(SkillGroupEntry {
+            skill_id: "fireball".into(),
+            level: 22,
+            class_levels: HashMap::new(),
+            starting_rank: 1,
+        });
+        reg.skill_groups.insert("combat".into(), combat);
+
+        let mut expensive =
+            SkillGroupDef::new("expensive", "Expensive", SkillGroupKind::SpellSchool);
+        expensive.class_costs.insert("mage".into(), 50);
+        reg.skill_groups.insert("expensive".into(), expensive);
+
+        reg.races.insert(
+            "human".into(),
+            RaceTemplate {
+                id: "human".into(),
+                name: "Human".into(),
+                description: "".into(),
+                attributes: RaceAttributes::default(),
+                allowed_classes: vec![],
+                allowed_alignments: vec![],
+                racial_abilities: vec![],
+                allowed_genders: HashMap::new(),
+                appearance_bounds: AppearanceBounds::default(),
+                age_default: 20,
+                age_max: 100,
+                unarmed_attack: None,
+                params: HashMap::new(),
+            },
+        );
+        reg.classes.insert(
+            "mage".into(),
+            ClassTemplate {
+                id: "mage".into(),
+                name: "Mage".into(),
+                description: "".into(),
+                prestige: false,
+                prestige_gate: None,
+                hit_die: 6,
+                attribute_mods: ClassAttributeMods::default(),
+                bab: "poor".into(),
+                fort_save: "poor".into(),
+                ref_save: "poor".into(),
+                will_save: "good".into(),
+                allowed_races: vec![],
+                allowed_alignments: vec![],
+                auto_skills: vec![],
+                params: HashMap::new(),
+                skill_pool: vec![],
+                starting_skill_slots: 0,
+                starting_items: vec![],
+                starting_gold: WalletAmount::default(),
+                deity_policy: DeityPolicy::Any,
+                base_groups: vec!["basics".into()],
+                default_groups: vec!["combat".into()],
+                allowed_groups: vec!["combat".into(), "expensive".into()],
+                default_skills: vec![],
+                creation_points: 40,
+            },
+        );
+
+        let default_res = simulate_character_creation(
+            &reg,
+            &SimulateCharacterCreationParams {
+                race_id: "human".into(),
+                class_id: "mage".into(),
+                strength: 13,
+                dexterity: 10,
+                intelligence: 15,
+                wisdom: 14,
+                constitution: 12,
+                charisma: 8,
+                selected_skills: None,
+                selected_groups: None,
+                customize: Some(false),
+            },
+        )
+        .unwrap();
+        assert!(default_res.contains("Skill Groups (CP: 4/40)"));
+        assert!(default_res.contains("`recall` (50%)"));
+        assert!(default_res.contains("`magic_missile` (1%)"));
+        assert!(!default_res.contains("`fireball`"));
+
+        let overflow = simulate_character_creation(
+            &reg,
+            &SimulateCharacterCreationParams {
+                race_id: "human".into(),
+                class_id: "mage".into(),
+                strength: 13,
+                dexterity: 10,
+                intelligence: 15,
+                wisdom: 14,
+                constitution: 12,
+                charisma: 8,
+                selected_skills: None,
+                selected_groups: Some(vec!["expensive".into()]),
+                customize: Some(true),
+            },
+        );
+        assert!(overflow.is_err());
+
+        let prog = simulate_progression(&reg, "human", "mage", 1, 25).unwrap();
+        assert!(prog.contains("Skill & Spell Unlock Schedule"));
+        assert!(prog.contains("| 22 | Spell | Fireball |"));
     }
 }

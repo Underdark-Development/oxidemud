@@ -32,16 +32,16 @@ fn effective_rest_mult(world: &World, entity: crate::Entity, skip_unconscious: b
                 return 0.0;
             }
             if in_combat {
-                return 0.25;
+                return crate::game_rules().regen.rest_mult_in_combat;
             }
             return rest_multiplier(&rest);
         }
     }
 
     if in_combat {
-        0.25
+        crate::game_rules().regen.rest_mult_in_combat
     } else {
-        1.0
+        crate::game_rules().regen.rest_mult_standing
     }
 }
 
@@ -72,8 +72,9 @@ pub fn run_regen_pulse(
                 if is_dead {
                     (entity, 0, false)
                 } else if hp.is_unconscious() {
-                    // Bleeding out: lose 1 HP
-                    (entity, -1, true)
+                    // Bleeding out
+                    let bleed = crate::game_rules().death.bleedout_damage_per_tick.max(0);
+                    (entity, -bleed, true)
                 } else {
                     let rest_mult = effective_rest_mult(world, entity, false);
                     let amount = hp.regen_amount(attr.constitution, rest_mult, tick_duration);
@@ -90,7 +91,9 @@ pub fn run_regen_pulse(
             let mut truly_dead = false;
             if let Ok(mut q) = world.query_one::<&mut Health>(entity) {
                 if let Some(hp) = q.get() {
-                    hp.damage(1);
+                    if amount < 0 {
+                        hp.damage(-amount);
+                    }
                     let is_player = world
                         .query_one::<&crate::Player>(entity)
                         .is_ok_and(|mut q| q.get().is_some());

@@ -49,10 +49,7 @@ pub fn register(server: &mut Server) {
     });
 }
 
-const MAX_REPORT_MESSAGE_CHARS: usize = 500;
-const REPORT_COOLDOWN_SECS: u64 = 30;
-
-fn check_and_record_report_cooldown(entity: core::Entity) -> bool {
+fn check_and_record_report_cooldown(entity: core::Entity, cooldown_secs: u64) -> bool {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
     use std::time::{Duration, Instant};
@@ -61,13 +58,14 @@ fn check_and_record_report_cooldown(entity: core::Entity) -> bool {
     let map_lock = COOLDOWNS.get_or_init(|| Mutex::new(HashMap::new()));
     let mut map = map_lock.lock().unwrap_or_else(|e| e.into_inner());
     let now = Instant::now();
+    let cooldown = Duration::from_secs(cooldown_secs);
     if let Some(&last) = map.get(&entity) {
-        if now.duration_since(last) < Duration::from_secs(REPORT_COOLDOWN_SECS) {
+        if now.duration_since(last) < cooldown {
             return false;
         }
     }
     if map.len() > 2048 {
-        map.retain(|_, &mut t| now.duration_since(t) < Duration::from_secs(REPORT_COOLDOWN_SECS));
+        map.retain(|_, &mut t| now.duration_since(t) < cooldown);
     }
     map.insert(entity, now);
     true
@@ -91,15 +89,18 @@ fn submit_report(
         conn.send_line(&format!("Report what? Use: {} <message>", report_type));
         return;
     }
-    if msg.chars().count() > MAX_REPORT_MESSAGE_CHARS {
+    let econ = &core::game_rules().economy;
+    let max_report_chars = econ.max_report_chars;
+    let report_cooldown_secs = econ.report_cooldown_secs;
+    if msg.chars().count() > max_report_chars {
         conn.send_line(&format!(
-            "Report message is too long (maximum {MAX_REPORT_MESSAGE_CHARS} characters)."
+            "Report message is too long (maximum {max_report_chars} characters)."
         ));
         return;
     }
-    if !check_and_record_report_cooldown(entity) {
+    if !check_and_record_report_cooldown(entity, report_cooldown_secs) {
         conn.send_line(&format!(
-            "Please wait {REPORT_COOLDOWN_SECS} seconds between reports."
+            "Please wait {report_cooldown_secs} seconds between reports."
         ));
         return;
     }

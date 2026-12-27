@@ -3,6 +3,7 @@ use crate::{
     Position, RoomExits, WanderBounds, World,
 };
 
+#[cfg(test)]
 const WANDER_PULSE_THRESHOLD: u8 = 15;
 
 /// Per-NPC AI behavioral state machine.
@@ -245,10 +246,11 @@ fn tick_idle(world: &mut World, entity: Entity, npc: &Npc) -> AiState {
     }
 }
 
-/// Wander: move every WANDER_PULSE_THRESHOLD pulses, check aggro.
+/// Wander: move every `rules.world.ai_wander_pulse_threshold` pulses, check aggro.
 fn tick_wander(world: &mut World, entity: Entity, npc: &Npc, counter: u8) -> AiState {
+    let threshold = crate::game_rules().world.ai_wander_pulse_threshold;
     let new_counter = counter.wrapping_add(1);
-    if new_counter >= WANDER_PULSE_THRESHOLD {
+    if new_counter >= threshold {
         let bounds = world
             .query_one::<&WanderBounds>(entity)
             .ok()
@@ -259,11 +261,11 @@ fn tick_wander(world: &mut World, entity: Entity, npc: &Npc, counter: u8) -> AiS
         return AiState::Combat;
     }
     // Occasional timer back to Idle
-    if new_counter >= WANDER_PULSE_THRESHOLD && fastrand::u8(..100) < 15 {
+    if new_counter >= threshold && fastrand::u8(..100) < 15 {
         AiState::Idle
     } else {
         AiState::Wander {
-            counter: if new_counter >= WANDER_PULSE_THRESHOLD {
+            counter: if new_counter >= threshold {
                 0
             } else {
                 new_counter

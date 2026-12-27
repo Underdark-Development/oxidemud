@@ -40,6 +40,10 @@ pub struct CharacterCreateBuffer {
     pub age: Option<u16>,
     pub description: Option<String>,
     pub selected_skills: Vec<String>,
+    pub customize_skills: Option<bool>,
+    pub selected_groups: Vec<String>,
+    pub selected_standalone_skills: Vec<String>,
+    pub creation_points_spent: u16,
 }
 
 /// Owns all login / character-creation state. Kept independent of the
@@ -264,6 +268,12 @@ impl LoginFlow {
                     CharacterCreateSubstate::SkillSelection { .. } => {
                         handlers::handle_skill_selection_state(self, input, templates)
                     }
+                    CharacterCreateSubstate::SkillCustomizeChoice => {
+                        handlers::handle_skill_customize_choice_state(self, input, templates)
+                    }
+                    CharacterCreateSubstate::SkillGroupCustomize { .. } => {
+                        handlers::handle_skill_group_customize_state(self, input, templates)
+                    }
                     CharacterCreateSubstate::AppearanceMenu => {
                         handlers::handle_appearance_menu_state(self, input, templates)
                     }
@@ -432,6 +442,12 @@ impl LoginFlow {
                     }
                     CharacterCreateSubstate::SkillSelection { .. } => {
                         prompt::show_skill_selection_prompt(self, templates)
+                    }
+                    CharacterCreateSubstate::SkillCustomizeChoice => {
+                        prompt::show_skill_customize_choice_prompt(self, templates)
+                    }
+                    CharacterCreateSubstate::SkillGroupCustomize { .. } => {
+                        prompt::show_skill_group_customize_prompt(self, templates)
                     }
                     CharacterCreateSubstate::AppearanceMenu => {
                         prompt::show_appearance_menu_prompt(self, templates)

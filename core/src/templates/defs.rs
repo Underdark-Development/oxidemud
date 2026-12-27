@@ -297,9 +297,25 @@ pub struct ClassTemplate {
     pub starting_gold: WalletAmount,
     #[serde(default = "default_deity_policy")]
     pub deity_policy: DeityPolicy,
+    #[serde(default)]
+    pub base_groups: Vec<String>,
+    #[serde(default)]
+    pub default_groups: Vec<String>,
+    #[serde(default)]
+    pub allowed_groups: Vec<String>,
+    #[serde(default)]
+    pub default_skills: Vec<String>,
+    #[serde(default = "default_creation_points")]
+    pub creation_points: u16,
 }
 
 impl ClassTemplate {
+    pub fn uses_skill_groups(&self) -> bool {
+        !self.base_groups.is_empty()
+            || !self.default_groups.is_empty()
+            || !self.allowed_groups.is_empty()
+    }
+
     pub fn calculate_combat_stats(&self, level: u8) -> CombatStats {
         let bab = match self.bab.as_str() {
             "full" => level as i32,
@@ -333,6 +349,76 @@ impl ClassTemplate {
 
 const fn default_starting_skill_slots() -> u8 {
     3
+}
+
+const fn default_creation_points() -> u16 {
+    40
+}
+
+const fn default_starting_rank() -> u16 {
+    1
+}
+
+// ---------------------------------------------------------------------------
+// Skill / Spell Group template (ROM 2.4)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SkillGroupKind {
+    #[default]
+    SkillGroup,
+    SpellSchool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SkillGroupEntry {
+    pub skill_id: String,
+    pub level: u8,
+    #[serde(default)]
+    pub class_levels: HashMap<String, u8>,
+    #[serde(default = "default_starting_rank")]
+    pub starting_rank: u16,
+}
+
+impl SkillGroupEntry {
+    pub fn unlock_level_for_class(&self, class_id: &str) -> u8 {
+        self.class_levels
+            .get(class_id)
+            .copied()
+            .unwrap_or(self.level)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SkillGroupDef {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub kind: SkillGroupKind,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub class_costs: HashMap<String, u16>,
+    #[serde(default)]
+    pub entries: Vec<SkillGroupEntry>,
+}
+
+impl SkillGroupDef {
+    pub fn new(id: impl Into<String>, name: impl Into<String>, kind: SkillGroupKind) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            kind,
+            description: String::new(),
+            class_costs: HashMap::new(),
+            entries: Vec::new(),
+        }
+    }
+
+    pub fn cp_cost_for_class(&self, class_id: &str) -> Option<u16> {
+        self.class_costs.get(class_id).copied()
+    }
 }
 
 const fn default_hit_die() -> u8 {

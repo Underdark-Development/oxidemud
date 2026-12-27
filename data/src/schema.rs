@@ -285,6 +285,11 @@ CREATE TABLE IF NOT EXISTS components_learned_recipes (
     recipes_json TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS components_learned_groups (
+    entity_id INTEGER PRIMARY KEY REFERENCES entities(id) ON DELETE CASCADE,
+    groups_json TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS components_multiclass (
     entity_id INTEGER PRIMARY KEY REFERENCES entities(id) ON DELETE CASCADE,
     multiclass_json TEXT NOT NULL
@@ -342,7 +347,7 @@ CREATE INDEX IF NOT EXISTS idx_reports_reporter ON reports(reporter_name);
 CREATE INDEX IF NOT EXISTS idx_report_replies_report ON report_replies(report_id);
 ";
 
-pub const VERSION: i64 = 33;
+pub const VERSION: i64 = 34;
 
 #[cfg(test)]
 mod tests {
@@ -394,6 +399,7 @@ mod tests {
             "components_item",
             "components_item_instance",
             "components_level",
+            "components_learned_groups",
             "components_learned_recipes",
             "components_multiclass",
             "components_mana",

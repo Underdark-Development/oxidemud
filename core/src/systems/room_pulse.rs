@@ -48,11 +48,12 @@ impl RoomPulseTracker {
 /// defaulting to [`DEFAULT_ROOM_PULSE_INTERVAL_SECS`] and clamping to
 /// `MIN_ROOM_PULSE_INTERVAL_SECS..=MAX_ROOM_PULSE_INTERVAL_SECS`.
 pub fn effective_room_pulse_interval(params: Option<&ScriptParams>) -> Duration {
+    let w = &crate::game_rules().world;
     let secs = params
         .and_then(|p| p.0.get("pulse_interval_secs"))
         .and_then(|raw| raw.trim().parse::<u64>().ok())
-        .unwrap_or(DEFAULT_ROOM_PULSE_INTERVAL_SECS)
-        .clamp(MIN_ROOM_PULSE_INTERVAL_SECS, MAX_ROOM_PULSE_INTERVAL_SECS);
+        .unwrap_or(w.default_room_pulse_secs)
+        .clamp(w.min_room_pulse_secs, w.max_room_pulse_secs);
     Duration::from_secs(secs)
 }
 

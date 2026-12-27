@@ -177,6 +177,10 @@ pub fn save_player_progress(
         .query_one::<&oxide_core::LearnedRecipes>(player)
         .ok()
         .and_then(|mut q| q.get().cloned());
+    let learned_groups = world
+        .query_one::<&oxide_core::LearnedGroups>(player)
+        .ok()
+        .and_then(|mut q| q.get().cloned());
     let multiclass_info = world
         .query_one::<&oxide_core::MultiClassInfo>(player)
         .ok()
@@ -393,6 +397,18 @@ pub fn save_player_progress(
                 Err(e) => tracing::error!(
                     db_id,
                     component = "learned_recipes",
+                    error = %e,
+                    "Failed to serialize component for persistence"
+                ),
+            }
+        }
+
+        if let Some(ref learned_groups) = learned_groups {
+            match serde_json::to_string(learned_groups) {
+                Ok(json) => oxide_data::save_learned_groups_component(conn, db_id, &json)?,
+                Err(e) => tracing::error!(
+                    db_id,
+                    component = "learned_groups",
                     error = %e,
                     "Failed to serialize component for persistence"
                 ),

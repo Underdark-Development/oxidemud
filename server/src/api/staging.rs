@@ -531,10 +531,20 @@ pub(super) fn stage_delete_sync(content_dir: &FsPath, rel: &str) -> Result<Strin
 }
 
 fn is_structural_category(rel: &str) -> bool {
+    if rel == "rules.toml" {
+        return true;
+    }
     let cat = rel.split('/').next().unwrap_or("");
     matches!(
         cat,
-        "races" | "classes" | "skills" | "passives" | "sets" | "affixes" | "stances"
+        "races"
+            | "classes"
+            | "skills"
+            | "skill_groups"
+            | "passives"
+            | "sets"
+            | "affixes"
+            | "stances"
     )
 }
 
@@ -643,6 +653,7 @@ fn collect_deleted_refs(deleted: &[String]) -> DeletedTemplateRefs {
             "races" => refs.races.push(id),
             "classes" => refs.classes.push(id),
             "skills" => refs.skills.push(id),
+            "skill_groups" => refs.skill_groups.push(id),
             "deities" => refs.deities.push(id),
             "quests" => refs.quests.push(id),
             "factions" => refs.factions.push(id),
@@ -1229,5 +1240,10 @@ mod tests {
         crate::set_pending_restart(false);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rules_toml_is_classified_as_structural_restart_required() {
+        assert!(is_structural_category("rules.toml"));
     }
 }

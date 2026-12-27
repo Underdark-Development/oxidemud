@@ -657,6 +657,7 @@ pub(super) async fn ws_spade_handler(
                                 "classes": t.classes.len(),
                                 "deities": t.deities.len(),
                                 "skills": t.skills.len(),
+                                "skill_groups": t.skill_groups.len(),
                                 "stances": t.stances.len(),
                                 "passives": t.passives.len(),
                                 "sets": t.sets.len(),
