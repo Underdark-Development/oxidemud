@@ -639,7 +639,7 @@ impl Server {
         let linkdead_entities: Vec<Entity> = {
             let w = world.lock().await;
 
-            w.query::<&oxide_core::Linkdead>()
+            w.query::<(oxide_core::Entity, &oxide_core::Linkdead)>()
                 .iter()
                 .map(|(ent, _)| ent)
                 .collect()
@@ -2542,7 +2542,7 @@ fn room_flag_bits(flags: &[String]) -> oxide_core::RoomFlagBits {
 pub fn reconcile_hot_safe_world(world: &mut World, new_reg: &TemplateRegistry) -> ReconcileSummary {
     let mut summary = ReconcileSummary::default();
     let mut live_room_map: std::collections::HashMap<String, Entity> = {
-        let mut q = world.query::<&RoomKey>();
+        let mut q = world.query::<(Entity, &RoomKey)>();
         q.iter().map(|(e, rk)| (rk.0.clone(), e)).collect()
     };
 

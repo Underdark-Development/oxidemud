@@ -283,7 +283,8 @@ mod tests {
         spawn_area(&mut world, area, &registry);
 
         let goblin = {
-            let mut q = world.query::<(&Npc, &Attributes, &Armor, &Equipment)>();
+            let mut q =
+                world.query::<(oxide_core::Entity, (&Npc, &Attributes, &Armor, &Equipment))>();
             q.iter()
                 .find(|(_, (npc, _, _, _))| npc.template_id == "goblin_scavenger")
                 .map(|(entity, _)| entity)
@@ -355,7 +356,7 @@ mod tests {
         spawn_area(&mut world, area, &registry);
 
         let trainer = {
-            let mut q = world.query::<(&Npc, &oxide_core::Trainer)>();
+            let mut q = world.query::<(oxide_core::Entity, (&Npc, &oxide_core::Trainer))>();
             q.iter()
                 .find(|(_, (npc, _))| npc.template_id == "trainer")
                 .map(|(entity, _)| entity)

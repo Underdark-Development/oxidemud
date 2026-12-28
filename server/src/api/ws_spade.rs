@@ -187,7 +187,7 @@ fn sample_world_telemetry(prev: &CachedWorldTelemetry) -> CachedWorldTelemetry {
     let in_combat = w
         .query::<&oxide_core::CombatState>()
         .into_iter()
-        .filter(|(_, cs)| cs.is_in_combat())
+        .filter(|cs| cs.is_in_combat())
         .count();
     let corpses = w.query::<&oxide_core::Corpse>().into_iter().count();
     let groups = w.query::<&oxide_core::Group>().into_iter().count();
@@ -198,7 +198,7 @@ fn sample_world_telemetry(prev: &CachedWorldTelemetry) -> CachedWorldTelemetry {
         .query::<&oxide_core::GameTime>()
         .into_iter()
         .next()
-        .map(|(_, gt)| {
+        .map(|gt| {
             format!(
                 "{:02}:{:02} ({}) — {} of {}, Year {}",
                 gt.hour,
@@ -217,7 +217,7 @@ fn sample_world_telemetry(prev: &CachedWorldTelemetry) -> CachedWorldTelemetry {
     let mut area_combat: BTreeMap<String, usize> = BTreeMap::new();
     let mut area_weather: BTreeMap<String, String> = BTreeMap::new();
 
-    for (_, (rk, weather)) in w
+    for (rk, weather) in w
         .query::<(&oxide_core::RoomKey, &oxide_core::WeatherState)>()
         .without::<&oxide_core::VoidRoom>()
         .iter()
@@ -228,7 +228,10 @@ fn sample_world_telemetry(prev: &CachedWorldTelemetry) -> CachedWorldTelemetry {
             .or_insert_with(|| weather.base.clone().unwrap_or_else(|| "clear".to_string()));
     }
     for (e, (pos, _npc)) in w
-        .query::<(&oxide_core::Position, &oxide_core::Npc)>()
+        .query::<(
+            oxide_core::Entity,
+            (&oxide_core::Position, &oxide_core::Npc),
+        )>()
         .iter()
     {
         let rk = w
@@ -247,7 +250,10 @@ fn sample_world_telemetry(prev: &CachedWorldTelemetry) -> CachedWorldTelemetry {
     }
 
     let mut active_combats = Vec::new();
-    for (attacker, cs) in w.query::<&oxide_core::CombatState>().iter() {
+    for (attacker, cs) in w
+        .query::<(oxide_core::Entity, &oxide_core::CombatState)>()
+        .iter()
+    {
         if let Some(target) = cs.target() {
             let attacker_name = oxide_core::get_name(&w, attacker)
                 .map(|n| n.0.clone())
@@ -395,7 +401,10 @@ fn sample_world_telemetry(prev: &CachedWorldTelemetry) -> CachedWorldTelemetry {
     let mut all_players = players_info;
     let mut linkdead_count = 0usize;
     for (entity, (_ld, _player)) in w
-        .query::<(&oxide_core::Linkdead, &oxide_core::Player)>()
+        .query::<(
+            oxide_core::Entity,
+            (&oxide_core::Linkdead, &oxide_core::Player),
+        )>()
         .iter()
     {
         linkdead_count += 1;

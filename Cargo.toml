@@ -20,7 +20,7 @@ oxide-ws-rpc = { path = "ws-rpc" }
 chrono = "0.4"
 fastrand = "2"
 futures-util = "0.3"
-hecs = "0.10"
+hecs = "0.11"
 rusqlite = { version = "0.44", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

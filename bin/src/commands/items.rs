@@ -1660,7 +1660,10 @@ pub fn cmd_give(
             // Check NPCs in the current room for quest Deliver hand-in
             if let Some(room) = get_pos_room(world, entity) {
                 let mut npc_candidates = Vec::new();
-                for (npc_ent, (npc, pos)) in world.query::<(&core::Npc, &core::Position)>().iter() {
+                for (npc_ent, (npc, pos)) in world
+                    .query::<(core::Entity, (&core::Npc, &core::Position))>()
+                    .iter()
+                {
                     if pos.room == room {
                         let npc_name = core::get_name(world, npc_ent)
                             .map(|n| n.0)
@@ -1839,42 +1842,42 @@ pub fn cmd_repair(
         }
     };
 
-    let has_blacksmith =
-        {
-            let in_smithy_room = world
-                .query_one::<&core::RoomTags>(room)
-                .ok()
-                .and_then(|mut q| {
-                    q.get().map(|tags| {
-                        tags.tags
-                            .iter()
-                            .any(|t| t == "forge" || t == "smithy" || t == "station:forge")
-                    })
+    let has_blacksmith = {
+        let in_smithy_room = world
+            .query_one::<&core::RoomTags>(room)
+            .ok()
+            .and_then(|mut q| {
+                q.get().map(|tags| {
+                    tags.tags
+                        .iter()
+                        .any(|t| t == "forge" || t == "smithy" || t == "station:forge")
                 })
-                .unwrap_or(false);
-            let has_repair_npc = world.query::<(&core::Npc, &core::Position)>().iter().any(
-                |(npc_ent, (npc, pos))| {
-                    if pos.room != room {
-                        return false;
-                    }
-                    let name_match =
-                        npc.template_id.contains("blacksmith") || npc.template_id.contains("smith");
-                    let trainer_match = world
-                        .query_one::<&core::Trainer>(npc_ent)
-                        .ok()
-                        .and_then(|mut q| {
-                            q.get().map(|tr| {
-                                tr.trainer_types
-                                    .iter()
-                                    .any(|t| t == "blacksmith" || t == "repair")
-                            })
+            })
+            .unwrap_or(false);
+        let has_repair_npc = world
+            .query::<(core::Entity, (&core::Npc, &core::Position))>()
+            .iter()
+            .any(|(npc_ent, (npc, pos))| {
+                if pos.room != room {
+                    return false;
+                }
+                let name_match =
+                    npc.template_id.contains("blacksmith") || npc.template_id.contains("smith");
+                let trainer_match = world
+                    .query_one::<&core::Trainer>(npc_ent)
+                    .ok()
+                    .and_then(|mut q| {
+                        q.get().map(|tr| {
+                            tr.trainer_types
+                                .iter()
+                                .any(|t| t == "blacksmith" || t == "repair")
                         })
-                        .unwrap_or(false);
-                    name_match || trainer_match
-                },
-            );
-            in_smithy_room || has_repair_npc
-        };
+                    })
+                    .unwrap_or(false);
+                name_match || trainer_match
+            });
+        in_smithy_room || has_repair_npc
+    };
 
     if !has_blacksmith {
         conn.send_line("There is no blacksmith or forge here to repair your equipment.");
@@ -1984,7 +1987,7 @@ pub fn cmd_loot(
     };
 
     let corpse = {
-        let mut q = world.query::<(&core::Corpse, &core::Position, &core::Name)>();
+        let mut q = world.query::<(core::Entity, (&core::Corpse, &core::Position, &core::Name))>();
         let candidates: Vec<(String, core::Entity)> = q
             .iter()
             .filter(|(_, (_, pos, _))| pos.room == room)

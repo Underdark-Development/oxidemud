@@ -631,7 +631,7 @@ pub async fn load_character(
     let already_in_world = world
         .query::<(&oxide_core::Player, &DbId)>()
         .iter()
-        .any(|(_, (_, db_id))| db_id.0 == entity_id);
+        .any(|(_, db_id)| db_id.0 == entity_id);
     if already_in_world {
         lines.push("That character is already logged in. Please try again shortly.".to_string());
         flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::List);

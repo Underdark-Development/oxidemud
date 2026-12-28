@@ -9,7 +9,7 @@ fn parse_slot(slot_name: &str) -> Option<EquipmentSlot> {
 pub fn register(engine: &mut Engine) {
     engine.register_fn("is_equipped", |item: Entity| -> bool {
         with_current_world(|w| {
-            for (_, eq) in w.query::<&oxide_core::Equipment>().iter() {
+            for eq in w.query::<&oxide_core::Equipment>().iter() {
                 if eq.slots.iter().any(|(_, e)| *e == item) {
                     return true;
                 }

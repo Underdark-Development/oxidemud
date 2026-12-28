@@ -739,7 +739,7 @@ pub async fn handle_character_delete_confirm_state(
         let is_online = w
             .query::<(&oxide_core::Player, &oxide_core::DbId)>()
             .iter()
-            .any(|(_, (_, db_id))| db_id.0 == eid);
+            .any(|(_, db_id)| db_id.0 == eid);
         if is_online {
             lines.push("{red}Cannot delete a character while they are logged in.{/}".to_string());
             flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::List);
@@ -849,7 +849,7 @@ pub async fn handle_account_delete_confirm_state(
                 chars.iter().any(|c| {
                     w.query::<(&oxide_core::Player, &oxide_core::DbId)>()
                         .iter()
-                        .any(|(_, (_, db_id))| db_id.0 == c.entity_id)
+                        .any(|(_, db_id)| db_id.0 == c.entity_id)
                 })
             });
         if has_online_char {

@@ -497,7 +497,7 @@ pub fn register(server: &mut Server) {
 
 fn find_player_by_name(world: &World, name: &str) -> Option<core::Entity> {
     let name_lower = name.to_lowercase();
-    let mut q = world.query::<(&core::Name, &core::Player)>();
+    let mut q = world.query::<(core::Entity, (&core::Name, &core::Player))>();
     for (entity, (n, _)) in q.iter() {
         if n.0.to_lowercase() == name_lower {
             return Some(entity);
@@ -933,26 +933,23 @@ pub fn cmd_locate(
     let mut found = false;
 
     if filter == "all" || filter == "item" {
-        let mut q = world.query::<(&core::Item, &core::Name)>();
+        let mut q = world.query::<(core::Entity, (&core::Item, &core::Name))>();
         for (entity, (item, name)) in q.iter() {
             if item.template_id.to_lowercase() == query || name.0.to_lowercase().contains(&query) {
                 found = true;
                 let mut holder_info = "Unknown location".to_string();
 
-                for (_, (inv, owner_name)) in
-                    world.query::<(&core::Inventory, &core::Name)>().iter()
-                {
+                for (inv, owner_name) in world.query::<(&core::Inventory, &core::Name)>().iter() {
                     if inv.0.contains(&entity) {
                         holder_info = format!("In inventory of {}", owner_name.0);
                     }
                 }
-                for (_, (eq, owner_name)) in world.query::<(&core::Equipment, &core::Name)>().iter()
-                {
+                for (eq, owner_name) in world.query::<(&core::Equipment, &core::Name)>().iter() {
                     if eq.slots.iter().any(|(_, item_ent)| *item_ent == entity) {
                         holder_info = format!("Equipped on {}", owner_name.0);
                     }
                 }
-                for (_, (floor, room, room_key)) in world
+                for (floor, room, room_key) in world
                     .query::<(&core::FloorItems, &core::Room, &core::RoomKey)>()
                     .iter()
                 {
@@ -960,7 +957,7 @@ pub fn cmd_locate(
                         holder_info = format!("On floor of '{}' ({})", room.name, room_key.0);
                     }
                 }
-                for (_, (cont, cont_name)) in world
+                for (cont, cont_name) in world
                     .query::<(&core::components::ItemContainer, &core::Name)>()
                     .iter()
                 {
@@ -982,7 +979,7 @@ pub fn cmd_locate(
 
     if filter == "all" || filter == "mob" {
         for (entity, (npc, name, pos)) in world
-            .query::<(&core::Npc, &core::Name, &core::Position)>()
+            .query::<(core::Entity, (&core::Npc, &core::Name, &core::Position))>()
             .iter()
         {
             if npc.template_id.to_lowercase() == query || name.0.to_lowercase().contains(&query) {
@@ -1004,7 +1001,7 @@ pub fn cmd_locate(
 
     if filter == "all" || filter == "player" {
         for (entity, (_, name, pos)) in world
-            .query::<(&core::Player, &core::Name, &core::Position)>()
+            .query::<(core::Entity, (&core::Player, &core::Name, &core::Position))>()
             .iter()
         {
             if name.0.to_lowercase().contains(&query) {
@@ -1024,7 +1021,10 @@ pub fn cmd_locate(
     }
 
     if filter == "all" || filter == "room" {
-        for (entity, (room, room_key)) in world.query::<(&core::Room, &core::RoomKey)>().iter() {
+        for (entity, (room, room_key)) in world
+            .query::<(core::Entity, (&core::Room, &core::RoomKey))>()
+            .iter()
+        {
             if room_key.0.to_lowercase().contains(&query)
                 || room.name.to_lowercase().contains(&query)
             {
@@ -1146,7 +1146,7 @@ pub fn cmd_slay(
     };
 
     let candidates: Vec<(String, core::Entity)> = world
-        .query::<(&core::Name, &core::Position, &core::Health)>()
+        .query::<(core::Entity, (&core::Name, &core::Position, &core::Health))>()
         .iter()
         .filter(|(e, (_, pos, _))| pos.room == room && *e != executor)
         .map(|(e, (n, _, _))| (n.0.to_lowercase(), e))
@@ -1243,7 +1243,7 @@ pub fn cmd_purge(
 
     if purge_all {
         let mobs: Vec<core::Entity> = world
-            .query::<(&core::Npc, &core::Position)>()
+            .query::<(core::Entity, (&core::Npc, &core::Position))>()
             .iter()
             .filter(|(_, (_, pos))| pos.room == room)
             .map(|(e, _)| e)
@@ -1275,7 +1275,7 @@ pub fn cmd_purge(
             }
         }
         let corpses: Vec<core::Entity> = world
-            .query::<(&core::Corpse, &core::Position)>()
+            .query::<(core::Entity, (&core::Corpse, &core::Position))>()
             .iter()
             .filter(|(_, (_, pos))| pos.room == room)
             .map(|(e, _)| e)
@@ -1314,7 +1314,7 @@ pub fn cmd_purge(
     } else {
         let mut mob_candidates = Vec::new();
         for (e, (_, name, pos)) in world
-            .query::<(&core::Npc, &core::Name, &core::Position)>()
+            .query::<(core::Entity, (&core::Npc, &core::Name, &core::Position))>()
             .iter()
         {
             if pos.room == room {
@@ -1340,7 +1340,7 @@ pub fn cmd_purge(
         }
 
         let corpse_candidates: Vec<(String, core::Entity)> = world
-            .query::<(&core::Corpse, &core::Name, &core::Position)>()
+            .query::<(core::Entity, (&core::Corpse, &core::Name, &core::Position))>()
             .iter()
             .filter(|(_, (_, _, pos))| pos.room == room)
             .map(|(e, (_, name, _))| (name.0.to_lowercase(), e))
@@ -2388,7 +2388,7 @@ pub fn cmd_room(
 
             {
                 let mut q_exits = world.query::<(&mut core::RoomExits,)>();
-                for (_, (exits,)) in q_exits.iter() {
+                for (exits,) in q_exits.iter() {
                     exits.0.retain(|e| e.dest != target_room);
                 }
             }
@@ -2397,7 +2397,7 @@ pub fn cmd_room(
             for occ in occupants {
                 if world.query_one::<&core::Player>(occ).is_ok() {
                     let void_room = {
-                        let mut q_void = world.query::<(&core::VoidRoom,)>();
+                        let mut q_void = world.query::<(core::Entity, (&core::VoidRoom,))>();
                         q_void.iter().next().map(|(e, _)| e)
                     };
                     if let Some(vr) = void_room
@@ -3754,7 +3754,7 @@ pub fn cmd_area(
             };
 
             let mut room_entities = Vec::new();
-            for (r, _) in world.query::<&core::RoomKey>().iter() {
+            for (r, _) in world.query::<(core::Entity, &core::RoomKey)>().iter() {
                 let ent = r;
                 if let Ok(mut q) = world.query_one::<&core::RoomKey>(ent)
                     && let Some(key) = q.get()
@@ -4763,7 +4763,7 @@ mod tests {
         drop(templates);
 
         let dug_room_entity = world
-            .query::<&core::RoomKey>()
+            .query::<(core::Entity, &core::RoomKey)>()
             .iter()
             .find(|(_, key)| key.0 == "test_area:chamber")
             .map(|(r, _)| r)

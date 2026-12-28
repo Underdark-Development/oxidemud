@@ -53,7 +53,7 @@ pub fn run_regen_pulse(
 ) -> Vec<(crate::Entity, crate::Entity)> {
     // HP regen & bleeding out
     let hp_updates: Vec<(crate::Entity, i32, bool)> = {
-        let mut q = world.query::<(&Health, &Attributes)>();
+        let mut q = world.query::<(crate::Entity, (&Health, &Attributes))>();
         q.iter()
             .map(|(raw, (hp, attr))| {
                 let entity = raw;
@@ -133,7 +133,7 @@ pub fn run_regen_pulse(
     }
 
     let mut stamina_amounts: std::collections::HashMap<crate::Entity, u16> = {
-        let mut q = world.query::<&Stamina>();
+        let mut q = world.query::<(crate::Entity, &Stamina)>();
         q.iter()
             .map(|(e, pool)| {
                 (
@@ -144,7 +144,7 @@ pub fn run_regen_pulse(
             .collect()
     };
     let mut mana_amounts: std::collections::HashMap<crate::Entity, u16> = {
-        let mut q = world.query::<&Mana>();
+        let mut q = world.query::<(crate::Entity, &Mana)>();
         q.iter()
             .map(|(e, pool)| {
                 (
@@ -243,7 +243,7 @@ fn apply_pool_regen<T: PoolRegen + Send + Sync + 'static>(
 
 fn regen_pool<T: PoolRegen + Send + Sync + 'static>(world: &mut World, tick_duration: Duration) {
     let targets: Vec<(crate::Entity, u16)> = {
-        let mut q = world.query::<&T>();
+        let mut q = world.query::<(crate::Entity, &T)>();
         q.iter()
             .map(|(raw, pool)| {
                 let entity = raw;

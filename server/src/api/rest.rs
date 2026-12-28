@@ -330,7 +330,7 @@ pub(super) async fn get_character_state(
 fn find_player_entity(world: &oxide_core::World, player_name: &str) -> Option<oxide_core::Entity> {
     let needle = player_name.to_lowercase();
     for (entity, (name_comp, _player)) in world
-        .query::<(&oxide_core::Name, &oxide_core::Player)>()
+        .query::<(oxide_core::Entity, (&oxide_core::Name, &oxide_core::Player))>()
         .iter()
     {
         if name_comp.0.to_lowercase() == needle {
@@ -503,7 +503,7 @@ pub(super) async fn imm_teleport_core(
     {
         *cs = oxide_core::CombatState::NotInCombat;
     }
-    for (_, cs) in world.query::<&mut oxide_core::CombatState>().iter() {
+    for cs in world.query::<&mut oxide_core::CombatState>().iter() {
         if cs.target() == Some(player_entity) {
             *cs = oxide_core::CombatState::NotInCombat;
         }
@@ -642,7 +642,7 @@ pub(super) async fn imm_kick_core(
 
     let mut target_entity = None;
     for (entity, (name_comp, _player)) in world
-        .query::<(&oxide_core::Name, &oxide_core::Player)>()
+        .query::<(oxide_core::Entity, (&oxide_core::Name, &oxide_core::Player))>()
         .iter()
     {
         if name_comp.0.eq_ignore_ascii_case(&params.player_name) {
@@ -1107,7 +1107,10 @@ pub(super) async fn imm_stat_core(
     let world = world_lock.lock().await;
 
     let mut target_entity = None;
-    for (entity, (name_comp,)) in world.query::<(&oxide_core::Name,)>().iter() {
+    for (entity, (name_comp,)) in world
+        .query::<(oxide_core::Entity, (&oxide_core::Name,))>()
+        .iter()
+    {
         if name_comp.0.to_lowercase() == params.target_name.to_lowercase() {
             target_entity = Some(entity);
             break;
@@ -1189,7 +1192,10 @@ pub(super) async fn imm_heal_core(
     let mut world = world_lock.lock().await;
 
     let mut target_entity = None;
-    for (entity, (name_comp,)) in world.query::<(&oxide_core::Name,)>().iter() {
+    for (entity, (name_comp,)) in world
+        .query::<(oxide_core::Entity, (&oxide_core::Name,))>()
+        .iter()
+    {
         if name_comp.0.to_lowercase() == params.target_name.to_lowercase() {
             target_entity = Some(entity);
             break;
@@ -1248,7 +1254,10 @@ pub(super) async fn imm_damage_core(
     let mut world = world_lock.lock().await;
 
     let mut target_entity = None;
-    for (entity, (name_comp,)) in world.query::<(&oxide_core::Name,)>().iter() {
+    for (entity, (name_comp,)) in world
+        .query::<(oxide_core::Entity, (&oxide_core::Name,))>()
+        .iter()
+    {
         if name_comp.0.to_lowercase() == params.target_name.to_lowercase() {
             target_entity = Some(entity);
             break;
@@ -1316,7 +1325,7 @@ pub(super) async fn imm_kill_core(
 
     let mut target_entity = None;
     for (entity, (name_comp, _health)) in world
-        .query::<(&oxide_core::Name, &oxide_core::Health)>()
+        .query::<(oxide_core::Entity, (&oxide_core::Name, &oxide_core::Health))>()
         .iter()
     {
         if name_comp.0.to_lowercase() == params.target_name.to_lowercase() {
@@ -1388,7 +1397,10 @@ pub(super) async fn imm_revive_core(
     let mut world = world_lock.lock().await;
 
     let mut target_entity = None;
-    for (entity, (name_comp,)) in world.query::<(&oxide_core::Name,)>().iter() {
+    for (entity, (name_comp,)) in world
+        .query::<(oxide_core::Entity, (&oxide_core::Name,))>()
+        .iter()
+    {
         if name_comp.0.to_lowercase() == params.target_name.to_lowercase() {
             target_entity = Some(entity);
             break;
@@ -1582,7 +1594,10 @@ pub(super) async fn imm_purge_room_core(
 
     let mut to_despawn = Vec::new();
     for (entity, (pos, _npc)) in world
-        .query::<(&oxide_core::Position, &oxide_core::Npc)>()
+        .query::<(
+            oxide_core::Entity,
+            (&oxide_core::Position, &oxide_core::Npc),
+        )>()
         .without::<&oxide_core::Switched>()
         .iter()
     {

@@ -177,7 +177,7 @@ pub fn run_player_state_decay(
 
     let mut targets = Vec::new();
     {
-        let mut q = world.query::<&PlayerState>();
+        let mut q = world.query::<(Entity, &PlayerState)>();
         for (raw, state) in q.iter() {
             let entity = raw;
             match state {

@@ -536,7 +536,7 @@ pub fn cmd_time(
     let time_str = q
         .into_iter()
         .next()
-        .map(|(_, gt)| gt.format_time_cmd())
+        .map(|gt| gt.format_time_cmd())
         .unwrap_or_else(|| "It is Dawn on the 1st day of Spring, Year 1.".to_string());
     conn.send_line(&time_str);
 }

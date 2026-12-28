@@ -191,7 +191,7 @@ pub fn build_vars(world: &World, entity: Entity) -> PromptVars {
             .query::<&crate::GameTime>()
             .into_iter()
             .next()
-            .map(|(_, gt)| gt.period().name().to_string())
+            .map(|gt| gt.period().name().to_string())
             .unwrap_or_else(|| "Dawn".to_string()),
         weather: pos
             .as_ref()

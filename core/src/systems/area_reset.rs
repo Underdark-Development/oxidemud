@@ -146,7 +146,7 @@ fn respawn_room_deficit(
             let alive = world
                 .query::<&Npc>()
                 .iter()
-                .filter(|(_, npc)| npc.template_id == spawn.template_id)
+                .filter(|npc| npc.template_id == spawn.template_id)
                 .count();
             (expected, alive)
         } else if is_area_mobile {
@@ -160,7 +160,7 @@ fn respawn_room_deficit(
             let alive = world
                 .query::<(&Npc, &Position)>()
                 .iter()
-                .filter(|(_, (npc, pos))| {
+                .filter(|(npc, pos)| {
                     npc.template_id == spawn.template_id && area_room_entities.contains(&pos.room)
                 })
                 .count();
@@ -169,7 +169,7 @@ fn respawn_room_deficit(
             let alive = world
                 .query::<(&Npc, &Position)>()
                 .iter()
-                .filter(|(_, (npc, pos))| {
+                .filter(|(npc, pos)| {
                     npc.template_id == spawn.template_id && pos.room == room_entity
                 })
                 .count();
@@ -260,7 +260,7 @@ pub fn run_area_reset_pulse(
 ) -> usize {
     // Build RoomKey -> Entity lookup once
     let room_entities: HashMap<String, Entity> = world
-        .query::<&RoomKey>()
+        .query::<(Entity, &RoomKey)>()
         .iter()
         .map(|(ent, key)| (key.0.clone(), ent))
         .collect();
@@ -465,7 +465,7 @@ health = { current = 20, max = 20 }
 
         // Kill 1 goblin and verify next due reset spawns exactly 1
         let one_goblin = world
-            .query::<(&Npc, &Position)>()
+            .query::<(Entity, (&Npc, &Position))>()
             .iter()
             .find(|(_, (_, pos))| pos.room == room)
             .map(|(e, _)| e)
@@ -545,7 +545,11 @@ health = { current = 20, max = 20 }
         assert!(reset_exit.is_closed() && reset_exit.is_locked());
 
         // Move both unbounded wandering goblins outside `vale` -> next reset spawns 0 extra mobs
-        let goblins: Vec<Entity> = world.query::<&Npc>().iter().map(|(e, _)| e).collect();
+        let goblins: Vec<Entity> = world
+            .query::<(Entity, &Npc)>()
+            .iter()
+            .map(|(e, _)| e)
+            .collect();
         for g in goblins {
             let _ = world.insert(g, (Position::new(other_room),));
         }

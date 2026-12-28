@@ -131,6 +131,22 @@ pub use util::{
 
 use hecs as _hecs;
 
+pub struct QueryOne<'a, Q: _hecs::Query>(_hecs::QueryOne<'a, Q>);
+
+impl<'a, Q: _hecs::Query> QueryOne<'a, Q> {
+    pub fn get(&mut self) -> Option<Q::Item<'_>> {
+        self.0.get().ok()
+    }
+
+    pub fn with<R: _hecs::Query>(self) -> QueryOne<'a, _hecs::With<Q, R>> {
+        QueryOne(self.0.with::<R>())
+    }
+
+    pub fn without<R: _hecs::Query>(self) -> QueryOne<'a, _hecs::Without<Q, R>> {
+        QueryOne(self.0.without::<R>())
+    }
+}
+
 pub struct World {
     inner: _hecs::World,
 }
@@ -204,8 +220,11 @@ impl World {
     pub fn query_one<Q: _hecs::Query>(
         &self,
         entity: Entity,
-    ) -> Result<_hecs::QueryOne<'_, Q>, _hecs::NoSuchEntity> {
-        self.inner.query_one::<Q>(entity)
+    ) -> Result<QueryOne<'_, Q>, _hecs::NoSuchEntity> {
+        if !self.inner.contains(entity) {
+            return Err(_hecs::NoSuchEntity);
+        }
+        Ok(QueryOne(self.inner.query_one::<Q>(entity)))
     }
 
     pub fn clear(&mut self) {

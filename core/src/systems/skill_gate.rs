@@ -5,7 +5,7 @@ use crate::{Entity, Equipment, EquipmentSlot, ItemSkillRequirement, LearnedSkill
 /// only when an Inventory is present so items are never leaked.
 pub fn run_skill_gate_pulse(world: &mut World) {
     let entities: Vec<Entity> = {
-        let mut q = world.query::<(&Equipment, &LearnedSkills, &crate::Inventory)>();
+        let mut q = world.query::<(Entity, (&Equipment, &LearnedSkills, &crate::Inventory))>();
         q.iter().map(|(raw, _)| raw).collect()
     };
 

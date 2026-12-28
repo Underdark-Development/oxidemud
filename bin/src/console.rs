@@ -579,7 +579,10 @@ async fn cmd_account_set_access(username: &str, level: &str) {
         let mut world = world_mutex.lock().await;
         let mut target_entity = None;
         {
-            let mut query = world.query::<(&oxide_core::Player, &mut oxide_core::AccessLevel)>();
+            let mut query = world.query::<(
+                oxide_core::Entity,
+                (&oxide_core::Player, &mut oxide_core::AccessLevel),
+            )>();
             for (entity, (player, access_level)) in query.iter() {
                 if player.account_id == account.id {
                     let parsed_level = match normalized_level {
@@ -1188,7 +1191,10 @@ async fn cmd_online() {
     let world = world_mutex.lock().await;
     let conn = db.lock().await;
 
-    let mut query = world.query::<(&Player, &Name, &Position, &AccessLevel)>();
+    let mut query = world.query::<(
+        oxide_core::Entity,
+        (&Player, &Name, &Position, &AccessLevel),
+    )>();
     let mut players = Vec::new();
     for (entity, (player, name, position, access_level)) in query.iter() {
         let entity_wrapped: oxide_core::Entity = entity;
@@ -1270,7 +1276,7 @@ async fn cmd_kick(args: &str) {
 
     // 1. Search by character name
     {
-        let mut query = world.query::<(&Name, &Player)>();
+        let mut query = world.query::<(oxide_core::Entity, (&Name, &Player))>();
         for (entity, (name, _player)) in query.iter() {
             if name.as_str().eq_ignore_ascii_case(target) {
                 target_entity = Some(entity);
@@ -1293,7 +1299,7 @@ async fn cmd_kick(args: &str) {
         if let Ok(Some(account)) = oxide_data::get_account_by_username(conn.conn(), target) {
             let mut found_entity = None;
             {
-                let mut query = world.query::<(&Name, &Player)>();
+                let mut query = world.query::<(oxide_core::Entity, (&Name, &Player))>();
                 for (entity, (name, player)) in query.iter() {
                     if player.account_id == account.id {
                         found_entity = Some((entity, name.as_str().to_string()));

@@ -8,7 +8,7 @@ use crate::templates::ChannelScope;
 /// Returns all entities (players, NPCs, mobs, items) in the given room.
 pub fn entities_in_room(world: &World, room: Entity) -> Vec<Entity> {
     world
-        .query::<(&Position,)>()
+        .query::<(Entity, (&Position,))>()
         .iter()
         .map(|(raw, (pos,))| (raw, pos))
         .filter(|(_, pos)| pos.room == room)
@@ -113,7 +113,7 @@ pub const VOID_ROOM_KEY: &str = "system:void";
 /// The Void room entity, if it exists.
 pub fn void_room(world: &World) -> Option<Entity> {
     world
-        .query::<&crate::VoidRoom>()
+        .query::<(Entity, &crate::VoidRoom)>()
         .iter()
         .next()
         .map(|(entity, _)| entity)

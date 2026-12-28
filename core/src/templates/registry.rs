@@ -2000,7 +2000,7 @@ impl TemplateRegistry {
 
     pub fn find_room_by_key(&self, world: &crate::World, key: &str) -> Option<crate::Entity> {
         use crate::RoomKey;
-        let mut query = world.query::<(&RoomKey,)>();
+        let mut query = world.query::<(crate::Entity, (&RoomKey,))>();
         for (e, (sk,)) in query.iter() {
             if sk.0 == key {
                 return Some(e);

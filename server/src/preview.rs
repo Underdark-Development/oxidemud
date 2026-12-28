@@ -163,7 +163,7 @@ fn snapshot_avatar(world: &World, entity: Entity) -> PreviewAvatarSpec {
 }
 
 fn find_void_room(world: &mut World) -> Entity {
-    if let Some((e, _)) = world.query::<&VoidRoom>().iter().next() {
+    if let Some((e, _)) = world.query::<(Entity, &VoidRoom)>().iter().next() {
         return e;
     }
     ensure_void_room(world)
@@ -560,7 +560,7 @@ pub fn exit_preview(
         .return_room_key
         .as_deref()
         .and_then(|key| {
-            let mut q = live_world.query::<&RoomKey>();
+            let mut q = live_world.query::<(Entity, &RoomKey)>();
             q.iter().find(|(_, rk)| rk.0 == key).map(|(ent, _)| ent)
         })
         .unwrap_or_else(|| find_void_room(live_world));
@@ -717,7 +717,7 @@ mod tests {
             !live_world
                 .query::<&RoomKey>()
                 .iter()
-                .any(|(_, rk)| rk.0 == "vale:secret")
+                .any(|rk| rk.0 == "vale:secret")
         );
 
         let msg = enter_preview(&mut live_world, &mut live_registry, &mut conn, &dir).unwrap();

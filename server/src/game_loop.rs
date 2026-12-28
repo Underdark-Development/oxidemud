@@ -62,7 +62,7 @@ pub fn spawn_game_loop(
 
                     let current_season = {
                         let mut q = w.query::<&oxide_core::GameTime>();
-                        q.into_iter().next().map(|(_, gt)| gt.season).unwrap_or(oxide_core::Season::Spring)
+                        q.into_iter().next().map(|gt| gt.season).unwrap_or(oxide_core::Season::Spring)
                     };
 
                     if let Some(templates) = crate::get_templates() {
@@ -74,7 +74,7 @@ pub fn spawn_game_loop(
                     let time_config = crate::config::get().time.clone();
                     let events = {
                         let mut q = w.query::<&mut oxide_core::GameTime>();
-                        if let Some((_, gt)) = q.into_iter().next() {
+                        if let Some(gt) = q.into_iter().next() {
                             oxide_core::advance_time(gt, 1, &time_config)
                         } else {
                             Vec::new()
@@ -194,7 +194,7 @@ pub fn spawn_game_loop(
                         let now_ld = Instant::now();
                         let mut expired_linkdead = Vec::new();
                         let ld_entries: Vec<(oxide_core::Entity, oxide_core::Linkdead)> = w
-                            .query::<&oxide_core::Linkdead>()
+                            .query::<(oxide_core::Entity, &oxide_core::Linkdead)>()
                             .iter()
                             .map(|(ent, ld)| (ent, ld.clone()))
                             .collect();
@@ -596,7 +596,7 @@ pub fn apply_weather_tick(
     };
 
     let room_keys: Vec<(oxide_core::Entity, String)> = world
-        .query::<&oxide_core::RoomKey>()
+        .query::<(oxide_core::Entity, &oxide_core::RoomKey)>()
         .iter()
         .map(|(e, rk)| (e, rk.0.clone()))
         .collect();

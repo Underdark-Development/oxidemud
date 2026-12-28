@@ -101,7 +101,7 @@ impl ConnectionRegistry {
         world
             .query::<(&oxide_core::Player, &DbId)>()
             .iter()
-            .any(|(_, (_, db_id))| db_id.0 == entity_db_id)
+            .any(|(_, db_id)| db_id.0 == entity_db_id)
     }
 
     /// Close all active connections (authenticated accounts and spawned entities)
@@ -261,7 +261,7 @@ impl ConnectionRegistry {
         message: &str,
         exclude: Option<Entity>,
     ) {
-        let mut q = world.query::<(&oxide_core::Position,)>();
+        let mut q = world.query::<(oxide_core::Entity, (&oxide_core::Position,))>();
         let bytes = message.as_bytes().to_vec();
         for (raw, (pos,)) in q.iter() {
             let entity = raw;
@@ -284,7 +284,7 @@ impl ConnectionRegistry {
         message: &str,
         exclude: &[Entity],
     ) {
-        let mut q = world.query::<(&oxide_core::Position,)>();
+        let mut q = world.query::<(oxide_core::Entity, (&oxide_core::Position,))>();
         let bytes = message.as_bytes().to_vec();
         for (raw, (pos,)) in q.iter() {
             let entity = raw;
@@ -331,7 +331,7 @@ impl ConnectionRegistry {
 
     /// Return all connected player entities in the given room.
     pub fn occupants(&self, world: &World, room: Entity) -> Vec<Entity> {
-        let mut q = world.query::<(&oxide_core::Position,)>();
+        let mut q = world.query::<(oxide_core::Entity, (&oxide_core::Position,))>();
         q.iter()
             .map(|(raw, (pos,))| (raw, pos))
             .filter(|(entity, pos)| pos.room == room && self.map.contains_key(entity))

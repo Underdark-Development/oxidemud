@@ -2749,7 +2749,7 @@ pub fn cmd_reclaim(
         let mut found = None;
         let mut to_update = None;
         {
-            let mut q = world.query::<(&core::Corpse, &core::Position)>();
+            let mut q = world.query::<(core::Entity, (&core::Corpse, &core::Position))>();
             for (raw, (corpse, pos)) in q.iter() {
                 if eligible_rooms.contains(&pos.room) {
                     let is_owner = corpse.owner == Some(entity)
@@ -2919,7 +2919,7 @@ pub fn cmd_corpse(
     let mut found: Option<(core::Entity, core::Entity, u64)> = None;
     {
         let now = std::time::Instant::now();
-        let mut q = world.query::<(&core::Corpse, &core::Position)>();
+        let mut q = world.query::<(core::Entity, (&core::Corpse, &core::Position))>();
         for (raw, (corpse, pos)) in q.iter() {
             let is_owner = corpse.owner == Some(entity)
                 || (player_db_id.is_some() && corpse.owner_db_id == player_db_id);
@@ -3035,7 +3035,7 @@ pub fn cmd_revive(
 
     let corpse_entity = {
         let mut found = None;
-        let mut q = world.query::<(&core::Corpse, &core::Position)>();
+        let mut q = world.query::<(core::Entity, (&core::Corpse, &core::Position))>();
         for (raw, (corpse, pos)) in q.iter() {
             if pos.room == room {
                 let is_owner = corpse.owner == Some(entity)
@@ -3627,7 +3627,10 @@ pub fn cmd_talk(
     };
 
     let mut npc_candidates = Vec::new();
-    for (npc_ent, (npc, pos)) in world.query::<(&core::Npc, &core::Position)>().iter() {
+    for (npc_ent, (npc, pos)) in world
+        .query::<(core::Entity, (&core::Npc, &core::Position))>()
+        .iter()
+    {
         if pos.room == room {
             let npc_name = core::get_name(world, npc_ent)
                 .map(|n| n.0)

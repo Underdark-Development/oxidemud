@@ -33,7 +33,7 @@ pub enum AiState {
 /// Run one AI pulse for all NPCs with AiState.
 pub fn run_ai_pulse(world: &mut World) {
     let entities: Vec<Entity> = {
-        let mut q = world.query::<&Npc>();
+        let mut q = world.query::<(Entity, &Npc)>();
         q.iter().map(|(raw, _)| raw).collect()
     };
 
@@ -504,7 +504,7 @@ fn check_aggro(world: &mut World, entity: Entity, npc: &Npc) -> bool {
     }
 
     let targets: Vec<Entity> = {
-        let mut q = world.query::<(&Position, &Health)>();
+        let mut q = world.query::<(Entity, (&Position, &Health))>();
         q.iter()
             .map(|(raw, (pos, _))| (raw, pos))
             .filter(|(e, pos)| pos.room == room && *e != entity)

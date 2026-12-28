@@ -869,7 +869,7 @@ fn execute_hand_swing(
 /// Returns one outcome per attack swing for the server layer to dispatch as messages.
 pub fn run_combat_pulse(world: &mut World) -> Vec<CombatOutcome> {
     let attacker_ids: Vec<Entity> = {
-        let mut q = world.query::<(&CombatState, &Health, &Position)>();
+        let mut q = world.query::<(Entity, (&CombatState, &Health, &Position))>();
         q.iter().map(|(raw, _)| raw).collect()
     };
 
@@ -1628,7 +1628,7 @@ pub fn handle_combatant_down(world: &mut World, victim: Entity) {
 
     let mut attackers = Vec::new();
     {
-        let mut q = world.query::<(&CombatState, &Position)>();
+        let mut q = world.query::<(Entity, (&CombatState, &Position))>();
         for (e, (state, pos)) in q.iter() {
             let entity = e;
             if pos.room == room && state.target() == Some(victim) {
@@ -1640,7 +1640,7 @@ pub fn handle_combatant_down(world: &mut World, victim: Entity) {
     for attacker in attackers {
         let mut next_target = None;
         {
-            let mut q = world.query::<(&CombatState, &Position, &Health)>();
+            let mut q = world.query::<(Entity, (&CombatState, &Position, &Health))>();
             for (e, (state, pos, health)) in q.iter() {
                 let potential_target = e;
                 if pos.room == room
@@ -2327,7 +2327,7 @@ mod tests {
         // Corpse should exist in the same room
         let mut q = world.query::<(&Corpse, &Position)>();
         let mut iter = q.iter();
-        let (_, (corpse, pos)) = iter.next().unwrap();
+        let (corpse, pos) = iter.next().unwrap();
         assert_eq!(pos.room, room);
         assert_eq!(corpse.owner_db_id, Some(42));
         assert_eq!(corpse.owner, Some(victim));

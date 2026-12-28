@@ -161,7 +161,7 @@ pub fn evaluate_set_bonuses(
 /// Useful as a maintenance pulse or after bulk equipment changes.
 pub fn reconcile_all_set_bonuses(world: &mut World, set_defs: &HashMap<String, SetDef>) {
     let entities: Vec<Entity> = world
-        .query::<&Equipment>()
+        .query::<(Entity, &Equipment)>()
         .into_iter()
         .map(|(e, _eq)| e)
         .collect();

@@ -424,7 +424,7 @@ pub fn cmd_look(
         })
         .collect();
     let linkdead_here: Vec<_> = world
-        .query::<(&Position, &core::Player, &core::Linkdead)>()
+        .query::<(core::Entity, (&Position, &core::Player, &core::Linkdead))>()
         .iter()
         .filter(|&(e, (pos, _, _))| {
             pos.room == room
@@ -437,7 +437,7 @@ pub fn cmd_look(
     players.extend(linkdead_here);
 
     let all_npcs: Vec<_> = {
-        let mut q = world.query::<(&Position, &Npc)>();
+        let mut q = world.query::<(core::Entity, (&Position, &Npc))>();
         q.iter()
             .filter(|(_, (pos, _))| pos.room == room)
             .map(|(raw, _)| raw)
@@ -446,7 +446,7 @@ pub fn cmd_look(
     };
 
     let friendly: Vec<_> = {
-        let mut q = world.query::<(&Position, &Npc, &core::Friendly)>();
+        let mut q = world.query::<(core::Entity, (&Position, &Npc, &core::Friendly))>();
         q.iter()
             .filter(|(_, (pos, _, _))| pos.room == room)
             .map(|(raw, _)| raw)
@@ -461,7 +461,7 @@ pub fn cmd_look(
         .collect();
 
     let corpses: Vec<_> = {
-        let mut q = world.query::<(&Position, &core::Corpse)>();
+        let mut q = world.query::<(core::Entity, (&Position, &core::Corpse))>();
         q.iter()
             .filter(|(_, (pos, _))| pos.room == room)
             .map(|(raw, _)| raw)
@@ -567,7 +567,7 @@ fn find_target_in_room(
 ) -> Option<(TargetKind, core::Entity)> {
     let mut candidates: Vec<(String, (TargetKind, core::Entity))> = Vec::new();
 
-    let mut npc_q = world.query::<(&Position, &Npc)>();
+    let mut npc_q = world.query::<(core::Entity, (&Position, &Npc))>();
     for (raw, (pos, _)) in npc_q.iter() {
         if pos.room != room {
             continue;
@@ -581,7 +581,7 @@ fn find_target_in_room(
         }
     }
 
-    let mut player_q = world.query::<(&Position, &core::Player)>();
+    let mut player_q = world.query::<(core::Entity, (&Position, &core::Player))>();
     for (raw, (pos, _)) in player_q.iter() {
         if pos.room != room {
             continue;
@@ -608,7 +608,7 @@ fn find_target_in_room(
         }
     }
 
-    let mut corpse_q = world.query::<(&core::Corpse, &Position, &Name)>();
+    let mut corpse_q = world.query::<(core::Entity, (&core::Corpse, &Position, &Name))>();
     for (raw, (_, pos, name)) in corpse_q.iter() {
         if pos.room == room {
             candidates.push((name.as_str().to_lowercase(), (TargetKind::Corpse, raw)));
@@ -1382,7 +1382,10 @@ impl<'a> Connection for FollowerConn<'a> {
 
 fn followers_in_room(world: &World, leader: core::Entity, room: core::Entity) -> Vec<core::Entity> {
     let mut followers = Vec::new();
-    for (f_eid, (pos, following)) in world.query::<(&core::Position, &core::Following)>().iter() {
+    for (f_eid, (pos, following)) in world
+        .query::<(core::Entity, (&core::Position, &core::Following))>()
+        .iter()
+    {
         if pos.room == room && following.target == leader {
             followers.push(f_eid);
         }

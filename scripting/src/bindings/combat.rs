@@ -163,7 +163,7 @@ pub fn register(engine: &mut Engine) {
                         .query_one::<&oxide_core::DbId>(ghost)
                         .ok()
                         .and_then(|mut q| q.get().map(|d| d.0));
-                    let mut q = w.query::<&oxide_core::Corpse>();
+                    let mut q = w.query::<(Entity, &oxide_core::Corpse)>();
                     q.iter()
                         .find(|(_, c)| {
                             c.owner == Some(ghost)

@@ -819,7 +819,10 @@ fn apply_skill_effect_inner(
             }
 
             let mut resolved_room = None;
-            for (raw_entity, r_key) in world.query::<&crate::components::RoomKey>().iter() {
+            for (raw_entity, r_key) in world
+                .query::<(Entity, &crate::components::RoomKey)>()
+                .iter()
+            {
                 if r_key.0 == *room {
                     resolved_room = Some(raw_entity);
                     break;
@@ -876,7 +879,7 @@ fn apply_skill_effect_inner(
 pub fn run_cooldown_decay(world: &mut World, elapsed_secs: u32) {
     let mut updates = Vec::new();
 
-    for (raw_entity, cd) in world.query::<&SkillCooldowns>().iter() {
+    for (raw_entity, cd) in world.query::<(Entity, &SkillCooldowns)>().iter() {
         let entity = raw_entity;
         let mut new_cds = cd.cooldowns.clone();
         let mut changed = false;
@@ -908,7 +911,7 @@ pub fn run_temporary_effect_decay(
     let mut updates = Vec::new();
     let mut expired = Vec::new();
 
-    for (raw_entity, effects) in world.query::<&Vec<TemporaryEffect>>().iter() {
+    for (raw_entity, effects) in world.query::<(Entity, &Vec<TemporaryEffect>)>().iter() {
         let entity = raw_entity;
         let mut new_effects = effects.clone();
         let mut changed = false;
@@ -948,7 +951,10 @@ pub fn run_temporary_effect_decay(
 
     // Decay ActiveScriptEffects
     let mut script_updates = Vec::new();
-    for (raw_entity, active_effects) in world.query::<&crate::ActiveScriptEffects>().iter() {
+    for (raw_entity, active_effects) in world
+        .query::<(Entity, &crate::ActiveScriptEffects)>()
+        .iter()
+    {
         let entity = raw_entity;
         let mut new_effects = active_effects.effects.clone();
         let mut changed = false;

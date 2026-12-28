@@ -82,11 +82,11 @@ pub fn run_room_pulse_with_bridge(
     let occupied_rooms: HashSet<Entity> = world
         .query::<(&Player, &Position)>()
         .iter()
-        .map(|(_, (_, pos))| pos.room)
+        .map(|(_, pos)| pos.room)
         .collect();
 
     let scripted_rooms: Vec<(Entity, String, Duration, bool)> = world
-        .query::<(&Room, Option<&ScriptParams>, Option<&VoidRoom>)>()
+        .query::<(Entity, (&Room, Option<&ScriptParams>, Option<&VoidRoom>))>()
         .iter()
         .filter_map(|(entity, (room, params, void))| {
             if void.is_some() {

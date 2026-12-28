@@ -397,7 +397,10 @@ async fn enter_character_by_index(
 
     let mut w = world.lock().await;
     let linkdead_ent = w
-        .query::<(&oxide_core::DbId, &oxide_core::Linkdead)>()
+        .query::<(
+            oxide_core::Entity,
+            (&oxide_core::DbId, &oxide_core::Linkdead),
+        )>()
         .iter()
         .find_map(|(ent, (db_id, _))| {
             if db_id.0 == char_row.entity_id {
@@ -468,14 +471,11 @@ pub async fn handle_character_create_name_state(
     // Check live contextual entity commands registered on rooms/mobs/items by scripts.
     {
         let w = world.lock().await;
-        let hits_entity_cmd = w
-            .query::<&oxide_core::EntityCommands>()
-            .iter()
-            .any(|(_, ec)| {
-                ec.commands
-                    .iter()
-                    .any(|c| c.command_name.eq_ignore_ascii_case(name))
-            });
+        let hits_entity_cmd = w.query::<&oxide_core::EntityCommands>().iter().any(|ec| {
+            ec.commands
+                .iter()
+                .any(|c| c.command_name.eq_ignore_ascii_case(name))
+        });
         if hits_entity_cmd {
             return vec![
                 "{red}That name is reserved and cannot be used.{/} Please choose another."

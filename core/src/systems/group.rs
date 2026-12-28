@@ -68,7 +68,7 @@ pub fn eligible_group_members_in_room(world: &World, actor: Entity) -> Vec<Entit
 }
 
 fn find_player_by_name(world: &World, name: &str) -> Option<Entity> {
-    for (ent, (n_comp, _player_comp)) in world.query::<(&Name, &Player)>().iter() {
+    for (ent, (n_comp, _player_comp)) in world.query::<(Entity, (&Name, &Player))>().iter() {
         if n_comp.as_str().eq_ignore_ascii_case(name) {
             return Some(ent);
         }
@@ -78,7 +78,7 @@ fn find_player_by_name(world: &World, name: &str) -> Option<Entity> {
 
 pub fn get_or_create_group_manager(world: &mut World) -> Entity {
     let gm_entity = world
-        .query::<&GroupManager>()
+        .query::<(Entity, &GroupManager)>()
         .iter()
         .next()
         .map(|(ent, _)| ent);
@@ -686,7 +686,7 @@ pub fn handle_player_login_group(
     let mut join_opt = None;
 
     // Find if player is in any group's grace list
-    for (group_ent, group) in world.query::<&mut Group>().iter() {
+    for (group_ent, group) in world.query::<(Entity, &mut Group)>().iter() {
         if let Some(m) = group
             .members
             .iter_mut()
@@ -735,7 +735,7 @@ pub fn run_group_cleanup(world: &mut World, current_time: Instant) {
     let mut groups_to_update = Vec::new();
     let mut groups_to_disband = Vec::new();
 
-    for (group_ent, group) in world.query::<&Group>().iter() {
+    for (group_ent, group) in world.query::<(Entity, &Group)>().iter() {
         let group_entity = group_ent;
         let mut members = group.members.clone();
         let old_len = members.len();
@@ -798,7 +798,7 @@ pub fn run_formation_effects(world: &mut World) {
     let mut group_effects = Vec::new();
 
     // 1. Gather all group formations and their members present in the room with the leader
-    for (_group_ent, group) in world.query::<&Group>().iter() {
+    for group in world.query::<&Group>().iter() {
         let leader = group.leader;
 
         let leader_room = world
@@ -947,7 +947,7 @@ pub fn run_formation_effects(world: &mut World) {
     }
 
     let mut candidate_entities: Vec<Entity> = world
-        .query::<&Vec<ActiveEffect>>()
+        .query::<(Entity, &Vec<ActiveEffect>)>()
         .iter()
         .filter_map(|(ent, effs)| effs.iter().any(|e| e.source == "formation").then_some(ent))
         .collect();

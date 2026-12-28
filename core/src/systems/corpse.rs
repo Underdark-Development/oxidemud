@@ -14,7 +14,7 @@ pub struct CorpseDecayEvent {
 pub fn run_corpse_pulse(world: &mut World) -> Vec<CorpseDecayEvent> {
     let now = Instant::now();
     let expired: Vec<(Entity, Entity)> = {
-        let mut q = world.query::<(&Corpse, &Position)>();
+        let mut q = world.query::<(Entity, (&Corpse, &Position))>();
         q.iter()
             .filter_map(|(raw, (corpse, pos))| {
                 let elapsed = now.duration_since(corpse.created_at).as_secs();

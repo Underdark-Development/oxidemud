@@ -119,7 +119,7 @@ pub fn cmd_kill(
     }
 
     let target = {
-        let mut q = world.query::<(&core::Name, &core::Position, &core::Health)>();
+        let mut q = world.query::<(core::Entity, (&core::Name, &core::Position, &core::Health))>();
         let candidates: Vec<(String, core::Entity)> = q
             .iter()
             .filter(|(raw, (_, pos, _))| {

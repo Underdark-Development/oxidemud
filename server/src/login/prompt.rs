@@ -173,12 +173,12 @@ pub async fn go_to_character_select(
         let online = w
             .query::<(&oxide_core::Player, &oxide_core::DbId)>()
             .iter()
-            .map(|(_, (_, db_id))| db_id.0)
+            .map(|(_, db_id)| db_id.0)
             .collect();
         let linkdead = w
             .query::<(&oxide_core::DbId, &oxide_core::Linkdead)>()
             .iter()
-            .map(|(_, (db_id, _))| db_id.0)
+            .map(|(db_id, _)| db_id.0)
             .collect();
         (online, linkdead)
     } else {

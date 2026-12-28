@@ -292,7 +292,7 @@ pub fn init_stock(shop: &ShopTemplate) -> HashMap<String, u64> {
 pub fn restock_shops(world: &mut World, registry: &TemplateRegistry) -> usize {
     let now = Instant::now();
     let shopkeepers: Vec<(Entity, String)> = world
-        .query::<(&Shopkeeper,)>()
+        .query::<(Entity, (&Shopkeeper,))>()
         .iter()
         .map(|(e, (sk,))| (e, sk.shop_id.clone()))
         .collect();

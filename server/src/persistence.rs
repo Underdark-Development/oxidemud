@@ -9,13 +9,13 @@ pub fn save_online_players(world: &mut World, db: &oxide_data::Database, force: 
 
     let players: Vec<Entity> = if force {
         world
-            .query::<(&Player, &DbId)>()
+            .query::<(Entity, (&Player, &DbId))>()
             .iter()
             .map(|(raw, _)| raw)
             .collect()
     } else {
         world
-            .query::<(&Player, &DbId, &oxide_core::Dirty)>()
+            .query::<(Entity, (&Player, &DbId, &oxide_core::Dirty))>()
             .iter()
             .map(|(raw, _)| raw)
             .collect()
@@ -652,7 +652,7 @@ pub fn save_player_positions(world: &mut World, db: &oxide_data::Database) {
     let players: Vec<(i64, Entity)> = world
         .query::<(&DbId, &Position, &Player)>()
         .iter()
-        .map(|(_, (db_id, pos, _))| (db_id.0, pos.room))
+        .map(|(db_id, pos, _)| (db_id.0, pos.room))
         .collect();
 
     for (player_entity_id, room_entity) in players {
@@ -684,7 +684,7 @@ pub fn save_player_positions(world: &mut World, db: &oxide_data::Database) {
 
 pub fn save_world_time(world: &World, db: &oxide_data::Database) {
     let mut q = world.query::<&oxide_core::GameTime>();
-    if let Some((_, gt)) = q.into_iter().next()
+    if let Some(gt) = q.into_iter().next()
         && let Err(e) = db.save_world_time(gt.hour, gt.minute, gt.day, gt.season.name(), gt.year)
     {
         tracing::error!(error = %e, "Failed to save world time to database");
@@ -698,7 +698,7 @@ pub fn load_or_init_world_time(
 ) -> Entity {
     // Check if GameTime is already spawned in world
     let existing: Vec<Entity> = world
-        .query::<&oxide_core::GameTime>()
+        .query::<(Entity, &oxide_core::GameTime)>()
         .iter()
         .map(|(e, _)| e)
         .collect();
@@ -751,7 +751,7 @@ pub fn save_weather_states_with_templates(
     let mut fallback_states: std::collections::HashMap<String, (Option<String>, Option<String>)> =
         std::collections::HashMap::new();
 
-    for (_, (rk, ws)) in world
+    for (rk, ws) in world
         .query::<(&oxide_core::RoomKey, &oxide_core::WeatherState)>()
         .iter()
     {
@@ -824,7 +824,7 @@ pub fn load_weather_states_with_templates(
         .map(|(zone_id, base, modifier)| (zone_id, (base, modifier)))
         .collect();
 
-    for (_, (rk, ws)) in world
+    for (rk, ws) in world
         .query::<(&oxide_core::RoomKey, &mut oxide_core::WeatherState)>()
         .iter()
     {
