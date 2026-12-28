@@ -34,22 +34,17 @@ fn to_tool_result(text: String) -> CallToolResult {
 #[derive(Clone)]
 pub struct OxideMcpServer {
     content_path: PathBuf,
-    api_url: Option<String>,
-    api_key: Option<String>,
     in_process: Option<Arc<dyn InProcessRpcBackend>>,
-    rpc_pool: crate::context::RpcPool,
     snapshot_cache: crate::store::SnapshotCache,
     tool_router: ToolRouter<Self>,
 }
 
 impl OxideMcpServer {
-    pub fn new(content_path: PathBuf, api_url: Option<String>, api_key: Option<String>) -> Self {
+    /// Build a standalone offline server backed by a local `content/` directory.
+    pub fn new(content_path: PathBuf) -> Self {
         OxideMcpServer {
             content_path,
-            api_url,
-            api_key,
             in_process: None,
-            rpc_pool: std::sync::Arc::new(tokio::sync::Mutex::new(None)),
             snapshot_cache: std::sync::Arc::new(tokio::sync::Mutex::new(None)),
             tool_router: Self::tool_router(),
         }
@@ -60,23 +55,15 @@ impl OxideMcpServer {
     pub fn new_in_process(content_path: PathBuf, backend: Arc<dyn InProcessRpcBackend>) -> Self {
         OxideMcpServer {
             content_path,
-            api_url: None,
-            api_key: None,
             in_process: Some(backend),
-            rpc_pool: std::sync::Arc::new(tokio::sync::Mutex::new(None)),
             snapshot_cache: std::sync::Arc::new(tokio::sync::Mutex::new(None)),
             tool_router: Self::tool_router(),
         }
     }
 
     fn handler_context(&self) -> crate::context::HandlerContext<'_> {
-        let mut ctx = crate::context::HandlerContext::new(
-            &self.content_path,
-            &self.api_url,
-            &self.api_key,
-            &self.rpc_pool,
-        )
-        .with_snapshot_cache(&self.snapshot_cache);
+        let mut ctx = crate::context::HandlerContext::new(&self.content_path)
+            .with_snapshot_cache(&self.snapshot_cache);
         if let Some(ref backend) = self.in_process {
             ctx = ctx.with_in_process(backend);
         }
@@ -1747,7 +1734,7 @@ impl ServerHandler for OxideMcpServer {
             .with_server_info(Implementation::from_build_env())
             .with_instructions(
                 "OxideMUD MCP Server: inspect, create, validate, and simulate OxideMUD game content.\n\
-                 - Modes: Remote Streamable HTTP (`/mcp`) runs directly inside `oxide-server` with Bearer API key auth and per-caller RBAC. Offline CLI (`oxide-mcp`) edits local content/ TOML files (restart server to pick up local edits). Legacy `--ws` connects over /ws/rpc (`content.snapshot` + `boot_id`/`revision` caching). Online edits stage in `.staging/` without affecting live players; builders explore uncommitted edits in-game via `@preview enter|reload|exit`.\n\
+                 - Modes: Remote Streamable HTTP (`/mcp`) runs directly inside `oxide-server` with Bearer API key auth and per-caller RBAC. Offline CLI (`oxide-mcp [content_path]`) edits local content/ TOML files (restart server to pick up local edits). Online edits stage in `.staging/` without affecting live players; builders explore uncommitted edits in-game via `@preview enter|reload|exit`.\n\
                  - Publishing (Online): Call `content_status` to inspect staged changes, `validate` + `validate_content_dag` to verify integrity, then `content_commit` with `confirm: true` (`HotSafe` changes apply live; `RestartRequired` structural/delete changes require Admin, promote to disk, and mark `pending_restart`). Use `content_discard` (`confirm: true`) to revert staged changes.\n\
                  - Safety: `create_*` refuses to overwrite existing IDs; destructive ops (`delete_*`, `content_commit`, `content_discard`, `imm_force_command`, `imm_kick`, `imm_kill`, `imm_purge_room`, `imm_shutdown`, `imm_cancel_shutdown`) require explicit confirmation. In Online Mode, simulations run server-side against merged `committed + .staging/` content; in Offline Mode they run locally.",
             )
@@ -2174,7 +2161,7 @@ mod tests {
     #[test]
     fn server_info_advertises_tools_resources_prompts_and_instructions() {
         let dir = PathBuf::from(".");
-        let srv = OxideMcpServer::new(dir, None, None);
+        let srv = OxideMcpServer::new(dir);
         let info = srv.get_info();
         assert!(info.capabilities.tools.is_some());
         assert!(info.capabilities.resources.is_some());
@@ -2208,11 +2195,7 @@ mod tests {
     #[tokio::test]
     async fn imm_kick_requires_confirm() {
         let dir = PathBuf::from(".");
-        let srv = OxideMcpServer::new(
-            dir,
-            Some("ws://127.0.0.1:1/ws/rpc".into()),
-            Some("valid-key-123".into()),
-        );
+        let srv = OxideMcpServer::new(dir);
         let ctx = srv.handler_context();
         let res = crate::handlers::immortal::imm_kick(
             &ctx,
@@ -2230,7 +2213,7 @@ mod tests {
     #[tokio::test]
     async fn server_reads_resources_and_prompts_without_transport() {
         let dir = temp_dir("resources_prompts");
-        let srv = OxideMcpServer::new(dir.clone(), None, None);
+        let srv = OxideMcpServer::new(dir.clone());
         let ctx = srv.handler_context();
 
         let stats = read_resource_by_uri(&ctx, "oxide://stats").await.unwrap();

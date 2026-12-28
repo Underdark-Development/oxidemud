@@ -2,14 +2,12 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use oxide_ws_rpc::{RpcClient, RpcError};
-
-use crate::backend::InProcessRpcBackend;
+use crate::backend::{InProcessRpcBackend, McpRpcError};
 use crate::content;
 use crate::params::LoadedPlayer;
 use crate::store::{CachedSnapshot, SnapshotCache};
 
-const OFFLINE_ERR: &str = "Offline mode: cannot fetch real player data. Provide --url and --key to connect to the MUD server.";
+const OFFLINE_ERR: &str = "Offline mode: this operation requires a live server. Connect to oxide-server's /mcp endpoint instead.";
 
 /// Render a sorted `label:` block of id → name entries (used by list tools).
 pub(crate) fn entity_list(items: &HashMap<String, impl AsRef<str>>, label: &str) -> String {
@@ -25,36 +23,23 @@ pub(crate) fn entity_list(items: &HashMap<String, impl AsRef<str>>, label: &str)
     out.trim().to_string()
 }
 
-pub(crate) type RpcPool = Arc<tokio::sync::Mutex<Option<Arc<RpcClient>>>>;
-
 #[derive(Debug)]
 pub(crate) enum RpcCallError {
-    Connect(String),
-    Rpc(Box<RpcError>),
+    Offline(String),
+    Rpc(McpRpcError),
 }
 
 #[derive(Clone, Copy)]
 pub(crate) struct HandlerContext<'a> {
     content_path: &'a Path,
-    api_url: &'a Option<String>,
-    api_key: &'a Option<String>,
-    rpc_pool: &'a RpcPool,
     snapshot_cache: Option<&'a SnapshotCache>,
     in_process: Option<&'a Arc<dyn InProcessRpcBackend>>,
 }
 
 impl<'a> HandlerContext<'a> {
-    pub(crate) fn new(
-        content_path: &'a Path,
-        api_url: &'a Option<String>,
-        api_key: &'a Option<String>,
-        rpc_pool: &'a RpcPool,
-    ) -> Self {
+    pub(crate) fn new(content_path: &'a Path) -> Self {
         Self {
             content_path,
-            api_url,
-            api_key,
-            rpc_pool,
             snapshot_cache: None,
             in_process: None,
         }
@@ -95,81 +80,28 @@ impl<'a> HandlerContext<'a> {
         content::assert_within_content_dir(self.content_path, path)
     }
 
-    /// Resolve the configured API credentials, or return an offline-mode error.
-    fn creds(&self) -> Result<(&str, &str), String> {
-        match (self.api_url.as_deref(), self.api_key.as_deref()) {
-            (Some(u), Some(k)) => Ok((u, k)),
-            _ => Err(OFFLINE_ERR.to_string()),
-        }
-    }
-
-    /// Whether an online backend is configured (in-process server or WS URL + key).
+    /// Whether an in-process server backend is attached (online `/mcp` mode).
     pub(crate) fn has_creds(&self) -> bool {
-        self.in_process.is_some() || (self.api_url.is_some() && self.api_key.is_some())
-    }
-
-    /// Return the pooled WS RPC client, lazily connecting on first use.
-    pub(crate) async fn rpc(&self) -> Result<Arc<RpcClient>, String> {
-        let mut guard = self.rpc_pool.lock().await;
-        if let Some(ref existing) = *guard {
-            return Ok(Arc::clone(existing));
-        }
-        let (url, key) = self.creds()?;
-        let client = RpcClient::connect(url, Some(key))
-            .await
-            .map(Arc::new)
-            .map_err(|e| format!("Failed to connect to MUD server: {e}"))?;
-        *guard = Some(Arc::clone(&client));
-        drop(guard);
-        if let Some(cache) = self.snapshot_cache {
-            *cache.lock().await = None;
-        }
-        Ok(client)
-    }
-
-    /// Evict `failed` from the cache only if it is still the active instance.
-    pub(crate) async fn invalidate_rpc(&self, failed: &Arc<RpcClient>) {
-        let mut guard = self.rpc_pool.lock().await;
-        if guard.as_ref().is_some_and(|cur| Arc::ptr_eq(cur, failed)) {
-            *guard = None;
-        }
+        self.in_process.is_some()
     }
 
     /// Invoke a JSON-RPC method over the in-process backend (when embedded in
-    /// `oxide-server`) or the pooled WS client, transparently reconnecting once
-    /// if the cached WS transport was closed or dropped — ONLY for idempotent
-    /// read/status methods so mutating calls never run twice.
+    /// `oxide-server`), or return an offline error when running standalone.
     pub(crate) async fn call_rpc_raw(
         &self,
         method: &str,
         params: serde_json::Value,
     ) -> Result<serde_json::Value, RpcCallError> {
-        if let Some(backend) = self.in_process {
-            let caller = crate::backend::current_caller().ok_or_else(|| {
-                RpcCallError::Connect("Error: missing authenticated caller context".to_string())
-            })?;
-            return backend
-                .call(&caller, method, params)
-                .await
-                .map_err(|err| RpcCallError::Rpc(Box::new(err)));
-        }
-        let client = self.rpc().await.map_err(RpcCallError::Connect)?;
-        match client.call(method, params.clone()).await {
-            Ok(v) => Ok(v),
-            Err(e @ (RpcError::Closed | RpcError::Io(_))) => {
-                self.invalidate_rpc(&client).await;
-                if is_idempotent_rpc(method) {
-                    let fresh = self.rpc().await.map_err(RpcCallError::Connect)?;
-                    fresh
-                        .call(method, params)
-                        .await
-                        .map_err(|err| RpcCallError::Rpc(Box::new(err)))
-                } else {
-                    Err(RpcCallError::Rpc(Box::new(e)))
-                }
-            }
-            Err(e) => Err(RpcCallError::Rpc(Box::new(e))),
-        }
+        let backend = self
+            .in_process
+            .ok_or_else(|| RpcCallError::Offline(OFFLINE_ERR.to_string()))?;
+        let caller = crate::backend::current_caller().ok_or_else(|| {
+            RpcCallError::Offline("Error: missing authenticated caller context".to_string())
+        })?;
+        backend
+            .call(&caller, method, params)
+            .await
+            .map_err(RpcCallError::Rpc)
     }
 
     pub(crate) async fn fetch_player_state(&self, name: &str) -> Result<LoadedPlayer, String> {
@@ -179,20 +111,19 @@ impl<'a> HandlerContext<'a> {
         {
             Ok(value) => serde_json::from_value::<LoadedPlayer>(value)
                 .map_err(|e| format!("Failed to parse MUD Server response as JSON: {e}")),
-            Err(RpcCallError::Connect(e)) => Err(e),
-            Err(RpcCallError::Rpc(e)) => Err(rpc_typed_error(*e)),
+            Err(RpcCallError::Offline(e)) => Err(e),
+            Err(RpcCallError::Rpc(e)) => Err(rpc_typed_error(e)),
         }
     }
 
     /// Run an `imm.*` method and return its human `message` on success. On
-    /// failure returns the offline/connection error or the server's raw error
-    /// message, matching the old REST error body.
+    /// failure returns the offline error or the server's raw error message.
     pub(crate) async fn call_imm(&self, method: &str, params: serde_json::Value) -> String {
         self.run_imm(method, params, false).await
     }
 
     /// Like [`call_imm`](Self::call_imm), but server errors are prefixed with
-    /// `Error from server: ` to match the former REST handlers that did so.
+    /// `Error from server: `.
     pub(crate) async fn call_imm_prefixed(
         &self,
         method: &str,
@@ -204,9 +135,9 @@ impl<'a> HandlerContext<'a> {
     async fn run_imm(&self, method: &str, params: serde_json::Value, prefix: bool) -> String {
         match self.call_rpc_raw(method, params).await {
             Ok(value) => imm_message(&value).to_string(),
-            Err(RpcCallError::Connect(e)) => e,
+            Err(RpcCallError::Offline(e)) => e,
             Err(RpcCallError::Rpc(e)) => {
-                let msg = rpc_error_message(*e);
+                let msg = rpc_error_message(e);
                 if prefix {
                     format!("Error from server: {msg}")
                 } else if msg.starts_with("Error:")
@@ -335,54 +266,33 @@ impl<'a> HandlerContext<'a> {
 
 pub(crate) fn format_simulate_rpc_error(op: &str, err: RpcCallError) -> String {
     match err {
-        RpcCallError::Rpc(e) if matches!(*e, RpcError::MethodNotFound(_)) => format!(
+        RpcCallError::Rpc(McpRpcError::MethodNotFound(_)) => format!(
             "Error: remote server does not support server-side simulation (simulate.{op} not found). Upgrade the server to run simulations in online mode."
         ),
         other => format!("Error simulating {op}: {}", rpc_call_error_string(other)),
     }
 }
 
-pub(crate) fn is_idempotent_rpc(method: &str) -> bool {
-    method.starts_with("simulate.")
-        || matches!(
-            method,
-            "ping"
-                | "players.list"
-                | "player.state"
-                | "imm.stat"
-                | "content.list"
-                | "content.read"
-                | "content.snapshot"
-                | "content.status"
-                | "content.diff"
-        )
-}
-
 pub(crate) fn rpc_call_error_string(err: RpcCallError) -> String {
     match err {
-        RpcCallError::Connect(e) => e,
-        RpcCallError::Rpc(e) => rpc_error_message(*e),
+        RpcCallError::Offline(e) => e,
+        RpcCallError::Rpc(e) => rpc_error_message(e),
     }
 }
 
-/// Format an `imm.*` RPC failure into the raw server message (or a transport
-/// fallback), mirroring the old REST error-body text.
-pub(crate) fn rpc_error_message(e: RpcError) -> String {
+/// Format an `imm.*` RPC failure into the raw server message.
+pub(crate) fn rpc_error_message(e: McpRpcError) -> String {
     match e {
-        RpcError::Server(m) | RpcError::MethodNotFound(m) => m,
-        other => format!("Failed to connect to MUD server: {other}"),
+        McpRpcError::Server(m) | McpRpcError::MethodNotFound(m) => m,
     }
 }
 
-/// Format a typed-RPC (e.g. `player.state`) failure, matching the old REST
-/// error wording used by `fetch_player_state`.
-pub(crate) fn rpc_typed_error(e: RpcError) -> String {
+/// Format a typed-RPC (e.g. `player.state`) failure.
+pub(crate) fn rpc_typed_error(e: McpRpcError) -> String {
     match e {
-        RpcError::Malformed(m) => format!("Failed to parse MUD Server response as JSON: {m}"),
-        RpcError::Server(m) | RpcError::MethodNotFound(m) => {
+        McpRpcError::Server(m) | McpRpcError::MethodNotFound(m) => {
             format!("Error from server: {m}")
         }
-        other => format!("Failed to connect to MUD server: {other}"),
     }
 }
 
@@ -401,62 +311,25 @@ mod tests {
 
     #[test]
     fn rpc_error_message_returns_raw_msg_for_server_errors() {
-        assert_eq!(rpc_error_message(RpcError::Server("boom".into())), "boom");
         assert_eq!(
-            rpc_error_message(RpcError::MethodNotFound("no_such_method".into())),
+            rpc_error_message(McpRpcError::Server("boom".into())),
+            "boom"
+        );
+        assert_eq!(
+            rpc_error_message(McpRpcError::MethodNotFound("no_such_method".into())),
             "no_such_method"
-        );
-    }
-
-    #[test]
-    fn rpc_error_message_falls_back_on_transport_errors() {
-        assert_eq!(
-            rpc_error_message(RpcError::Malformed("bad frame".into())),
-            "Failed to connect to MUD server: malformed message: bad frame"
-        );
-        assert_eq!(
-            rpc_error_message(RpcError::Timeout),
-            "Failed to connect to MUD server: request timed out"
-        );
-        assert_eq!(
-            rpc_error_message(RpcError::Closed),
-            "Failed to connect to MUD server: connection closed"
-        );
-        assert_eq!(
-            rpc_error_message(RpcError::Io(std::io::Error::other("disk"))),
-            "Failed to connect to MUD server: io error: disk"
-        );
-    }
-
-    #[test]
-    fn rpc_typed_error_maps_malformed_to_parse_failure() {
-        assert_eq!(
-            rpc_typed_error(RpcError::Malformed("garbage".into())),
-            "Failed to parse MUD Server response as JSON: garbage"
         );
     }
 
     #[test]
     fn rpc_typed_error_passes_server_errors_through() {
         assert_eq!(
-            rpc_typed_error(RpcError::Server("denied".into())),
+            rpc_typed_error(McpRpcError::Server("denied".into())),
             "Error from server: denied"
         );
         assert_eq!(
-            rpc_typed_error(RpcError::MethodNotFound("player.state".into())),
+            rpc_typed_error(McpRpcError::MethodNotFound("player.state".into())),
             "Error from server: player.state"
-        );
-    }
-
-    #[test]
-    fn rpc_typed_error_falls_back_on_transport_errors() {
-        assert_eq!(
-            rpc_typed_error(RpcError::Timeout),
-            "Failed to connect to MUD server: request timed out"
-        );
-        assert_eq!(
-            rpc_typed_error(RpcError::Closed),
-            "Failed to connect to MUD server: connection closed"
         );
     }
 
@@ -467,49 +340,27 @@ mod tests {
             imm_message(&serde_json::json!({"success": true})),
             "Success"
         );
-        // Non-object and non-string message -> default, no panic.
         assert_eq!(imm_message(&serde_json::json!(42)), "Success");
         assert_eq!(imm_message(&serde_json::json!("x")), "Success");
         assert_eq!(imm_message(&serde_json::json!({"message": 42})), "Success");
     }
 
     #[tokio::test]
-    async fn offline_rpc_returns_offline_err_without_populating_pool() {
-        let pool: RpcPool = Arc::new(tokio::sync::Mutex::new(None));
-        let url = None;
-        let key = None;
-        let ctx = HandlerContext::new(Path::new("content"), &url, &key, &pool);
-        let err = match ctx.rpc().await {
-            Ok(_) => panic!("expected offline error"),
-            Err(e) => e,
-        };
-        assert_eq!(err, OFFLINE_ERR);
-        assert!(pool.lock().await.is_none());
-    }
-
-    #[test]
-    fn is_idempotent_rpc_classifies_reads_and_mutations() {
-        assert!(is_idempotent_rpc("ping"));
-        assert!(is_idempotent_rpc("players.list"));
-        assert!(is_idempotent_rpc("player.state"));
-        assert!(is_idempotent_rpc("imm.stat"));
-        assert!(is_idempotent_rpc("content.list"));
-        assert!(is_idempotent_rpc("content.read"));
-        assert!(is_idempotent_rpc("content.snapshot"));
-        assert!(is_idempotent_rpc("simulate.combat"));
-        assert!(is_idempotent_rpc("simulate.loot"));
-        assert!(!is_idempotent_rpc("content.write"));
-        assert!(!is_idempotent_rpc("content.delete"));
-        assert!(!is_idempotent_rpc("imm.damage"));
-        assert!(!is_idempotent_rpc("imm.put_item"));
-        assert!(!is_idempotent_rpc("imm.shutdown"));
+    async fn offline_rpc_returns_offline_err() {
+        let ctx = HandlerContext::new(Path::new("content"));
+        assert!(!ctx.has_creds());
+        let err = ctx
+            .call_rpc_raw("ping", serde_json::json!({}))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, RpcCallError::Offline(m) if m == OFFLINE_ERR));
     }
 
     #[test]
     fn format_simulate_rpc_error_reports_upgrade_on_method_not_found() {
         let msg = format_simulate_rpc_error(
             "combat",
-            RpcCallError::Rpc(Box::new(RpcError::MethodNotFound("simulate.combat".into()))),
+            RpcCallError::Rpc(McpRpcError::MethodNotFound("simulate.combat".into())),
         );
         assert!(msg.starts_with("Error:"));
         assert!(msg.contains("simulate.combat"));
@@ -517,9 +368,9 @@ mod tests {
 
         let other = format_simulate_rpc_error(
             "loot",
-            RpcCallError::Rpc(Box::new(RpcError::Server(
+            RpcCallError::Rpc(McpRpcError::Server(
                 "forbidden: requires builder access".into(),
-            ))),
+            )),
         );
         assert_eq!(
             other,
@@ -551,12 +402,8 @@ mod tests {
 
     #[tokio::test]
     async fn in_process_backend_dispatches_scoped_caller_and_fails_closed_without_caller() {
-        let pool: RpcPool = Arc::new(tokio::sync::Mutex::new(None));
         let backend: Arc<dyn InProcessRpcBackend> = Arc::new(MockBackend);
-        let url = None;
-        let key = None;
-        let ctx =
-            HandlerContext::new(Path::new("content"), &url, &key, &pool).with_in_process(&backend);
+        let ctx = HandlerContext::new(Path::new("content")).with_in_process(&backend);
         assert!(ctx.has_creds());
 
         // Missing caller must fail closed.
@@ -565,7 +412,7 @@ mod tests {
             .await
             .unwrap_err();
         assert!(
-            matches!(err, RpcCallError::Connect(m) if m.contains("missing authenticated caller"))
+            matches!(err, RpcCallError::Offline(m) if m.contains("missing authenticated caller"))
         );
 
         // Scoped caller reaches the backend with its identity preserved across await.

@@ -658,7 +658,6 @@ pub async fn update_game_rules(
 mod tests {
     use super::*;
     use std::path::PathBuf;
-    use std::sync::Arc;
 
     fn temp_dir(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
@@ -679,9 +678,7 @@ mod tests {
         )
         .unwrap();
 
-        let pool = Arc::new(tokio::sync::Mutex::new(None));
-        let (url, key) = (None, None);
-        let ctx = HandlerContext::new(&dir, &url, &key, &pool);
+        let ctx = HandlerContext::new(&dir);
 
         let list = list_socials(&ctx).await;
         assert!(list.contains("wave: wave"));
@@ -777,9 +774,7 @@ mod tests {
         )
         .unwrap();
 
-        let pool = Arc::new(tokio::sync::Mutex::new(None));
-        let (url, key) = (None, None);
-        let ctx = HandlerContext::new(&dir, &url, &key, &pool);
+        let ctx = HandlerContext::new(&dir);
 
         let initial = get_weather(&ctx).await;
         assert!(initial.contains("clear: Clear"));
@@ -832,9 +827,7 @@ mod tests {
         let dir = temp_dir("reserved_names");
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
-        let pool = Arc::new(tokio::sync::Mutex::new(None));
-        let (url, key) = (None, None);
-        let ctx = HandlerContext::new(&dir, &url, &key, &pool);
+        let ctx = HandlerContext::new(&dir);
 
         let initial = get_reserved_names(&ctx).await;
         assert!(initial.contains("No reserved_names.toml"));
@@ -867,9 +860,7 @@ mod tests {
         let dir = temp_dir("game_rules");
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
-        let pool = Arc::new(tokio::sync::Mutex::new(None));
-        let (url, key) = (None, None);
-        let ctx = HandlerContext::new(&dir, &url, &key, &pool);
+        let ctx = HandlerContext::new(&dir);
 
         let initial = get_game_rules(&ctx).await;
         assert!(initial.contains("No rules.toml file found"));

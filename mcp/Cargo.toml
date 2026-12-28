@@ -17,7 +17,6 @@ required-features = ["transport-io"]
 
 [dependencies]
 oxide-core.workspace = true
-oxide-ws-rpc.workspace = true
 rmcp = { version = "3", features = ["server", "macros"] }
 http = { version = "1", optional = true }
 serde.workspace = true

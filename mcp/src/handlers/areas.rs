@@ -1081,10 +1081,7 @@ mod tests {
     #[tokio::test]
     async fn create_area_refuses_overwrite_and_supports_dotted_subareas() {
         let dir = temp_dir("create_area");
-        let pool = std::sync::Arc::new(tokio::sync::Mutex::new(None));
-        let url = None;
-        let key = None;
-        let ctx = HandlerContext::new(&dir, &url, &key, &pool);
+        let ctx = HandlerContext::new(&dir);
 
         let res1 = create_area(
             &ctx,
@@ -1142,10 +1139,7 @@ mod tests {
     #[tokio::test]
     async fn portal_add_and_remove_round_trip() {
         let dir = temp_dir("portals");
-        let pool = std::sync::Arc::new(tokio::sync::Mutex::new(None));
-        let url = None;
-        let key = None;
-        let ctx = HandlerContext::new(&dir, &url, &key, &pool);
+        let ctx = HandlerContext::new(&dir);
 
         let _ = create_area(
             &ctx,
@@ -1225,10 +1219,7 @@ mod tests {
     #[tokio::test]
     async fn link_rooms_validates_direction_destination_and_bidirectional() {
         let dir = temp_dir("link_rooms");
-        let pool = std::sync::Arc::new(tokio::sync::Mutex::new(None));
-        let url = None;
-        let key = None;
-        let ctx = HandlerContext::new(&dir, &url, &key, &pool);
+        let ctx = HandlerContext::new(&dir);
 
         let _ = create_area(
             &ctx,
@@ -1308,10 +1299,7 @@ mod tests {
     #[tokio::test]
     async fn update_template_preserves_format_version_and_rejects_future_version() {
         let dir = temp_dir("update_template");
-        let pool = std::sync::Arc::new(tokio::sync::Mutex::new(None));
-        let url = None;
-        let key = None;
-        let ctx = HandlerContext::new(&dir, &url, &key, &pool);
+        let ctx = HandlerContext::new(&dir);
 
         let mobs_dir = dir.join("mobs");
         fs::create_dir_all(&mobs_dir).unwrap();

@@ -15,8 +15,8 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use oxide_mcp::{InProcessRpcBackend, McpCaller, OxideMcpServer, RpcFuture};
-use oxide_ws_rpc::{Request as RpcRequest, RpcError};
+use oxide_mcp::{InProcessRpcBackend, McpCaller, McpRpcError, OxideMcpServer, RpcFuture};
+use oxide_ws_rpc::Request as RpcRequest;
 use rmcp::transport::streamable_http_server::{
     StreamableHttpServerConfig, StreamableHttpService, session::local::LocalSessionManager,
 };
@@ -50,9 +50,9 @@ impl InProcessRpcBackend for ServerRpcBackend {
             let resp = handle_request(&req, &user).await;
             if let Some(err) = resp.error {
                 if err.code == ERR_METHOD_NOT_FOUND {
-                    Err(RpcError::MethodNotFound(err.message))
+                    Err(McpRpcError::MethodNotFound(err.message))
                 } else {
-                    Err(RpcError::Server(err.message))
+                    Err(McpRpcError::Server(err.message))
                 }
             } else {
                 Ok(resp.result.unwrap_or(serde_json::Value::Null))

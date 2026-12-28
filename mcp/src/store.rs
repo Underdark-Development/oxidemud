@@ -117,9 +117,9 @@ pub(crate) async fn read_raw(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::backend::{CURRENT_MCP_CALLER, InProcessRpcBackend, McpCaller, RpcFuture};
-    use crate::context::RpcPool;
-    use oxide_ws_rpc::RpcError;
+    use crate::backend::{
+        CURRENT_MCP_CALLER, InProcessRpcBackend, McpCaller, McpRpcError, RpcFuture,
+    };
     use std::path::Path;
 
     struct RbacSnapshotBackend;
@@ -138,7 +138,7 @@ mod tests {
             let method = method.to_string();
             Box::pin(async move {
                 if !is_imm {
-                    return Err(RpcError::Server(
+                    return Err(McpRpcError::Server(
                         "forbidden: requires immortal access".into(),
                     ));
                 }
@@ -157,7 +157,7 @@ mod tests {
                             }
                         ],
                     })),
-                    _ => Err(RpcError::MethodNotFound(method)),
+                    _ => Err(McpRpcError::MethodNotFound(method)),
                 }
             })
         }
@@ -165,12 +165,9 @@ mod tests {
 
     #[tokio::test]
     async fn snapshot_cache_does_not_leak_to_non_immortal_caller() {
-        let pool: RpcPool = Arc::new(tokio::sync::Mutex::new(None));
         let cache: SnapshotCache = Arc::new(tokio::sync::Mutex::new(None));
         let backend: Arc<dyn InProcessRpcBackend> = Arc::new(RbacSnapshotBackend);
-        let url = None;
-        let key = None;
-        let ctx = HandlerContext::new(Path::new("content"), &url, &key, &pool)
+        let ctx = HandlerContext::new(Path::new("content"))
             .with_snapshot_cache(&cache)
             .with_in_process(&backend);
 

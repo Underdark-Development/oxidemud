@@ -2,13 +2,27 @@
 //!
 //! When `OxideMcpServer` is hosted directly inside `oxide-server` via
 //! Streamable HTTP (`/mcp`), requests dispatch straight to the server's
-//! in-process JSON-RPC handler using this trait instead of opening a
-//! loopback WebSocket.
+//! in-process JSON-RPC handler using this trait.
 
 use std::future::Future;
 use std::pin::Pin;
 
-use oxide_ws_rpc::RpcError;
+/// Error returned by an [`InProcessRpcBackend`] call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum McpRpcError {
+    Server(String),
+    MethodNotFound(String),
+}
+
+impl std::fmt::Display for McpRpcError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Server(m) | Self::MethodNotFound(m) => f.write_str(m),
+        }
+    }
+}
+
+impl std::error::Error for McpRpcError {}
 
 /// Authenticated caller identity forwarded from HTTP auth middleware into
 /// in-process MCP tool and resource executions.
@@ -20,7 +34,7 @@ pub struct McpCaller {
 
 /// Boxed future returned by [`InProcessRpcBackend::call`].
 pub type RpcFuture<'a> =
-    Pin<Box<dyn Future<Output = Result<serde_json::Value, RpcError>> + Send + 'a>>;
+    Pin<Box<dyn Future<Output = Result<serde_json::Value, McpRpcError>> + Send + 'a>>;
 
 /// In-process JSON-RPC dispatcher implemented by `oxide-server`.
 pub trait InProcessRpcBackend: Send + Sync {
@@ -34,8 +48,8 @@ pub trait InProcessRpcBackend: Send + Sync {
 
 tokio::task_local! {
     /// Per-task authenticated caller bound by `ServerHandler::call_tool` before
-    /// invoking `ToolRouter::call`, so all 120 `#[tool]` methods enforce
-    /// per-caller RBAC without changing their signatures.
+    /// invoking `ToolRouter::call`, so all `#[tool]` methods enforce per-caller
+    /// RBAC without changing their signatures.
     pub(crate) static CURRENT_MCP_CALLER: Option<McpCaller>;
 }
 

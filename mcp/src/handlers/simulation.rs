@@ -511,25 +511,48 @@ mod tests {
     use std::path::Path;
     use std::sync::Arc;
 
+    struct FailingBackend;
+
+    impl crate::backend::InProcessRpcBackend for FailingBackend {
+        fn call<'a>(
+            &'a self,
+            _caller: &'a crate::backend::McpCaller,
+            _method: &'a str,
+            _params: serde_json::Value,
+        ) -> crate::backend::RpcFuture<'a> {
+            Box::pin(async move {
+                Err(crate::backend::McpRpcError::Server(
+                    "backend unavailable".to_string(),
+                ))
+            })
+        }
+    }
+
     #[tokio::test]
     async fn online_mode_does_not_fall_back_to_local_simulation() {
-        let pool: crate::context::RpcPool = Arc::new(tokio::sync::Mutex::new(None));
-        let url = Some("ws://127.0.0.1:1/ws/rpc".to_string());
-        let key = Some("valid-key-123".to_string());
-        let ctx = HandlerContext::new(Path::new("content"), &url, &key, &pool);
+        let backend: Arc<dyn crate::backend::InProcessRpcBackend> = Arc::new(FailingBackend);
+        let ctx = HandlerContext::new(Path::new("content")).with_in_process(&backend);
+        let caller = crate::backend::McpCaller {
+            username: "builder".to_string(),
+            access_level: "immortal".to_string(),
+        };
 
-        let res = simulate_group_formation(
-            &ctx,
-            Parameters(SimulateGroupParams {
-                formation: "Line".to_string(),
-                members: vec![MockMemberParam {
-                    class_id: "warrior".to_string(),
-                    has_shield: false,
-                    is_front_row: true,
-                }],
-            }),
-        )
-        .await;
+        let res = crate::backend::CURRENT_MCP_CALLER
+            .scope(
+                Some(caller),
+                simulate_group_formation(
+                    &ctx,
+                    Parameters(SimulateGroupParams {
+                        formation: "Line".to_string(),
+                        members: vec![MockMemberParam {
+                            class_id: "warrior".to_string(),
+                            has_shield: false,
+                            is_front_row: true,
+                        }],
+                    }),
+                ),
+            )
+            .await;
         assert!(
             res.starts_with("Error simulating group_formation:"),
             "expected RPC failure without local fallback, got: {res}"
@@ -538,10 +561,7 @@ mod tests {
 
     #[tokio::test]
     async fn offline_mode_runs_group_formation_locally() {
-        let pool: crate::context::RpcPool = Arc::new(tokio::sync::Mutex::new(None));
-        let url = None;
-        let key = None;
-        let ctx = HandlerContext::new(Path::new("content"), &url, &key, &pool);
+        let ctx = HandlerContext::new(Path::new("content"));
 
         let res = simulate_group_formation(
             &ctx,

@@ -144,19 +144,25 @@ OxideMUD supports Telnet for player sessions and authenticated WebSockets (`/ws/
 
 ---
 
-## 5. Starting the MCP Server for AI Agents
+## 5. Connecting AI Agents (MCP)
 
-To enable AI assistant world building via the Model Context Protocol (MCP), run the bundled `oxide-mcp` service. Online Mode connects over WebSocket JSON-RPC (`/ws/rpc`) and requires an API key (`--key`, `OXIDE_API_KEY`, or `mcp_config.toml`):
+For a running server, AI agents connect **directly** to `oxide-server`'s embedded Streamable HTTP endpoint at `/mcp` — no local `oxide-mcp` binary required. Generate an `mcp`-scoped API key from the server console (`apikey generate myagent --scope mcp`) and configure your MCP client with:
 
-- **Online Mode (Live WebSocket Connection to Running Server):**
-  ```bash
-  ./bin/oxide-mcp --online --key <API_KEY>
-  ```
-  or connect to a custom WebSocket URL:
-  ```bash
-  ./bin/oxide-mcp --ws ws://localhost:8080/ws/rpc --key <API_KEY>
-  ```
-- **Offline Mode (Direct Local Filesystem):**
+```json
+{
+  "mcpServers": {
+    "oxide-builder": {
+      "type": "http",
+      "url": "http://localhost:8080/mcp",
+      "headers": {
+        "Authorization": "Bearer <API_KEY>"
+      }
+    }
+  }
+}
+```
+
+- **Offline Mode (Direct Local Filesystem, no server required):**
   ```bash
   ./bin/oxide-mcp ./content
   ```

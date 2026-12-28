@@ -296,7 +296,6 @@ mod tests {
     use super::*;
     use std::fs;
     use std::path::PathBuf;
-    use std::sync::Arc;
 
     fn temp_dir(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
@@ -315,10 +314,7 @@ mod tests {
         fs::create_dir_all(&mobs_dir).unwrap();
         fs::write(mobs_dir.join("broken.toml"), "this is = [not valid toml").unwrap();
 
-        let pool = Arc::new(tokio::sync::Mutex::new(None));
-        let url = None;
-        let key = None;
-        let ctx = HandlerContext::new(&dir, &url, &key, &pool);
+        let ctx = HandlerContext::new(&dir);
 
         let report = validate(&ctx).await;
         assert_ne!(report, "All templates valid.");
@@ -336,10 +332,7 @@ mod tests {
         let raw_content = "format_version = 1\nid = \"rat\"\nname = \"Rat\"\ndescription = \"\"\nhealth = { current = 5, max = 5 }\n";
         fs::write(mobs_dir.join("rat.toml"), raw_content).unwrap();
 
-        let pool = Arc::new(tokio::sync::Mutex::new(None));
-        let url = None;
-        let key = None;
-        let ctx = HandlerContext::new(&dir, &url, &key, &pool);
+        let ctx = HandlerContext::new(&dir);
 
         let got = get_template_raw(
             &ctx,

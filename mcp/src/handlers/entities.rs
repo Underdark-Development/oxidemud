@@ -1132,7 +1132,6 @@ pub async fn delete_class(ctx: &HandlerContext<'_>, params: Parameters<DeleteIdP
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Arc;
 
     #[tokio::test]
     async fn test_skill_group_crud_round_trip() {
@@ -1142,10 +1141,7 @@ mod tests {
             fastrand::u64(..)
         ));
         std::fs::create_dir_all(&dir).unwrap();
-        let pool = Arc::new(tokio::sync::Mutex::new(None));
-        let url = None;
-        let key = None;
-        let ctx = HandlerContext::new(&dir, &url, &key, &pool);
+        let ctx = HandlerContext::new(&dir);
 
         let created = create_skill_group(
             &ctx,

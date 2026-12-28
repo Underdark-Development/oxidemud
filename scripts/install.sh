@@ -265,26 +265,6 @@ if [ "$NON_INTERACTIVE" = "false" ]; then
         fi
     fi
 
-    # API config: only prompt on upgrade with existing config
-    if [ "$IS_UPGRADE" = "true" ] && [ -f "$INSTALL_DIR/mcp_config.toml" ]; then
-        EXISTING_URL=$(grep '^url' "$INSTALL_DIR/mcp_config.toml" | sed 's/.*"\(.*\)"/\1/' || true)
-        EXISTING_KEY=$(grep '^key' "$INSTALL_DIR/mcp_config.toml" | sed 's/.*"\(.*\)"/\1/' || true)
-        [ -n "$EXISTING_URL" ] && API_URL="$EXISTING_URL"
-        [ -n "$EXISTING_KEY" ] && API_KEY="$EXISTING_KEY"
-
-        echo -n "Game server API URL [$API_URL]: "
-        read -r user_api_url
-        if [ -n "$user_api_url" ]; then
-            API_URL="$user_api_url"
-        fi
-
-        echo -n "API key (blank for offline mode) [$API_KEY]: "
-        read -r user_api_key
-        if [ -n "$user_api_key" ]; then
-            API_KEY="$user_api_key"
-        fi
-    fi
-
     # Services prompt (root only)
     if [ "$IS_ROOT" = "true" ]; then
         echo -n "System user to run systemd services as [$RUN_AS_USER]: "
@@ -529,16 +509,6 @@ find "$INSTALL_DIR/content" -type f -exec chmod 664 {} +
 # Ensure data dir is writable
 chmod 775 "$INSTALL_DIR/data"
 
-# Write MCP config on upgrade
-if [ "$IS_UPGRADE" = "true" ] && [ -n "$API_KEY" ]; then
-    cat > "$INSTALL_DIR/mcp_config.toml" <<EOF
-url = "$API_URL"
-key = "$API_KEY"
-EOF
-    chmod 600 "$INSTALL_DIR/mcp_config.toml"
-    echo -e "  Updated MCP config: ${GREEN}$INSTALL_DIR/mcp_config.toml${NC}"
-fi
-
 # Write target version metadata
 echo "$VERSION" > "$INSTALL_DIR/.version"
 
@@ -621,7 +591,7 @@ if [ "$INSTALL_GAME_SERVICE" = "false" ]; then
     echo -e "\nManual Launch Commands (game service not installed):"
     echo -e "  To start the game server manually:"
     echo -e "    ${GREEN}$BIN_DIR/oxide-server --base-dir $INSTALL_DIR${NC}"
-    echo -e "  To run the offline MCP CLI (local content/ editing or legacy stdio fallback):"
+    echo -e "  To run the offline MCP CLI (local content/ editing without a running server):"
     echo -e "    ${GREEN}$BIN_DIR/oxide-mcp $INSTALL_DIR/content${NC}"
 fi
 

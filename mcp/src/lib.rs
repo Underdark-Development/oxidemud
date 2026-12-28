@@ -8,5 +8,5 @@ mod server;
 pub use oxide_core::simulator;
 mod store;
 
-pub use backend::{InProcessRpcBackend, McpCaller, RpcFuture};
+pub use backend::{InProcessRpcBackend, McpCaller, McpRpcError, RpcFuture};
 pub use server::OxideMcpServer;

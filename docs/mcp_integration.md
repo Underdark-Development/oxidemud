@@ -12,7 +12,6 @@ For live servers, `oxide-server` hosts a **stateless Streamable HTTP MCP endpoin
 [ Remote AI Agent ] <-- HTTPS POST /mcp (Streamable HTTP + Bearer Key) --> [ oxide-server ]
 [ Local spade TUI ] <-- WSS /ws/rpc & /ws/spade (Bearer Key)           --> [ oxide-server ]
 [ Local AI Agent  ] <-- stdio (JSON-RPC) --> [ oxide-mcp ] --> [ Local content/ TOMLs ] (Offline)
-                                                           --> [ /ws/rpc ] (Legacy stdio fallback)
 ```
 
 ---
@@ -43,58 +42,22 @@ For local development against `oxide-server` running on loopback, use `http://12
 
 ---
 
-## Local `oxide-mcp` CLI (Offline Mode, Migrations & Legacy Stdio Fallback)
+## Local `oxide-mcp` CLI (Offline Mode)
 
-The standalone `oxide-mcp` binary remains available for:
-
-- **Offline Mode:** Direct atomic TOML editing and local gameplay simulation against a local `content/` directory without running `oxide-server`.
-- **Legacy Stdio Fallback (`--ws` / `--online`):** Bridges stdio-only MCP clients over `/ws/rpc` for older clients that do not yet support Streamable HTTP.
-
----
-
-## Invocation and Configuration
-
-Start the MCP server using the `oxide-mcp` binary:
+The standalone `oxide-mcp` binary runs **Offline Mode only**: direct atomic TOML editing and local gameplay simulation against a local `content/` directory without requiring a running `oxide-server`.
 
 ```bash
-oxide-mcp [options] [content_path]
+oxide-mcp [content_path]
 ```
 
-### CLI Flags, Environment Variables & `mcp_config.toml`
+Defaults to `./content` if `content_path` is omitted. For live servers, connect directly to `oxide-server`'s `/mcp` Streamable HTTP endpoint instead.
 
-- **Flags:** `-V`/`--version`, `-h`/`--help`, `--online`, `--ws[=<url>]` (bare `--ws` defaults to `ws://127.0.0.1:8080/ws/rpc`), `--url[=<url>]` (auto-normalizes `http(s)://` to `ws(s)://.../ws/rpc`), `--key[=<key>]`.
-- **Environment variables:** `OXIDE_WS_URL` (or fallback `OXIDE_API_URL`) and `OXIDE_API_KEY`.
-- **Config file discovery:** Checks `./mcp_config.toml`, then `content/mcp_config.toml`.
-- **Precedence:** CLI flags > Environment variables > `mcp_config.toml`.
-- **Missing/placeholder keys:** Leaving `REPLACE_WITH_YOUR_API_KEY` or an empty key in `mcp_config.toml` logs a warning and falls back to Offline Mode. Passing a placeholder/empty key via `--key` or `OXIDE_API_KEY`, or specifying an explicit URL without a valid key, exits with **exit code 2**.
+### Runtime Modes
 
-### Server Modes & Low-Friction Execution
-
-The MCP server supports two runtime modes:
-
-| Mode             | Trigger / CLI Flags            | Transport / Data Source                   | Description                                                                                                                                                                                                                                |
-| :--------------- | :----------------------------- | :---------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Offline Mode** | Default                        | Stdio / Local `content/` TOML files       | Direct atomic TOML file editing and local gameplay simulation without requiring a running server.                                                                                                                                          |
-| **Online Mode**  | `oxide-mcp --online` or `--ws` | WebSocket (`wss://.../ws/rpc`) / JSON-RPC | Connects to a live OxideMUD server over `/ws/rpc`, reads the merged tree via `content.snapshot` + `boot_id`/`revision` caching, stages content edits in `content/.staging/` isolated from live players, and runs live immortal operations. |
-
-#### Low-Friction Online Mode Execution
-
-In **Online Mode** the MCP server maintains a pooled WebSocket connection to the running server's `/ws/rpc` bridge. Cached snapshots track both `boot_id` (unique per server process boot) and monotonic `revision`, so restarts invalidate the cache automatically. On transport drop, transparent single reconnect/retry applies **only to idempotent read/simulation RPCs** (`ping`, `players.list`, `player.state`, `imm.stat`, `content.list`/`read`/`snapshot`/`status`/`diff`, `simulate.*`), never mutating writes or immortal actions.
-
-AI Agents and developer tools can connect to a running server effortlessly:
-
-```bash
-# 1. Quick online connect to default local server (ws://127.0.0.1:8080/ws/rpc):
-oxide-mcp --online
-
-# 2. Connect to a custom WebSocket URL:
-oxide-mcp --ws wss://mud.example.com/ws/rpc --key <API_KEY>
-
-# 3. Environment Variable configuration:
-export OXIDE_WS_URL="wss://mud.example.com/ws/rpc"
-export OXIDE_API_KEY="your-api-key"
-oxide-mcp
-```
+| Mode             | Endpoint / Invocation      | Transport / Data Source                      | Description                                                                                                                                                  |
+| :--------------- | :------------------------- | :------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Remote Mode**  | `https://<host>/mcp`       | Streamable HTTP (embedded in `oxide-server`) | Authenticates via Bearer API key with per-caller RBAC, stages content edits in `content/.staging/` isolated from live players, and runs live immortal tools. |
+| **Offline Mode** | `oxide-mcp [content_path]` | Stdio / Local `content/` TOML files          | Direct atomic TOML file editing and local gameplay simulation without requiring a running server.                                                            |
 
 ---
 
@@ -165,9 +128,9 @@ All simulation tools execute real `oxide-core` game systems against the active c
 - `simulate_group_formation` — Simulates group formation positioning and tactical stat bonuses.
 - `simulate_death_penalty` — Simulates XP loss, corpse creation, and ghost transitions (optional `player_name` in Online Mode).
 
-### Online Immortal Tools (WebSocket JSON-RPC Bridge)
+### Online Immortal Tools (`/mcp` Streamable HTTP)
 
-When configured with `--ws` (or `--online`) and `--key`, the MCP server connects to a live server over the WebSocket JSON-RPC bridge at `/ws/rpc`. Live immortal operations, player lookups, and staged content writes/deletes run over this channel (underlying `/ws/rpc` `content.delete` requires `confirm: true`; `content.write` caps payload size and path depth):
+When connected to a running `oxide-server` via `/mcp`, live immortal operations, player lookups, and staged content writes/deletes execute in-process with per-caller RBAC (destructive operations require `confirm: true`):
 
 - `list_connected_players` — Lists currently connected players (filtered by Wizin visibility policy).
 - `imm_put_item` — Spawns an item template directly into an online player's inventory.
@@ -217,32 +180,26 @@ Prompts provide structured workflow checklists for AI assistants:
 
 ---
 
-## Claude Desktop / Legacy Stdio Configuration
+## Claude Desktop / Offline Stdio Configuration
 
-Most modern MCP clients (Antigravity, Claude Code, Cursor, OpenCode) should connect directly to `https://mud.example.com/mcp` as shown above. For **Offline Mode** or stdio-only clients such as legacy Claude Desktop setups, configure the local `oxide-mcp` binary in `claude_desktop_config.json`:
+Modern MCP clients (Antigravity, Claude Code, Cursor, OpenCode) should connect directly to `https://mud.example.com/mcp` as shown above. For **Offline Mode** (editing a local `content/` directory with no running server):
 
 ```json
 {
   "mcpServers": {
     "oxide-builder": {
       "command": "oxide-mcp",
-      "args": [
-        "/path/to/oxidemud/content",
-        "--url", "http://localhost:8080",
-        "--key", "your-mcp-api-key"
-      ]
+      "args": ["/path/to/oxidemud/content"]
     }
   }
 }
 ```
 
-The `--url` (or `--ws`; legacy `http://`/`https://` URLs are auto-normalized to `ws://`/`wss://.../ws/rpc`) and `--key` flags connect the MCP server to a running OxideMUD instance for online-only tools. When omitted, `oxide-mcp` checks `OXIDE_WS_URL`/`OXIDE_API_URL`/`OXIDE_API_KEY` and `mcp_config.toml` (`./mcp_config.toml`, then `content/mcp_config.toml`), falling back to Offline Mode only when no valid online config is present.
-
 ---
 
 ## API Key Authentication
 
-MCP access over `/ws/rpc` requires an API key with the `mcp` (or `spade`) scope. `mcp` is the default scope when generating keys from the server console:
+MCP access at `/mcp` requires an API key with the `mcp` (or `spade`) scope. `mcp` is the default scope when generating keys from the server console:
 
 ```
 apikey generate myagent --scope mcp

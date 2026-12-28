@@ -1,8 +1,8 @@
 //! Generic helpers for the uniform `<category>/<id>.toml` template CRUD.
 //!
-//! When an online WS connection is configured (`--ws`/`--key`) the create and
+//! When running in-process inside `oxide-server` (`/mcp`), the create and
 //! delete operations run through the server's `content.write` / `content.delete`
-//! RPC methods so the MUD server's content tree is the source of truth. When
+//! handlers so the MUD server's content tree is the source of truth. When
 //! offline they write/delete directly on the local `content_path`, unchanged.
 
 use std::collections::HashMap;
@@ -145,7 +145,6 @@ pub async fn list(
 mod tests {
     use super::*;
     use std::path::PathBuf;
-    use std::sync::Arc;
 
     #[derive(serde::Serialize)]
     struct DummyTemplate {
@@ -166,10 +165,7 @@ mod tests {
     #[tokio::test]
     async fn create_stamps_format_version_and_refuses_overwrite() {
         let dir = temp_dir("no_overwrite");
-        let pool = Arc::new(tokio::sync::Mutex::new(None));
-        let url = None;
-        let key = None;
-        let ctx = HandlerContext::new(&dir, &url, &key, &pool);
+        let ctx = HandlerContext::new(&dir);
 
         let res1 = create(
             &ctx,

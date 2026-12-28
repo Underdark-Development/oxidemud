@@ -132,7 +132,6 @@ if [ "$NATIVE_BUILD" = "true" ]; then
         cp target/release/spade release-pkg/bin/
         cp -r content release-pkg/
         [ -f server.toml ] && cp server.toml release-pkg/
-        [ -f mcp_config.toml ] && cp mcp_config.toml release-pkg/
         echo \"$VERSION\" > release-pkg/.version
         cp scripts/install.sh release-pkg/
         chmod +x release-pkg/install.sh

@@ -1631,7 +1631,6 @@ dependencies = [
  "fastrand",
  "http",
  "oxide-core",
- "oxide-ws-rpc",
  "rmcp",
  "schemars",
  "serde",
