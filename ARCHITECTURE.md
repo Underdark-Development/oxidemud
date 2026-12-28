@@ -50,10 +50,10 @@ oxidemud/
 
 - `core` has no workspace dependencies.
 - `data` and `scripting` depend on `core`.
-- `server` depends on `core`, `data`, and `ws-rpc`.
+- `mcp` depends on `core` and `ws-rpc` (with optional `transport-io` default feature and `http-server` feature for embedded Streamable HTTP).
+- `server` depends on `core`, `data`, `ws-rpc`, and `mcp` (`http-server` feature, no default features).
 - `bin` depends on `core`, `server`, `data`, and `scripting`.
 - `tui` (spade) depends on `core`, `scripting`, and `ws-rpc`.
-- `mcp` depends on `core` and `ws-rpc`.
 - `ws-rpc` (`oxide-ws-rpc`) has no workspace dependencies; it provides the shared JSON-RPC 2.0 types and `RpcClient` used by `server`, `mcp`, and `tui`.
 
 Game content TOML templates and Rhai scripts live outside the crates under the configurable `content/` directory.
@@ -128,6 +128,7 @@ Core Rust engine systems (`combat.rs`, `regen.rs`, etc.) do **not** contain hard
 Implemented via `axum` in [`server/src/api/`](server/src/api):
 
 - **REST API (64 KiB body cap):** HTTP endpoints for character querying (`/api/players`, `/api/character/:name`) and 18 immortal administration routes (`/api/imm/*`; `cancel_shutdown` is `/ws/rpc`-only), authenticated via bearer tokens.
+- **Streamable HTTP MCP Endpoint (`/mcp`):** Embedded stateless `rmcp` `StreamableHttpService` (`legacy_session_mode = false`, `json_response = true`, configurable via `[api.mcp]`, 2 MiB default body limit) running `oxide_mcp::OxideMcpServer` in-process inside `oxide-server`. Calls route straight through `ws_rpc::handle_request` via `oxide_mcp::InProcessRpcBackend` with per-request `AuthedUser` RBAC propagated via `tokio::task_local!` (`CURRENT_MCP_CALLER`). Host-header DNS rebinding validation automatically allows loopback, `realm_url`'s host, `api.tls.acme_domain`, and `[api.mcp].allowed_hosts`.
 - **WebSocket Endpoints:**
   - `/ws/spade` — Spade TUI builder telemetry & live log stream (requires `spade` scope + `Immortal+`).
   - `/ws/rpc` — JSON-RPC 2.0 bridge over WebSocket (`oxide_ws_rpc`) for live-server operations: `ping`, `players.list`, `player.state`, `imm.*` (including `imm.cancel_shutdown`), `content.list`/`read`/`write`/`delete`/`delete_batch`/`snapshot`/`status`/`diff`/`commit`/`discard`, and `simulate.*`. Authenticated via Bearer API key with per-method RBAC, `MAX_CONCURRENT_RPC_PER_CONN = 16`, and explicit `confirm: true` on destructive calls.

@@ -5,10 +5,21 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[features]
+default = ["transport-io"]
+transport-io = ["rmcp/transport-io"]
+http-server = ["rmcp/transport-streamable-http-server", "dep:http"]
+
+[[bin]]
+name = "oxide-mcp"
+path = "src/main.rs"
+required-features = ["transport-io"]
+
 [dependencies]
 oxide-core.workspace = true
 oxide-ws-rpc.workspace = true
-rmcp = { version = "3", features = ["server", "macros", "transport-io"] }
+rmcp = { version = "3", features = ["server", "macros"] }
+http = { version = "1", optional = true }
 serde.workspace = true
 serde_json.workspace = true
 schemars = "1"

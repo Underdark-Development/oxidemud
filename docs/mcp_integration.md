@@ -6,12 +6,50 @@ This guide is for developers and administrators setting up the **Model Context P
 
 ## Architecture Overview
 
-The MCP server connects AI workflows directly to the MUD content files. It runs as a separate process communicating via standard input/output (stdio) streams.
+For live servers, `oxide-server` hosts a **stateless Streamable HTTP MCP endpoint** directly at `/mcp` on the API listener (default port `8080`, behind your TLS-terminating reverse proxy). AI agents (Antigravity, Claude Code, Cursor, OpenCode, etc.) connect straight to `https://<host>/mcp` with a Bearer API key — no local `oxide-mcp` binary required.
 
 ```
-[ AI Agent Client ] <--- stdio (JSON-RPC) ---> [ MCP Server Crate ] ---> [ Content TOMLs ] (Offline)
-                                                                     ---> [ /ws/rpc WebSocket ] (Online)
+[ Remote AI Agent ] <-- HTTPS POST /mcp (Streamable HTTP + Bearer Key) --> [ oxide-server ]
+[ Local spade TUI ] <-- WSS /ws/rpc & /ws/spade (Bearer Key)           --> [ oxide-server ]
+[ Local AI Agent  ] <-- stdio (JSON-RPC) --> [ oxide-mcp ] --> [ Local content/ TOMLs ] (Offline)
+                                                           --> [ /ws/rpc ] (Legacy stdio fallback)
 ```
+
+---
+
+## Direct Remote Connection (Recommended: `/mcp` Streamable HTTP)
+
+No local install is needed to connect to a running OxideMUD server. Generate an `mcp`-scoped API key on the server console (`apikey generate myagent --scope mcp`) and add the server URL to your agent config:
+
+```json
+{
+  "mcpServers": {
+    "oxide-builder": {
+      "type": "http",
+      "url": "https://mud.example.com/mcp",
+      "headers": {
+        "Authorization": "Bearer your-mcp-api-key"
+      }
+    }
+  }
+}
+```
+
+For local development against `oxide-server` running on loopback, use `http://127.0.0.1:8080/mcp`.
+
+- **Stateless:** Each request is self-contained (`json_response = true`), with no server-side session state; agent connections survive `oxide-server` restarts without stale session errors.
+- **Per-caller RBAC:** Every request authenticates via `Authorization: Bearer <key>` (`mcp` or `spade` scope). Permissions (Mortal / Immortal / Admin), Wizin visibility filtering, `confirm: true` checks, staging isolation, simulation concurrency limits, and OOM shedding match `/ws/rpc`.
+- **Server Configuration (`server.toml`):** Optional `[api.mcp]` table controls `enabled` (default `true`), `allowed_hosts` (for `Host`-header DNS rebinding checks; loopback hosts, `realm_url`'s host, and `api.tls.acme_domain` are added automatically), and `max_body_bytes` (default `2097152`).
+
+---
+
+## Local `oxide-mcp` CLI (Offline Mode, Migrations & Legacy Stdio Fallback)
+
+The standalone `oxide-mcp` binary remains available for:
+
+- **Offline Mode:** Direct atomic TOML editing and local gameplay simulation against a local `content/` directory without running `oxide-server`.
+- **`migrate-content` CLI:** Comment-preserving TOML and `server.toml` version upgrades.
+- **Legacy Stdio Fallback (`--ws` / `--online`):** Bridges stdio-only MCP clients over `/ws/rpc` for older clients that do not yet support Streamable HTTP.
 
 ---
 
@@ -180,9 +218,9 @@ Prompts provide structured workflow checklists for AI assistants:
 
 ---
 
-## Claude Desktop Configuration
+## Claude Desktop / Legacy Stdio Configuration
 
-To connect the OxideMUD MCP server to Claude Desktop, add the following configuration to your `claude_desktop_config.json`:
+Most modern MCP clients (Antigravity, Claude Code, Cursor, OpenCode) should connect directly to `https://mud.example.com/mcp` as shown above. For **Offline Mode** or stdio-only clients such as legacy Claude Desktop setups, configure the local `oxide-mcp` binary in `claude_desktop_config.json`:
 
 ```json
 {

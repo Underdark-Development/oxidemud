@@ -44,6 +44,16 @@ bind_addr = "0.0.0.0:8080"
 # or for local browser testing. Never expose unencrypted HTTP/WS directly to public interfaces.
 allow_insecure_http = true
 
+[api.mcp]
+# Embedded stateless Streamable HTTP MCP endpoint served at /mcp on the API listener.
+# Uses the same Bearer UUID API keys and per-caller RBAC as /ws/rpc.
+enabled = true
+# Loopback hosts (localhost, 127.0.0.1, ::1), realm_url's host, and api.tls.acme_domain
+# are allowed automatically for Host-header DNS rebinding checks. Add extra hostnames here
+# when serving behind a proxy or tunnel on a different public domain.
+# allowed_hosts = ["mud.example.com"]
+max_body_bytes = 2097152
+
 [websocket]
 enabled = true
 ping_interval_secs = 30

@@ -79,7 +79,6 @@
         install_dir: "{{ dotenv_vars.INSTALL_DIR | default('/opt/oxide') }}"
         run_as_user: "{{ dotenv_vars.RUN_AS_USER | default('oxide') }}"
         install_game_service: "{{ dotenv_vars.INSTALL_GAME_SERVICE | default('true') | bool }}"
-        install_mcp_service: "{{ dotenv_vars.INSTALL_MCP_SERVICE | default('true') | bool }}"
 
 - name: Deploy to Remote VPS
   hosts: remote_vps

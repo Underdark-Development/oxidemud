@@ -40,11 +40,9 @@ INSTALL_DIR="$DEFAULT_HOME/.oxidemud"
 BIN_DIR=""
 SYMLINK_DIR=""
 CREATE_SYMLINKS=""  # unset by default, prompting in interactive mode if unset
-MCP_PORT=5000
 SYSTEMD_DIR="/etc/systemd/system"
 RUN_AS_USER="${SUDO_USER:-$(id -un)}"
 INSTALL_GAME_SERVICE=false  # OPT-IN
-INSTALL_MCP_SERVICE=false   # OPT-IN
 INSTALL_SPADE=true          # Default to install spade
 NON_INTERACTIVE=false
 ASSUME_YES=false
@@ -79,7 +77,7 @@ while [[ $# -gt 0 ]]; do
             shift
             ;;
         --mcp-port)
-            MCP_PORT="$2"
+            echo -e "${YELLOW}Warning: --mcp-port is deprecated; oxide-server now serves MCP directly at /mcp on the API listener.${NC}"
             shift 2
             ;;
         --user)
@@ -99,7 +97,7 @@ while [[ $# -gt 0 ]]; do
             shift
             ;;
         --install-mcp)
-            INSTALL_MCP_SERVICE=true
+            echo -e "${YELLOW}Warning: --install-mcp is deprecated; oxide-mcp.socket has been removed in favor of oxide-server's built-in /mcp endpoint.${NC}"
             shift
             ;;
         --no-spade)
@@ -267,12 +265,6 @@ if [ "$NON_INTERACTIVE" = "false" ]; then
         fi
     fi
 
-    echo -n "Enter MCP server listen port [$MCP_PORT]: "
-    read -r user_mcp_port
-    if [ -n "$user_mcp_port" ] && [[ "$user_mcp_port" =~ ^[0-9]+$ ]]; then
-        MCP_PORT="$user_mcp_port"
-    fi
-
     # API config: only prompt on upgrade with existing config
     if [ "$IS_UPGRADE" = "true" ] && [ -f "$INSTALL_DIR/mcp_config.toml" ]; then
         EXISTING_URL=$(grep '^url' "$INSTALL_DIR/mcp_config.toml" | sed 's/.*"\(.*\)"/\1/' || true)
@@ -306,12 +298,6 @@ if [ "$NON_INTERACTIVE" = "false" ]; then
         if [[ "$opt_game_srv" =~ ^[yY](es)?$ ]]; then
             INSTALL_GAME_SERVICE=true
         fi
-
-        echo -n "Do you want to configure the MCP server as an on-demand systemd socket service? [y/N]: "
-        read -r opt_mcp_srv
-        if [[ "$opt_mcp_srv" =~ ^[yY](es)?$ ]]; then
-            INSTALL_MCP_SERVICE=true
-        fi
     fi
 else
     # Non-interactive: default CREATE_SYMLINKS and detect upgrade silently
@@ -326,7 +312,7 @@ fi
 
 
 # Check permissions for root paths
-if [ "$IS_ROOT" = "false" ] && { [ "$INSTALL_GAME_SERVICE" = "true" ] || [ "$INSTALL_MCP_SERVICE" = "true" ]; }; then
+if [ "$IS_ROOT" = "false" ] && [ "$INSTALL_GAME_SERVICE" = "true" ]; then
     echo -e "${RED}Error: Installing systemd services requires root privileges. Please run with sudo or remove service options.${NC}"
     exit 1
 fi
@@ -351,10 +337,8 @@ echo -e "Install Type:                ${YELLOW}$INSTALL_TYPE_LABEL${NC}"
 if [ "$IS_UPGRADE" = "true" ]; then
     echo -e "Content Upgrade Mode:        ${YELLOW}$CONTENT_MODE${NC}"
 fi
-echo -e "MCP Server Port:             ${YELLOW}$MCP_PORT${NC}"
 if [ "$IS_ROOT" = "true" ]; then
     echo -e "Install Game Service:        ${YELLOW}$INSTALL_GAME_SERVICE${NC}"
-    echo -e "Install MCP Socket:          ${YELLOW}$INSTALL_MCP_SERVICE${NC}"
 fi
 echo ""
 echo -e "${BLUE}Planned File Operations:${NC}"
@@ -615,45 +599,12 @@ EOF
         SERVICES_MODIFIED=true
     fi
 
-    # Write oxide-mcp.socket (MCP Server port)
-    if [ "$INSTALL_MCP_SERVICE" = "true" ]; then
-        echo -e "Configuring oxide-mcp.socket..."
-        cat <<EOF > "$SYSTEMD_DIR/oxide-mcp.socket"
-[Unit]
-Description=OxideMUD MCP Server Socket
-
-[Socket]
-ListenStream=127.0.0.1:$MCP_PORT
-Accept=yes
-
-[Install]
-WantedBy=sockets.target
-EOF
-
-        MCP_EXEC_ARGS="$INSTALL_DIR/content"
-        if [ -n "$API_KEY" ]; then
-            MCP_EXEC_ARGS="$MCP_EXEC_ARGS --url $API_URL --key $API_KEY"
-        fi
-
-        cat <<EOF > "$SYSTEMD_DIR/oxide-mcp@.service"
-[Unit]
-Description=OxideMUD MCP Instance
-Requires=oxide-mcp.socket
-
-[Service]
-Type=simple
-User=$RUN_AS_USER
-Group=$RUN_AS_USER
-ExecStart=$BIN_DIR/oxide-mcp $MCP_EXEC_ARGS
-StandardInput=socket
-StandardOutput=socket
-StandardError=journal
-LimitNOFILE=1024
-EOF
-        systemctl daemon-reload
-        systemctl enable oxide-mcp.socket
-        systemctl restart oxide-mcp.socket
-        echo -e "  ${GREEN}Started oxide-mcp.socket (listen port: $MCP_PORT)${NC}"
+    # Stop and disable legacy oxide-mcp.socket if present on an upgraded host
+    if [ -f "$SYSTEMD_DIR/oxide-mcp.socket" ] || [ -f "$SYSTEMD_DIR/oxide-mcp@.service" ]; then
+        echo -e "Removing legacy oxide-mcp.socket systemd units..."
+        systemctl stop oxide-mcp.socket 2>/dev/null || true
+        systemctl disable oxide-mcp.socket 2>/dev/null || true
+        rm -f "$SYSTEMD_DIR/oxide-mcp.socket" "$SYSTEMD_DIR/oxide-mcp@.service"
         SERVICES_MODIFIED=true
     fi
 
@@ -662,21 +613,16 @@ EOF
     fi
 fi
 
-# Print instructions for manual launch
-if [ "$INSTALL_GAME_SERVICE" = "false" ] || [ "$INSTALL_MCP_SERVICE" = "false" ]; then
-    echo -e "\nManual Launch Commands (services not installed):"
-    if [ "$INSTALL_GAME_SERVICE" = "false" ]; then
-        echo -e "  To start the game server manually:"
-        echo -e "    ${GREEN}$BIN_DIR/oxide-server --base-dir $INSTALL_DIR${NC}"
-    fi
-    if [ "$INSTALL_MCP_SERVICE" = "false" ]; then
-        MCP_CMD="$BIN_DIR/oxide-mcp $INSTALL_DIR/content"
-        if [ -n "$API_KEY" ]; then
-            MCP_CMD="$MCP_CMD --url $API_URL --key $API_KEY"
-        fi
-        echo -e "  To start the MCP server manually (stdio):"
-        echo -e "    ${GREEN}$MCP_CMD${NC}"
-    fi
+# Print instructions for manual launch and remote MCP connection
+echo -e "\nRemote MCP Endpoint:"
+echo -e "  AI agents connect directly to ${GREEN}$API_URL/mcp${NC} (Streamable HTTP) with header:"
+echo -e "    ${GREEN}Authorization: Bearer <YOUR_MCP_API_KEY>${NC}"
+if [ "$INSTALL_GAME_SERVICE" = "false" ]; then
+    echo -e "\nManual Launch Commands (game service not installed):"
+    echo -e "  To start the game server manually:"
+    echo -e "    ${GREEN}$BIN_DIR/oxide-server --base-dir $INSTALL_DIR${NC}"
+    echo -e "  To run the offline MCP CLI (local content/ editing or migrate-content):"
+    echo -e "    ${GREEN}$BIN_DIR/oxide-mcp $INSTALL_DIR/content${NC}"
 fi
 
 if [ "$CREATE_SYMLINKS" = "true" ] && [ "$SYMLINK_IN_PATH" = "false" ]; then

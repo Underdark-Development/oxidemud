@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use oxide_ws_rpc::{RpcClient, RpcError};
 
+use crate::backend::InProcessRpcBackend;
 use crate::content;
 use crate::params::LoadedPlayer;
 use crate::store::{CachedSnapshot, SnapshotCache};
@@ -39,6 +40,7 @@ pub(crate) struct HandlerContext<'a> {
     api_key: &'a Option<String>,
     rpc_pool: &'a RpcPool,
     snapshot_cache: Option<&'a SnapshotCache>,
+    in_process: Option<&'a Arc<dyn InProcessRpcBackend>>,
 }
 
 impl<'a> HandlerContext<'a> {
@@ -54,10 +56,15 @@ impl<'a> HandlerContext<'a> {
             api_key,
             rpc_pool,
             snapshot_cache: None,
+            in_process: None,
         }
     }
     pub(crate) fn with_snapshot_cache(mut self, cache: &'a SnapshotCache) -> Self {
         self.snapshot_cache = Some(cache);
+        self
+    }
+    pub(crate) fn with_in_process(mut self, backend: &'a Arc<dyn InProcessRpcBackend>) -> Self {
+        self.in_process = Some(backend);
         self
     }
     pub(crate) fn snapshot_cache(&self) -> Option<&'a SnapshotCache> {
@@ -96,9 +103,9 @@ impl<'a> HandlerContext<'a> {
         }
     }
 
-    /// Whether an online WS connection is configured (both URL and API key).
+    /// Whether an online backend is configured (in-process server or WS URL + key).
     pub(crate) fn has_creds(&self) -> bool {
-        self.api_url.is_some() && self.api_key.is_some()
+        self.in_process.is_some() || (self.api_url.is_some() && self.api_key.is_some())
     }
 
     /// Return the pooled WS RPC client, lazily connecting on first use.
@@ -128,14 +135,24 @@ impl<'a> HandlerContext<'a> {
         }
     }
 
-    /// Invoke a JSON-RPC method over the pooled client, transparently
-    /// reconnecting once if the cached transport was closed or dropped —
-    /// ONLY for idempotent read/status methods so mutating calls never run twice.
+    /// Invoke a JSON-RPC method over the in-process backend (when embedded in
+    /// `oxide-server`) or the pooled WS client, transparently reconnecting once
+    /// if the cached WS transport was closed or dropped — ONLY for idempotent
+    /// read/status methods so mutating calls never run twice.
     pub(crate) async fn call_rpc_raw(
         &self,
         method: &str,
         params: serde_json::Value,
     ) -> Result<serde_json::Value, RpcCallError> {
+        if let Some(backend) = self.in_process {
+            let caller = crate::backend::current_caller().ok_or_else(|| {
+                RpcCallError::Connect("Error: missing authenticated caller context".to_string())
+            })?;
+            return backend
+                .call(&caller, method, params)
+                .await
+                .map_err(|err| RpcCallError::Rpc(Box::new(err)));
+        }
         let client = self.rpc().await.map_err(RpcCallError::Connect)?;
         match client.call(method, params.clone()).await {
             Ok(v) => Ok(v),
@@ -508,5 +525,63 @@ mod tests {
             other,
             "Error simulating loot: forbidden: requires builder access"
         );
+    }
+
+    struct MockBackend;
+
+    impl InProcessRpcBackend for MockBackend {
+        fn call<'a>(
+            &'a self,
+            caller: &'a crate::backend::McpCaller,
+            method: &'a str,
+            _params: serde_json::Value,
+        ) -> crate::backend::RpcFuture<'a> {
+            let username = caller.username.clone();
+            let access = caller.access_level.clone();
+            let method = method.to_string();
+            Box::pin(async move {
+                Ok(serde_json::json!({
+                    "caller": username,
+                    "access": access,
+                    "method": method,
+                }))
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn in_process_backend_dispatches_scoped_caller_and_fails_closed_without_caller() {
+        let pool: RpcPool = Arc::new(tokio::sync::Mutex::new(None));
+        let backend: Arc<dyn InProcessRpcBackend> = Arc::new(MockBackend);
+        let url = None;
+        let key = None;
+        let ctx =
+            HandlerContext::new(Path::new("content"), &url, &key, &pool).with_in_process(&backend);
+        assert!(ctx.has_creds());
+
+        // Missing caller must fail closed.
+        let err = ctx
+            .call_rpc_raw("ping", serde_json::json!({}))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, RpcCallError::Connect(m) if m.contains("missing authenticated caller"))
+        );
+
+        // Scoped caller reaches the backend with its identity preserved across await.
+        let caller = crate::backend::McpCaller {
+            username: "wizard".into(),
+            access_level: "immortal".into(),
+        };
+        let res = crate::backend::CURRENT_MCP_CALLER
+            .scope(
+                Some(caller),
+                ctx.call_rpc_raw("ping", serde_json::json!({})),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res["caller"], "wizard");
+        assert_eq!(res["access"], "immortal");
+        assert_eq!(res["method"], "ping");
     }
 }

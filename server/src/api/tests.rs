@@ -730,3 +730,269 @@ async fn content_commit_rejects_non_integer_delay_mins() {
         Some(ERR_INVALID_PARAMS) | Some(ERR_CONTENT_NOT_CONFIGURED)
     ));
 }
+
+fn setup_mcp_test_content_dir(tag: &str) -> PathBuf {
+    let dir = test_content_dir(tag);
+    fs::create_dir_all(dir.join("areas/vale/rooms")).unwrap();
+    fs::write(
+        dir.join("areas/vale/area.toml"),
+        "id = \"vale\"\nname = \"Vale\"\ndescription = \"Valley\"\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("areas/vale/rooms/square.toml"),
+        "id = \"square\"\narea = \"vale\"\nname = \"Town Square\"\ndescription = \"Stone square\"\n",
+    )
+    .unwrap();
+    dir
+}
+
+async fn post_mcp(
+    app: &Router,
+    host: &str,
+    role: Option<&str>,
+    body: serde_json::Value,
+) -> (StatusCode, Option<String>, serde_json::Value) {
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+
+    let payload = serde_json::to_string(&body).unwrap();
+    let mut builder = axum::http::Request::builder()
+        .method("POST")
+        .uri("/mcp")
+        .header("host", host)
+        .header("content-type", "application/json")
+        .header("accept", "application/json, text/event-stream");
+    if let Some(r) = role {
+        builder = builder.header("x-test-role", r);
+    }
+    let req = builder.body(axum::body::Body::from(payload)).unwrap();
+
+    let resp = app.clone().oneshot(req).await.unwrap();
+    let status = resp.status();
+    let session_id = resp
+        .headers()
+        .get("mcp-session-id")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    let resp_body = String::from_utf8_lossy(&bytes);
+    let json = serde_json::from_str(&resp_body)
+        .unwrap_or_else(|_| serde_json::json!({ "raw": resp_body }));
+    (status, session_id, json)
+}
+
+#[tokio::test]
+async fn mcp_http_auth_middleware_rejects_missing_auth() {
+    let api_cfg = ApiConfig::default();
+    let ct = tokio_util::sync::CancellationToken::new();
+    let app = build_api_router(&api_cfg, vec!["localhost".into()], ct);
+
+    let (status, _, _) = post_mcp(
+        &app,
+        "localhost",
+        None,
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/list",
+            "params": {}
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn mcp_http_stateless_tools_rbac_and_host_validation() {
+    let content_dir = setup_mcp_test_content_dir("http_mcp");
+    if crate::get_content_path().is_none() {
+        crate::set_content_path(content_dir.clone());
+    }
+    let active_content = crate::get_content_path().unwrap();
+    let ct = tokio_util::sync::CancellationToken::new();
+    let mcp_state = mcp::build_mcp_service(
+        active_content.clone(),
+        vec!["localhost".into(), "mud.example.com".into()],
+        2 * 1024 * 1024,
+        ct,
+    );
+
+    // Test harness router injects AuthedUser from a test header (so parallel tests
+    // never fight over the global DB singleton).
+    let app = Router::new()
+        .route("/mcp", axum::routing::any(mcp::mcp_http_handler))
+        .with_state(mcp_state)
+        .layer(middleware::from_fn(
+            |mut req: axum::extract::Request, next: Next| async move {
+                let role = req
+                    .headers()
+                    .get("x-test-role")
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("immortal")
+                    .to_string();
+                req.extensions_mut().insert(AuthedUser {
+                    username: format!("test_{role}"),
+                    access_level: role,
+                });
+                next.run(req).await
+            },
+        ));
+
+    // 1. Disallowed Host header rejected (DNS rebinding guard).
+    let (bad_host_status, _, _) = post_mcp(
+        &app,
+        "evil.example",
+        None,
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-03-26",
+                "capabilities": {},
+                "clientInfo": { "name": "test", "version": "1.0" }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(bad_host_status, StatusCode::FORBIDDEN);
+
+    // 2. Allowed custom Host header succeeds stateless initialize with no session ID.
+    let (init_status, session_id, init_json) = post_mcp(
+        &app,
+        "mud.example.com",
+        None,
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-03-26",
+                "capabilities": {},
+                "clientInfo": { "name": "test", "version": "1.0" }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(init_status, StatusCode::OK, "init resp: {init_json}");
+    assert!(
+        session_id.is_none(),
+        "expected stateless response without Mcp-Session-Id"
+    );
+    assert!(init_json.pointer("/result/capabilities/tools").is_some());
+    assert!(
+        init_json
+            .pointer("/result/capabilities/resources")
+            .is_some()
+    );
+    assert!(init_json.pointer("/result/capabilities/prompts").is_some());
+
+    // 3. tools/list returns all exposed tools without needing a session ID.
+    let (list_status, _, list_json) = post_mcp(
+        &app,
+        "localhost",
+        None,
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/list",
+            "params": {}
+        }),
+    )
+    .await;
+    assert_eq!(list_status, StatusCode::OK, "list resp: {list_json}");
+    let tools = list_json
+        .pointer("/result/tools")
+        .and_then(|v| v.as_array())
+        .expect("tools array");
+    assert!(
+        tools.len() >= 100,
+        "expected >=100 tools, got {}",
+        tools.len()
+    );
+    for expected in [
+        "list_areas",
+        "create_area",
+        "simulate_loot",
+        "imm_kick",
+        "content_commit",
+    ] {
+        assert!(
+            tools
+                .iter()
+                .any(|t| t.get("name").and_then(|n| n.as_str()) == Some(expected)),
+            "missing tool {expected}"
+        );
+    }
+
+    // 4. Immortal can call get_stats against the in-process backend.
+    let (stats_status, _, stats_json) = post_mcp(
+        &app,
+        "localhost",
+        Some("immortal"),
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": { "name": "get_stats", "arguments": {} }
+        }),
+    )
+    .await;
+    assert_eq!(stats_status, StatusCode::OK, "stats resp: {stats_json}");
+    assert_eq!(
+        stats_json
+            .pointer("/result/isError")
+            .and_then(|v| v.as_bool()),
+        Some(false),
+        "stats resp: {stats_json}"
+    );
+
+    // 5. Immortal cannot run admin-only imm_shutdown.
+    let (sd_status, _, sd_json) = post_mcp(
+        &app,
+        "localhost",
+        Some("immortal"),
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": { "name": "imm_shutdown", "arguments": { "confirm": true } }
+        }),
+    )
+    .await;
+    assert_eq!(sd_status, StatusCode::OK);
+    let sd_text = sd_json
+        .pointer("/result/content/0/text")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    assert!(
+        sd_text.to_ascii_lowercase().contains("admin"),
+        "expected admin RBAC error, got: {sd_text}"
+    );
+
+    // 6. Mortal cannot call content_status (RBAC enforced via x-test-role header).
+    let (mortal_status, _, mortal_json) = post_mcp(
+        &app,
+        "localhost",
+        Some("player"),
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 5,
+            "method": "tools/call",
+            "params": { "name": "content_status", "arguments": {} }
+        }),
+    )
+    .await;
+    assert_eq!(mortal_status, StatusCode::OK);
+    let mortal_text = mortal_json
+        .pointer("/result/content/0/text")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    assert!(
+        mortal_text.to_ascii_lowercase().contains("forbidden"),
+        "expected mortal forbidden error, got: {mortal_text}"
+    );
+
+    let _ = fs::remove_dir_all(&content_dir);
+}

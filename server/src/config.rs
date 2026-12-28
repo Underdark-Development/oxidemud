@@ -176,6 +176,34 @@ pub struct TlsConfig {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+pub struct McpApiConfig {
+    #[serde(default = "default_mcp_enabled")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub allowed_hosts: Vec<String>,
+    #[serde(default = "default_mcp_max_body_bytes")]
+    pub max_body_bytes: usize,
+}
+
+impl Default for McpApiConfig {
+    fn default() -> Self {
+        Self {
+            enabled: default_mcp_enabled(),
+            allowed_hosts: Vec::new(),
+            max_body_bytes: default_mcp_max_body_bytes(),
+        }
+    }
+}
+
+fn default_mcp_enabled() -> bool {
+    true
+}
+
+fn default_mcp_max_body_bytes() -> usize {
+    2 * 1024 * 1024
+}
+
+#[derive(Debug, Clone, Deserialize)]
 pub struct ApiConfig {
     #[serde(default = "default_api_enabled")]
     pub enabled: bool,
@@ -183,6 +211,8 @@ pub struct ApiConfig {
     pub bind_addr: String,
     #[serde(default)]
     pub tls: TlsConfig,
+    #[serde(default)]
+    pub mcp: McpApiConfig,
 }
 
 impl Default for ApiConfig {
@@ -191,6 +221,7 @@ impl Default for ApiConfig {
             enabled: true,
             bind_addr: "127.0.0.1:8080".to_string(),
             tls: TlsConfig::default(),
+            mcp: McpApiConfig::default(),
         }
     }
 }
@@ -376,6 +407,89 @@ pub fn shutdown_max_delay_mins() -> u32 {
         .get()
         .map(|c| c.shutdown.max_delay_mins)
         .unwrap_or_else(|| ShutdownConfig::default().max_delay_mins)
+}
+
+impl ServerConfig {
+    /// Compute the allowed `Host` header list for the embedded Streamable HTTP
+    /// `/mcp` endpoint (DNS rebinding protection). Always includes loopback
+    /// hosts, plus any host extracted from `realm_url`, `api.tls.acme_domain`,
+    /// and explicit `api.mcp.allowed_hosts`.
+    pub fn mcp_allowed_hosts(&self) -> Vec<String> {
+        build_mcp_allowed_hosts(
+            self.realm_url.as_deref(),
+            self.api.tls.acme_domain.as_deref(),
+            &self.api.mcp.allowed_hosts,
+        )
+    }
+}
+
+/// Extract a bare host (preserving bracketed IPv6) from a URL or hostname string.
+fn extract_host(raw: &str) -> Option<String> {
+    let s = raw.trim();
+    if s.is_empty() {
+        return None;
+    }
+    let without_scheme = s.split_once("://").map(|(_, rest)| rest).unwrap_or(s);
+    let authority = without_scheme.split(['/', '?', '#']).next().unwrap_or("");
+    let host_port = authority
+        .rsplit_once('@')
+        .map(|(_, rest)| rest)
+        .unwrap_or(authority);
+    if host_port.is_empty() {
+        return None;
+    }
+    let host = if host_port.starts_with('[') {
+        host_port
+            .find(']')
+            .map(|end| &host_port[..=end])
+            .unwrap_or(host_port)
+    } else {
+        host_port
+            .split_once(':')
+            .map(|(h, _)| h)
+            .unwrap_or(host_port)
+    };
+    let trimmed = host.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_ascii_lowercase())
+    }
+}
+
+pub fn build_mcp_allowed_hosts(
+    realm_url: Option<&str>,
+    acme_domain: Option<&str>,
+    configured: &[String],
+) -> Vec<String> {
+    let mut hosts = vec![
+        "localhost".to_string(),
+        "127.0.0.1".to_string(),
+        "::1".to_string(),
+    ];
+    let mut push_unique = |candidate: &str| {
+        let lower = candidate.trim().to_ascii_lowercase();
+        if !lower.is_empty() && !hosts.iter().any(|h| h.eq_ignore_ascii_case(&lower)) {
+            hosts.push(lower);
+        }
+    };
+    if let Some(url) = realm_url
+        && let Some(host) = extract_host(url)
+    {
+        push_unique(&host);
+    }
+    if let Some(domain) = acme_domain
+        && let Some(host) = extract_host(domain)
+    {
+        push_unique(&host);
+    }
+    for entry in configured {
+        let trimmed = entry.trim();
+        if !trimmed.is_empty() {
+            push_unique(trimmed);
+        }
+    }
+    hosts
 }
 
 /// Configured WebSocket keepalive ping interval in seconds, falling back to the
@@ -666,5 +780,48 @@ max_clients = 64
         .unwrap();
         assert!(validate_file(&path).is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_mcp_api_config_defaults_and_allowed_hosts() {
+        let cfg: ServerConfig =
+            toml::from_str("realm_name = \"Test\"\nmax_clients = 64\n").unwrap();
+        assert!(cfg.api.mcp.enabled);
+        assert_eq!(cfg.api.mcp.max_body_bytes, 2 * 1024 * 1024);
+        assert!(cfg.api.mcp.allowed_hosts.is_empty());
+        assert_eq!(
+            cfg.mcp_allowed_hosts(),
+            vec!["localhost", "127.0.0.1", "::1"]
+        );
+
+        let custom: ServerConfig = toml::from_str(
+            r#"
+            realm_name = "Test"
+            realm_url = "https://MUD.Example.com:8443/play"
+            max_clients = 64
+
+            [api.tls]
+            acme_domain = "acme.example.com"
+
+            [api.mcp]
+            enabled = false
+            allowed_hosts = ["extra.example.com", "mud.example.com"]
+            max_body_bytes = 524288
+            "#,
+        )
+        .unwrap();
+        assert!(!custom.api.mcp.enabled);
+        assert_eq!(custom.api.mcp.max_body_bytes, 524288);
+        assert_eq!(
+            custom.mcp_allowed_hosts(),
+            vec![
+                "localhost",
+                "127.0.0.1",
+                "::1",
+                "mud.example.com",
+                "acme.example.com",
+                "extra.example.com",
+            ]
+        );
     }
 }

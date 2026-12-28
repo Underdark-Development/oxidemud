@@ -4,15 +4,18 @@ use axum::{
     http::{HeaderMap, StatusCode},
     middleware::{self, Next},
     response::Response,
-    routing::{get, post},
+    routing::{any, get, post},
 };
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use tokio::sync::watch;
+use tokio_util::sync::CancellationToken;
 use tracing;
 
 use crate::config::ApiConfig;
 
 mod content_rpc;
+mod mcp;
 mod rest;
 mod sim_rpc;
 pub mod staging;
@@ -238,6 +241,47 @@ pub async fn start_api_server(
         );
     }
 
+    let allowed_hosts = crate::config::get().mcp_allowed_hosts();
+    let mcp_ct = CancellationToken::new();
+    let mcp_enabled = config.mcp.enabled;
+    let app = build_api_router(&config, allowed_hosts, mcp_ct.clone());
+
+    let listener = tokio::net::TcpListener::bind(&addr).await?;
+    if mcp_enabled {
+        tracing::info!(
+            "REST API, WebSocket & Streamable HTTP MCP (/mcp) server listening on {}",
+            bind_addr
+        );
+    } else {
+        tracing::info!(
+            "REST API & WebSocket server listening on {} (/mcp disabled)",
+            bind_addr
+        );
+    }
+
+    let graceful = async move {
+        let _ = shutdown_rx.changed().await;
+        mcp_ct.cancel();
+        tracing::info!("REST API & WebSocket server shutting down gracefully");
+    };
+
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(graceful)
+    .await?;
+
+    Ok(())
+}
+
+/// Build the Axum router for REST, WebSocket, and embedded Streamable HTTP MCP
+/// routes. Shared between `start_api_server` and API integration tests.
+pub(super) fn build_api_router(
+    config: &ApiConfig,
+    allowed_hosts: Vec<String>,
+    mcp_ct: CancellationToken,
+) -> Router {
     let rest_routes = Router::new()
         .route("/api/players", get(list_players_for_user))
         .route("/api/character/{name}", get(get_character_state))
@@ -261,28 +305,27 @@ pub async fn start_api_server(
         .route("/api/imm/shutdown", post(imm_shutdown))
         .layer(DefaultBodyLimit::max(64 * 1024));
 
-    let app = Router::new()
+    let mut app = Router::new()
         .route("/ws/spade", get(ws_spade_handler))
         .route("/ws/rpc", get(ws_rpc_handler))
-        .merge(rest_routes)
-        .layer(middleware::from_fn(auth_middleware));
+        .merge(rest_routes);
 
-    let listener = tokio::net::TcpListener::bind(&addr).await?;
-    tracing::info!("REST API & WebSocket server listening on {}", bind_addr);
+    if config.mcp.enabled {
+        let content_path = crate::get_content_path().unwrap_or_else(|| PathBuf::from("content"));
+        let mcp_state = mcp::build_mcp_service(
+            content_path,
+            allowed_hosts,
+            config.mcp.max_body_bytes,
+            mcp_ct,
+        );
+        let mcp_routes = Router::new()
+            .route("/mcp", any(mcp::mcp_http_handler))
+            .with_state(mcp_state)
+            .layer(DefaultBodyLimit::max(config.mcp.max_body_bytes));
+        app = app.merge(mcp_routes);
+    }
 
-    let graceful = async move {
-        let _ = shutdown_rx.changed().await;
-        tracing::info!("REST API & WebSocket server shutting down gracefully");
-    };
-
-    axum::serve(
-        listener,
-        app.into_make_service_with_connect_info::<SocketAddr>(),
-    )
-    .with_graceful_shutdown(graceful)
-    .await?;
-
-    Ok(())
+    app.layer(middleware::from_fn(auth_middleware))
 }
 
 async fn auth_middleware(

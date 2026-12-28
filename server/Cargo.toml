@@ -8,8 +8,11 @@ license.workspace = true
 [dependencies]
 oxide-core.workspace = true
 oxide-data.workspace = true
+oxide-mcp = { path = "../mcp", default-features = false, features = ["http-server"] }
 oxide-ws-rpc.workspace = true
+rmcp = { version = "3", default-features = false, features = ["server", "transport-streamable-http-server"] }
 tokio = { workspace = true, features = ["net", "io-util", "macros", "sync", "time", "rt"] }
+tokio-util = "0.7"
 serde.workspace = true
 toml.workspace = true
 tracing.workspace = true
@@ -19,4 +22,8 @@ serde_json.workspace = true
 uuid.workspace = true
 notify = "9"
 sysinfo = "0.40"
+
+[dev-dependencies]
+http-body-util = "0.1"
+tower = { version = "0.5", features = ["util"] }
 

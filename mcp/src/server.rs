@@ -1,20 +1,22 @@
 use std::path::PathBuf;
+use std::sync::Arc;
 
+use crate::backend::{InProcessRpcBackend, McpCaller};
 use crate::params::*;
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{
-    CallToolResult, ContentBlock, GetPromptRequestParams, GetPromptResponse, GetPromptResult,
-    Implementation, ListPromptsResult, ListResourceTemplatesResult, ListResourcesResult,
-    PaginatedRequestParams, Prompt, PromptArgument, PromptMessage, ReadResourceRequestParams,
-    ReadResourceResponse, ReadResourceResult, Resource, ResourceContents, ResourceTemplate, Role,
-    ServerCapabilities, ServerConfig,
+    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, GetPromptRequestParams,
+    GetPromptResponse, GetPromptResult, Implementation, ListPromptsResult,
+    ListResourceTemplatesResult, ListResourcesResult, PaginatedRequestParams, Prompt,
+    PromptArgument, PromptMessage, ReadResourceRequestParams, ReadResourceResponse,
+    ReadResourceResult, Resource, ResourceContents, ResourceTemplate, Role, ServerCapabilities,
+    ServerConfig,
 };
 use rmcp::service::RequestContext;
-use rmcp::{
-    ErrorData, RoleServer, ServerHandler, ServiceExt, tool, tool_handler, tool_router,
-    transport::stdio,
-};
+use rmcp::{ErrorData, RoleServer, ServerHandler, tool, tool_handler, tool_router};
+#[cfg(feature = "transport-io")]
+use rmcp::{ServiceExt, transport::stdio};
 
 fn to_tool_result(text: String) -> CallToolResult {
     let is_err = text.starts_with("Error:")
@@ -34,6 +36,7 @@ pub struct OxideMcpServer {
     content_path: PathBuf,
     api_url: Option<String>,
     api_key: Option<String>,
+    in_process: Option<Arc<dyn InProcessRpcBackend>>,
     rpc_pool: crate::context::RpcPool,
     snapshot_cache: crate::store::SnapshotCache,
     tool_router: ToolRouter<Self>,
@@ -45,6 +48,21 @@ impl OxideMcpServer {
             content_path,
             api_url,
             api_key,
+            in_process: None,
+            rpc_pool: std::sync::Arc::new(tokio::sync::Mutex::new(None)),
+            snapshot_cache: std::sync::Arc::new(tokio::sync::Mutex::new(None)),
+            tool_router: Self::tool_router(),
+        }
+    }
+
+    /// Build a server instance backed directly by an in-process RPC dispatcher
+    /// (used when hosted inside `oxide-server` at `/mcp` via Streamable HTTP).
+    pub fn new_in_process(content_path: PathBuf, backend: Arc<dyn InProcessRpcBackend>) -> Self {
+        OxideMcpServer {
+            content_path,
+            api_url: None,
+            api_key: None,
+            in_process: Some(backend),
             rpc_pool: std::sync::Arc::new(tokio::sync::Mutex::new(None)),
             snapshot_cache: std::sync::Arc::new(tokio::sync::Mutex::new(None)),
             tool_router: Self::tool_router(),
@@ -52,20 +70,39 @@ impl OxideMcpServer {
     }
 
     fn handler_context(&self) -> crate::context::HandlerContext<'_> {
-        crate::context::HandlerContext::new(
+        let mut ctx = crate::context::HandlerContext::new(
             &self.content_path,
             &self.api_url,
             &self.api_key,
             &self.rpc_pool,
         )
-        .with_snapshot_cache(&self.snapshot_cache)
+        .with_snapshot_cache(&self.snapshot_cache);
+        if let Some(ref backend) = self.in_process {
+            ctx = ctx.with_in_process(backend);
+        }
+        ctx
     }
 
+    #[cfg(feature = "transport-io")]
     pub async fn run(self) -> anyhow::Result<()> {
         let service = self.serve(stdio()).await?;
         service.waiting().await?;
         Ok(())
     }
+}
+
+#[cfg(feature = "http-server")]
+fn extract_caller(context: &RequestContext<RoleServer>) -> Option<McpCaller> {
+    context
+        .extensions
+        .get::<http::request::Parts>()
+        .and_then(|parts| parts.extensions.get::<McpCaller>())
+        .cloned()
+}
+
+#[cfg(not(feature = "http-server"))]
+fn extract_caller(_context: &RequestContext<RoleServer>) -> Option<McpCaller> {
+    None
 }
 
 #[tool_router]
@@ -1687,6 +1724,18 @@ impl OxideMcpServer {
 
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for OxideMcpServer {
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, ErrorData> {
+        let caller = extract_caller(&context);
+        let tcc = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
+        crate::backend::CURRENT_MCP_CALLER
+            .scope(caller, self.tool_router.call(tcc))
+            .await
+    }
+
     fn get_info(&self) -> ServerConfig {
         let capabilities = ServerCapabilities::builder()
             .enable_tools()
@@ -1698,9 +1747,9 @@ impl ServerHandler for OxideMcpServer {
             .with_server_info(Implementation::from_build_env())
             .with_instructions(
                 "OxideMUD MCP Server: inspect, create, validate, and simulate OxideMUD game content.\n\
-                 - Modes: Offline edits local content/ TOML files (restart server to pick up local edits). Online connects over /ws/rpc (`content.snapshot` + `boot_id`/`revision` caching), stages all content edits in `.staging/` without affecting live players, and lets builders explore uncommitted edits in-game via `@preview enter|reload|exit`.\n\
+                 - Modes: Remote Streamable HTTP (`/mcp`) runs directly inside `oxide-server` with Bearer API key auth and per-caller RBAC. Offline CLI (`oxide-mcp`) edits local content/ TOML files (restart server to pick up local edits). Legacy `--ws` connects over /ws/rpc (`content.snapshot` + `boot_id`/`revision` caching). Online edits stage in `.staging/` without affecting live players; builders explore uncommitted edits in-game via `@preview enter|reload|exit`.\n\
                  - Publishing (Online): Call `content_status` to inspect staged changes, `validate` + `validate_content_dag` to verify integrity, then `content_commit` with `confirm: true` (`HotSafe` changes apply live; `RestartRequired` structural/delete changes require Admin, promote to disk, and mark `pending_restart`). Use `content_discard` (`confirm: true`) to revert staged changes.\n\
-                 - Safety: `create_*` refuses to overwrite existing IDs; destructive ops (`delete_*`, `content_commit`, `content_discard`, `imm_force_command`, `imm_kick`, `imm_kill`, `imm_purge_room`, `imm_shutdown`, `imm_cancel_shutdown`) require explicit confirmation. In Online Mode, simulations run server-side over `/ws/rpc` (`simulate.*`) against merged `committed + .staging/` content; in Offline Mode they run locally.",
+                 - Safety: `create_*` refuses to overwrite existing IDs; destructive ops (`delete_*`, `content_commit`, `content_discard`, `imm_force_command`, `imm_kick`, `imm_kill`, `imm_purge_room`, `imm_shutdown`, `imm_cancel_shutdown`) require explicit confirmation. In Online Mode, simulations run server-side against merged `committed + .staging/` content; in Offline Mode they run locally.",
             )
     }
 
@@ -1811,12 +1860,17 @@ impl ServerHandler for OxideMcpServer {
     async fn read_resource(
         &self,
         request: ReadResourceRequestParams,
-        _context: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<ReadResourceResponse, ErrorData> {
-        let ctx = self.handler_context();
-        read_resource_by_uri(&ctx, &request.uri)
+        let caller = extract_caller(&context);
+        crate::backend::CURRENT_MCP_CALLER
+            .scope(caller, async move {
+                let ctx = self.handler_context();
+                read_resource_by_uri(&ctx, &request.uri)
+                    .await
+                    .map(Into::into)
+            })
             .await
-            .map(Into::into)
     }
 
     async fn list_prompts(

@@ -113,3 +113,89 @@ pub(crate) async fn read_raw(
     }
     fs::read_to_string(&path).map_err(|e| format!("failed to read {}: {e}", path.display()))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backend::{CURRENT_MCP_CALLER, InProcessRpcBackend, McpCaller, RpcFuture};
+    use crate::context::RpcPool;
+    use oxide_ws_rpc::RpcError;
+    use std::path::Path;
+
+    struct RbacSnapshotBackend;
+
+    impl InProcessRpcBackend for RbacSnapshotBackend {
+        fn call<'a>(
+            &'a self,
+            caller: &'a McpCaller,
+            method: &'a str,
+            _params: serde_json::Value,
+        ) -> RpcFuture<'a> {
+            let is_imm = matches!(
+                caller.access_level.to_ascii_lowercase().as_str(),
+                "immortal" | "god" | "admin"
+            );
+            let method = method.to_string();
+            Box::pin(async move {
+                if !is_imm {
+                    return Err(RpcError::Server(
+                        "forbidden: requires immortal access".into(),
+                    ));
+                }
+                match method.as_str() {
+                    "content.status" => Ok(serde_json::json!({
+                        "boot_id": "boot-1",
+                        "revision": 7,
+                    })),
+                    "content.snapshot" => Ok(serde_json::json!({
+                        "boot_id": "boot-1",
+                        "revision": 7,
+                        "files": [
+                            {
+                                "path": "areas/vale/area.toml",
+                                "content": "id = \"vale\"\nname = \"Vale\"\ndescription = \"Valley\"\n"
+                            }
+                        ],
+                    })),
+                    _ => Err(RpcError::MethodNotFound(method)),
+                }
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn snapshot_cache_does_not_leak_to_non_immortal_caller() {
+        let pool: RpcPool = Arc::new(tokio::sync::Mutex::new(None));
+        let cache: SnapshotCache = Arc::new(tokio::sync::Mutex::new(None));
+        let backend: Arc<dyn InProcessRpcBackend> = Arc::new(RbacSnapshotBackend);
+        let url = None;
+        let key = None;
+        let ctx = HandlerContext::new(Path::new("content"), &url, &key, &pool)
+            .with_snapshot_cache(&cache)
+            .with_in_process(&backend);
+
+        // Immortal populates the snapshot cache.
+        let imm = McpCaller {
+            username: "imm".into(),
+            access_level: "immortal".into(),
+        };
+        let snap = CURRENT_MCP_CALLER
+            .scope(Some(imm), load_snapshot(&ctx))
+            .await
+            .expect("immortal should load snapshot");
+        assert!(snap.registry.areas.contains_key("vale"));
+        assert!(cache.lock().await.is_some());
+
+        // Subsequent mortal caller must NOT receive the cached snapshot.
+        let mortal = McpCaller {
+            username: "mortal".into(),
+            access_level: "player".into(),
+        };
+        let err = CURRENT_MCP_CALLER
+            .scope(Some(mortal), load_snapshot(&ctx))
+            .await
+            .err()
+            .expect("mortal must be rejected");
+        assert!(err.contains("forbidden"), "unexpected error: {err}");
+    }
+}
