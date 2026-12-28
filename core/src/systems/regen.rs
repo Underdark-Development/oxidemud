@@ -86,6 +86,8 @@ pub fn run_regen_pulse(
 
     let mut dead_entities = Vec::new();
 
+    let mut hp_amounts: std::collections::HashMap<crate::Entity, i32> =
+        std::collections::HashMap::new();
     for (entity, amount, is_bleeding) in hp_updates {
         if is_bleeding {
             let mut truly_dead = false;
@@ -113,6 +115,79 @@ pub fn run_regen_pulse(
                 let _ = world.insert(entity, (crate::Dirty,));
             }
         } else if amount > 0 {
+            hp_amounts.insert(entity, amount);
+        }
+    }
+
+    let mut returned_dead = Vec::new();
+    for entity in &dead_entities {
+        if let Ok(mut q) = world.query_one::<&Position>(*entity) {
+            if let Some(pos) = q.get() {
+                returned_dead.push((*entity, pos.room));
+            }
+        }
+    }
+
+    for entity in dead_entities {
+        crate::systems::combat::handle_death(world, entity);
+    }
+
+    let mut stamina_amounts: std::collections::HashMap<crate::Entity, u16> = {
+        let mut q = world.query::<&Stamina>();
+        q.iter()
+            .map(|(e, pool)| {
+                (
+                    e,
+                    pool.regen_amount(effective_rest_mult(world, e, true), tick_duration),
+                )
+            })
+            .collect()
+    };
+    let mut mana_amounts: std::collections::HashMap<crate::Entity, u16> = {
+        let mut q = world.query::<&Mana>();
+        q.iter()
+            .map(|(e, pool)| {
+                (
+                    e,
+                    pool.regen_amount(effective_rest_mult(world, e, true), tick_duration),
+                )
+            })
+            .collect()
+    };
+
+    if let Some(bridge) = crate::scripting::get_scripting_bridge() {
+        let mut all_entities: std::collections::HashSet<crate::Entity> =
+            hp_amounts.keys().copied().collect();
+        all_entities.extend(mana_amounts.keys().copied());
+        all_entities.extend(stamina_amounts.keys().copied());
+        for entity in all_entities {
+            let has_skills = world
+                .query_one::<&crate::LearnedSkills>(entity)
+                .ok()
+                .and_then(|mut q| q.get().map(|ls| !ls.skills.is_empty()))
+                .unwrap_or(false);
+            if !has_skills {
+                continue;
+            }
+            let hp_g = hp_amounts.get(&entity).copied().unwrap_or(0);
+            let mana_g = mana_amounts.get(&entity).copied().unwrap_or(0) as i32;
+            let stam_g = stamina_amounts.get(&entity).copied().unwrap_or(0) as i32;
+            if let Ok((new_hp, new_mana, new_stam)) =
+                bridge.execute_regen_tick_hook(entity, hp_g, mana_g, stam_g, world)
+            {
+                if new_hp > 0 {
+                    hp_amounts.insert(entity, new_hp);
+                } else {
+                    hp_amounts.remove(&entity);
+                }
+                mana_amounts.insert(entity, new_mana.max(0) as u16);
+                stamina_amounts.insert(entity, new_stam.max(0) as u16);
+            }
+        }
+    }
+
+    for (entity, amount) in hp_amounts {
+        if amount > 0 {
             let mut healed = false;
             if let Ok(mut q) = world.query_one::<&mut Health>(entity) {
                 if let Some(hp) = q.get() {
@@ -130,26 +205,40 @@ pub fn run_regen_pulse(
         }
     }
 
-    let mut returned_dead = Vec::new();
-    for entity in &dead_entities {
-        if let Ok(mut q) = world.query_one::<&Position>(*entity) {
-            if let Some(pos) = q.get() {
-                returned_dead.push((*entity, pos.room));
-            }
-        }
-    }
-
-    for entity in dead_entities {
-        crate::systems::combat::handle_death(world, entity);
-    }
-
-    // Resource pool regen — use a macro to avoid repeating the pattern
-    regen_pool::<Stamina>(world, tick_duration);
-    regen_pool::<Mana>(world, tick_duration);
+    apply_pool_regen::<Stamina>(world, stamina_amounts);
+    apply_pool_regen::<Mana>(world, mana_amounts);
     regen_pool::<Energy>(world, tick_duration);
     regen_pool::<Psi>(world, tick_duration);
 
     returned_dead
+}
+
+fn apply_pool_regen<T: PoolRegen + Send + Sync + 'static>(
+    world: &mut World,
+    amounts: std::collections::HashMap<crate::Entity, u16>,
+) {
+    for (entity, amount) in amounts {
+        if amount > 0 {
+            let mut increased = false;
+            if let Ok(mut q) = world.query_one::<&mut T>(entity) {
+                if let Some(pool) = q.get() {
+                    let old = pool.current();
+                    let new = old.saturating_add(amount).min(pool.max());
+                    if new > old {
+                        pool.set_current(new);
+                        increased = true;
+                    }
+                }
+            }
+            if increased
+                && world
+                    .query_one::<&crate::Player>(entity)
+                    .is_ok_and(|mut q| q.get().is_some())
+            {
+                let _ = world.insert(entity, (crate::Dirty,));
+            }
+        }
+    }
 }
 
 fn regen_pool<T: PoolRegen + Send + Sync + 'static>(world: &mut World, tick_duration: Duration) {

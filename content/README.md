@@ -41,5 +41,5 @@ Game content is organized into subdirectories by template category. All content 
 - **`sets/`** — Item set bonus threshold specifications.
 - **`shops/`** — Vendor shop definitions (inventory lists, buy/sell rates, faction price modifiers, haggling parameters, and restock policies).
 - **`skills/`** — Unified skill and spell templates (resource costs, cooldowns, trainer prerequisites, gates, `is_spell`, `class_levels`, `class_costs`).
-- **`skill_groups/`** — ROM 2.4 skill group and spell school definitions (`entries` with unlock levels and starting ranks, per-class CP costs).
+- **`skill_groups/`** — Group-based skill group and spell school definitions (`entries` with unlock levels and starting ranks, per-class creation point costs).
 - **`stances/`** — Martial and combat stance definitions.

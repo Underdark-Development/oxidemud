@@ -95,7 +95,9 @@ fn spawn_area_rooms(
             }
         }
         let entity = world.spawn((
-            Room::new(&room_tpl.name, &room_tpl.description).with_script(room_tpl.script.clone()),
+            Room::new(&room_tpl.name, &room_tpl.description)
+                .with_script(room_tpl.script.clone())
+                .with_sector(room_tpl.sector.clone()),
             oxide_core::RoomFlags(f_bits),
             oxide_core::RoomKey(key.clone()),
             oxide_core::ScriptParams(room_tpl.params.clone()),

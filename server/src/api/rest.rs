@@ -150,11 +150,13 @@ pub(super) fn load_player_data_from_db(
     let mana_current = oxide_data::load_mana_component(conn, entity_id)
         .ok()
         .flatten()
+        .map(|(cur, _)| cur)
         .unwrap_or(0);
 
     let stamina_current = oxide_data::load_stamina_component(conn, entity_id)
         .ok()
         .flatten()
+        .map(|(cur, _)| cur)
         .unwrap_or(0);
 
     let level = oxide_data::load_level_component(conn, entity_id)

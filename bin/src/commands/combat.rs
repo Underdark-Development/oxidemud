@@ -173,6 +173,7 @@ pub fn cmd_kill(
         }
     }
 
+    core::clear_reclaim_grace(world, entity);
     let attacker_stance = core::systems::stance::get_active_stance(world, entity);
     core::systems::combat::transition_combat_state(
         world,

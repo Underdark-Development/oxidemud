@@ -2106,6 +2106,7 @@ pub fn cmd_dig(
                     exclude_weather: Vec::new(),
                     additional_weather: std::collections::HashMap::new(),
                     z: None,
+                    sector: None,
                     script: None,
                     params: std::collections::HashMap::new(),
                 };
@@ -4738,6 +4739,7 @@ mod tests {
                         exclude_weather: Vec::new(),
                         additional_weather: std::collections::HashMap::new(),
                         z: None,
+                        sector: None,
                         script: None,
                         params: std::collections::HashMap::new(),
                     },
@@ -5186,6 +5188,7 @@ mod tests {
                 decay_secs: 300,
                 lootable_by: core::LootRule::Public,
                 faction_id: None,
+                death_xp_lost: 0,
             },
             core::Name::new("corpse of goblin"),
             core::Position::new(room),

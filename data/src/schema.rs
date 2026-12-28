@@ -50,12 +50,14 @@ CREATE TABLE IF NOT EXISTS components_health (
 
 CREATE TABLE IF NOT EXISTS components_mana (
     entity_id INTEGER PRIMARY KEY REFERENCES entities(id) ON DELETE CASCADE,
-    current INTEGER NOT NULL
+    current INTEGER NOT NULL,
+    max INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS components_stamina (
     entity_id INTEGER PRIMARY KEY REFERENCES entities(id) ON DELETE CASCADE,
-    current INTEGER NOT NULL
+    current INTEGER NOT NULL,
+    max INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS components_attributes (
@@ -79,6 +81,11 @@ CREATE TABLE IF NOT EXISTS components_experience (
 );
 
 CREATE TABLE IF NOT EXISTS components_practice_points (
+    entity_id INTEGER PRIMARY KEY REFERENCES entities(id) ON DELETE CASCADE,
+    points INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS components_train_points (
     entity_id INTEGER PRIMARY KEY REFERENCES entities(id) ON DELETE CASCADE,
     points INTEGER NOT NULL DEFAULT 0
 );
@@ -347,7 +354,7 @@ CREATE INDEX IF NOT EXISTS idx_reports_reporter ON reports(reporter_name);
 CREATE INDEX IF NOT EXISTS idx_report_replies_report ON report_replies(report_id);
 ";
 
-pub const VERSION: i64 = 34;
+pub const VERSION: i64 = 35;
 
 #[cfg(test)]
 mod tests {

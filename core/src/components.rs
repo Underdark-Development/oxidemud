@@ -16,7 +16,7 @@ pub use character::{
     Deity, Description, Experience, Following, Friendly, Gender, HolyLight, Immortal, LastActivity,
     LastMessenger, Level, Linkdead, MultiClassInfo, Name, Npc, PatrolRoute, PendingCast, Player,
     PlayerState, PracticePoints, PrayerCooldown, Race, RecallRoom, RestState, ShortDesc, Switched,
-    Wallet, WanderBounds, Wizin,
+    TrainPoints, Wallet, WanderBounds, Wizin,
 };
 pub use combat::{
     ActiveStance, Armor, AttackTimer, AttackVerb, CombatState, CombatStats, Corpse, DamageType,

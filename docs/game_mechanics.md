@@ -212,7 +212,7 @@ Stun, casting, unconscious, and dead block rest commands. Combat does not block 
 > **Note:** Default gameplay constants documented below (`max_level = 50`, XP formula, practice caps, PvP toggle, death/corpse rules, regen multipliers, economy limits, and `recall` settings) are configurable in `content/rules.toml`. The `recall` skill itself is a non-overridable built-in engine skill.
 
 - **Legacy Mode (no `skill_groups`):** Classes that do not define `base_groups`/`default_groups`/`allowed_groups` use `auto_skills` + `skill_pool`/`starting_skill_slots` at creation, with max practice rank `legacy_practice_base_cap + level × legacy_practice_per_level` (default `level × 5 + 5`, `+1` per practice point).
-- **ROM 2.4 Skill & Spell Groups Mode:**
+- **Group-Based Skill & Spell Progression Mode:**
   - **Base Groups (`base_groups`):** Granted free at character creation (built-in `recall` is always seeded at `world.recall_starting_rank`, default `50%`, plus any class weapon basic in `base_groups` at `40%`).
   - **Default vs. Customize Creation:** Players choose either the class's Default bundle (`default_groups` + `default_skills`) or Customize by spending Creation Points (`creation_points`, default `40`) across `allowed_groups` and standalone skills with `class_costs`.
   - **Level-Gated Unlocks (`1–50`):** Entries unlock at `1%` (or `starting_rank`) as the character reaches their class unlock level during creation or level-up.
@@ -221,6 +221,18 @@ Stun, casting, unconscious, and dead block rest commands. Combat does not block 
     - `spells` (`sp`): Lists spells (`is_spell = true`) grouped by level with `%` proficiency and mana cost. Cast via `cast '<spell>' [target]` (supports quoted multi-word names and unquoted single-word names).
   - **Practice & Improve-by-Use:** At a matching trainer, `practice <skill|spell>` spends 1 practice point for an INT-scaled gain (`10–30%`) up to the **`75%`** practice cap. Beyond `75%`, abilities improve organically through live use up to `max_rank` (`100%`).
   - **Gain (`gain [list|info <name>|<name>]`):** At a trainer, spend practice points (`cp_cost.max(1)`) to purchase additional allowed groups or standalone skills post-creation, immediately unlocking entries at or below your current level.
+- **Training & Practice Pools:** By default (`progression.separate_train_pool = true`), characters maintain separate **`TrainPoints`** (spent at trainers via `train <attr|hp|mana|stamina>` and `gain <group|skill>`) and **`PracticePoints`** (spent via `practice <skill|spell>` up to `skills.practice_cap`). Use `gain convert` / `gain revert` to exchange between pools at `gain_convert_practices_per_train` (default `10:1`).
+- **XP Progression (`xp_mode`):** Defaults to `"build_scaled"` (`base_xp_per_level` scaled by extra creation points above `base_creation_points` and `RaceTemplate.xp_multiplier`). Set `xp_mode = "curve"` to use `xp_table` or `level^xp_curve_exponent * xp_curve_multiplier`. Kill XP scales by level difference when `combat.kill_xp_level_diff_enabled = true`.
+- **Movement Stamina & Sectors:** When `world.movement_stamina_enabled = true`, moving between rooms deducts stamina from `world.sector_move_costs` based on destination `Room.sector` (ghosts and staff are exempt).
+- **Enhanced Death & Ghost Recovery (`death_mode = "ghost"` | `"temple_respawn"`):**
+  - By default (`drop_equipment_on_death = false`, `drop_inventory_on_death = false`), gear stays safely on the player (taking `death_durability_loss_percent` wear) so restarts or decay cannot permanently delete items.
+  - **`corpse` (`locatecorpse`):** Shows corpse room, decay countdown, and spirit-sense BFS direction hint.
+  - **`ghost_pass_doors`:** Defaults to `"closed"` (ghosts phase through closed unlocked doors; `"all"` also passes locked doors; `"none"` blocks both).
+  - **`reclaim`:** Works from the same or adjacent room (`reclaim_adjacent_room = true`), refunds `reclaim_xp_refund_percent` (`50%`) of death XP loss, and grants `reclaim_grace_secs` (`8s`) of non-aggro protection (cleared on attack/offensive cast).
+  - **`revive`:** Temple altar bailout applies `revive_sickness_secs` (`120s`, `-25%` combat penalty) and `revive_extra_durability_loss_percent` (`10%`) wear.
+  - **`ghost_speech_garble`:** Optional toggle (default `false`) that garbles ghost local `say` for living non-staff listeners without ghost sight while keeping custom ghost-say colors intact.
+- **Generic Scripting Hooks for Custom Skills:** `oxide-core` remains genre-agnostic — worlds define passive and active skills via `content/skills/*.toml` + Rhai scripts using `on_combat_round`, `on_regen_tick`, and `on_haggle` hooks alongside generic ECS primitives (`try_improve_skill`, `redirect_combat_target`, `interrupt_cast`, `unequip_slot`, `revive_ghost`, `get_equipped_in_slot`, `get_item_template_id`, `get_item_tags`, `item_has_tag`, `get_weapon_damage_type`, `is_player_ghost`, `is_in_combat`, `get_combat_target`).
+
 - **`practice [skill]`** — Lists skills or spends 1 practice point at a matching trainer.
 - **`train [attribute]`** — Lists costs or raises an attribute by 1 (3 points for prime attribute, 5 for others, cap **`50`**). Immediately recalculates max HP/Mana/Stamina.
 - **Skill Gates:** Checked on equip **and** every 5s maintenance tick; items failing a requirement are auto-unequipped back to inventory and set bonuses recalculate.

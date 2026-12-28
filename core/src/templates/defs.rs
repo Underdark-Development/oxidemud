@@ -199,10 +199,16 @@ pub struct RaceTemplate {
     pub age_default: u16,
     #[serde(default = "default_age_max")]
     pub age_max: u16,
+    #[serde(default = "default_xp_multiplier")]
+    pub xp_multiplier: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unarmed_attack: Option<UnarmedAttackDef>,
     #[serde(default)]
     pub params: HashMap<String, String>,
+}
+
+const fn default_xp_multiplier() -> f64 {
+    1.0
 }
 
 const fn default_age() -> u16 {
@@ -307,6 +313,24 @@ pub struct ClassTemplate {
     pub default_skills: Vec<String>,
     #[serde(default = "default_creation_points")]
     pub creation_points: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hp_gain_min: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hp_gain_max: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mana_gain_min: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mana_gain_max: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stamina_gain_min: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stamina_gain_max: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub starting_hp: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub starting_mana: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub starting_stamina: Option<u16>,
 }
 
 impl ClassTemplate {
@@ -1270,6 +1294,8 @@ pub struct RoomTemplate {
     pub additional_weather: HashMap<String, u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub z: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sector: Option<String>,
     #[serde(default)]
     pub script: Option<String>,
     #[serde(default)]

@@ -222,6 +222,21 @@ fn complete_purchase(
 
 /// End a haggle session: clear the pending negotiation and start the
 /// session-only per-shop cooldown.
+fn hook_shop_price(
+    world: &mut World,
+    buyer: core::Entity,
+    keeper: core::Entity,
+    price: u64,
+    is_buying: bool,
+) -> u64 {
+    core::get_scripting_bridge()
+        .and_then(|b| {
+            b.execute_haggle_hook(buyer, keeper, price, is_buying, world)
+                .ok()
+        })
+        .unwrap_or(price)
+}
+
 fn end_negotiation(world: &mut World, entity: core::Entity, shop_id: &str, cooldown_secs: u64) {
     let _ = world.remove_one::<core::PendingHaggle>(entity);
     let mut cd = world
@@ -342,7 +357,13 @@ fn cmd_list(
         };
         let (entry, item) = single;
         let base = core::base_price(entry, item);
-        let asking = core::asking_price(shop, base, rep_mult);
+        let asking = hook_shop_price(
+            world,
+            entity,
+            keeper,
+            core::asking_price(shop, base, rep_mult),
+            true,
+        );
         let stock = world
             .query_one::<&core::ShopStock>(keeper)
             .ok()
@@ -369,7 +390,13 @@ fn cmd_list(
             continue;
         };
         let base = core::base_price(entry, item);
-        let asking = core::asking_price(shop, base, rep_mult);
+        let asking = hook_shop_price(
+            world,
+            entity,
+            keeper,
+            core::asking_price(shop, base, rep_mult),
+            true,
+        );
         let stock = world
             .query_one::<&core::ShopStock>(keeper)
             .ok()
@@ -467,7 +494,13 @@ fn cmd_buy(
 
     let base = core::base_price(entry, item);
     let rep_mult = core::reputation_multiplier(world, entity, keeper, shop, &templates);
-    let asking = core::asking_price(shop, base, rep_mult);
+    let asking = hook_shop_price(
+        world,
+        entity,
+        keeper,
+        core::asking_price(shop, base, rep_mult),
+        true,
+    );
     let params = core::ShopParams::from_shop(shop);
 
     if let Some(offer) = offer {
@@ -663,7 +696,13 @@ fn cmd_sell(
     };
 
     let rep_mult = core::reputation_multiplier(world, entity, keeper, shop, &templates);
-    let price = core::sell_price(shop, item_tmpl.value, rep_mult);
+    let price = hook_shop_price(
+        world,
+        entity,
+        keeper,
+        core::sell_price(shop, item_tmpl.value, rep_mult),
+        false,
+    );
 
     if let Ok(mut q) = world.query_one::<&mut core::Inventory>(entity) {
         if let Some(inv) = q.get() {
@@ -768,7 +807,13 @@ fn cmd_value(
     }
 
     let rep_mult = core::reputation_multiplier(world, entity, keeper, shop, &templates);
-    let price = core::sell_price(shop, item_tmpl.value, rep_mult);
+    let price = hook_shop_price(
+        world,
+        entity,
+        keeper,
+        core::sell_price(shop, item_tmpl.value, rep_mult),
+        false,
+    );
 
     conn.send_line(&format!(
         "{keeper_name} would pay you {} for {item_name}.",

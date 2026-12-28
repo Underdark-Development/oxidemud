@@ -3,6 +3,7 @@
 //! Missing `content/rules.toml` files or omitted keys fall back to
 //! [`GameRules::default()`], preserving all existing engine defaults verbatim.
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock, RwLock};
 
 use serde::{Deserialize, Serialize};
@@ -26,17 +27,65 @@ format_version = 1
 # template validation (skill/group unlock levels), and simulators.
 max_level = 50
 
-# Exponent used in the default XP formula: XP(level) = level^exponent * multiplier.
-# Ignored when `xp_table` is provided.
+# Exponent used in the default XP curve formula: XP(level) = level^exponent * multiplier.
+# Used when `xp_mode = "curve"` and `xp_table` is not provided.
 xp_curve_exponent = 3
 
-# Base multiplier used in the default XP formula (>= 1).
-# Ignored when `xp_table` is provided.
+# Base multiplier used in the default XP curve formula (>= 1).
+# Used when `xp_mode = "curve"` and `xp_table` is not provided.
 xp_curve_multiplier = 100
 
 # Optional explicit cumulative XP threshold table indexed by level (e.g. index 1 = level 1).
-# Uncomment to override `xp_curve_exponent` and `xp_curve_multiplier`.
+# Uncomment to override `xp_curve_exponent` and `xp_curve_multiplier` when `xp_mode = "curve"`.
 # xp_table = [0, 100, 800, 2700]
+
+# XP progression mode.
+# Valid values: "build_scaled" (flat per-level XP scaled by creation points and race multiplier),
+# or "curve" (uses `xp_table` or `level^xp_curve_exponent * xp_curve_multiplier`).
+xp_mode = "build_scaled"
+
+# Base XP required per level when `xp_mode = "build_scaled"`.
+base_xp_per_level = 1000
+
+# Baseline creation point cost before extra points increase XP per level.
+base_creation_points = 40
+
+# Fractional XP-per-level increase for each creation point spent above `base_creation_points`.
+# Example: 0.05 adds +5% XP per level per extra creation point.
+creation_point_xp_step_percent = 0.05
+
+# Use separate `TrainPoints` (attributes, HP/Mana/Stamina, `gain`) and `PracticePoints` (skills/spells).
+# Set to false to use a single unified `PracticePoints` pool.
+separate_train_pool = true
+
+# Starting training points granted to new characters when `separate_train_pool = true`.
+starting_train_points = 3
+
+# Starting practice points granted to new characters.
+starting_practice_points = 5
+
+# Training points awarded on each level-up when `separate_train_pool = true`.
+train_points_per_level = 1
+
+# Training point cost per +1 attribute point when `separate_train_pool = true`.
+train_attribute_cost = 1
+
+# Maximum HP gained per `train hp` session when `separate_train_pool = true`.
+train_hp_gain = 10
+
+# Maximum Mana gained per `train mana` session when `separate_train_pool = true`.
+train_mana_gain = 10
+
+# Maximum Stamina gained per `train stamina` session when `separate_train_pool = true`.
+train_stamina_gain = 10
+
+# Number of practice points converted to/from 1 training point via `gain convert` / `gain revert`.
+gain_convert_practices_per_train = 10
+
+# How max HP, Mana, and Stamina grow on level-up.
+# Valid values: "accumulative" (add class-based gains on level-up and persist max values),
+# or "formula" (recalculate Mana and Stamina from level and attributes).
+resource_growth_mode = "accumulative"
 
 # Base practice points awarded on each level-up before adding WIS and INT modifiers:
 # gain = (practice_points_base + WIS_mod + INT_mod).max(practice_points_min).
@@ -94,7 +143,7 @@ standard_array = [15, 14, 13, 12, 10, 8]
 # Maximum number of stat rerolls allowed during Roll creation.
 max_rerolls = 3
 
-# Fallback Creation Point (CP) budget for ROM 2.4 skill/spell group customization
+# Fallback creation point budget for skill/spell group customization
 # when a class template does not specify its own `creation_points`.
 default_creation_points = 40
 
@@ -111,29 +160,29 @@ max_description_bytes = 4096
 # Default maximum proficiency (%) reachable through live use (>= 1).
 max_skill_rank = 100
 
-# Maximum proficiency (%) a trainer can raise a skill or spell to in ROM group mode.
+# Maximum proficiency (%) a trainer can raise a skill or spell to in group-based mode.
 # Must be <= max_skill_rank; further gains come from improve-by-use.
-rom_practice_cap = 75
+practice_cap = 75
 
-# Base proficiency (%) gained per `practice` point at INT 10 in ROM group mode.
-rom_practice_gain_base = 15
+# Base proficiency (%) gained per `practice` point at INT 10 in group-based mode.
+practice_gain_base = 15
 
-# Minimum proficiency (%) gained per `practice` point in ROM group mode.
-rom_practice_gain_min = 10
+# Minimum proficiency (%) gained per `practice` point in group-based mode.
+practice_gain_min = 10
 
-# Maximum proficiency (%) gained per `practice` point in ROM group mode.
-rom_practice_gain_max = 30
+# Maximum proficiency (%) gained per `practice` point in group-based mode.
+practice_gain_max = 30
 
 # Additional proficiency (%) per point of INT above 10 (or subtracted below 10).
-rom_practice_int_scale = 2
+practice_int_scale = 2
 
-# Base rank cap used by legacy (non-ROM) classes: cap = base + level * per_level.
+# Base rank cap used by legacy (non-group) classes: cap = base + level * per_level.
 legacy_practice_base_cap = 5
 
-# Rank cap increase per character level for legacy (non-ROM) classes.
+# Rank cap increase per character level for legacy (non-group) classes.
 legacy_practice_per_level = 5
 
-# Enable ROM-style organic skill/spell proficiency improvement on live use.
+# Enable organic skill/spell proficiency improvement on live use.
 improve_on_use_enabled = true
 
 # Base chance (out of 1000) to gain +1% proficiency on successful skill/spell use.
@@ -163,6 +212,24 @@ flee_dc = 10
 
 # Base multiplier for kill XP: base_xp = mob_level^2 * kill_xp_base_factor.
 kill_xp_base_factor = 50
+
+# Scale kill XP by the level difference between defeated mob and player.
+kill_xp_level_diff_enabled = true
+
+# Fractional XP bonus per level the mob is above the player (e.g. 0.15 = +15% per level).
+kill_xp_diff_bonus_per_level = 0.15
+
+# Maximum kill XP multiplier when fighting higher-level mobs.
+kill_xp_max_multiplier = 2.0
+
+# Fractional XP penalty per level the mob is below the player (e.g. 0.15 = -15% per level).
+kill_xp_diff_penalty_per_level = 0.15
+
+# Level difference below the player at which a mob is treated as trivial (gray).
+kill_xp_gray_con_diff = 8
+
+# Minimum kill XP multiplier floor for trivial (gray) mobs.
+kill_xp_gray_min_multiplier = 0.05
 
 # Cancel an entity's in-progress spell cast whenever it takes combat damage.
 interrupt_casting_on_damage = true
@@ -195,11 +262,58 @@ xp_loss_percent = 0.10
 # Caps death XP loss to the XP span of at most this many levels below the player's level.
 xp_loss_max_levels_back = 5
 
-# Move equipped gear onto the player's corpse on death (false keeps equipment on the player).
-drop_equipment_on_death = true
+# Player death handling mode.
+# Valid values: "ghost" (spirit corpse-run with reclaim/revive/resurrect),
+# or "temple_respawn" (respawn alive at recall temple with reduced resources).
+death_mode = "ghost"
 
-# Move carried inventory onto the player's corpse on death (false keeps inventory on the player).
-drop_inventory_on_death = true
+# Move equipped gear onto the player's corpse on death (false keeps equipment safely on the player).
+drop_equipment_on_death = false
+
+# Move carried inventory onto the player's corpse on death (false keeps inventory safely on the player).
+drop_inventory_on_death = false
+
+# How ghosts interact with closed and locked doors during a corpse run.
+# Valid values: "closed" (phase through closed unlocked doors only), "all", or "none".
+ghost_pass_doors = "closed"
+
+# Allow ghosts to reclaim their corpse from an adjacent room (1 exit away).
+reclaim_adjacent_room = true
+
+# Seconds of non-aggro protection granted after reclaiming a corpse (0 disables).
+# Cleared immediately if the player attacks or uses an offensive ability.
+reclaim_grace_secs = 8
+
+# Fraction of death XP loss refunded when reclaiming your corpse (0.0..=1.0).
+reclaim_xp_refund_percent = 0.50
+
+# Fraction of death XP loss refunded when resurrected by another player (0.0..=1.0).
+resurrect_xp_refund_percent = 0.75
+
+# Duration in seconds of Resurrection Sickness applied by temple `revive` (0 disables).
+revive_sickness_secs = 120
+
+# Combat roll and damage reduction applied while Resurrection Sickness is active (0.0..=0.75).
+revive_sickness_penalty_percent = 0.25
+
+# Fraction of max durability lost on equipped items upon death (0.0..=1.0; 0.0 disables).
+death_durability_loss_percent = 0.05
+
+# Additional fraction of max durability lost when using temple `revive` (0.0..=1.0; 0.0 disables).
+revive_extra_durability_loss_percent = 0.10
+
+# Fraction of max HP restored when respawning in `temple_respawn` mode (0.01..=1.0).
+temple_respawn_hp_percent = 0.05
+
+# Fraction of max Mana restored when respawning in `temple_respawn` mode (0.0..=1.0).
+temple_respawn_mana_percent = 0.10
+
+# Fraction of max Stamina restored when respawning in `temple_respawn` mode (0.0..=1.0).
+temple_respawn_stamina_percent = 0.10
+
+# Garble ghost local `say` into eerie spectral whispers for living listeners without ghost sight.
+# Preserves custom ghost-say colors; `gtell`, `tell`, and `reply` remain ungarbled.
+ghost_speech_garble = false
 
 # Seconds before a player corpse decays and spills any remaining items onto the floor.
 player_corpse_decay_secs = 1800
@@ -350,8 +464,30 @@ recall_starting_rank = 50
 # Fraction of current stamina consumed when executing the built-in `recall` command (0.0..=1.0).
 recall_stamina_cost_percent = 0.50
 
-# Enable skill-check and improve-by-use rolls on the built-in `recall` skill (Phase 2).
+# Enable skill-check and improve-by-use rolls on the built-in `recall` skill.
 recall_skill_check_enabled = true
+
+# Percentage penalty subtracted from the built-in `recall` skill check while in combat.
+recall_combat_penalty = 25
+
+# Charge stamina when living non-staff characters move between rooms.
+movement_stamina_enabled = true
+
+# Default stamina cost per room move when the destination room has no matching `sector`.
+default_move_stamina_cost = 1
+
+# Per-sector stamina cost table for room movement.
+[world.sector_move_costs]
+air = 2
+city = 1
+desert = 4
+field = 2
+forest = 3
+hills = 4
+inside = 1
+mountain = 6
+swamp = 5
+water = 4
 "#;
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -376,6 +512,20 @@ pub struct ProgressionRules {
     pub xp_curve_multiplier: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub xp_table: Option<Vec<u64>>,
+    pub xp_mode: String,
+    pub base_xp_per_level: u64,
+    pub base_creation_points: u16,
+    pub creation_point_xp_step_percent: f64,
+    pub separate_train_pool: bool,
+    pub starting_train_points: u32,
+    pub starting_practice_points: u32,
+    pub train_points_per_level: u32,
+    pub train_attribute_cost: u32,
+    pub train_hp_gain: i32,
+    pub train_mana_gain: u16,
+    pub train_stamina_gain: u16,
+    pub gain_convert_practices_per_train: u32,
+    pub resource_growth_mode: String,
     pub practice_points_base: i32,
     pub practice_points_min: u32,
     pub full_heal_on_level_up: bool,
@@ -395,6 +545,20 @@ impl Default for ProgressionRules {
             xp_curve_exponent: 3,
             xp_curve_multiplier: 100,
             xp_table: None,
+            xp_mode: "build_scaled".to_string(),
+            base_xp_per_level: 1000,
+            base_creation_points: 40,
+            creation_point_xp_step_percent: 0.05,
+            separate_train_pool: true,
+            starting_train_points: 3,
+            starting_practice_points: 5,
+            train_points_per_level: 1,
+            train_attribute_cost: 1,
+            train_hp_gain: 10,
+            train_mana_gain: 10,
+            train_stamina_gain: 10,
+            gain_convert_practices_per_train: 10,
+            resource_growth_mode: "accumulative".to_string(),
             practice_points_base: 2,
             practice_points_min: 1,
             full_heal_on_level_up: true,
@@ -447,11 +611,16 @@ impl Default for CreationRules {
 #[serde(default)]
 pub struct SkillRules {
     pub max_skill_rank: u16,
-    pub rom_practice_cap: u16,
-    pub rom_practice_gain_base: i32,
-    pub rom_practice_gain_min: u16,
-    pub rom_practice_gain_max: u16,
-    pub rom_practice_int_scale: i32,
+    #[serde(alias = "rom_practice_cap")]
+    pub practice_cap: u16,
+    #[serde(alias = "rom_practice_gain_base")]
+    pub practice_gain_base: i32,
+    #[serde(alias = "rom_practice_gain_min")]
+    pub practice_gain_min: u16,
+    #[serde(alias = "rom_practice_gain_max")]
+    pub practice_gain_max: u16,
+    #[serde(alias = "rom_practice_int_scale")]
+    pub practice_int_scale: i32,
     pub legacy_practice_base_cap: u16,
     pub legacy_practice_per_level: u16,
     pub improve_on_use_enabled: bool,
@@ -465,11 +634,11 @@ impl Default for SkillRules {
     fn default() -> Self {
         Self {
             max_skill_rank: 100,
-            rom_practice_cap: 75,
-            rom_practice_gain_base: 15,
-            rom_practice_gain_min: 10,
-            rom_practice_gain_max: 30,
-            rom_practice_int_scale: 2,
+            practice_cap: 75,
+            practice_gain_base: 15,
+            practice_gain_min: 10,
+            practice_gain_max: 30,
+            practice_int_scale: 2,
             legacy_practice_base_cap: 5,
             legacy_practice_per_level: 5,
             improve_on_use_enabled: true,
@@ -488,6 +657,12 @@ pub struct CombatRules {
     pub pvp_enabled: bool,
     pub flee_dc: i32,
     pub kill_xp_base_factor: u64,
+    pub kill_xp_level_diff_enabled: bool,
+    pub kill_xp_diff_bonus_per_level: f64,
+    pub kill_xp_max_multiplier: f64,
+    pub kill_xp_diff_penalty_per_level: f64,
+    pub kill_xp_gray_con_diff: u8,
+    pub kill_xp_gray_min_multiplier: f64,
     pub interrupt_casting_on_damage: bool,
     pub unarmed_default_damage: String,
     pub unarmed_default_speed: f32,
@@ -500,6 +675,12 @@ impl Default for CombatRules {
             pvp_enabled: false,
             flee_dc: 10,
             kill_xp_base_factor: 50,
+            kill_xp_level_diff_enabled: true,
+            kill_xp_diff_bonus_per_level: 0.15,
+            kill_xp_max_multiplier: 2.0,
+            kill_xp_diff_penalty_per_level: 0.15,
+            kill_xp_gray_con_diff: 8,
+            kill_xp_gray_min_multiplier: 0.05,
             interrupt_casting_on_damage: true,
             unarmed_default_damage: "1d4".to_string(),
             unarmed_default_speed: 2.0,
@@ -516,8 +697,22 @@ pub struct DeathRules {
     pub bleedout_damage_per_tick: i32,
     pub xp_loss_percent: f64,
     pub xp_loss_max_levels_back: u8,
+    pub death_mode: String,
     pub drop_equipment_on_death: bool,
     pub drop_inventory_on_death: bool,
+    pub ghost_pass_doors: String,
+    pub reclaim_adjacent_room: bool,
+    pub reclaim_grace_secs: u64,
+    pub reclaim_xp_refund_percent: f64,
+    pub resurrect_xp_refund_percent: f64,
+    pub revive_sickness_secs: u64,
+    pub revive_sickness_penalty_percent: f64,
+    pub death_durability_loss_percent: f64,
+    pub revive_extra_durability_loss_percent: f64,
+    pub temple_respawn_hp_percent: f32,
+    pub temple_respawn_mana_percent: f32,
+    pub temple_respawn_stamina_percent: f32,
+    pub ghost_speech_garble: bool,
     pub player_corpse_decay_secs: u64,
     pub npc_corpse_decay_secs: u64,
     pub player_corpse_loot_rule: String,
@@ -534,8 +729,22 @@ impl Default for DeathRules {
             bleedout_damage_per_tick: 1,
             xp_loss_percent: 0.10,
             xp_loss_max_levels_back: 5,
-            drop_equipment_on_death: true,
-            drop_inventory_on_death: true,
+            death_mode: "ghost".to_string(),
+            drop_equipment_on_death: false,
+            drop_inventory_on_death: false,
+            ghost_pass_doors: "closed".to_string(),
+            reclaim_adjacent_room: true,
+            reclaim_grace_secs: 8,
+            reclaim_xp_refund_percent: 0.50,
+            resurrect_xp_refund_percent: 0.75,
+            revive_sickness_secs: 120,
+            revive_sickness_penalty_percent: 0.25,
+            death_durability_loss_percent: 0.05,
+            revive_extra_durability_loss_percent: 0.10,
+            temple_respawn_hp_percent: 0.05,
+            temple_respawn_mana_percent: 0.10,
+            temple_respawn_stamina_percent: 0.10,
+            ghost_speech_garble: false,
             player_corpse_decay_secs: 1800,
             npc_corpse_decay_secs: 300,
             player_corpse_loot_rule: "owner_only".to_string(),
@@ -653,10 +862,29 @@ pub struct WorldRules {
     pub recall_starting_rank: u16,
     pub recall_stamina_cost_percent: f32,
     pub recall_skill_check_enabled: bool,
+    pub recall_combat_penalty: u16,
+    pub movement_stamina_enabled: bool,
+    pub default_move_stamina_cost: u16,
+    pub sector_move_costs: BTreeMap<String, u16>,
 }
 
 impl Default for WorldRules {
     fn default() -> Self {
+        let sector_move_costs = [
+            ("air", 2),
+            ("city", 1),
+            ("desert", 4),
+            ("field", 2),
+            ("forest", 3),
+            ("hills", 4),
+            ("inside", 1),
+            ("mountain", 6),
+            ("swamp", 5),
+            ("water", 4),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v))
+        .collect();
         Self {
             default_area_reset_secs: 900,
             weather_tick_secs: 300,
@@ -669,6 +897,10 @@ impl Default for WorldRules {
             recall_starting_rank: 50,
             recall_stamina_cost_percent: 0.50,
             recall_skill_check_enabled: true,
+            recall_combat_penalty: 25,
+            movement_stamina_enabled: true,
+            default_move_stamina_cost: 1,
+            sector_move_costs,
         }
     }
 }
@@ -714,6 +946,42 @@ impl GameRules {
             errs.push((
                 "progression.multiclass_xp_penalty_per_class".into(),
                 "must be between 0.0 and 1.0".into(),
+            ));
+        }
+        if !matches!(p.xp_mode.as_str(), "build_scaled" | "curve") {
+            errs.push((
+                "progression.xp_mode".into(),
+                format!(
+                    "invalid xp_mode '{}' (expected build_scaled or curve)",
+                    p.xp_mode
+                ),
+            ));
+        }
+        if p.base_xp_per_level == 0 {
+            errs.push((
+                "progression.base_xp_per_level".into(),
+                "must be at least 1".into(),
+            ));
+        }
+        if p.creation_point_xp_step_percent < 0.0 || !p.creation_point_xp_step_percent.is_finite() {
+            errs.push((
+                "progression.creation_point_xp_step_percent".into(),
+                "must be a finite number >= 0.0".into(),
+            ));
+        }
+        if !matches!(p.resource_growth_mode.as_str(), "accumulative" | "formula") {
+            errs.push((
+                "progression.resource_growth_mode".into(),
+                format!(
+                    "invalid resource_growth_mode '{}' (expected accumulative or formula)",
+                    p.resource_growth_mode
+                ),
+            ));
+        }
+        if p.gain_convert_practices_per_train == 0 {
+            errs.push((
+                "progression.gain_convert_practices_per_train".into(),
+                "must be at least 1".into(),
             ));
         }
         if !(0.0..=1.0).contains(&p.multiclass_xp_min_multiplier) {
@@ -784,19 +1052,19 @@ impl GameRules {
         if s.max_skill_rank == 0 {
             errs.push(("skills.max_skill_rank".into(), "must be at least 1".into()));
         }
-        if s.rom_practice_cap > s.max_skill_rank {
+        if s.practice_cap > s.max_skill_rank {
             errs.push((
-                "skills.rom_practice_cap".into(),
+                "skills.practice_cap".into(),
                 format!(
                     "must be <= max_skill_rank ({}) (got {})",
-                    s.max_skill_rank, s.rom_practice_cap
+                    s.max_skill_rank, s.practice_cap
                 ),
             ));
         }
-        if s.rom_practice_gain_min > s.rom_practice_gain_max {
+        if s.practice_gain_min > s.practice_gain_max {
             errs.push((
-                "skills.rom_practice_gain_min".into(),
-                "must be <= rom_practice_gain_max".into(),
+                "skills.practice_gain_min".into(),
+                "must be <= practice_gain_max".into(),
             ));
         }
         if s.improve_max_chance > 1000 {
@@ -824,6 +1092,31 @@ impl GameRules {
             errs.push((
                 "combat.unarmed_default_damage".into(),
                 format!("invalid dice expression '{}'", cb.unarmed_default_damage),
+            ));
+        }
+        if cb.kill_xp_diff_bonus_per_level < 0.0 || !cb.kill_xp_diff_bonus_per_level.is_finite() {
+            errs.push((
+                "combat.kill_xp_diff_bonus_per_level".into(),
+                "must be a finite number >= 0.0".into(),
+            ));
+        }
+        if cb.kill_xp_max_multiplier < 1.0 || !cb.kill_xp_max_multiplier.is_finite() {
+            errs.push((
+                "combat.kill_xp_max_multiplier".into(),
+                "must be a finite number >= 1.0".into(),
+            ));
+        }
+        if cb.kill_xp_diff_penalty_per_level < 0.0 || !cb.kill_xp_diff_penalty_per_level.is_finite()
+        {
+            errs.push((
+                "combat.kill_xp_diff_penalty_per_level".into(),
+                "must be a finite number >= 0.0".into(),
+            ));
+        }
+        if !(0.0..=1.0).contains(&cb.kill_xp_gray_min_multiplier) {
+            errs.push((
+                "combat.kill_xp_gray_min_multiplier".into(),
+                "must be between 0.0 and 1.0".into(),
             ));
         }
         if cb.unarmed_default_speed <= 0.0 || !cb.unarmed_default_speed.is_finite() {
@@ -872,6 +1165,72 @@ impl GameRules {
             errs.push((
                 "death.revive_hp_percent".into(),
                 "must be between 0.01 and 1.0".into(),
+            ));
+        }
+        if !matches!(d.death_mode.as_str(), "ghost" | "temple_respawn") {
+            errs.push((
+                "death.death_mode".into(),
+                format!(
+                    "invalid death_mode '{}' (expected ghost or temple_respawn)",
+                    d.death_mode
+                ),
+            ));
+        }
+        if !matches!(d.ghost_pass_doors.as_str(), "closed" | "all" | "none") {
+            errs.push((
+                "death.ghost_pass_doors".into(),
+                format!(
+                    "invalid ghost_pass_doors '{}' (expected closed, all, or none)",
+                    d.ghost_pass_doors
+                ),
+            ));
+        }
+        if !(0.0..=1.0).contains(&d.reclaim_xp_refund_percent) {
+            errs.push((
+                "death.reclaim_xp_refund_percent".into(),
+                "must be between 0.0 and 1.0".into(),
+            ));
+        }
+        if !(0.0..=1.0).contains(&d.resurrect_xp_refund_percent) {
+            errs.push((
+                "death.resurrect_xp_refund_percent".into(),
+                "must be between 0.0 and 1.0".into(),
+            ));
+        }
+        if !(0.0..=0.75).contains(&d.revive_sickness_penalty_percent) {
+            errs.push((
+                "death.revive_sickness_penalty_percent".into(),
+                "must be between 0.0 and 0.75".into(),
+            ));
+        }
+        if !(0.0..=1.0).contains(&d.death_durability_loss_percent) {
+            errs.push((
+                "death.death_durability_loss_percent".into(),
+                "must be between 0.0 and 1.0".into(),
+            ));
+        }
+        if !(0.0..=1.0).contains(&d.revive_extra_durability_loss_percent) {
+            errs.push((
+                "death.revive_extra_durability_loss_percent".into(),
+                "must be between 0.0 and 1.0".into(),
+            ));
+        }
+        if !(0.01..=1.0).contains(&d.temple_respawn_hp_percent) {
+            errs.push((
+                "death.temple_respawn_hp_percent".into(),
+                "must be between 0.01 and 1.0".into(),
+            ));
+        }
+        if !(0.0..=1.0).contains(&d.temple_respawn_mana_percent) {
+            errs.push((
+                "death.temple_respawn_mana_percent".into(),
+                "must be between 0.0 and 1.0".into(),
+            ));
+        }
+        if !(0.0..=1.0).contains(&d.temple_respawn_stamina_percent) {
+            errs.push((
+                "death.temple_respawn_stamina_percent".into(),
+                "must be between 0.0 and 1.0".into(),
             ));
         }
         if !matches!(
@@ -1093,7 +1452,7 @@ pvp_enabled = true
             crate::content_version::parse_versioned_toml("rules", partial).unwrap();
         assert_eq!(parsed.progression.max_level, 60);
         assert!(parsed.combat.pvp_enabled);
-        assert_eq!(parsed.skills.rom_practice_cap, 75);
+        assert_eq!(parsed.skills.practice_cap, 75);
         assert_eq!(parsed.groups.max_members, 6);
         assert!(parsed.validate().is_empty());
     }
@@ -1105,7 +1464,7 @@ pvp_enabled = true
         r.progression.attribute_min = 60;
         r.creation.point_buy_costs = vec![1, 2, 3];
         r.creation.allowed_stat_methods = vec!["invalid_method".into()];
-        r.skills.rom_practice_cap = 200;
+        r.skills.practice_cap = 200;
         r.combat.unarmed_default_damage = "not_dice".into();
         r.death.true_death_hp = 5;
         r.regen.tick_min_secs = 120;
@@ -1121,7 +1480,7 @@ pvp_enabled = true
         assert!(errs
             .iter()
             .any(|(k, _)| k == "creation.allowed_stat_methods"));
-        assert!(errs.iter().any(|(k, _)| k == "skills.rom_practice_cap"));
+        assert!(errs.iter().any(|(k, _)| k == "skills.practice_cap"));
         assert!(errs
             .iter()
             .any(|(k, _)| k == "combat.unarmed_default_damage"));
@@ -1198,6 +1557,15 @@ pvp_enabled = true
                 allowed_groups: vec![],
                 default_skills: vec![],
                 creation_points: 40,
+                hp_gain_min: None,
+                hp_gain_max: None,
+                mana_gain_min: None,
+                mana_gain_max: None,
+                stamina_gain_min: None,
+                stamina_gain_max: None,
+                starting_hp: None,
+                starting_mana: None,
+                starting_stamina: None,
             },
         );
         let mut skill = SkillDef::new("nova", "Nova", "Big boom.", SkillType::Magic);
@@ -1237,10 +1605,10 @@ pvp_enabled = true
     #[test]
     fn test_rom_practice_gain_and_resources_respect_custom_rules() {
         let mut rules = GameRules::default();
-        rules.skills.rom_practice_gain_base = 20;
-        rules.skills.rom_practice_gain_min = 12;
-        rules.skills.rom_practice_gain_max = 25;
-        rules.skills.rom_practice_int_scale = 2;
+        rules.skills.practice_gain_base = 20;
+        rules.skills.practice_gain_min = 12;
+        rules.skills.practice_gain_max = 25;
+        rules.skills.practice_int_scale = 2;
         assert_eq!(crate::rom_practice_gain_with(10, &rules), 20);
         assert_eq!(crate::rom_practice_gain_with(20, &rules), 25);
         assert_eq!(crate::rom_practice_gain_with(2, &rules), 12);
@@ -1250,5 +1618,58 @@ pvp_enabled = true
         rules.regen.mana_wis_mult = 1;
         let mana = crate::Mana::from_formula_with(5, 14, 10, &rules);
         assert_eq!(mana.max, 5 * 10 + 14 * 3 + 10);
+    }
+
+    #[test]
+    fn test_phase2_build_scaled_xp_level_diff_and_death_modes() {
+        let rules = GameRules::default();
+        assert_eq!(rules.progression.xp_mode, "build_scaled");
+        assert_eq!(
+            crate::Experience::xp_per_level_for_character(40, 1.0, &rules),
+            1000
+        );
+        // +10 CP * 5% = 1.5x, * 1.2 race mult = 1800
+        assert_eq!(
+            crate::Experience::xp_per_level_for_character(50, 1.2, &rules),
+            1800
+        );
+        assert_eq!(crate::scale_kill_xp_by_level_diff(100, 5, 5, &rules), 100);
+        assert_eq!(crate::scale_kill_xp_by_level_diff(100, 7, 5, &rules), 130);
+        assert_eq!(crate::scale_kill_xp_by_level_diff(100, 1, 10, &rules), 5);
+
+        let mut world = crate::World::new();
+        let room = world.spawn((crate::Room::new("Town", "Safe."),));
+        let player = world.spawn((
+            crate::Player::new(1),
+            crate::Position::new(room),
+            crate::RecallRoom(room),
+            crate::Health::new(100),
+            crate::Mana::new(50),
+            crate::Stamina::new(50),
+            crate::Level(10),
+            crate::Experience(5000),
+            crate::PlayerState::default(),
+        ));
+        let corpse = crate::systems::combat::handle_death(&mut world, player).unwrap();
+        let lost = world
+            .query_one::<&crate::Corpse>(corpse)
+            .unwrap()
+            .get()
+            .unwrap()
+            .death_xp_lost;
+        assert_eq!(lost, 500);
+        assert!(matches!(
+            world
+                .query_one::<&crate::PlayerState>(player)
+                .unwrap()
+                .get()
+                .unwrap(),
+            crate::PlayerState::Dead
+        ));
+
+        crate::apply_reclaim_grace(&mut world, player, 10);
+        assert!(crate::has_reclaim_grace(&world, player));
+        crate::clear_reclaim_grace(&mut world, player);
+        assert!(!crate::has_reclaim_grace(&world, player));
     }
 }

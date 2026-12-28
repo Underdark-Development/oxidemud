@@ -10,17 +10,65 @@ format_version = 1
 # template validation (skill/group unlock levels), and simulators.
 max_level = 50
 
-# Exponent used in the default XP formula: XP(level) = level^exponent * multiplier.
-# Ignored when `xp_table` is provided.
+# Exponent used in the default XP curve formula: XP(level) = level^exponent * multiplier.
+# Used when `xp_mode = "curve"` and `xp_table` is not provided.
 xp_curve_exponent = 3
 
-# Base multiplier used in the default XP formula (>= 1).
-# Ignored when `xp_table` is provided.
+# Base multiplier used in the default XP curve formula (>= 1).
+# Used when `xp_mode = "curve"` and `xp_table` is not provided.
 xp_curve_multiplier = 100
 
 # Optional explicit cumulative XP threshold table indexed by level (e.g. index 1 = level 1).
-# Uncomment to override `xp_curve_exponent` and `xp_curve_multiplier`.
+# Uncomment to override `xp_curve_exponent` and `xp_curve_multiplier` when `xp_mode = "curve"`.
 # xp_table = [0, 100, 800, 2700]
+
+# XP progression mode.
+# Valid values: "build_scaled" (flat per-level XP scaled by creation points and race multiplier),
+# or "curve" (uses `xp_table` or `level^xp_curve_exponent * xp_curve_multiplier`).
+xp_mode = "build_scaled"
+
+# Base XP required per level when `xp_mode = "build_scaled"`.
+base_xp_per_level = 1000
+
+# Baseline creation point cost before extra points increase XP per level.
+base_creation_points = 40
+
+# Fractional XP-per-level increase for each creation point spent above `base_creation_points`.
+# Example: 0.05 adds +5% XP per level per extra creation point.
+creation_point_xp_step_percent = 0.05
+
+# Use separate `TrainPoints` (attributes, HP/Mana/Stamina, `gain`) and `PracticePoints` (skills/spells).
+# Set to false to use a single unified `PracticePoints` pool.
+separate_train_pool = true
+
+# Starting training points granted to new characters when `separate_train_pool = true`.
+starting_train_points = 3
+
+# Starting practice points granted to new characters.
+starting_practice_points = 5
+
+# Training points awarded on each level-up when `separate_train_pool = true`.
+train_points_per_level = 1
+
+# Training point cost per +1 attribute point when `separate_train_pool = true`.
+train_attribute_cost = 1
+
+# Maximum HP gained per `train hp` session when `separate_train_pool = true`.
+train_hp_gain = 10
+
+# Maximum Mana gained per `train mana` session when `separate_train_pool = true`.
+train_mana_gain = 10
+
+# Maximum Stamina gained per `train stamina` session when `separate_train_pool = true`.
+train_stamina_gain = 10
+
+# Number of practice points converted to/from 1 training point via `gain convert` / `gain revert`.
+gain_convert_practices_per_train = 10
+
+# How max HP, Mana, and Stamina grow on level-up.
+# Valid values: "accumulative" (add class-based gains on level-up and persist max values),
+# or "formula" (recalculate Mana and Stamina from level and attributes).
+resource_growth_mode = "accumulative"
 
 # Base practice points awarded on each level-up before adding WIS and INT modifiers:
 # gain = (practice_points_base + WIS_mod + INT_mod).max(practice_points_min).
@@ -78,7 +126,7 @@ standard_array = [15, 14, 13, 12, 10, 8]
 # Maximum number of stat rerolls allowed during Roll creation.
 max_rerolls = 3
 
-# Fallback Creation Point (CP) budget for ROM 2.4 skill/spell group customization
+# Fallback creation point budget for skill/spell group customization
 # when a class template does not specify its own `creation_points`.
 default_creation_points = 40
 
@@ -95,29 +143,29 @@ max_description_bytes = 4096
 # Default maximum proficiency (%) reachable through live use (>= 1).
 max_skill_rank = 100
 
-# Maximum proficiency (%) a trainer can raise a skill or spell to in ROM group mode.
+# Maximum proficiency (%) a trainer can raise a skill or spell to in group-based mode.
 # Must be <= max_skill_rank; further gains come from improve-by-use.
-rom_practice_cap = 75
+practice_cap = 75
 
-# Base proficiency (%) gained per `practice` point at INT 10 in ROM group mode.
-rom_practice_gain_base = 15
+# Base proficiency (%) gained per `practice` point at INT 10 in group-based mode.
+practice_gain_base = 15
 
-# Minimum proficiency (%) gained per `practice` point in ROM group mode.
-rom_practice_gain_min = 10
+# Minimum proficiency (%) gained per `practice` point in group-based mode.
+practice_gain_min = 10
 
-# Maximum proficiency (%) gained per `practice` point in ROM group mode.
-rom_practice_gain_max = 30
+# Maximum proficiency (%) gained per `practice` point in group-based mode.
+practice_gain_max = 30
 
 # Additional proficiency (%) per point of INT above 10 (or subtracted below 10).
-rom_practice_int_scale = 2
+practice_int_scale = 2
 
-# Base rank cap used by legacy (non-ROM) classes: cap = base + level * per_level.
+# Base rank cap used by legacy (non-group) classes: cap = base + level * per_level.
 legacy_practice_base_cap = 5
 
-# Rank cap increase per character level for legacy (non-ROM) classes.
+# Rank cap increase per character level for legacy (non-group) classes.
 legacy_practice_per_level = 5
 
-# Enable ROM-style organic skill/spell proficiency improvement on live use.
+# Enable organic skill/spell proficiency improvement on live use.
 improve_on_use_enabled = true
 
 # Base chance (out of 1000) to gain +1% proficiency on successful skill/spell use.
@@ -147,6 +195,24 @@ flee_dc = 10
 
 # Base multiplier for kill XP: base_xp = mob_level^2 * kill_xp_base_factor.
 kill_xp_base_factor = 50
+
+# Scale kill XP by the level difference between defeated mob and player.
+kill_xp_level_diff_enabled = true
+
+# Fractional XP bonus per level the mob is above the player (e.g. 0.15 = +15% per level).
+kill_xp_diff_bonus_per_level = 0.15
+
+# Maximum kill XP multiplier when fighting higher-level mobs.
+kill_xp_max_multiplier = 2.0
+
+# Fractional XP penalty per level the mob is below the player (e.g. 0.15 = -15% per level).
+kill_xp_diff_penalty_per_level = 0.15
+
+# Level difference below the player at which a mob is treated as trivial (gray).
+kill_xp_gray_con_diff = 8
+
+# Minimum kill XP multiplier floor for trivial (gray) mobs.
+kill_xp_gray_min_multiplier = 0.05
 
 # Cancel an entity's in-progress spell cast whenever it takes combat damage.
 interrupt_casting_on_damage = true
@@ -179,11 +245,58 @@ xp_loss_percent = 0.10
 # Caps death XP loss to the XP span of at most this many levels below the player's level.
 xp_loss_max_levels_back = 5
 
-# Move equipped gear onto the player's corpse on death (false keeps equipment on the player).
-drop_equipment_on_death = true
+# Player death handling mode.
+# Valid values: "ghost" (spirit corpse-run with reclaim/revive/resurrect),
+# or "temple_respawn" (respawn alive at recall temple with reduced resources).
+death_mode = "ghost"
 
-# Move carried inventory onto the player's corpse on death (false keeps inventory on the player).
-drop_inventory_on_death = true
+# Move equipped gear onto the player's corpse on death (false keeps equipment safely on the player).
+drop_equipment_on_death = false
+
+# Move carried inventory onto the player's corpse on death (false keeps inventory safely on the player).
+drop_inventory_on_death = false
+
+# How ghosts interact with closed and locked doors during a corpse run.
+# Valid values: "closed" (phase through closed unlocked doors only), "all", or "none".
+ghost_pass_doors = "closed"
+
+# Allow ghosts to reclaim their corpse from an adjacent room (1 exit away).
+reclaim_adjacent_room = true
+
+# Seconds of non-aggro protection granted after reclaiming a corpse (0 disables).
+# Cleared immediately if the player attacks or uses an offensive ability.
+reclaim_grace_secs = 8
+
+# Fraction of death XP loss refunded when reclaiming your corpse (0.0..=1.0).
+reclaim_xp_refund_percent = 0.50
+
+# Fraction of death XP loss refunded when resurrected by another player (0.0..=1.0).
+resurrect_xp_refund_percent = 0.75
+
+# Duration in seconds of Resurrection Sickness applied by temple `revive` (0 disables).
+revive_sickness_secs = 120
+
+# Combat roll and damage reduction applied while Resurrection Sickness is active (0.0..=0.75).
+revive_sickness_penalty_percent = 0.25
+
+# Fraction of max durability lost on equipped items upon death (0.0..=1.0; 0.0 disables).
+death_durability_loss_percent = 0.05
+
+# Additional fraction of max durability lost when using temple `revive` (0.0..=1.0; 0.0 disables).
+revive_extra_durability_loss_percent = 0.10
+
+# Fraction of max HP restored when respawning in `temple_respawn` mode (0.01..=1.0).
+temple_respawn_hp_percent = 0.05
+
+# Fraction of max Mana restored when respawning in `temple_respawn` mode (0.0..=1.0).
+temple_respawn_mana_percent = 0.10
+
+# Fraction of max Stamina restored when respawning in `temple_respawn` mode (0.0..=1.0).
+temple_respawn_stamina_percent = 0.10
+
+# Garble ghost local `say` into eerie spectral whispers for living listeners without ghost sight.
+# Preserves custom ghost-say colors; `gtell`, `tell`, and `reply` remain ungarbled.
+ghost_speech_garble = false
 
 # Seconds before a player corpse decays and spills any remaining items onto the floor.
 player_corpse_decay_secs = 1800
@@ -334,5 +447,27 @@ recall_starting_rank = 50
 # Fraction of current stamina consumed when executing the built-in `recall` command (0.0..=1.0).
 recall_stamina_cost_percent = 0.50
 
-# Enable skill-check and improve-by-use rolls on the built-in `recall` skill (Phase 2).
+# Enable skill-check and improve-by-use rolls on the built-in `recall` skill.
 recall_skill_check_enabled = true
+
+# Percentage penalty subtracted from the built-in `recall` skill check while in combat.
+recall_combat_penalty = 25
+
+# Charge stamina when living non-staff characters move between rooms.
+movement_stamina_enabled = true
+
+# Default stamina cost per room move when the destination room has no matching `sector`.
+default_move_stamina_cost = 1
+
+# Per-sector stamina cost table for room movement.
+[world.sector_move_costs]
+air = 2
+city = 1
+desert = 4
+field = 2
+forest = 3
+hills = 4
+inside = 1
+mountain = 6
+swamp = 5
+water = 4

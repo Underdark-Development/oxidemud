@@ -371,6 +371,7 @@ fn make_room(
             exclude_weather: Vec::new(),
             additional_weather: HashMap::new(),
             z,
+            sector: None,
             script: None,
             params: HashMap::new(),
         },

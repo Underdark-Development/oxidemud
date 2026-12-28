@@ -529,30 +529,30 @@ use_while_sitting = false
 script = "skills/power_strike.rhai"
 ```
 
-| Field                | Type    | Required | Description                                                                                     |
-| -------------------- | ------- | -------- | ----------------------------------------------------------------------------------------------- |
-| `id`                 | String  | Yes      | Unique skill identifier.                                                                        |
-| `name`               | String  | Yes      | Display name.                                                                                   |
-| `description`        | String  | Yes      | In-game description.                                                                            |
-| `skill_type`         | String  | Yes      | `combat`, `magic`, `craft`, `lore`, `physical`, `social`.                                       |
-| `max_rank`           | Integer | Yes      | Maximum learnable rank.                                                                         |
-| `level_requirement`  | Integer | No       | Minimum character level.                                                                        |
-| `cooldown_secs`      | Integer | No       | Cooldown duration in seconds.                                                                   |
-| `cast_time_ms`       | Integer | No       | Cast time in milliseconds (interrupted by taking damage).                                       |
-| `targeting`          | Table   | No       | `{ type = "selftarget" \| "single" \| "room" \| "area", value = ... }`.                         |
-| `cost`               | Table   | No       | `{ type = "none" \| "stamina" \| "mana" \| "energy" \| "psi" \| "gold" \| "xp", value = ... }`. |
-| `effect`             | Table   | No       | Effect variant: `damage`, `heal`, `buff`, `debuff`, `teleport`, `script`, or `spawn`.           |
-| `allowed_classes`    | Array   | No       | Permitted classes (empty = all).                                                                |
-| `allowed_races`      | Array   | No       | Permitted races (empty = all).                                                                  |
-| `requires_skill`     | String  | No       | Prerequisite skill ID (checked for DAG cycles).                                                 |
-| `must_train`         | Bool    | No       | Requires visiting a trainer to learn/advance.                                                   |
-| `trainer_types`      | Array   | No       | Trainer categories that can teach this skill.                                                   |
-| `use_while_fighting` | Bool    | No       | Whether usable during combat.                                                                   |
+| Field                | Type    | Required | Description                                                                                                        |
+| -------------------- | ------- | -------- | ------------------------------------------------------------------------------------------------------------------ |
+| `id`                 | String  | Yes      | Unique skill identifier.                                                                                           |
+| `name`               | String  | Yes      | Display name.                                                                                                      |
+| `description`        | String  | Yes      | In-game description.                                                                                               |
+| `skill_type`         | String  | Yes      | `combat`, `magic`, `craft`, `lore`, `physical`, `social`.                                                          |
+| `max_rank`           | Integer | Yes      | Maximum learnable rank.                                                                                            |
+| `level_requirement`  | Integer | No       | Minimum character level.                                                                                           |
+| `cooldown_secs`      | Integer | No       | Cooldown duration in seconds.                                                                                      |
+| `cast_time_ms`       | Integer | No       | Cast time in milliseconds (interrupted by taking damage).                                                          |
+| `targeting`          | Table   | No       | `{ type = "selftarget" \| "single" \| "room" \| "area", value = ... }`.                                            |
+| `cost`               | Table   | No       | `{ type = "none" \| "stamina" \| "mana" \| "energy" \| "psi" \| "gold" \| "xp", value = ... }`.                    |
+| `effect`             | Table   | No       | Effect variant: `damage`, `heal`, `buff`, `debuff`, `teleport`, `script`, or `spawn`.                              |
+| `allowed_classes`    | Array   | No       | Permitted classes (empty = all).                                                                                   |
+| `allowed_races`      | Array   | No       | Permitted races (empty = all).                                                                                     |
+| `requires_skill`     | String  | No       | Prerequisite skill ID (checked for DAG cycles).                                                                    |
+| `must_train`         | Bool    | No       | Requires visiting a trainer to learn/advance.                                                                      |
+| `trainer_types`      | Array   | No       | Trainer categories that can teach this skill.                                                                      |
+| `use_while_fighting` | Bool    | No       | Whether usable during combat.                                                                                      |
 | `is_spell`           | Bool    | No       | `true` for spells (`spells` list, `cast '<spell>'`); `false` for skills (`skills` list, direct commands/passives). |
-| `class_levels`       | Map     | No       | Per-class unlock level overrides (`1..=50`), falling back to `level_requirement`.                 |
-| `class_costs`        | Map     | No       | Per-class Creation Point (CP) cost when bought standalone during Customize or `gain`.           |
+| `class_levels`       | Map     | No       | Per-class unlock level overrides (`1..=50`), falling back to `level_requirement`.                                  |
+| `class_costs`        | Map     | No       | Per-class Creation Point (CP) cost when bought standalone during Customize or `gain`.                              |
 
-### Skill & Spell Groups (ROM 2.4)
+### Skill & Spell Groups
 
 Stored in `content/skill_groups/<group_id>.toml`.
 
@@ -582,9 +582,10 @@ level = 22
 # class_levels = { mage = 22 }
 # starting_rank = 1
 ```
-| `use_while_sitting`  | Bool    | No       | Whether usable while sitting/resting.                                                           |
-| `script`             | String  | No       | Rhai script path relative to `content/scripts/`.                                                |
-| `params`             | Table   | No       | Optional string key-value parameters.                                                           |
+
+| `use_while_sitting` | Bool | No | Whether usable while sitting/resting. |
+| `script` | String | No | Rhai script path relative to `content/scripts/`. |
+| `params` | Table | No | Optional string key-value parameters. |
 
 ---
 
@@ -720,7 +721,10 @@ Stored in `content/races/<race_id>.toml`.
 Stored in `content/classes/<class_id>.toml`.
 
 - Core fields: `id`, `name`, `description`, `prestige` (bool), `hit_die` (default `8`), `[attribute_mods]`, `bab` (`full`/`medium`/`poor`), `fort_save`/`ref_save`/`will_save` (`good`/`poor`), `allowed_races`, `allowed_alignments`, `auto_skills`, `skill_pool`, `starting_skill_slots` (default `3`), `starting_items`, `[starting_gold]` (`copper`, `silver`, `gold`, `platinum`), `params`.
-- Optional ROM 2.4 skill group fields: `base_groups` (granted free at creation), `default_groups` (default creation bundle), `allowed_groups` (available for Customize / `gain`), `default_skills` (standalone default skills), `creation_points` (CP budget, default `40`). When any of `base_groups`/`default_groups`/`allowed_groups` is non-empty, character creation uses the Default vs. Customize flow instead of `skill_pool`.
+- Optional skill group fields: `base_groups` (granted free at creation), `default_groups` (default creation bundle), `allowed_groups` (available for Customize / `gain`), `default_skills` (standalone default skills), `creation_points` (creation point budget, default `40`). When any of `base_groups`/`default_groups`/`allowed_groups` is non-empty, character creation uses the Default vs. Customize flow instead of `skill_pool`.
+- Optional class resource growth fields: `hp_gain_min`/`hp_gain_max`, `mana_gain_min`/`mana_gain_max`, `stamina_gain_min`/`stamina_gain_max`, `starting_hp`/`starting_mana`/`starting_stamina`.
+- Optional race field: `xp_multiplier` (default `1.0`).
+- Optional room field: `sector` (looked up in `[world.sector_move_costs]` in `content/rules.toml`).
 - `deity_policy`: `"any"`, `"none"`, `"required"`, or `{ subset = ["deity_a", "deity_b"] }`.
 - `[prestige_gate]` (for prestige classes): `requires_class`, `requires_skills`, `requires_race`, `requires_alignment`, `requires_quest`, `requires_faction`, `requires_level`.
 

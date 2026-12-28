@@ -381,6 +381,7 @@ fn execute_skill_or_spell(
                 conn.send_line("You cannot attack other players yet.");
                 return;
             }
+            core::clear_reclaim_grace(world, entity);
         }
     }
 

@@ -424,11 +424,15 @@ impl Default for Level {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Experience(pub u64);
 
-/// Unified practice pool for training stats and skills.
-/// Gained on level-up: (2 + WIS_mod + INT_mod).max(1).
-/// Spent via `train` (attributes) and `practice` (skills).
+/// Unified practice pool for learning and improving skills and spells.
+/// When `progression.separate_train_pool = false`, also spent via `train`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PracticePoints(pub u32);
+
+/// Dedicated training pool for attributes, max HP/Mana/Stamina (`train`), and
+/// acquiring skill/spell groups or standalone abilities (`gain`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct TrainPoints(pub u32);
 
 #[derive(Debug, Clone, Default)]
 pub struct Golds {
@@ -634,6 +638,62 @@ impl Experience {
 
     pub fn to_next_level(&self, level: u8) -> u64 {
         self.to_next_level_with(level, &crate::game_rules())
+    }
+
+    /// XP required per level in `build_scaled` mode, scaled by character creation points
+    /// and racial XP multiplier.
+    pub fn xp_per_level_for_character(cp: u16, race_xp_mult: f64, rules: &crate::GameRules) -> u64 {
+        let p = &rules.progression;
+        let extra_cp = cp.saturating_sub(p.base_creation_points) as f64;
+        let cp_mult = (1.0 + extra_cp * p.creation_point_xp_step_percent).max(0.1);
+        let race_mult = race_xp_mult.max(0.1);
+        ((p.base_xp_per_level as f64) * cp_mult * race_mult)
+            .round()
+            .max(1.0) as u64
+    }
+
+    /// Cumulative XP anchor for `level`, honoring `xp_mode` (`"build_scaled"` or `"curve"`).
+    pub fn for_level_for_character(
+        level: u8,
+        cp: u16,
+        race_xp_mult: f64,
+        rules: &crate::GameRules,
+    ) -> u64 {
+        if rules.progression.xp_mode == "build_scaled" {
+            let per_level = Self::xp_per_level_for_character(cp, race_xp_mult, rules);
+            (level.saturating_sub(1) as u64).saturating_mul(per_level)
+        } else {
+            Self::for_level_with(level, rules)
+        }
+    }
+
+    /// XP needed to advance from `level` to `level + 1`, honoring `xp_mode`.
+    /// Note: `award_xp` and `apply_class_progression` subtract this threshold on level-up.
+    pub fn for_next_level_for_character(
+        level: u8,
+        cp: u16,
+        race_xp_mult: f64,
+        rules: &crate::GameRules,
+    ) -> u64 {
+        if rules.progression.xp_mode == "build_scaled" {
+            Self::xp_per_level_for_character(cp, race_xp_mult, rules)
+        } else {
+            Self::for_next_level_with(level, rules)
+        }
+    }
+
+    /// Remaining XP required to advance from `level` to `level + 1`, honoring `xp_mode`.
+    pub fn to_next_level_for_character(
+        &self,
+        level: u8,
+        cp: u16,
+        race_xp_mult: f64,
+        rules: &crate::GameRules,
+    ) -> u64 {
+        if level >= rules.progression.max_level {
+            return 0;
+        }
+        Self::for_next_level_for_character(level, cp, race_xp_mult, rules).saturating_sub(self.0)
     }
 }
 

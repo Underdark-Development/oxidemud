@@ -913,6 +913,7 @@ mod tests {
                 appearance_bounds: Default::default(),
                 age_default: 20,
                 age_max: 100,
+                xp_multiplier: 1.0,
                 unarmed_attack: None,
                 params: Default::default(),
             },

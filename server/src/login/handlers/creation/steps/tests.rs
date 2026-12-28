@@ -39,6 +39,15 @@ fn test_deity_filtering() {
         allowed_groups: vec![],
         default_skills: vec![],
         creation_points: 40,
+        hp_gain_min: None,
+        hp_gain_max: None,
+        mana_gain_min: None,
+        mana_gain_max: None,
+        stamina_gain_min: None,
+        stamina_gain_max: None,
+        starting_hp: None,
+        starting_mana: None,
+        starting_stamina: None,
     };
     registry.classes.insert(warrior.id.clone(), warrior);
 
@@ -221,6 +230,15 @@ async fn test_spawn_key_healing() {
         allowed_groups: vec![],
         default_skills: vec![],
         creation_points: 40,
+        hp_gain_min: None,
+        hp_gain_max: None,
+        mana_gain_min: None,
+        mana_gain_max: None,
+        stamina_gain_min: None,
+        stamina_gain_max: None,
+        starting_hp: None,
+        starting_mana: None,
+        starting_stamina: None,
     };
     registry.classes.insert("warrior".to_string(), warrior);
 
@@ -499,6 +517,7 @@ fn test_gender_selection_sorting() {
         appearance_bounds: AppearanceBounds::default(),
         age_default: 20,
         age_max: 100,
+        xp_multiplier: 1.0,
         unarmed_attack: None,
         params: HashMap::new(),
     };
@@ -743,6 +762,15 @@ async fn test_finalize_character_attaches_all_expected_components() {
         allowed_groups: vec![],
         default_skills: vec![],
         creation_points: 40,
+        hp_gain_min: None,
+        hp_gain_max: None,
+        mana_gain_min: None,
+        mana_gain_max: None,
+        stamina_gain_min: None,
+        stamina_gain_max: None,
+        starting_hp: None,
+        starting_mana: None,
+        starting_stamina: None,
     };
     registry.classes.insert("warrior".to_string(), class_t);
     let race_t = oxide_core::templates::RaceTemplate {
@@ -757,6 +785,7 @@ async fn test_finalize_character_attaches_all_expected_components() {
         appearance_bounds: Default::default(),
         age_default: 20,
         age_max: 100,
+        xp_multiplier: 1.0,
         unarmed_attack: None,
         params: Default::default(),
     };
@@ -910,6 +939,7 @@ fn test_gender_rejects_custom_pronouns() {
         appearance_bounds: Default::default(),
         age_default: 20,
         age_max: 100,
+        xp_multiplier: 1.0,
         unarmed_attack: None,
         params: HashMap::new(),
     };
@@ -1104,6 +1134,15 @@ async fn test_rom_skill_groups_default_and_customize_creation() {
         allowed_groups: vec!["combat".into(), "pricey".into()],
         default_skills: vec![],
         creation_points: 8,
+        hp_gain_min: None,
+        hp_gain_max: None,
+        mana_gain_min: None,
+        mana_gain_max: None,
+        stamina_gain_min: None,
+        stamina_gain_max: None,
+        starting_hp: None,
+        starting_mana: None,
+        starting_stamina: None,
     };
     registry.classes.insert("mage".into(), mage);
 
@@ -1119,6 +1158,7 @@ async fn test_rom_skill_groups_default_and_customize_creation() {
         appearance_bounds: Default::default(),
         age_default: 20,
         age_max: 100,
+        xp_multiplier: 1.0,
         unarmed_attack: None,
         params: Default::default(),
     };

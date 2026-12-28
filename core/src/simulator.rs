@@ -423,36 +423,100 @@ pub fn simulate_progression(
         "### Progression Simulation for `{} {}`\n\n",
         race.name, class.name
     );
+    let rules = &registry.rules;
+    let xp_per_level = crate::Experience::xp_per_level_for_character(
+        class.creation_points,
+        race.xp_multiplier,
+        rules,
+    );
+    out.push_str(&format!(
+        "XP Mode: {} ({} XP/level at {} CP, race x{:.2})\n",
+        rules.progression.xp_mode, xp_per_level, class.creation_points, race.xp_multiplier
+    ));
+    if rules.progression.separate_train_pool {
+        out.push_str(&format!(
+            "Starting Pools: {} train(s), {} practice(s) (+{} train/level)\n",
+            rules.progression.starting_train_points,
+            rules.progression.starting_practice_points,
+            rules.progression.train_points_per_level
+        ));
+    }
     out.push_str("| Level | Max HP | Max Mana | Max Stamina | Strength | Dexterity | Intel | Wisdom | Const | Charisma | BAB | Fort/Ref/Will Saves |\n");
     out.push_str("|---|---|---|---|---|---|---|---|---|---|---|---|\n");
 
     let con_mod = (base_con as i32 - 10) / 2;
+    let int_mod = (base_int as i32 - 10) / 2;
+    let wis_mod = (base_wis as i32 - 10) / 2;
+    let str_mod = (base_str as i32 - 10) / 2;
+    let dex_mod = (base_dex as i32 - 10) / 2;
     let hit_die = class.hit_die;
+    let accumulative = rules.progression.resource_growth_mode == "accumulative";
 
-    let mut current_hp = hit_die as i32 + con_mod;
-    current_hp = current_hp.max(1);
+    let mut current_hp = class
+        .starting_hp
+        .unwrap_or((hit_die as i32 + con_mod).max(1));
+    let mut current_mana = class
+        .starting_mana
+        .unwrap_or(Mana::from_formula_with(1, base_int as u16, base_wis as u16, rules).max);
+    let mut current_stamina = class
+        .starting_stamina
+        .unwrap_or(Stamina::from_formula_with(1, base_str as u16, base_dex as u16, rules).max);
+
+    let avg_gain = |lo: Option<u8>, hi: Option<u8>, fallback: u16, bonus: i32, floor: i32| -> u16 {
+        let base = match (lo, hi) {
+            (Some(a), Some(b)) => (a as i32 + b as i32) / 2,
+            (Some(a), None) => a as i32,
+            (None, Some(b)) => b as i32,
+            (None, None) => fallback as i32,
+        };
+        (base + bonus).max(floor) as u16
+    };
 
     for level in 1..=end_level {
         if level > 1 {
-            let hp_gain = (hit_die as i32 + con_mod).max(1);
+            let hp_gain =
+                if accumulative && (class.hp_gain_min.is_some() || class.hp_gain_max.is_some()) {
+                    avg_gain(
+                        class.hp_gain_min,
+                        class.hp_gain_max,
+                        hit_die.max(1) as u16,
+                        con_mod,
+                        1,
+                    ) as i32
+                } else {
+                    (hit_die as i32 + con_mod).max(1)
+                };
             current_hp += hp_gain;
+            if accumulative {
+                current_mana = current_mana.saturating_add(avg_gain(
+                    class.mana_gain_min,
+                    class.mana_gain_max,
+                    rules.regen.mana_per_level,
+                    int_mod.max(wis_mod).max(0),
+                    0,
+                ));
+                current_stamina = current_stamina.saturating_add(avg_gain(
+                    class.stamina_gain_min,
+                    class.stamina_gain_max,
+                    rules.regen.stamina_per_level,
+                    str_mod.max(dex_mod).max(0),
+                    1,
+                ));
+            }
         }
 
         if level >= start_level {
-            let max_mana = Mana::from_formula_with(
-                level as u16,
-                base_int as u16,
-                base_wis as u16,
-                &registry.rules,
-            )
-            .max;
-            let max_stamina = Stamina::from_formula_with(
-                level as u16,
-                base_str as u16,
-                base_dex as u16,
-                &registry.rules,
-            )
-            .max;
+            let max_mana = if accumulative {
+                current_mana
+            } else {
+                Mana::from_formula_with(level as u16, base_int as u16, base_wis as u16, rules).max
+            };
+            let max_stamina = if accumulative {
+                current_stamina
+            } else {
+                Stamina::from_formula_with(level as u16, base_str as u16, base_dex as u16, rules)
+                    .max
+            };
 
             let combat_stats = class.calculate_combat_stats(level);
 
@@ -2237,6 +2301,7 @@ mod tests {
             appearance_bounds: AppearanceBounds::default(),
             age_default: 20,
             age_max: 100,
+            xp_multiplier: 1.0,
             unarmed_attack: None,
             params: HashMap::new(),
         };
@@ -2266,6 +2331,15 @@ mod tests {
             allowed_groups: vec![],
             default_skills: vec![],
             creation_points: 40,
+            hp_gain_min: None,
+            hp_gain_max: None,
+            mana_gain_min: None,
+            mana_gain_max: None,
+            stamina_gain_min: None,
+            stamina_gain_max: None,
+            starting_hp: None,
+            starting_mana: None,
+            starting_stamina: None,
         };
         registry.races.insert("human".to_string(), race);
         registry.classes.insert("warrior".to_string(), class);
@@ -2296,6 +2370,7 @@ mod tests {
             appearance_bounds: AppearanceBounds::default(),
             age_default: 20,
             age_max: 100,
+            xp_multiplier: 1.0,
             unarmed_attack: None,
             params: HashMap::new(),
         };
@@ -2337,6 +2412,15 @@ mod tests {
             allowed_groups: vec![],
             default_skills: vec![],
             creation_points: 40,
+            hp_gain_min: None,
+            hp_gain_max: None,
+            mana_gain_min: None,
+            mana_gain_max: None,
+            stamina_gain_min: None,
+            stamina_gain_max: None,
+            starting_hp: None,
+            starting_mana: None,
+            starting_stamina: None,
         };
         registry.races.insert("human".to_string(), race);
         registry.classes.insert("warrior".to_string(), class);
@@ -2405,6 +2489,7 @@ mod tests {
             appearance_bounds: AppearanceBounds::default(),
             age_default: 20,
             age_max: 100,
+            xp_multiplier: 1.0,
             unarmed_attack: None,
             params: HashMap::new(),
         };
@@ -2434,6 +2519,15 @@ mod tests {
             allowed_groups: vec![],
             default_skills: vec![],
             creation_points: 40,
+            hp_gain_min: None,
+            hp_gain_max: None,
+            mana_gain_min: None,
+            mana_gain_max: None,
+            stamina_gain_min: None,
+            stamina_gain_max: None,
+            starting_hp: None,
+            starting_mana: None,
+            starting_stamina: None,
         };
         let item = ItemTemplate {
             id: "sword".to_string(),
@@ -2549,6 +2643,7 @@ mod tests {
             exclude_weather: vec![],
             additional_weather: HashMap::new(),
             z: None,
+            sector: None,
             script: None,
             params: HashMap::new(),
         };
@@ -2570,6 +2665,7 @@ mod tests {
             exclude_weather: vec![],
             additional_weather: HashMap::new(),
             z: None,
+            sector: None,
             script: None,
             params: HashMap::new(),
         };
@@ -2771,6 +2867,7 @@ mod tests {
             appearance_bounds: AppearanceBounds::default(),
             age_default: 20,
             age_max: 100,
+            xp_multiplier: 1.0,
             unarmed_attack: None,
             params: HashMap::new(),
         };
@@ -2800,6 +2897,15 @@ mod tests {
             allowed_groups: vec![],
             default_skills: vec![],
             creation_points: 40,
+            hp_gain_min: None,
+            hp_gain_max: None,
+            mana_gain_min: None,
+            mana_gain_max: None,
+            stamina_gain_min: None,
+            stamina_gain_max: None,
+            starting_hp: None,
+            starting_mana: None,
+            starting_stamina: None,
         };
         let deity = DeityTemplate {
             id: "sol".to_string(),
@@ -2889,6 +2995,15 @@ mod tests {
             allowed_groups: vec![],
             default_skills: vec![],
             creation_points: 40,
+            hp_gain_min: None,
+            hp_gain_max: None,
+            mana_gain_min: None,
+            mana_gain_max: None,
+            stamina_gain_min: None,
+            stamina_gain_max: None,
+            starting_hp: None,
+            starting_mana: None,
+            starting_stamina: None,
         };
         registry.classes.insert("paladin".to_string(), class);
 
@@ -2959,11 +3074,11 @@ mod tests {
         assert!(res.contains("Player Death & Ghost Simulation: Level 10"));
         assert!(res.contains("Actual Penalty Applied**: -2000 XP"));
 
-        // High-XP cap check: level 10 -> floor L5 (12500), base_L10 (100000), max_loss = 87500.
-        // With 1_000_000 XP, 10% = 100_000, which core caps at 87_500 (not floored to 12_500!).
+        // High-XP cap check: in default build_scaled mode (1000 XP/lvl), level 10 -> floor L5,
+        // max_loss = (9 - 4) * 1000 = 5000. With 1_000_000 XP, 10% = 100_000, capped at 5_000.
         let res_high = simulate_death_penalty(10, 1_000_000, false).unwrap();
         assert!(
-            res_high.contains("Actual Penalty Applied**: -87500 XP"),
+            res_high.contains("Actual Penalty Applied**: -5000 XP"),
             "got: {res_high}"
         );
     }
@@ -3105,6 +3220,7 @@ mod tests {
                 appearance_bounds: AppearanceBounds::default(),
                 age_default: 20,
                 age_max: 100,
+                xp_multiplier: 1.0,
                 unarmed_attack: None,
                 params: HashMap::new(),
             },
@@ -3137,6 +3253,15 @@ mod tests {
                 allowed_groups: vec!["combat".into(), "expensive".into()],
                 default_skills: vec![],
                 creation_points: 40,
+                hp_gain_min: None,
+                hp_gain_max: None,
+                mana_gain_min: None,
+                mana_gain_max: None,
+                stamina_gain_min: None,
+                stamina_gain_max: None,
+                starting_hp: None,
+                starting_mana: None,
+                starting_stamina: None,
             },
         );
 

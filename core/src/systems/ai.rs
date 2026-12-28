@@ -546,7 +546,12 @@ fn check_aggro(world: &mut World, entity: Entity, npc: &Npc) -> bool {
             false,
             target,
         );
-        if is_untargetable_state || is_immortal || !vis.can_see || vis.undetectable {
+        if is_untargetable_state
+            || is_immortal
+            || crate::systems::combat::has_reclaim_grace(world, target)
+            || !vis.can_see
+            || vis.undetectable
+        {
             continue;
         }
 

@@ -98,7 +98,7 @@ All `create_*`, `update_*`, and `delete_*` edits in Online Mode write/tombstone 
 - `list_classes` — Lists all class templates in the registry.
 - `list_races` — Lists all race templates.
 - `list_skills` — Lists all skill templates.
-- `list_skill_groups` — Lists all ROM 2.4 skill/spell group templates.
+- `list_skill_groups` — Lists all skill and spell group templates.
 - `list_stances` — Lists all stance templates.
 - `list_passives` — Lists all passive trait definitions.
 - `get_template_raw` — Returns the raw TOML content for any template category + ID.

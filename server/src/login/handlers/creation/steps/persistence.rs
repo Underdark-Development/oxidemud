@@ -379,9 +379,19 @@ async fn finalize_character(
                 )));
             }
         }
+        let rules = oxide_core::game_rules();
         let entity_id = oxide_data::insert_entity(conn_db, "player")?;
         oxide_data::save_player_component(conn_db, entity_id, account_id, None, screen_width)?;
-        oxide_data::save_practice_points(conn_db, entity_id, 0)?;
+        oxide_data::save_practice_points(
+            conn_db,
+            entity_id,
+            rules.progression.starting_practice_points as i64,
+        )?;
+        oxide_data::save_train_points(
+            conn_db,
+            entity_id,
+            rules.progression.starting_train_points as i64,
+        )?;
         oxide_data::save_attributes_component(
             conn_db,
             entity_id,
@@ -395,8 +405,18 @@ async fn finalize_character(
             },
         )?;
         oxide_data::save_health_component(conn_db, entity_id, hp, hp)?;
-        oxide_data::save_mana_component(conn_db, entity_id, mana.current as i32)?;
-        oxide_data::save_stamina_component(conn_db, entity_id, stamina.current as i32)?;
+        oxide_data::save_mana_component(
+            conn_db,
+            entity_id,
+            mana.current as i32,
+            Some(mana.max as i32),
+        )?;
+        oxide_data::save_stamina_component(
+            conn_db,
+            entity_id,
+            stamina.current as i32,
+            Some(stamina.max as i32),
+        )?;
         oxide_data::save_level_component(conn_db, entity_id, 1)?;
         oxide_data::save_experience_component(conn_db, entity_id, 0)?;
         oxide_data::save_combat_stats_component(
@@ -536,6 +556,7 @@ async fn finalize_character(
     let mut multiclass_info = oxide_core::MultiClassInfo::default();
     multiclass_info.add_class(class_id.clone(), 1, true);
 
+    let rules = oxide_core::game_rules();
     let _ = world.insert(
         player,
         (
@@ -547,7 +568,8 @@ async fn finalize_character(
             oxide_core::BankAccount::default(),
             Inventory::new(),
             Equipment::new(),
-            oxide_core::PracticePoints(0),
+            oxide_core::PracticePoints(rules.progression.starting_practice_points),
+            oxide_core::TrainPoints(rules.progression.starting_train_points),
             combat_stats,
             appearance,
             age_comp,
@@ -645,14 +667,19 @@ pub async fn load_character(
             .ok()
             .flatten()
             .unwrap_or(1);
-        let max =
+        let formula_max =
             Mana::from_formula(level as u16, attrs.intelligence as u16, attrs.wisdom as u16).max;
-        let current = oxide_data::load_mana_component(conn_db, entity_id)
+        let (current, max) = match oxide_data::load_mana_component(conn_db, entity_id)
             .ok()
             .flatten()
-            .unwrap_or(max as i32)
-            .min(max as i32)
-            .max(0) as u16;
+        {
+            Some((cur, Some(m))) => {
+                let max = m.max(0) as u16;
+                (cur.clamp(0, max as i32) as u16, max)
+            }
+            Some((cur, None)) => (cur.clamp(0, formula_max as i32) as u16, formula_max),
+            None => (formula_max, formula_max),
+        };
         Mana { current, max }
     };
 
@@ -661,14 +688,19 @@ pub async fn load_character(
             .ok()
             .flatten()
             .unwrap_or(1);
-        let max =
+        let formula_max =
             Stamina::from_formula(level as u16, attrs.strength as u16, attrs.dexterity as u16).max;
-        let current = oxide_data::load_stamina_component(conn_db, entity_id)
+        let (current, max) = match oxide_data::load_stamina_component(conn_db, entity_id)
             .ok()
             .flatten()
-            .unwrap_or(max as i32)
-            .min(max as i32)
-            .max(0) as u16;
+        {
+            Some((cur, Some(m))) => {
+                let max = m.max(0) as u16;
+                (cur.clamp(0, max as i32) as u16, max)
+            }
+            Some((cur, None)) => (cur.clamp(0, formula_max as i32) as u16, formula_max),
+            None => (formula_max, formula_max),
+        };
         Stamina { current, max }
     };
 
@@ -677,14 +709,24 @@ pub async fn load_character(
         .flatten()
         .is_none()
     {
-        let _ = oxide_data::save_mana_component(conn_db, entity_id, mana.current as i32);
+        let _ = oxide_data::save_mana_component(
+            conn_db,
+            entity_id,
+            mana.current as i32,
+            Some(mana.max as i32),
+        );
     }
     if oxide_data::load_stamina_component(conn_db, entity_id)
         .ok()
         .flatten()
         .is_none()
     {
-        let _ = oxide_data::save_stamina_component(conn_db, entity_id, stamina.current as i32);
+        let _ = oxide_data::save_stamina_component(
+            conn_db,
+            entity_id,
+            stamina.current as i32,
+            Some(stamina.max as i32),
+        );
     }
 
     let level = oxide_data::load_level_component(conn_db, entity_id)
@@ -718,6 +760,11 @@ pub async fn load_character(
         .unwrap_or_else(|| (None, 80));
 
     let practice_points = oxide_data::load_practice_points(conn_db, entity_id)
+        .ok()
+        .flatten()
+        .map(|p| p as u32)
+        .unwrap_or(0);
+    let train_points = oxide_data::load_train_points(conn_db, entity_id)
         .ok()
         .flatten()
         .map(|p| p as u32)
@@ -1080,6 +1127,7 @@ pub async fn load_character(
             inventory,
             equipment,
             PracticePoints(practice_points),
+            oxide_core::TrainPoints(train_points),
             combat_stats,
             appearance,
             LastActivity(std::time::Instant::now()),

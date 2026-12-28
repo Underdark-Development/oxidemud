@@ -223,6 +223,15 @@ mod tests {
             allowed_groups: vec![],
             default_skills: vec![],
             creation_points: 40,
+            hp_gain_min: None,
+            hp_gain_max: None,
+            mana_gain_min: None,
+            mana_gain_max: None,
+            stamina_gain_min: None,
+            stamina_gain_max: None,
+            starting_hp: None,
+            starting_mana: None,
+            starting_stamina: None,
         }
     }
 

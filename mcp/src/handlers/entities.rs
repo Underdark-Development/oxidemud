@@ -977,6 +977,7 @@ pub async fn create_race(
         appearance_bounds: oxide_core::templates::AppearanceBounds::default(),
         age_default: 20,
         age_max: 100,
+        xp_multiplier: 1.0,
         unarmed_attack: None,
         params: HashMap::new(),
     };
@@ -1050,6 +1051,15 @@ pub async fn create_class(
         allowed_groups: Vec::new(),
         default_skills: Vec::new(),
         creation_points: 40,
+        hp_gain_min: None,
+        hp_gain_max: None,
+        mana_gain_min: None,
+        mana_gain_max: None,
+        stamina_gain_min: None,
+        stamina_gain_max: None,
+        starting_hp: None,
+        starting_mana: None,
+        starting_stamina: None,
     };
     crate::crud::create(ctx, &p.id, "classes", "class", class).await
 }

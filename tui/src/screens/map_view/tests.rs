@@ -39,6 +39,7 @@ fn make_room(area: &str, id: &str, name: &str) -> RoomTemplate {
         exclude_weather: Vec::new(),
         additional_weather: HashMap::new(),
         z: None,
+        sector: None,
         script: None,
         params: HashMap::new(),
     }

@@ -729,10 +729,11 @@ pub fn save_mana_component(
     conn: &Connection,
     entity_id: i64,
     current: i32,
+    max: Option<i32>,
 ) -> Result<(), rusqlite::Error> {
     conn.execute(
-        "INSERT OR REPLACE INTO components_mana (entity_id, current) VALUES (?1, ?2)",
-        params![entity_id, current],
+        "INSERT OR REPLACE INTO components_mana (entity_id, current, max) VALUES (?1, ?2, ?3)",
+        params![entity_id, current, max],
     )?;
     Ok(())
 }
@@ -740,11 +741,11 @@ pub fn save_mana_component(
 pub fn load_mana_component(
     conn: &Connection,
     entity_id: i64,
-) -> Result<Option<i32>, rusqlite::Error> {
-    let mut stmt = conn.prepare("SELECT current FROM components_mana WHERE entity_id = ?1")?;
+) -> Result<Option<(i32, Option<i32>)>, rusqlite::Error> {
+    let mut stmt = conn.prepare("SELECT current, max FROM components_mana WHERE entity_id = ?1")?;
     let mut rows = stmt.query(params![entity_id])?;
     match rows.next()? {
-        Some(row) => Ok(Some(row.get(0)?)),
+        Some(row) => Ok(Some((row.get(0)?, row.get(1)?))),
         None => Ok(None),
     }
 }
@@ -753,10 +754,11 @@ pub fn save_stamina_component(
     conn: &Connection,
     entity_id: i64,
     current: i32,
+    max: Option<i32>,
 ) -> Result<(), rusqlite::Error> {
     conn.execute(
-        "INSERT OR REPLACE INTO components_stamina (entity_id, current) VALUES (?1, ?2)",
-        params![entity_id, current],
+        "INSERT OR REPLACE INTO components_stamina (entity_id, current, max) VALUES (?1, ?2, ?3)",
+        params![entity_id, current, max],
     )?;
     Ok(())
 }
@@ -764,11 +766,12 @@ pub fn save_stamina_component(
 pub fn load_stamina_component(
     conn: &Connection,
     entity_id: i64,
-) -> Result<Option<i32>, rusqlite::Error> {
-    let mut stmt = conn.prepare("SELECT current FROM components_stamina WHERE entity_id = ?1")?;
+) -> Result<Option<(i32, Option<i32>)>, rusqlite::Error> {
+    let mut stmt =
+        conn.prepare("SELECT current, max FROM components_stamina WHERE entity_id = ?1")?;
     let mut rows = stmt.query(params![entity_id])?;
     match rows.next()? {
-        Some(row) => Ok(Some(row.get(0)?)),
+        Some(row) => Ok(Some((row.get(0)?, row.get(1)?))),
         None => Ok(None),
     }
 }
@@ -1029,6 +1032,31 @@ pub fn load_practice_points(
 ) -> Result<Option<i64>, rusqlite::Error> {
     let mut stmt =
         conn.prepare("SELECT points FROM components_practice_points WHERE entity_id = ?1")?;
+    let mut rows = stmt.query(params![entity_id])?;
+    match rows.next()? {
+        Some(row) => Ok(Some(row.get(0)?)),
+        None => Ok(None),
+    }
+}
+
+pub fn save_train_points(
+    conn: &Connection,
+    entity_id: i64,
+    points: i64,
+) -> Result<(), rusqlite::Error> {
+    conn.execute(
+        "INSERT OR REPLACE INTO components_train_points (entity_id, points) VALUES (?1, ?2)",
+        params![entity_id, points],
+    )?;
+    Ok(())
+}
+
+pub fn load_train_points(
+    conn: &Connection,
+    entity_id: i64,
+) -> Result<Option<i64>, rusqlite::Error> {
+    let mut stmt =
+        conn.prepare("SELECT points FROM components_train_points WHERE entity_id = ?1")?;
     let mut rows = stmt.query(params![entity_id])?;
     match rows.next()? {
         Some(row) => Ok(Some(row.get(0)?)),
@@ -2675,6 +2703,26 @@ mod tests {
         save_practice_points(&conn, eid, 42).unwrap();
         let points = load_practice_points(&conn, eid).unwrap().unwrap();
         assert_eq!(points, 42);
+    }
+
+    #[test]
+    fn test_save_and_load_train_points_and_pool_max() {
+        let conn = setup();
+        let eid = insert_entity(&conn, "player").unwrap();
+        save_train_points(&conn, eid, 7).unwrap();
+        assert_eq!(load_train_points(&conn, eid).unwrap(), Some(7));
+
+        save_mana_component(&conn, eid, 25, Some(120)).unwrap();
+        assert_eq!(
+            load_mana_component(&conn, eid).unwrap(),
+            Some((25, Some(120)))
+        );
+
+        save_stamina_component(&conn, eid, 40, None).unwrap();
+        assert_eq!(
+            load_stamina_component(&conn, eid).unwrap(),
+            Some((40, None))
+        );
     }
 
     #[test]

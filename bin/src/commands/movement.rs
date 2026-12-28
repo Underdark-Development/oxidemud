@@ -1129,16 +1129,35 @@ pub fn move_player(
         }
     };
 
+    let is_ghost = super::common::is_player_ghost(world, entity);
+    let is_staff = core::util::effective_access_level(world, entity) >= core::AccessLevel::Immortal;
+    let rules = core::game_rules();
+
     if let Ok(mut q) = world.query_one::<&RoomExits>(room) {
         if let Some(exits) = q.get() {
             if let Some(exit) = exits.0.iter().find(|e| e.direction == direction) {
-                if exit.is_closed() {
-                    conn.send_line("That exit is closed.");
-                    return;
-                }
-                if exit.is_locked() {
-                    conn.send_line("That exit is locked.");
-                    return;
+                let is_closed = exit.is_closed();
+                let is_locked = exit.is_locked();
+                if is_closed || is_locked {
+                    let ghost_pass = is_ghost
+                        && match rules.death.ghost_pass_doors.as_str() {
+                            "all" => true,
+                            "closed" => !is_locked,
+                            _ => false,
+                        };
+                    if ghost_pass {
+                        if is_closed {
+                            conn.send_line("You drift effortlessly through the closed door.");
+                        } else {
+                            conn.send_line("You drift effortlessly through the locked door.");
+                        }
+                    } else if is_closed {
+                        conn.send_line("That exit is closed.");
+                        return;
+                    } else {
+                        conn.send_line("That exit is locked.");
+                        return;
+                    }
                 }
             }
         }
@@ -1149,6 +1168,44 @@ pub fn move_player(
     if core::is_void_room(world, dest) {
         conn.send_line("You cannot do that right now");
         return;
+    }
+
+    if rules.world.movement_stamina_enabled && !is_ghost && !is_staff {
+        let sector_cost = world
+            .query_one::<&core::Room>(dest)
+            .ok()
+            .and_then(|mut q| {
+                q.get().and_then(|r| {
+                    r.sector.as_deref().and_then(|s| {
+                        rules
+                            .world
+                            .sector_move_costs
+                            .get(&s.to_ascii_lowercase())
+                            .copied()
+                    })
+                })
+            })
+            .unwrap_or(rules.world.default_move_stamina_cost);
+        if sector_cost > 0 {
+            let has_stamina =
+                world
+                    .query_one::<&mut core::Stamina>(entity)
+                    .ok()
+                    .and_then(|mut q| {
+                        q.get().map(|stam| {
+                            if stam.current < sector_cost {
+                                false
+                            } else {
+                                stam.current = stam.current.saturating_sub(sector_cost);
+                                true
+                            }
+                        })
+                    });
+            if has_stamina == Some(false) {
+                conn.send_line("You are too exhausted to move.");
+                return;
+            }
+        }
     }
 
     if core::break_stealth_on_move(world, entity) {
@@ -2346,25 +2403,67 @@ pub fn cmd_recall(
         return;
     }
 
-    // 50% stamina cost
-    if let Ok(mut q_stam) = world.query_one::<&mut core::Stamina>(entity) {
-        if let Some(stam) = q_stam.get() {
-            let pct = core::game_rules()
-                .world
-                .recall_stamina_cost_percent
-                .clamp(0.0, 1.0);
-            let cost = (stam.current as f32 * pct).round() as u16;
-            stam.current = stam.current.saturating_sub(cost);
-        }
-    }
-
-    // Disengage from combat if engaged or fleeing
     let in_combat = world
         .query_one::<&core::CombatState>(entity)
         .ok()
         .and_then(|mut q| q.get().cloned())
         .is_some_and(|cs| !matches!(cs, core::CombatState::NotInCombat));
 
+    let rules = core::game_rules();
+    let stamina_pct = rules.world.recall_stamina_cost_percent.clamp(0.0, 1.0);
+
+    // Built-in recall skill check and improve-by-use roll
+    if rules.world.recall_skill_check_enabled {
+        let rank = world
+            .query_one::<&core::LearnedSkills>(entity)
+            .ok()
+            .and_then(|mut q| q.get().map(|ls| ls.rank("recall")))
+            .filter(|&r| r > 0)
+            .unwrap_or(rules.world.recall_starting_rank);
+        let penalty = if in_combat {
+            rules.world.recall_combat_penalty
+        } else {
+            0
+        };
+        let target_chance = rank.saturating_sub(penalty).clamp(5, 100);
+        let roll: u16 = {
+            use std::hash::{BuildHasher, Hasher};
+            (std::collections::hash_map::RandomState::new()
+                .build_hasher()
+                .finish()
+                % 100) as u16
+                + 1
+        };
+        let succeeded = roll <= target_chance;
+        if let Some(new_rank) =
+            core::try_improve_skill_on_use(world, entity, core::builtin_recall_skill(), succeeded)
+        {
+            conn.send_line(&format!(
+                "{{cyan}}You have become better at Recall! ({new_rank}%){{/}}"
+            ));
+        }
+        if !succeeded {
+            if let Ok(mut q_stam) = world.query_one::<&mut core::Stamina>(entity) {
+                if let Some(stam) = q_stam.get() {
+                    let fail_cost = (stam.current as f32 * (stamina_pct * 0.5)).round() as u16;
+                    stam.current = stam.current.saturating_sub(fail_cost);
+                }
+            }
+            let _ = world.insert(entity, (core::Dirty,));
+            conn.send_line("You failed to recall!");
+            return;
+        }
+    }
+
+    // Stamina cost on recall
+    if let Ok(mut q_stam) = world.query_one::<&mut core::Stamina>(entity) {
+        if let Some(stam) = q_stam.get() {
+            let cost = (stam.current as f32 * stamina_pct).round() as u16;
+            stam.current = stam.current.saturating_sub(cost);
+        }
+    }
+
+    // Disengage from combat if engaged or fleeing
     if in_combat {
         core::systems::combat::transition_combat_state(
             world,
@@ -3108,6 +3207,9 @@ mod tests {
         world.insert(room_b, (core::RoomFlags(0),)).unwrap();
 
         // 7. Successful recall: consumes 50% stamina and moves player to room_a
+        let mut recall_skills = core::LearnedSkills::new();
+        recall_skills.set_rank("recall", 100);
+        world.insert(player, (recall_skills,)).unwrap();
         cmd_recall(&mut world, &mut conn, "recall", "", &registry);
         let lines = conn.take_lines();
         assert!(lines
@@ -3144,7 +3246,16 @@ mod tests {
             )
             .unwrap();
 
+        let _guard = init_test_templates();
+        oxide_server::update_templates(|reg| {
+            reg.rules.world.recall_skill_check_enabled = false;
+        })
+        .unwrap();
         cmd_recall(&mut world, &mut conn, "recall", "", &registry);
+        oxide_server::update_templates(|reg| {
+            reg.rules = core::GameRules::default();
+        })
+        .unwrap();
 
         let lines = conn.take_lines();
         assert!(lines
@@ -3166,8 +3277,17 @@ mod tests {
     fn test_recall_slash_shortcut_via_dispatch() {
         let (mut world, _void_room, room_a, room_b) = test_world();
         let (player, mut conn, registry) = test_player(&mut world, room_b);
+        let mut recall_skills = core::LearnedSkills::new();
+        recall_skills.set_rank("recall", 100);
         world
-            .insert(player, (core::RecallRoom(room_a), core::Stamina::new(100)))
+            .insert(
+                player,
+                (
+                    core::RecallRoom(room_a),
+                    core::Stamina::new(100),
+                    recall_skills,
+                ),
+            )
             .unwrap();
 
         let mut dispatch = oxide_server::CommandDispatch::new();
@@ -3222,10 +3342,13 @@ mod tests {
             .and_then(|mut q| q.get().cloned())
             .is_none());
 
+        let mut recall_skills = core::LearnedSkills::new();
+        recall_skills.set_rank("recall", 100);
         world
             .insert(
                 player,
                 (
+                    recall_skills,
                     core::RecallRoom(room_a),
                     core::PendingHaggle {
                         shop_id: "general_store".to_string(),
@@ -3249,6 +3372,54 @@ mod tests {
     }
 
     #[test]
+    fn test_phase2_sector_stamina_and_ghost_door_phasing() {
+        let (mut world, _void_room, room_a, room_b) = test_world();
+        world
+            .insert(
+                room_b,
+                (core::Room::new("High Peak", "Steep.").with_sector(Some("mountain".into())),),
+            )
+            .unwrap();
+        let (player, mut conn, registry) = test_player(&mut world, room_a);
+        world.insert(player, (core::Stamina::new(10),)).unwrap();
+
+        cmd_move(&mut world, &mut conn, "east", "", &registry);
+        assert_eq!(get_pos_room(&world, player), Some(room_b));
+        assert_eq!(
+            world
+                .query_one::<&core::Stamina>(player)
+                .unwrap()
+                .get()
+                .unwrap()
+                .current,
+            4
+        );
+
+        // Not enough stamina to enter mountain again (cost 6 > 4)
+        world
+            .insert(player, (core::Position::new(room_a),))
+            .unwrap();
+        let _ = conn.take_lines();
+        cmd_move(&mut world, &mut conn, "east", "", &registry);
+        assert_eq!(get_pos_room(&world, player), Some(room_a));
+        assert!(conn.take_lines().iter().any(|l| l.contains("exhausted")));
+
+        // Ghost phases through closed unlocked door (default ghost_pass_doors = "closed")
+        if let Ok(mut q) = world.query_one::<&mut core::RoomExits>(room_a) {
+            if let Some(exits) = q.get() {
+                for ex in &mut exits.0 {
+                    if ex.direction == Direction::East {
+                        ex.flags = core::EXIT_IS_DOOR | core::EXIT_IS_CLOSED;
+                    }
+                }
+            }
+        }
+        world.insert(player, (core::PlayerState::Dead,)).unwrap();
+        cmd_move(&mut world, &mut conn, "east", "", &registry);
+        assert_eq!(get_pos_room(&world, player), Some(room_b));
+    }
+
+    #[test]
     fn test_look_corpse_follow_gating_and_portal_follow() {
         let (mut world, _void_room, room_a, room_b) = test_world();
         let (leader, mut leader_conn, mut registry) = test_player(&mut world, room_a);
@@ -3265,6 +3436,7 @@ mod tests {
                 decay_secs: 300,
                 lootable_by: core::LootRule::Public,
                 faction_id: None,
+                death_xp_lost: 0,
             },
             core::Inventory::new(),
         ));
@@ -3467,10 +3639,15 @@ mod tests {
             .iter()
             .any(|l| l.contains("You cannot recall while casting.")));
 
+        let mut obs_recall = core::LearnedSkills::new();
+        obs_recall.set_rank("recall", 100);
         world
             .insert(
                 observer,
-                (core::PlayerState::Resting(core::RestState::Standing),),
+                (
+                    core::PlayerState::Resting(core::RestState::Standing),
+                    obs_recall,
+                ),
             )
             .unwrap();
         cmd_recall(&mut world, &mut obs_conn, "recall", "", &registry);

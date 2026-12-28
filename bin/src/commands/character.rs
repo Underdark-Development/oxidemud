@@ -107,6 +107,19 @@ pub fn register(server: &mut Server) {
         handler: cmd_faction,
     });
     server.register_command(Command {
+        name: "corpse",
+        aliases: &["locatecorpse"],
+        access: AccessLevel::Player,
+        topic: "Character",
+        help: CommandHelp {
+            short: "Locate your corpse and sense the direction to it",
+            body: Some(
+                "Usage:\n  corpse\nDisplays your corpse's room, remaining decay time, and spirit-sense direction.",
+            ),
+        },
+        handler: cmd_corpse,
+    });
+    server.register_command(Command {
         name: "recipes",
         aliases: &[],
         access: AccessLevel::Player,
@@ -457,6 +470,11 @@ pub fn cmd_score(
         .ok()
         .and_then(|mut q| q.get().copied())
         .unwrap_or(core::PracticePoints(0));
+    let train_pts = world
+        .query_one::<&core::TrainPoints>(entity)
+        .ok()
+        .and_then(|mut q| q.get().copied())
+        .unwrap_or(core::TrainPoints(0));
 
     let combat_stats = world
         .query_one::<&core::CombatStats>(entity)
@@ -636,7 +654,26 @@ pub fn cmd_score(
         .filter(|s| !s.is_empty());
 
     let xp_next = core::Experience::for_next_level(level.0);
-    let xp_to_next = xp.to_next_level(level.0);
+    let xp_to_next = {
+        let rules = core::game_rules();
+        let cp = world
+            .query_one::<&core::LearnedGroups>(entity)
+            .ok()
+            .and_then(|mut q| q.get().map(|lg| lg.creation_points))
+            .filter(|&c| c > 0)
+            .unwrap_or(rules.progression.base_creation_points);
+        let race_mult = world
+            .query_one::<&core::Race>(entity)
+            .ok()
+            .and_then(|mut q| q.get().map(|r| r.0.clone()))
+            .and_then(|rid| {
+                templates
+                    .as_ref()
+                    .and_then(|t| t.get_race(&rid).map(|r| r.xp_multiplier))
+            })
+            .unwrap_or(1.0);
+        xp.to_next_level_for_character(level.0, cp, race_mult, &rules)
+    };
 
     let mut badges = Vec::new();
     if eff_access >= AccessLevel::Builder {
@@ -694,7 +731,11 @@ pub fn cmd_score(
             format!("  Level:      {}", level.0),
             format!("  Experience: {} / {xp_next}", xp.0),
             format!("  To Next:    {xp_to_next}"),
-            format!("  Practice:   {}", practice_pts.0),
+            if core::game_rules().progression.separate_train_pool {
+                format!("  Trains: {}  Prac: {}", train_pts.0, practice_pts.0)
+            } else {
+                format!("  Practice:   {}", practice_pts.0)
+            },
             format!("  Status:     {status_display}"),
             format!("  Stance:     {stance_display}"),
         ];
@@ -834,7 +875,14 @@ pub fn cmd_score(
             "  Experience: {} / {xp_next} ({xp_to_next} to next)",
             xp.0
         ));
-        conn.send_line(&format!("  Practice:   {}", practice_pts.0));
+        if core::game_rules().progression.separate_train_pool {
+            conn.send_line(&format!(
+                "  Trains: {}  Prac: {}",
+                train_pts.0, practice_pts.0
+            ));
+        } else {
+            conn.send_line(&format!("  Practice:   {}", practice_pts.0));
+        }
 
         send_to_conn(conn, &rule);
         send_to_conn(conn, "{bold}Wealth & Inventory{/}");
@@ -1128,6 +1176,56 @@ pub fn cmd_gain(
         conn.send_line("You can't do that here. Seek out a trainer.");
         return;
     }
+
+    let rules = core::game_rules();
+    let separate_train = rules.progression.separate_train_pool;
+    let conv_rate = rules.progression.gain_convert_practices_per_train.max(1);
+    let trimmed = args.trim();
+    let lower = trimmed.to_ascii_lowercase();
+
+    let mut practice_pts = world
+        .query_one::<&core::PracticePoints>(entity)
+        .ok()
+        .and_then(|mut q| q.get().copied())
+        .unwrap_or_default();
+    let mut train_pts = world
+        .query_one::<&core::TrainPoints>(entity)
+        .ok()
+        .and_then(|mut q| q.get().copied())
+        .unwrap_or_default();
+
+    if separate_train && lower == "convert" {
+        if practice_pts.0 < conv_rate {
+            conn.send_line(&format!(
+                "Converting practices to a train costs {conv_rate} practice point(s), but you only have {}.",
+                practice_pts.0
+            ));
+            return;
+        }
+        practice_pts.0 -= conv_rate;
+        train_pts.0 = train_pts.0.saturating_add(1);
+        let _ = world.insert(entity, (practice_pts, train_pts, core::Dirty));
+        conn.send_line(&format!(
+            "You convert {conv_rate} practice point(s) into 1 training point. (Trains: {}, Practices: {})",
+            train_pts.0, practice_pts.0
+        ));
+        return;
+    }
+    if separate_train && lower == "revert" {
+        if train_pts.0 < 1 {
+            conn.send_line("You have no training points to revert.");
+            return;
+        }
+        train_pts.0 -= 1;
+        practice_pts.0 = practice_pts.0.saturating_add(conv_rate);
+        let _ = world.insert(entity, (practice_pts, train_pts, core::Dirty));
+        conn.send_line(&format!(
+            "You convert 1 training point into {conv_rate} practice point(s). (Trains: {}, Practices: {})",
+            train_pts.0, practice_pts.0
+        ));
+        return;
+    }
+
     let class_id = match world
         .query_one::<&core::Class>(entity)
         .ok()
@@ -1153,26 +1251,42 @@ pub fn cmd_gain(
         .ok()
         .and_then(|mut q| q.get().cloned())
         .unwrap_or_default();
-    let mut practice_pts = world
-        .query_one::<&core::PracticePoints>(entity)
-        .ok()
-        .and_then(|mut q| q.get().copied())
-        .unwrap_or_default();
     let level = world
         .query_one::<&core::Level>(entity)
         .ok()
         .and_then(|mut q| q.get().map(|l| l.0))
         .unwrap_or(1);
 
-    let trimmed = args.trim();
-    let lower = trimmed.to_ascii_lowercase();
+    let pool_label = if separate_train {
+        "training"
+    } else {
+        "practice"
+    };
+    let avail_pts = if separate_train {
+        train_pts.0
+    } else {
+        practice_pts.0
+    };
 
     if lower.is_empty() || lower == "list" {
         conn.send_line("");
-        conn.send_line(&format!(
-            "--- Available to Gain (Practice points: {}) ---",
-            practice_pts.0
-        ));
+        if separate_train {
+            conn.send_line(&format!(
+                "--- Available to Gain (Trains: {}, Practices: {}) ---",
+                train_pts.0, practice_pts.0
+            ));
+            conn.send_line(&format!(
+                "  gain convert — convert {conv_rate} practice(s) into 1 train"
+            ));
+            conn.send_line(&format!(
+                "  gain revert  — convert 1 train into {conv_rate} practice(s)"
+            ));
+        } else {
+            conn.send_line(&format!(
+                "--- Available to Gain (Practice points: {}) ---",
+                practice_pts.0
+            ));
+        }
         let mut shown = false;
         let available_groups: Vec<_> = class
             .allowed_groups
@@ -1267,14 +1381,19 @@ pub fn cmd_gain(
             .and_then(|g| g.cp_cost_for_class(&class_id))
             .unwrap_or(1)
             .max(1) as u32;
-        if practice_pts.0 < cost {
+        if avail_pts < cost {
             conn.send_line(&format!(
-                "Learning '{gid}' costs {cost} practice point(s), but you only have {}.",
-                practice_pts.0
+                "Learning '{gid}' costs {cost} {pool_label} point(s), but you only have {avail_pts}."
             ));
             return;
         }
-        practice_pts.0 -= cost;
+        let remaining = if separate_train {
+            train_pts.0 -= cost;
+            train_pts.0
+        } else {
+            practice_pts.0 -= cost;
+            practice_pts.0
+        };
         learned_groups.add_group(gid.clone());
         let mut learned_skills = world
             .query_one::<&core::LearnedSkills>(entity)
@@ -1290,15 +1409,20 @@ pub fn cmd_gain(
         );
         let _ = world.insert(
             entity,
-            (learned_groups, learned_skills, practice_pts, core::Dirty),
+            (
+                learned_groups,
+                learned_skills,
+                practice_pts,
+                train_pts,
+                core::Dirty,
+            ),
         );
         let gname = templates
             .get_skill_group(&gid)
             .map(|g| g.name.as_str())
             .unwrap_or(&gid);
         conn.send_line(&format!(
-            "You gain the '{gname}' group for {cost} practice point(s). ({} remaining)",
-            practice_pts.0
+            "You gain the '{gname}' group for {cost} {pool_label} point(s). ({remaining} remaining)"
         ));
         if !unlocked.is_empty() {
             let names: Vec<String> = unlocked
@@ -1330,14 +1454,19 @@ pub fn cmd_gain(
             .and_then(|s| s.cp_cost_for_class(&class_id))
             .unwrap_or(1)
             .max(1) as u32;
-        if practice_pts.0 < cost {
+        if avail_pts < cost {
             conn.send_line(&format!(
-                "Learning '{sid}' costs {cost} practice point(s), but you only have {}.",
-                practice_pts.0
+                "Learning '{sid}' costs {cost} {pool_label} point(s), but you only have {avail_pts}."
             ));
             return;
         }
-        practice_pts.0 -= cost;
+        let remaining = if separate_train {
+            train_pts.0 -= cost;
+            train_pts.0
+        } else {
+            practice_pts.0 -= cost;
+            practice_pts.0
+        };
         learned_groups.add_standalone(sid.clone());
         let mut learned_skills = world
             .query_one::<&core::LearnedSkills>(entity)
@@ -1353,15 +1482,20 @@ pub fn cmd_gain(
         );
         let _ = world.insert(
             entity,
-            (learned_groups, learned_skills, practice_pts, core::Dirty),
+            (
+                learned_groups,
+                learned_skills,
+                practice_pts,
+                train_pts,
+                core::Dirty,
+            ),
         );
         let sname = templates
             .get_skill(&sid)
             .map(|s| s.name.as_str())
             .unwrap_or(&sid);
         conn.send_line(&format!(
-            "You learn '{sname}' for {cost} practice point(s). ({} remaining)",
-            practice_pts.0
+            "You learn '{sname}' for {cost} {pool_label} point(s). ({remaining} remaining)"
         ));
         if !unlocked.is_empty() {
             conn.send_line(&format!("'{sname}' is now available to practice."));
@@ -1453,7 +1587,7 @@ pub fn cmd_practice(
                 let max_rank = def
                     .map(|d| d.max_rank)
                     .unwrap_or(skill_rules.max_skill_rank);
-                let practice_cap = skill_rules.rom_practice_cap.min(max_rank);
+                let practice_cap = skill_rules.practice_cap.min(max_rank);
                 let name = def.map(|d| d.name.as_str()).unwrap_or(id.as_str());
                 conn.send_line(&format!(
                     "  {:<22} {:>3}% / {:>3}% (max {:>3}%)",
@@ -1469,7 +1603,7 @@ pub fn cmd_practice(
         }
         conn.send_line("");
         if rom_mode {
-            let cap = core::game_rules().skills.rom_practice_cap;
+            let cap = core::game_rules().skills.practice_cap;
             conn.send_line(&format!(
                 "  Use 'practice <skill|spell>' at a trainer (up to {cap}%)."
             ));
@@ -1575,7 +1709,7 @@ pub fn cmd_practice(
         let max_rank = skill_def
             .map(|d| d.max_rank)
             .unwrap_or(skill_rules.max_skill_rank);
-        let practice_cap = skill_rules.rom_practice_cap.min(max_rank);
+        let practice_cap = skill_rules.practice_cap.min(max_rank);
         if current_rank >= practice_cap {
             conn.send_line(&format!(
                 "You are already learned at '{skill_id}' ({current_rank}%). You must improve it further through use."
@@ -1666,19 +1800,25 @@ pub fn cmd_train(
         }
     };
 
-    let mut practice_pts = match world.query_one::<&mut core::PracticePoints>(entity) {
-        Ok(mut q) => match q.get() {
-            Some(p) => *p,
-            None => {
-                conn.send_line("You have no practice points.");
-                return;
-            }
-        },
-        Err(_) => {
-            conn.send_line("You have no practice points.");
-            return;
-        }
-    };
+    let rules = core::game_rules();
+    let separate_train = rules.progression.separate_train_pool;
+    let prog_rules = &rules.progression;
+    let prime_cost = prog_rules.train_prime_cost;
+    let non_prime_cost = prog_rules.train_non_prime_cost;
+    let attr_max = prog_rules.attribute_max;
+    let train_attr_cost = prog_rules.train_attribute_cost;
+    let accumulative = prog_rules.resource_growth_mode == "accumulative";
+
+    let mut practice_pts = world
+        .query_one::<&core::PracticePoints>(entity)
+        .ok()
+        .and_then(|mut q| q.get().copied())
+        .unwrap_or_default();
+    let mut train_pts = world
+        .query_one::<&core::TrainPoints>(entity)
+        .ok()
+        .and_then(|mut q| q.get().copied())
+        .unwrap_or_default();
 
     let class_id = world
         .query_one::<&core::Class>(entity)
@@ -1687,12 +1827,10 @@ pub fn cmd_train(
 
     let templates = oxide_server::get_templates();
 
-    let prog_rules = &core::game_rules().progression;
-    let prime_cost = prog_rules.train_prime_cost;
-    let non_prime_cost = prog_rules.train_non_prime_cost;
-    let attr_max = prog_rules.attribute_max;
-
     let get_attr_cost = |attr_name: &str| -> u32 {
+        if separate_train {
+            return train_attr_cost;
+        }
         if let (Some(c_id), Some(t)) = (&class_id, &templates) {
             if let Some(class_template) = t.get_class(c_id) {
                 let c = &class_template.attribute_mods;
@@ -1727,54 +1865,81 @@ pub fn cmd_train(
     if args.is_empty() {
         conn.send_line("");
         conn.send_line("--- Attribute Training ---");
-        conn.send_line(&format!("Practice points: {}", practice_pts.0));
+        if separate_train {
+            conn.send_line(&format!("Training points: {}", train_pts.0));
+        } else {
+            conn.send_line(&format!("Practice points: {}", practice_pts.0));
+        }
         conn.send_line("");
         conn.send_line("Attributes:");
         conn.send_line(&format!(
-            "  Strength:     {} (cost: {} pts)",
+            "  Strength:     {} (cost: {} pt(s))",
             attrs.strength,
             get_attr_cost("strength")
         ));
         conn.send_line(&format!(
-            "  Dexterity:    {} (cost: {} pts)",
+            "  Dexterity:    {} (cost: {} pt(s))",
             attrs.dexterity,
             get_attr_cost("dexterity")
         ));
         conn.send_line(&format!(
-            "  Intelligence: {} (cost: {} pts)",
+            "  Intelligence: {} (cost: {} pt(s))",
             attrs.intelligence,
             get_attr_cost("intelligence")
         ));
         conn.send_line(&format!(
-            "  Wisdom:       {} (cost: {} pts)",
+            "  Wisdom:       {} (cost: {} pt(s))",
             attrs.wisdom,
             get_attr_cost("wisdom")
         ));
         conn.send_line(&format!(
-            "  Constitution: {} (cost: {} pts)",
+            "  Constitution: {} (cost: {} pt(s))",
             attrs.constitution,
             get_attr_cost("constitution")
         ));
         conn.send_line(&format!(
-            "  Charisma:     {} (cost: {} pts)",
+            "  Charisma:     {} (cost: {} pt(s))",
             attrs.charisma,
             get_attr_cost("charisma")
         ));
+        if separate_train {
+            conn.send_line("");
+            conn.send_line("Pools (1 train each):");
+            conn.send_line(&format!("  hp:      +{} max HP", prog_rules.train_hp_gain));
+            conn.send_line(&format!(
+                "  mana:    +{} max Mana",
+                prog_rules.train_mana_gain
+            ));
+            conn.send_line(&format!(
+                "  stamina: +{} max Stamina",
+                prog_rules.train_stamina_gain
+            ));
+        }
         conn.send_line("");
         return;
     }
 
     let input = args.to_lowercase();
-    let (target_attr, attr_name_cap) = match input.as_str() {
-        "str" | "strength" => ("strength", "Strength"),
-        "dex" | "dexterity" => ("dexterity", "Dexterity"),
-        "int" | "intelligence" => ("intelligence", "Intelligence"),
-        "wis" | "wisdom" => ("wisdom", "Wisdom"),
-        "con" | "constitution" => ("constitution", "Constitution"),
-        "cha" | "charisma" => ("charisma", "Charisma"),
-        _ => {
-            conn.send_line("Invalid attribute. Choose from: Strength, Dexterity, Intelligence, Wisdom, Constitution, Charisma.");
-            return;
+    let is_pool_train =
+        separate_train && matches!(input.as_str(), "hp" | "mana" | "stamina" | "move" | "moves");
+    let (target_attr, attr_name_cap) = if is_pool_train {
+        (input.as_str(), "")
+    } else {
+        match input.as_str() {
+            "str" | "strength" => ("strength", "Strength"),
+            "dex" | "dexterity" => ("dexterity", "Dexterity"),
+            "int" | "intelligence" => ("intelligence", "Intelligence"),
+            "wis" | "wisdom" => ("wisdom", "Wisdom"),
+            "con" | "constitution" => ("constitution", "Constitution"),
+            "cha" | "charisma" => ("charisma", "Charisma"),
+            _ => {
+                if separate_train {
+                    conn.send_line("Invalid training target. Choose from: str, dex, int, wis, con, cha, hp, mana, stamina.");
+                } else {
+                    conn.send_line("Invalid attribute. Choose from: Strength, Dexterity, Intelligence, Wisdom, Constitution, Charisma.");
+                }
+                return;
+            }
         }
     };
 
@@ -1819,6 +1984,63 @@ pub fn cmd_train(
         return;
     }
 
+    if is_pool_train {
+        let cost = 1u32;
+        if train_pts.0 < cost {
+            conn.send_line(&format!(
+                "Training {target_attr} costs {cost} training point, but you only have {}.",
+                train_pts.0
+            ));
+            return;
+        }
+        train_pts.0 -= cost;
+        match target_attr {
+            "hp" => {
+                let gain = prog_rules.train_hp_gain;
+                if let Ok(mut q) = world.query_one::<&mut core::Health>(entity) {
+                    if let Some(hp) = q.get() {
+                        hp.max = hp.max.saturating_add(gain);
+                        hp.current = hp.current.saturating_add(gain).min(hp.max);
+                    }
+                }
+                let _ = world.insert(entity, (train_pts, core::Dirty));
+                conn.send_line(&format!(
+                    "Your maximum HP increases by {gain}! ({} training point(s) remaining)",
+                    train_pts.0
+                ));
+            }
+            "mana" => {
+                let gain = prog_rules.train_mana_gain;
+                if let Ok(mut q) = world.query_one::<&mut core::Mana>(entity) {
+                    if let Some(mana) = q.get() {
+                        mana.max = mana.max.saturating_add(gain);
+                        mana.current = mana.current.saturating_add(gain).min(mana.max);
+                    }
+                }
+                let _ = world.insert(entity, (train_pts, core::Dirty));
+                conn.send_line(&format!(
+                    "Your maximum Mana increases by {gain}! ({} training point(s) remaining)",
+                    train_pts.0
+                ));
+            }
+            _ => {
+                let gain = prog_rules.train_stamina_gain;
+                if let Ok(mut q) = world.query_one::<&mut core::Stamina>(entity) {
+                    if let Some(stam) = q.get() {
+                        stam.max = stam.max.saturating_add(gain);
+                        stam.current = stam.current.saturating_add(gain).min(stam.max);
+                    }
+                }
+                let _ = world.insert(entity, (train_pts, core::Dirty));
+                conn.send_line(&format!(
+                    "Your maximum Stamina increases by {gain}! ({} training point(s) remaining)",
+                    train_pts.0
+                ));
+            }
+        }
+        return;
+    }
+
     let current_val = match target_attr {
         "strength" => attrs.strength,
         "dexterity" => attrs.dexterity,
@@ -1838,15 +2060,28 @@ pub fn cmd_train(
     }
 
     let cost = get_attr_cost(target_attr);
-    if practice_pts.0 < cost {
-        conn.send_line(&format!(
-            "Training {} costs {} practice points, but you only have {}.",
-            attr_name_cap, cost, practice_pts.0
-        ));
-        return;
-    }
+    let remaining_after = if separate_train {
+        if train_pts.0 < cost {
+            conn.send_line(&format!(
+                "Training {} costs {} training point(s), but you only have {}.",
+                attr_name_cap, cost, train_pts.0
+            ));
+            return;
+        }
+        train_pts.0 -= cost;
+        train_pts.0
+    } else {
+        if practice_pts.0 < cost {
+            conn.send_line(&format!(
+                "Training {} costs {} practice points, but you only have {}.",
+                attr_name_cap, cost, practice_pts.0
+            ));
+            return;
+        }
+        practice_pts.0 -= cost;
+        practice_pts.0
+    };
 
-    practice_pts.0 -= cost;
     let new_val = current_val + 1;
     let old_con_mod = (attrs.constitution as i32 - 10) / 2;
     match target_attr {
@@ -1877,35 +2112,66 @@ pub fn cmd_train(
             }
         }
     } else if matches!(target_attr, "intelligence" | "wisdom") {
-        let formula_mana = core::Mana::from_formula(
-            u16::from(level),
-            u16::from(attrs.intelligence),
-            u16::from(attrs.wisdom),
-        );
-        if let Ok(mut q) = world.query_one::<&mut core::Mana>(entity) {
-            if let Some(mana) = q.get() {
-                mana.max = formula_mana.max;
-                mana.current = mana.current.min(mana.max);
+        if accumulative {
+            let delta = if target_attr == "intelligence" {
+                rules.regen.mana_int_mult
+            } else {
+                rules.regen.mana_wis_mult
+            };
+            if let Ok(mut q) = world.query_one::<&mut core::Mana>(entity) {
+                if let Some(mana) = q.get() {
+                    mana.max = mana.max.saturating_add(delta);
+                }
+            }
+        } else {
+            let formula_mana = core::Mana::from_formula(
+                u16::from(level),
+                u16::from(attrs.intelligence),
+                u16::from(attrs.wisdom),
+            );
+            if let Ok(mut q) = world.query_one::<&mut core::Mana>(entity) {
+                if let Some(mana) = q.get() {
+                    mana.max = formula_mana.max;
+                    mana.current = mana.current.min(mana.max);
+                }
             }
         }
     } else if matches!(target_attr, "strength" | "dexterity") {
-        let formula_stam = core::Stamina::from_formula(
-            u16::from(level),
-            u16::from(attrs.strength),
-            u16::from(attrs.dexterity),
-        );
-        if let Ok(mut q) = world.query_one::<&mut core::Stamina>(entity) {
-            if let Some(stamina) = q.get() {
-                stamina.max = formula_stam.max;
-                stamina.current = stamina.current.min(stamina.max);
+        if accumulative {
+            let delta = if target_attr == "strength" {
+                rules.regen.stamina_str_mult
+            } else {
+                rules.regen.stamina_dex_mult
+            };
+            if let Ok(mut q) = world.query_one::<&mut core::Stamina>(entity) {
+                if let Some(stamina) = q.get() {
+                    stamina.max = stamina.max.saturating_add(delta);
+                }
+            }
+        } else {
+            let formula_stam = core::Stamina::from_formula(
+                u16::from(level),
+                u16::from(attrs.strength),
+                u16::from(attrs.dexterity),
+            );
+            if let Ok(mut q) = world.query_one::<&mut core::Stamina>(entity) {
+                if let Some(stamina) = q.get() {
+                    stamina.max = formula_stam.max;
+                    stamina.current = stamina.current.min(stamina.max);
+                }
             }
         }
     }
 
-    let _ = world.insert(entity, (attrs, practice_pts, core::Dirty));
+    let _ = world.insert(entity, (attrs, practice_pts, train_pts, core::Dirty));
+    let pool_word = if separate_train {
+        "training"
+    } else {
+        "practice"
+    };
     conn.send_line(&format!(
-        "You train {} to {}. ({} practice points remaining)",
-        attr_name_cap, new_val, practice_pts.0
+        "You train {} to {}. ({} {} point(s) remaining)",
+        attr_name_cap, new_val, remaining_after, pool_word
     ));
 }
 
@@ -2485,12 +2751,22 @@ pub fn cmd_reclaim(
         .and_then(|mut q| q.get().map(|d| d.0));
 
     let corpse_entity = if let Some(room) = get_pos_room(world, entity) {
+        let mut eligible_rooms = vec![room];
+        if core::game_rules().death.reclaim_adjacent_room {
+            if let Ok(mut q) = world.query_one::<&core::RoomExits>(room) {
+                if let Some(exits) = q.get() {
+                    for ex in &exits.0 {
+                        eligible_rooms.push(ex.dest);
+                    }
+                }
+            }
+        }
         let mut found = None;
         let mut to_update = None;
         {
             let mut q = world.query::<(&core::Corpse, &core::Position)>();
             for (raw, (corpse, pos)) in q.iter() {
-                if pos.room == room {
+                if eligible_rooms.contains(&pos.room) {
                     let is_owner = corpse.owner == Some(entity)
                         || (player_db_id.is_some() && corpse.owner_db_id == player_db_id);
                     if is_owner {
@@ -2579,11 +2855,34 @@ pub fn cmd_reclaim(
         let _ = world.insert(entity, (core::Inventory(combined),));
     }
 
+    let death_rules = &core::game_rules().death;
+    let xp_lost = world
+        .query_one::<&core::Corpse>(corpse_entity)
+        .ok()
+        .and_then(|mut q| q.get().map(|c| c.death_xp_lost))
+        .unwrap_or(0);
+    let mut xp_refunded = 0u64;
+    if xp_lost > 0 && death_rules.reclaim_xp_refund_percent > 0.0 {
+        let refund = ((xp_lost as f64) * death_rules.reclaim_xp_refund_percent).round() as u64;
+        if refund > 0 {
+            if let Ok(mut q) = world.query_one::<&mut core::Experience>(entity) {
+                if let Some(xp) = q.get() {
+                    xp.0 = xp.0.saturating_add(refund);
+                    xp_refunded = refund;
+                }
+            }
+        }
+    }
+
     if let Ok(mut q) = world.query_one::<&mut core::Health>(entity) {
         if let Some(hp) = q.get() {
-            let pct = core::game_rules().death.reclaim_hp_percent;
+            let pct = death_rules.reclaim_hp_percent;
             hp.current = ((hp.max as f32 * pct).round() as i32).clamp(1, hp.max);
         }
+    }
+
+    if death_rules.reclaim_grace_secs > 0 {
+        core::apply_reclaim_grace(world, entity, death_rules.reclaim_grace_secs);
     }
 
     let _ = core::try_transition_player_state(world, entity, core::PlayerStateTrigger::Revive);
@@ -2592,6 +2891,17 @@ pub fn cmd_reclaim(
     let _ = world.despawn(corpse_entity);
 
     conn.send_line("You reclaim your body and return to the land of the living!");
+    if xp_refunded > 0 {
+        conn.send_line(&format!(
+            "You recover {xp_refunded} experience from your corpse."
+        ));
+    }
+    if death_rules.reclaim_grace_secs > 0 {
+        conn.send_line(&format!(
+            "A brief spirit grace shields you for {} second(s) until you act.",
+            death_rules.reclaim_grace_secs
+        ));
+    }
     if let Ok(mut name_q) = world.query_one::<&core::Name>(entity) {
         if let Some(name) = name_q.get() {
             if let Some(room) = get_pos_room(world, entity) {
@@ -2604,6 +2914,104 @@ pub fn cmd_reclaim(
                 );
             }
         }
+    }
+}
+
+/// Locate the player's active corpse, displaying room name, decay countdown,
+/// and a spirit-sense direction hint via bounded BFS over non-hidden exits.
+pub fn cmd_corpse(
+    world: &mut World,
+    conn: &mut dyn Connection,
+    _name: &str,
+    _args: &str,
+    _registry: &ConnectionRegistry,
+) {
+    let entity = match conn.entity() {
+        Some(e) => e,
+        None => return,
+    };
+    let player_db_id = world
+        .query_one::<&core::DbId>(entity)
+        .ok()
+        .and_then(|mut q| q.get().map(|d| d.0));
+    let mut found: Option<(core::Entity, core::Entity, u64)> = None;
+    {
+        let now = std::time::Instant::now();
+        let mut q = world.query::<(&core::Corpse, &core::Position)>();
+        for (raw, (corpse, pos)) in q.iter() {
+            let is_owner = corpse.owner == Some(entity)
+                || (player_db_id.is_some() && corpse.owner_db_id == player_db_id);
+            if is_owner {
+                let elapsed = now.duration_since(corpse.created_at).as_secs();
+                let remaining = corpse.decay_secs.saturating_sub(elapsed);
+                found = Some((raw, pos.room, remaining));
+                break;
+            }
+        }
+    }
+    let Some((_, corpse_room, remaining_secs)) = found else {
+        conn.send_line("You do not currently have a corpse in the world.");
+        return;
+    };
+    let room_name = world
+        .query_one::<&core::Room>(corpse_room)
+        .ok()
+        .and_then(|mut q| q.get().map(|r| r.name.clone()))
+        .unwrap_or_else(|| "an unknown place".to_string());
+    let mins = remaining_secs / 60;
+    let secs = remaining_secs % 60;
+    conn.send_line(&format!(
+        "Your corpse lies in {room_name} (decays in {mins}m {secs:02}s)."
+    ));
+
+    let Some(start_room) = get_pos_room(world, entity) else {
+        return;
+    };
+    if start_room == corpse_room {
+        conn.send_line("Your corpse is right here!");
+        return;
+    }
+
+    // Bounded BFS over non-hidden exits to compute first direction step.
+    use std::collections::{HashSet, VecDeque};
+    let mut visited = HashSet::new();
+    let mut queue: VecDeque<(core::Entity, &'static str, usize)> = VecDeque::new();
+    visited.insert(start_room);
+    if let Ok(mut q) = world.query_one::<&core::RoomExits>(start_room) {
+        if let Some(exits) = q.get() {
+            for ex in &exits.0 {
+                if !ex.is_hidden() && visited.insert(ex.dest) {
+                    queue.push_back((ex.dest, ex.direction.long_name(), 1));
+                }
+            }
+        }
+    }
+    let mut sense = None;
+    while let Some((curr, first_dir, dist)) = queue.pop_front() {
+        if curr == corpse_room {
+            sense = Some((first_dir, dist));
+            break;
+        }
+        if visited.len() >= 100 {
+            break;
+        }
+        if let Ok(mut q) = world.query_one::<&core::RoomExits>(curr) {
+            if let Some(exits) = q.get() {
+                for ex in &exits.0 {
+                    if !ex.is_hidden() && visited.insert(ex.dest) {
+                        queue.push_back((ex.dest, first_dir, dist + 1));
+                    }
+                }
+            }
+        }
+    }
+    if let Some((dir, dist)) = sense {
+        let noun = if dist == 1 { "room" } else { "rooms" };
+        conn.send_line(&format!(
+            "You sense your body to the {dir} ({dist} {noun} away)."
+        ));
+    } else {
+        conn.send_line("You cannot sense a direct path to your corpse from here.");
     }
 }
 
@@ -2671,17 +3079,48 @@ pub fn cmd_revive(
         return;
     }
 
+    let death_rules = &core::game_rules().death;
     if let Ok(mut q) = world.query_one::<&mut core::Health>(entity) {
         if let Some(hp) = q.get() {
-            let pct = core::game_rules().death.revive_hp_percent;
+            let pct = death_rules.revive_hp_percent;
             hp.current = ((hp.max as f32 * pct).round() as i32).clamp(1, hp.max);
         }
     }
 
+    if death_rules.revive_sickness_secs > 0 && death_rules.revive_sickness_penalty_percent > 0.0 {
+        core::apply_resurrection_sickness(
+            world,
+            entity,
+            death_rules.revive_sickness_secs,
+            death_rules.revive_sickness_penalty_percent,
+        );
+    }
+
+    let degraded = if death_rules.revive_extra_durability_loss_percent > 0.0 {
+        core::apply_equipment_durability_loss_percent(
+            world,
+            entity,
+            death_rules.revive_extra_durability_loss_percent,
+        )
+    } else {
+        0
+    };
+
     let _ = core::try_transition_player_state(world, entity, core::PlayerStateTrigger::Revive);
     let _ = world.insert(entity, (core::Dirty,));
 
-    conn.send_line("You pray at the altar and are restored to life! (Your equipment remains with your corpse.)");
+    conn.send_line("You pray at the altar and are restored to life!");
+    if death_rules.revive_sickness_secs > 0 && death_rules.revive_sickness_penalty_percent > 0.0 {
+        conn.send_line(&format!(
+            "Resurrection sickness weakens you for {} second(s).",
+            death_rules.revive_sickness_secs
+        ));
+    }
+    if degraded > 0 {
+        conn.send_line(&format!(
+            "The violent recall wears down {degraded} piece(s) of your equipment."
+        ));
+    }
     if let Ok(mut name_q) = world.query_one::<&core::Name>(entity) {
         if let Some(name) = name_q.get() {
             broadcast_to_room_except(
@@ -3956,7 +4395,10 @@ mod tests {
             charisma: 10,
         };
         world
-            .insert(player, (attrs, core::PracticePoints(10)))
+            .insert(
+                player,
+                (attrs, core::PracticePoints(10), core::TrainPoints(5)),
+            )
             .unwrap();
 
         cmd_train(&mut world, &mut conn, "train", "strength", &registry);
@@ -4030,7 +4472,10 @@ mod tests {
             ..Default::default()
         };
         world
-            .insert(player, (attrs, core::PracticePoints(10)))
+            .insert(
+                player,
+                (attrs, core::PracticePoints(10), core::TrainPoints(5)),
+            )
             .unwrap();
 
         cmd_train(&mut world, &mut conn, "train", "strength", &registry);
@@ -4182,6 +4627,7 @@ mod tests {
                 decay_secs: 1800,
                 lootable_by: core::LootRule::OwnerOnly,
                 faction_id: None,
+                death_xp_lost: 0,
             },
             Position::new(room_a),
             core::Name::new("corpse"),
@@ -4315,6 +4761,15 @@ mod tests {
                     allowed_groups: vec![],
                     default_skills: vec![],
                     creation_points: 40,
+                    hp_gain_min: None,
+                    hp_gain_max: None,
+                    mana_gain_min: None,
+                    mana_gain_max: None,
+                    stamina_gain_min: None,
+                    stamina_gain_max: None,
+                    starting_hp: None,
+                    starting_mana: None,
+                    starting_stamina: None,
                 },
             );
             reg.classes.insert(
@@ -4345,6 +4800,15 @@ mod tests {
                     allowed_groups: vec![],
                     default_skills: vec![],
                     creation_points: 40,
+                    hp_gain_min: None,
+                    hp_gain_max: None,
+                    mana_gain_min: None,
+                    mana_gain_max: None,
+                    stamina_gain_min: None,
+                    stamina_gain_max: None,
+                    starting_hp: None,
+                    starting_mana: None,
+                    starting_stamina: None,
                 },
             );
         })
@@ -4359,7 +4823,11 @@ mod tests {
         ));
         let _ = trainer;
 
-        // 1. Train with all-zero class mods costs 5 (not 3), and CON recalc increases max HP
+        // 1. In legacy single-pool mode, train with all-zero class mods costs 5 (not 3), and CON recalc increases max HP
+        oxide_server::update_templates(|reg| {
+            reg.rules.progression.separate_train_pool = false;
+        })
+        .unwrap();
         world
             .insert(
                 player,
@@ -4379,6 +4847,10 @@ mod tests {
             .unwrap();
         cmd_train(&mut world, &mut conn, "train", "con", &conn_reg);
         let _ = conn.take_lines();
+        oxide_server::update_templates(|reg| {
+            reg.rules = core::GameRules::default();
+        })
+        .unwrap();
         assert_eq!(
             world
                 .query_one::<&core::PracticePoints>(player)
@@ -4493,6 +4965,7 @@ mod tests {
                 decay_secs: 1800,
                 lootable_by: core::LootRule::OwnerOnly,
                 faction_id: None,
+                death_xp_lost: 0,
             },
             Position::new(room_a),
             core::Name::new("corpse"),
@@ -4901,6 +5374,15 @@ value = 10
                     allowed_groups: vec!["combat".into()],
                     default_skills: vec![],
                     creation_points: 40,
+                    hp_gain_min: None,
+                    hp_gain_max: None,
+                    mana_gain_min: None,
+                    mana_gain_max: None,
+                    stamina_gain_min: None,
+                    stamina_gain_max: None,
+                    starting_hp: None,
+                    starting_mana: None,
+                    starting_stamina: None,
                 },
             );
         })
@@ -4927,6 +5409,7 @@ value = 10
                     core::Level(1),
                     core::Attributes::new(10, 10, 18, 14, 12, 10),
                     core::PracticePoints(10),
+                    core::TrainPoints(10),
                     lg,
                     ls,
                 ),
@@ -4995,10 +5478,11 @@ value = 10
     fn test_phase1_game_rules_in_commands() {
         let _guard = init_test_templates();
         oxide_server::update_templates(|reg| {
+            reg.rules.progression.separate_train_pool = false;
             reg.rules.progression.attribute_max = 15;
             reg.rules.progression.train_non_prime_cost = 7;
             reg.rules.progression.multiclass_enabled = false;
-            reg.rules.skills.rom_practice_cap = 50;
+            reg.rules.skills.practice_cap = 50;
             reg.skills.insert(
                 "magic_missile".into(),
                 core::SkillDef::new(
@@ -5039,6 +5523,15 @@ value = 10
                     allowed_groups: vec!["combat".into()],
                     default_skills: vec![],
                     creation_points: 40,
+                    hp_gain_min: None,
+                    hp_gain_max: None,
+                    mana_gain_min: None,
+                    mana_gain_max: None,
+                    stamina_gain_min: None,
+                    stamina_gain_max: None,
+                    starting_hp: None,
+                    starting_mana: None,
+                    starting_stamina: None,
                 },
             );
         })
@@ -5121,5 +5614,194 @@ value = 10
             reg.rules = core::GameRules::default();
         })
         .unwrap();
+    }
+
+    #[test]
+    fn test_phase2_train_pools_gain_convert_corpse_reclaim_and_revive() {
+        let _guard = init_test_templates();
+        oxide_server::update_templates(|reg| {
+            reg.classes.insert(
+                "mage".into(),
+                oxide_core::templates::ClassTemplate {
+                    id: "mage".into(),
+                    name: "Mage".into(),
+                    description: "Caster.".into(),
+                    hit_die: 6,
+                    attribute_mods: oxide_core::templates::ClassAttributeMods::default(),
+                    bab: "poor".into(),
+                    fort_save: "poor".into(),
+                    ref_save: "poor".into(),
+                    will_save: "good".into(),
+                    allowed_races: vec![],
+                    allowed_alignments: vec![],
+                    auto_skills: vec![],
+                    skill_pool: vec![],
+                    starting_skill_slots: 0,
+                    starting_items: vec![],
+                    starting_gold: oxide_core::templates::WalletAmount::default(),
+                    deity_policy: oxide_core::templates::DeityPolicy::Any,
+                    params: std::collections::HashMap::new(),
+                    prestige: false,
+                    prestige_gate: None,
+                    base_groups: vec![],
+                    default_groups: vec![],
+                    allowed_groups: vec![],
+                    default_skills: vec![],
+                    creation_points: 40,
+                    hp_gain_min: None,
+                    hp_gain_max: None,
+                    mana_gain_min: None,
+                    mana_gain_max: None,
+                    stamina_gain_min: None,
+                    stamina_gain_max: None,
+                    starting_hp: None,
+                    starting_mana: None,
+                    starting_stamina: None,
+                },
+            );
+        })
+        .unwrap();
+        let (mut world, _void, room_a, room_b) = test_world();
+        let (player, mut conn, conn_reg) = test_player(&mut world, room_a);
+        let _trainer = world.spawn((
+            core::Position::new(room_a),
+            core::Trainer {
+                trainer_types: vec!["attributes".into()],
+            },
+        ));
+        world
+            .insert(
+                player,
+                (
+                    core::Class("mage".into()),
+                    core::Level(5),
+                    core::Attributes::new(10, 10, 12, 10, 10, 10),
+                    core::Health::new(100),
+                    core::Mana::new(50),
+                    core::Stamina::new(50),
+                    core::Experience(1000),
+                    core::PracticePoints(10),
+                    core::TrainPoints(3),
+                    core::Equipment::new(),
+                    core::Inventory::new(),
+                ),
+            )
+            .unwrap();
+
+        // train hp/mana/stamina
+        cmd_train(&mut world, &mut conn, "train", "hp", &conn_reg);
+        cmd_train(&mut world, &mut conn, "train", "mana", &conn_reg);
+        cmd_train(&mut world, &mut conn, "train", "stamina", &conn_reg);
+        assert_eq!(
+            world
+                .query_one::<&core::Health>(player)
+                .unwrap()
+                .get()
+                .unwrap()
+                .max,
+            110
+        );
+        assert_eq!(
+            world
+                .query_one::<&core::Mana>(player)
+                .unwrap()
+                .get()
+                .unwrap()
+                .max,
+            60
+        );
+        assert_eq!(
+            world
+                .query_one::<&core::Stamina>(player)
+                .unwrap()
+                .get()
+                .unwrap()
+                .max,
+            60
+        );
+        assert_eq!(
+            world
+                .query_one::<&core::TrainPoints>(player)
+                .unwrap()
+                .get()
+                .unwrap()
+                .0,
+            0
+        );
+
+        // gain convert (10 practices -> 1 train) & revert (1 train -> 10 practices)
+        cmd_gain(&mut world, &mut conn, "gain", "convert", &conn_reg);
+        assert_eq!(
+            world
+                .query_one::<&core::TrainPoints>(player)
+                .unwrap()
+                .get()
+                .unwrap()
+                .0,
+            1
+        );
+        assert_eq!(
+            world
+                .query_one::<&core::PracticePoints>(player)
+                .unwrap()
+                .get()
+                .unwrap()
+                .0,
+            0
+        );
+        cmd_gain(&mut world, &mut conn, "gain", "revert", &conn_reg);
+        assert_eq!(
+            world
+                .query_one::<&core::PracticePoints>(player)
+                .unwrap()
+                .get()
+                .unwrap()
+                .0,
+            10
+        );
+
+        // Corpse compass + adjacent-room reclaim + XP refund + spirit grace
+        world.insert(player, (core::PlayerState::Dead,)).unwrap();
+        let _corpse = world.spawn((
+            core::Position::new(room_b),
+            core::Name::new("Corpse of Tester"),
+            core::Corpse {
+                owner: Some(player),
+                owner_db_id: None,
+                created_at: std::time::Instant::now(),
+                decay_secs: 600,
+                lootable_by: core::LootRule::OwnerOnly,
+                faction_id: None,
+                death_xp_lost: 400,
+            },
+            core::Inventory::new(),
+            core::Equipment::new(),
+        ));
+        let _ = conn.take_lines();
+        cmd_corpse(&mut world, &mut conn, "corpse", "", &conn_reg);
+        let corpse_lines = conn.take_lines();
+        assert!(
+            corpse_lines
+                .iter()
+                .any(|l| l.contains("east") && l.contains("1 room away")),
+            "expected spirit compass, got: {corpse_lines:?}"
+        );
+        cmd_reclaim(&mut world, &mut conn, "reclaim", "", &conn_reg);
+        assert_eq!(
+            world
+                .query_one::<&core::Experience>(player)
+                .unwrap()
+                .get()
+                .unwrap()
+                .0,
+            1200
+        );
+        assert!(core::has_reclaim_grace(&world, player));
+
+        // Temple revive applies resurrection sickness
+        world.insert(player, (core::PlayerState::Dead,)).unwrap();
+        world.insert(room_a, (core::RoomAllowRevive,)).unwrap();
+        cmd_revive(&mut world, &mut conn, "revive", "", &conn_reg);
+        assert!(core::resurrection_sickness_penalty(&world, player) > 0.0);
     }
 }

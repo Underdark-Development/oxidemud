@@ -199,6 +199,27 @@ pub fn cmd_say(
         .unwrap_or(false);
 
     let speech = format_speech("green", args, is_ghost);
+    let garble_ghost_say = is_ghost && core::game_rules().death.ghost_speech_garble;
+    let garbled_speech = if garble_ghost_say {
+        let garbled: String = args
+            .chars()
+            .enumerate()
+            .map(|(i, ch)| {
+                if ch.is_ascii_alphabetic() {
+                    if i % 3 == 0 {
+                        'O'
+                    } else {
+                        'o'
+                    }
+                } else {
+                    ch
+                }
+            })
+            .collect();
+        format_speech("green", &garbled, true)
+    } else {
+        speech.clone()
+    };
 
     // Speaker message
     let speaker_msg = format!("You say, {speech}");
@@ -209,6 +230,17 @@ pub fn cmd_say(
     let room_parsed = core::format::parse_tags(&room_msg);
     let rendered = room_parsed.render(true, true);
     let bytes = format!("{}\r\n", rendered).into_bytes();
+
+    let garbled_room_bytes = format!(
+        "{}\r\n",
+        core::format::parse_tags(&format!("{name} says, {garbled_speech}")).render(true, true)
+    )
+    .into_bytes();
+    let garbled_someone_bytes = format!(
+        "{}\r\n",
+        core::format::parse_tags(&format!("Someone says, {garbled_speech}")).render(true, true)
+    )
+    .into_bytes();
 
     let someone_msg = format!("Someone says, {speech}");
     let someone_parsed = core::format::parse_tags(&someone_msg);
@@ -224,16 +256,31 @@ pub fn cmd_say(
         let obs_holylight = world
             .query_one::<&core::HolyLight>(obs_orig)
             .is_ok_and(|mut q| q.get().is_some());
+        let obs_is_ghost = super::common::is_player_ghost(world, other);
+        let hears_clear = !garble_ghost_say
+            || obs_is_ghost
+            || obs_holylight
+            || obs_access >= core::AccessLevel::Immortal;
         let vis = core::evaluate_visibility(world, Some(other), obs_access, obs_holylight, entity);
         match vis.action_broadcast {
             core::BroadcastVisibility::Named => {
                 if let Some(tx) = registry.sender(other) {
-                    let _ = tx.send(bytes.clone());
+                    let out = if hears_clear {
+                        bytes.clone()
+                    } else {
+                        garbled_room_bytes.clone()
+                    };
+                    let _ = tx.send(out);
                 }
             }
             core::BroadcastVisibility::AsSomeone => {
                 if let Some(tx) = registry.sender(other) {
-                    let _ = tx.send(someone_bytes.clone());
+                    let out = if hears_clear {
+                        someone_bytes.clone()
+                    } else {
+                        garbled_someone_bytes.clone()
+                    };
+                    let _ = tx.send(out);
                 }
             }
             core::BroadcastVisibility::Silent => {}

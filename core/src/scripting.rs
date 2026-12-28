@@ -44,6 +44,49 @@ pub trait ScriptingBridge: Send + Sync {
         world: &mut World,
     ) -> Result<(i32, DamageType), String>;
 
+    /// Execute a per-round combat hook returning bonus swings (clamped to `0..=4`).
+    fn execute_combat_round_hook(
+        &self,
+        attacker: Entity,
+        target: Entity,
+        world: &mut World,
+    ) -> Result<u8, String> {
+        let _ = attacker;
+        let _ = target;
+        let _ = world;
+        Ok(0)
+    }
+
+    /// Execute a regeneration tick hook allowing scripts to scale HP/Mana/Stamina gains.
+    fn execute_regen_tick_hook(
+        &self,
+        entity: Entity,
+        hp_gain: i32,
+        mana_gain: i32,
+        stamina_gain: i32,
+        world: &mut World,
+    ) -> Result<(i32, i32, i32), String> {
+        let _ = entity;
+        let _ = world;
+        Ok((hp_gain, mana_gain, stamina_gain))
+    }
+
+    /// Execute a shop price/haggle hook allowing scripts to adjust asking or sellback prices.
+    fn execute_haggle_hook(
+        &self,
+        buyer: Entity,
+        shopkeeper: Entity,
+        base_price: u64,
+        is_buying: bool,
+        world: &mut World,
+    ) -> Result<u64, String> {
+        let _ = buyer;
+        let _ = shopkeeper;
+        let _ = is_buying;
+        let _ = world;
+        Ok(base_price)
+    }
+
     /// Execute a custom AI script for an NPC entity.
     fn execute_mob_ai(
         &self,

@@ -1,6 +1,7 @@
 use oxide_core::{
     Alignment, Attributes, BankAccount, DbId, Description, Entity, Equipment, Experience, Health,
-    Inventory, LearnedSkills, Level, Player, Position, PracticePoints, RoomKey, Wallet, World,
+    Inventory, LearnedSkills, Level, Player, Position, PracticePoints, RoomKey, TrainPoints,
+    Wallet, World,
 };
 
 pub fn save_online_players(world: &mut World, db: &oxide_data::Database, force: bool) {
@@ -83,6 +84,10 @@ pub fn save_player_progress(
         .and_then(|mut q| q.get().cloned());
     let pp = world
         .query_one::<&PracticePoints>(player)
+        .ok()
+        .and_then(|mut q| q.get().copied());
+    let tp = world
+        .query_one::<&TrainPoints>(player)
         .ok()
         .and_then(|mut q| q.get().copied());
     let combat_stats = world
@@ -225,11 +230,21 @@ pub fn save_player_progress(
         }
 
         if let Some(ref mana) = mana {
-            oxide_data::save_mana_component(conn, db_id, mana.current as i32)?;
+            oxide_data::save_mana_component(
+                conn,
+                db_id,
+                mana.current as i32,
+                Some(mana.max as i32),
+            )?;
         }
 
         if let Some(ref stamina) = stamina {
-            oxide_data::save_stamina_component(conn, db_id, stamina.current as i32)?;
+            oxide_data::save_stamina_component(
+                conn,
+                db_id,
+                stamina.current as i32,
+                Some(stamina.max as i32),
+            )?;
         }
 
         if let Some(ref wallet) = wallet {
@@ -253,6 +268,10 @@ pub fn save_player_progress(
 
         if let Some(pp) = pp {
             oxide_data::save_practice_points(conn, db_id, pp.0 as i64)?;
+        }
+
+        if let Some(tp) = tp {
+            oxide_data::save_train_points(conn, db_id, tp.0 as i64)?;
         }
 
         if let Some(ref cs) = combat_stats {

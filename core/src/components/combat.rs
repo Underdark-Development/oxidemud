@@ -332,6 +332,7 @@ pub struct Corpse {
     pub decay_secs: u64,
     pub lootable_by: LootRule,
     pub faction_id: Option<String>,
+    pub death_xp_lost: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

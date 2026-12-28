@@ -163,6 +163,152 @@ impl ScriptingBridge for ScriptEngine {
         Ok((final_damage, final_type))
     }
 
+    fn execute_combat_round_hook(
+        &self,
+        attacker: Entity,
+        target: Entity,
+        world: &mut World,
+    ) -> Result<u8, String> {
+        let skill_scripts = collect_learned_skill_scripts(world, attacker);
+        if skill_scripts.is_empty() {
+            return Ok(0);
+        }
+        let _guard = push_script_context(attacker, Some(attacker), Some(target), world);
+        let mut bonus_swings: u8 = 0;
+
+        for script_path in skill_scripts {
+            if let Ok(ast) = self.get_ast(&script_path) {
+                let mut scope = Scope::new();
+                match self.engine.call_fn::<i64>(
+                    &mut scope,
+                    &ast,
+                    "on_combat_round",
+                    (attacker, target),
+                ) {
+                    Ok(extra) if extra > 0 => {
+                        bonus_swings = bonus_swings.saturating_add(extra.min(4) as u8).min(4);
+                    }
+                    Ok(_) => {}
+                    Err(e) => {
+                        let err_str = e.to_string();
+                        if !err_str.contains("Function not found") {
+                            log_script_error("on_combat_round", &script_path, &err_str);
+                            notify_script_error(attacker, &script_path, &err_str);
+                        }
+                    }
+                }
+            }
+        }
+
+        Ok(bonus_swings)
+    }
+
+    fn execute_regen_tick_hook(
+        &self,
+        entity: Entity,
+        hp_gain: i32,
+        mana_gain: i32,
+        stamina_gain: i32,
+        world: &mut World,
+    ) -> Result<(i32, i32, i32), String> {
+        let skill_scripts = collect_learned_skill_scripts(world, entity);
+        if skill_scripts.is_empty() {
+            return Ok((hp_gain, mana_gain, stamina_gain));
+        }
+        let _guard = push_script_context(entity, Some(entity), None, world);
+        let mut hp = hp_gain;
+        let mut mana = mana_gain;
+        let mut stamina = stamina_gain;
+
+        for script_path in skill_scripts {
+            if let Ok(ast) = self.get_ast(&script_path) {
+                let mut scope = Scope::new();
+                match self.engine.call_fn::<rhai::Dynamic>(
+                    &mut scope,
+                    &ast,
+                    "on_regen_tick",
+                    (entity, hp as i64, mana as i64, stamina as i64),
+                ) {
+                    Ok(val) => {
+                        if let Some(map) = val.clone().try_cast::<rhai::Map>() {
+                            if let Some(v) = map.get("hp").and_then(|d| d.as_int().ok()) {
+                                hp = v.max(0) as i32;
+                            }
+                            if let Some(v) = map.get("mana").and_then(|d| d.as_int().ok()) {
+                                mana = v.max(0) as i32;
+                            }
+                            if let Some(v) = map.get("stamina").and_then(|d| d.as_int().ok()) {
+                                stamina = v.max(0) as i32;
+                            }
+                        } else if let Some(arr) = val.try_cast::<rhai::Array>() {
+                            if arr.len() >= 3 {
+                                if let Ok(v) = arr[0].as_int() {
+                                    hp = v.max(0) as i32;
+                                }
+                                if let Ok(v) = arr[1].as_int() {
+                                    mana = v.max(0) as i32;
+                                }
+                                if let Ok(v) = arr[2].as_int() {
+                                    stamina = v.max(0) as i32;
+                                }
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        let err_str = e.to_string();
+                        if !err_str.contains("Function not found") {
+                            log_script_error("on_regen_tick", &script_path, &err_str);
+                            notify_script_error(entity, &script_path, &err_str);
+                        }
+                    }
+                }
+            }
+        }
+
+        Ok((hp, mana, stamina))
+    }
+
+    fn execute_haggle_hook(
+        &self,
+        buyer: Entity,
+        shopkeeper: Entity,
+        base_price: u64,
+        is_buying: bool,
+        world: &mut World,
+    ) -> Result<u64, String> {
+        let skill_scripts = collect_learned_skill_scripts(world, buyer);
+        if skill_scripts.is_empty() {
+            return Ok(base_price);
+        }
+        let _guard = push_script_context(buyer, Some(buyer), Some(shopkeeper), world);
+        let mut price = base_price;
+
+        for script_path in skill_scripts {
+            if let Ok(ast) = self.get_ast(&script_path) {
+                let mut scope = Scope::new();
+                match self.engine.call_fn::<i64>(
+                    &mut scope,
+                    &ast,
+                    "on_haggle",
+                    (buyer, shopkeeper, price as i64, is_buying),
+                ) {
+                    Ok(adj) => {
+                        price = adj.max(1) as u64;
+                    }
+                    Err(e) => {
+                        let err_str = e.to_string();
+                        if !err_str.contains("Function not found") {
+                            log_script_error("on_haggle", &script_path, &err_str);
+                            notify_script_error(buyer, &script_path, &err_str);
+                        }
+                    }
+                }
+            }
+        }
+
+        Ok(price)
+    }
+
     fn execute_mob_ai(
         &self,
         script: &str,

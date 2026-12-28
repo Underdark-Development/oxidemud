@@ -166,6 +166,7 @@ pub async fn create_area(ctx: &HandlerContext<'_>, params: Parameters<CreateArea
         exclude_weather: Vec::new(),
         additional_weather: HashMap::new(),
         z: None,
+        sector: None,
         script: None,
         params: HashMap::new(),
     };
@@ -424,6 +425,7 @@ pub async fn create_room(ctx: &HandlerContext<'_>, params: Parameters<CreateRoom
         exclude_weather: Vec::new(),
         additional_weather: HashMap::new(),
         z: None,
+        sector: p.sector,
         script: None,
         params: HashMap::new(),
     };
@@ -1242,6 +1244,7 @@ mod tests {
                 area_id: "town".to_string(),
                 room_id: "inn".to_string(),
                 name: "Inn".to_string(),
+                sector: None,
             }),
         )
         .await;

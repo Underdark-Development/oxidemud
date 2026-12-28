@@ -134,6 +134,7 @@ pub struct Room {
     pub name: String,
     pub description: String,
     pub script: Option<String>,
+    pub sector: Option<String>,
 }
 
 impl Room {
@@ -142,11 +143,17 @@ impl Room {
             name: name.into(),
             description: description.into(),
             script: None,
+            sector: None,
         }
     }
 
     pub fn with_script(mut self, script: Option<String>) -> Self {
         self.script = script;
+        self
+    }
+
+    pub fn with_sector(mut self, sector: Option<String>) -> Self {
+        self.sector = sector;
         self
     }
 }

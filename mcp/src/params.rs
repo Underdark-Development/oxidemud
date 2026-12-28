@@ -53,6 +53,10 @@ pub(crate) struct CreateRoomParams {
     pub(crate) room_id: String,
     #[schemars(description = "Room display name")]
     pub(crate) name: String,
+    #[schemars(
+        description = "Optional room terrain sector key looked up in world.sector_move_costs (e.g. city, forest, mountain)"
+    )]
+    pub(crate) sector: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]

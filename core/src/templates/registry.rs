@@ -2107,6 +2107,7 @@ mod tests {
             appearance_bounds: AppearanceBounds::default(),
             age_default: 20,
             age_max: 100,
+            xp_multiplier: 1.0,
             unarmed_attack: None,
             params: HashMap::new(),
         }
@@ -2147,6 +2148,15 @@ mod tests {
             allowed_groups: Vec::new(),
             default_skills: Vec::new(),
             creation_points: 40,
+            hp_gain_min: None,
+            hp_gain_max: None,
+            mana_gain_min: None,
+            mana_gain_max: None,
+            stamina_gain_min: None,
+            stamina_gain_max: None,
+            starting_hp: None,
+            starting_mana: None,
+            starting_stamina: None,
         }
     }
 
@@ -2319,6 +2329,7 @@ mod tests {
                 script: None,
                 allow_revive: false,
                 z: Some(0),
+                sector: None,
                 no_weather: false,
                 exclude_weather: vec![],
                 additional_weather: HashMap::new(),
@@ -2454,6 +2465,7 @@ effects = [{ effect_type = "stat", stat = "constitution", amount = 2 }]
             appearance_bounds: AppearanceBounds::default(),
             age_default: 20,
             age_max: 100,
+            xp_multiplier: 1.0,
             unarmed_attack: None,
             params: HashMap::new(),
         };
@@ -2491,6 +2503,7 @@ effects = [{ effect_type = "stat", stat = "constitution", amount = 2 }]
             exclude_weather: Vec::new(),
             additional_weather: HashMap::new(),
             z: None,
+            sector: None,
             script: None,
             params: HashMap::new(),
         }

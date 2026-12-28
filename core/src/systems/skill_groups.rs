@@ -257,17 +257,14 @@ pub fn calculate_creation_cp(
     total
 }
 
-/// ROM 2.4-style proficiency gain per `practice` session, scaled by Intelligence.
+/// Group-based proficiency gain per `practice` session, scaled by Intelligence.
 pub fn rom_practice_gain_with(intelligence: u8, rules: &crate::GameRules) -> u16 {
     let s = &rules.skills;
-    let raw = (intelligence as i32 - 10) * s.rom_practice_int_scale + s.rom_practice_gain_base;
-    raw.clamp(
-        s.rom_practice_gain_min as i32,
-        s.rom_practice_gain_max as i32,
-    ) as u16
+    let raw = (intelligence as i32 - 10) * s.practice_int_scale + s.practice_gain_base;
+    raw.clamp(s.practice_gain_min as i32, s.practice_gain_max as i32) as u16
 }
 
-/// ROM 2.4-style proficiency gain per `practice` session using active global rules.
+/// Group-based proficiency gain per `practice` session using active global rules.
 pub fn rom_practice_gain(intelligence: u8) -> u16 {
     rom_practice_gain_with(intelligence, &crate::game_rules())
 }
@@ -467,6 +464,15 @@ mod tests {
             allowed_groups: vec!["combat".into()],
             default_skills: vec![],
             creation_points: 40,
+            hp_gain_min: None,
+            hp_gain_max: None,
+            mana_gain_min: None,
+            mana_gain_max: None,
+            stamina_gain_min: None,
+            stamina_gain_max: None,
+            starting_hp: None,
+            starting_mana: None,
+            starting_stamina: None,
         };
         reg.classes.insert("mage".into(), mage);
         reg

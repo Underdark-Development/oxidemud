@@ -34,11 +34,11 @@ pub use components::{
     PrayerCooldown, QuestLog, QuestProgress, Race, RecallRoom, Resistance, ResourceCost, RestState,
     Room, RoomAllowRevive, RoomExits, RoomFlagBits, RoomFlags, RoomKey, RoomPortals, RoomTags,
     ScriptParams, SetMembership, SetTracker, ShortDesc, SkillCooldowns, SkillDef, SkillType,
-    Switched, Targeting, TemporaryEffect, Trainer, UnarmedAttack, VoidRoom, Wallet, WanderBounds,
-    Weapon, WeaponHands, WeaponRange, Wizin, EXIT_HIDDEN, EXIT_IS_CLOSED, EXIT_IS_DOOR,
-    EXIT_IS_LOCKED, MAX_SKILL_RANK, PORTAL_HIDDEN, PRACTICE_CAP_DEFAULT, ROOM_NO_RECALL,
-    ROOM_NO_TELEPORT_IN, ROOM_NO_TELEPORT_OUT, ROOM_PORTAL_IN, ROOM_PORTAL_OUT, ROOM_SAFE,
-    ROOM_SILENT,
+    Switched, Targeting, TemporaryEffect, TrainPoints, Trainer, UnarmedAttack, VoidRoom, Wallet,
+    WanderBounds, Weapon, WeaponHands, WeaponRange, Wizin, EXIT_HIDDEN, EXIT_IS_CLOSED,
+    EXIT_IS_DOOR, EXIT_IS_LOCKED, MAX_SKILL_RANK, PORTAL_HIDDEN, PRACTICE_CAP_DEFAULT,
+    ROOM_NO_RECALL, ROOM_NO_TELEPORT_IN, ROOM_NO_TELEPORT_OUT, ROOM_PORTAL_IN, ROOM_PORTAL_OUT,
+    ROOM_SAFE, ROOM_SILENT,
 };
 pub use components::{HaggleCooldown, LastRestock, PendingHaggle, ShopStock, Shopkeeper};
 pub use prompt::PromptVars;
@@ -59,8 +59,11 @@ pub use systems::area_reset::{
     DEFAULT_RESET_INTERVAL_SECS,
 };
 pub use systems::combat::{
-    resolve_npc_kill_hooks, roll_saving_throw, spawn_corpse_loot, transition_combat_state,
-    HitResult, SaveType,
+    apply_equipment_durability_loss_percent, apply_reclaim_grace, apply_resurrection_sickness,
+    clear_reclaim_grace, has_reclaim_grace, resolve_npc_kill_hooks, resurrection_sickness_penalty,
+    revive_player_ghost, roll_saving_throw, scale_kill_xp_by_level_diff, spawn_corpse_loot,
+    transition_combat_state, HitResult, ReviveOptions, ReviveOutcome, SaveType,
+    EFFECT_RECLAIM_GRACE, EFFECT_RESURRECTION_SICKNESS,
 };
 pub use systems::crafting::{can_craft_recipe, craft_recipe};
 pub use systems::faction::{adjust_faction_standing, handle_faction_kill};

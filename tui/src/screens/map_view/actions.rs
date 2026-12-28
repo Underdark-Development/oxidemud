@@ -309,6 +309,7 @@ impl MapViewScreen {
             exclude_weather: Vec::new(),
             additional_weather: HashMap::new(),
             z: inherited_z,
+            sector: None,
             script: None,
             params: HashMap::new(),
         };

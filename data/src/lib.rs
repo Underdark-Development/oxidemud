@@ -663,7 +663,7 @@ impl Database {
         }
 
         if current < 34 {
-            // Migration 34: add components_learned_groups table for ROM 2.4 skill/spell groups
+            // Migration 34: add components_learned_groups table for skill/spell groups
             self.conn.execute_batch(
                 "CREATE TABLE IF NOT EXISTS components_learned_groups (
                     entity_id INTEGER PRIMARY KEY REFERENCES entities(id) ON DELETE CASCADE,
@@ -676,10 +676,37 @@ impl Database {
             )?;
         }
 
-        if current < 34 {
+        if current < 35 {
+            // Migration 35: add components_train_points table and persisted max columns
+            // on components_mana and components_stamina for accumulative pool growth.
+            self.conn.execute_batch(
+                "CREATE TABLE IF NOT EXISTS components_train_points (
+                    entity_id INTEGER PRIMARY KEY REFERENCES entities(id) ON DELETE CASCADE,
+                    points INTEGER NOT NULL DEFAULT 0
+                );",
+            )?;
+            for table in ["components_mana", "components_stamina"] {
+                let has_max: bool = self
+                    .conn
+                    .prepare(&format!("PRAGMA table_info({table})"))?
+                    .query_map([], |row| row.get::<_, String>(1))?
+                    .filter_map(|r| r.ok())
+                    .any(|col| col == "max");
+                if !has_max {
+                    self.conn
+                        .execute(&format!("ALTER TABLE {table} ADD COLUMN max INTEGER"), [])?;
+                }
+            }
+            self.conn.execute(
+                "INSERT OR IGNORE INTO schema_version (version) VALUES (35)",
+                [],
+            )?;
+        }
+
+        if current < 35 {
             tracing::info!(
                 from = current,
-                to = 34,
+                to = 35,
                 "Applied SQLite database migrations"
             );
         }

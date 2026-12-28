@@ -57,6 +57,7 @@ fn make_test_inspector(rooms: Vec<RoomTemplate>, target_room_id: &str) -> Entity
             additional_weather: HashMap::new(),
             script: None,
             z: None,
+            sector: None,
             params: HashMap::new(),
         },
     );
@@ -89,6 +90,7 @@ fn test_validate_room_exits_unqualified_and_qualified() {
         additional_weather: HashMap::new(),
         script: None,
         z: None,
+        sector: None,
         params: HashMap::new(),
     };
     room1.exits.insert(
@@ -119,6 +121,7 @@ fn test_validate_room_exits_unqualified_and_qualified() {
         additional_weather: HashMap::new(),
         script: None,
         z: None,
+        sector: None,
         params: HashMap::new(),
     };
 
@@ -144,6 +147,7 @@ fn test_validate_room_exits_invalid_destinations() {
         additional_weather: HashMap::new(),
         script: None,
         z: None,
+        sector: None,
         params: HashMap::new(),
     };
     room1.exits.insert(
@@ -205,6 +209,7 @@ fn test_validate_room_portals() {
         additional_weather: HashMap::new(),
         script: None,
         z: None,
+        sector: None,
         params: HashMap::new(),
     };
 
@@ -234,6 +239,7 @@ fn ctrl_c_does_not_insert_inline_char_but_bare_c_still_does() {
         additional_weather: HashMap::new(),
         script: None,
         z: None,
+        sector: None,
         params: HashMap::new(),
     };
     let mut inspector = make_test_inspector(vec![room1], "room1");
@@ -554,6 +560,7 @@ fn test_object_array_summary_navigation_and_collapsible_header() {
         additional_weather: HashMap::new(),
         script: None,
         z: None,
+        sector: None,
         params: HashMap::new(),
     };
 
@@ -640,6 +647,7 @@ fn test_object_array_add_opens_record_modal_and_cancel_rolls_back() {
         additional_weather: HashMap::new(),
         script: None,
         z: None,
+        sector: None,
         params: HashMap::new(),
     };
 
@@ -731,6 +739,7 @@ fn test_primitive_array_chip_rendering_and_tag_modal_editing() {
         additional_weather: HashMap::new(),
         script: None,
         z: None,
+        sector: None,
         params: HashMap::new(),
     };
 
@@ -809,6 +818,7 @@ fn test_inline_edit_cell_styling_and_cursor() {
         additional_weather: HashMap::new(),
         script: None,
         z: None,
+        sector: None,
         params: HashMap::new(),
     };
 
@@ -1069,6 +1079,7 @@ fn test_spacebar_toggles_boolean_scalar_row() {
         additional_weather: HashMap::new(),
         script: None,
         z: None,
+        sector: None,
         params: HashMap::new(),
     };
 
@@ -1138,6 +1149,7 @@ fn test_record_modal_opens_and_renders() {
         additional_weather: HashMap::new(),
         script: None,
         z: None,
+        sector: None,
         params: HashMap::new(),
     };
 
@@ -1192,6 +1204,7 @@ fn test_mode_button_chips_and_mouse_click() {
         additional_weather: HashMap::new(),
         script: None,
         z: None,
+        sector: None,
         params: HashMap::new(),
     };
 
@@ -1257,6 +1270,7 @@ fn test_validation_tooltip_does_not_appear_on_table_border() {
         additional_weather: HashMap::new(),
         script: None,
         z: None,
+        sector: None,
         params: HashMap::new(),
     };
 
@@ -1344,6 +1358,7 @@ fn test_duplicate_rewrites_internal_id_and_raw_toml_serializes_active_mode() {
             additional_weather: HashMap::new(),
             script: None,
             z: None,
+            sector: None,
             params: HashMap::new(),
         }],
         "town_square",
@@ -1391,6 +1406,7 @@ fn test_sectioned_form_collapsing_empty_toggle_and_widgets() {
         additional_weather: HashMap::new(),
         script: None,
         z: None,
+        sector: None,
         params: HashMap::new(),
     };
     room.exits.insert(
@@ -1574,6 +1590,7 @@ fn test_live_form_filter_matches_and_esc_clears() {
         additional_weather: HashMap::new(),
         script: None,
         z: None,
+        sector: None,
         params: HashMap::new(),
     };
     let mut inspector = make_test_inspector(vec![room1], "room1");
@@ -1692,6 +1709,7 @@ fn test_mouse_click_away_commits_inline_and_blurs_filter() {
         additional_weather: HashMap::new(),
         script: None,
         z: None,
+        sector: None,
         params: HashMap::new(),
     };
     let mut inspector = make_test_inspector(vec![room], "click_room");
@@ -1766,6 +1784,7 @@ fn test_net_zero_edits_in_form_and_raw_mode_clear_dirty() {
         additional_weather: HashMap::new(),
         script: None,
         z: None,
+        sector: None,
         params: HashMap::new(),
     };
     let mut inspector = make_test_inspector(vec![room], "net_zero_room");

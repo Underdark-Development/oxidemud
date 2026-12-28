@@ -285,6 +285,9 @@ fn test_reload_script() {
 
 #[test]
 fn test_quest_chaining_and_rewards_scripting() {
+    let _guard = PHASE2_TEMPLATE_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     use oxide_core::templates::{QuestDef, QuestRewards, TemplateRegistry};
     use oxide_core::{Equipment, Experience, Inventory, Level, QuestLog, ScriptingBridge, Wallet};
 
@@ -762,6 +765,7 @@ fn test_sandbox_clamps_cooldown_hp_and_protects_entities() {
             name: "Room".into(),
             description: String::new(),
             script: None,
+            sector: None,
         },
         Name::new("Room"),
     ));
@@ -770,6 +774,7 @@ fn test_sandbox_clamps_cooldown_hp_and_protects_entities() {
             name: "Void".into(),
             description: String::new(),
             script: None,
+            sector: None,
         },
         oxide_core::VoidRoom,
         Name::new("Void"),
@@ -980,4 +985,241 @@ fn test_ambiance() {
         "{}",
         results[0].error.clone().unwrap_or_default()
     );
+}
+
+static PHASE2_TEMPLATE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[test]
+fn test_phase2_generic_hooks_combat_round_regen_haggle() {
+    use oxide_core::{LearnedSkills, ScriptingBridge, SkillDef, SkillType};
+    use std::sync::Arc;
+
+    let _guard = PHASE2_TEMPLATE_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+
+    let temp_dir = std::env::current_dir()
+        .unwrap()
+        .join("target")
+        .join(format!("temp_phase2_hooks_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(&temp_dir).unwrap();
+
+    std::fs::create_dir_all(temp_dir.join("skills")).unwrap();
+    std::fs::write(
+        temp_dir.join("skills/phase2_test_skill.rhai"),
+        r#"
+fn on_combat_round(attacker, target) {
+    2
+}
+
+fn on_regen_tick(entity, hp, mana, stamina) {
+    #{ hp: hp + 5, mana: mana + 3, stamina: stamina + 2 }
+}
+
+fn on_haggle(buyer, shopkeeper, price, is_buying) {
+    if is_buying {
+        price - 10
+    } else {
+        price + 10
+    }
+}
+"#,
+    )
+    .unwrap();
+
+    let prev_templates = oxide_core::templates::get_global_templates();
+    let mut templates = prev_templates
+        .as_ref()
+        .map(|t| (**t).clone())
+        .unwrap_or_default();
+    let mut skill_def = SkillDef::new(
+        "phase2_test_skill",
+        "Phase 2 Test Skill",
+        "Generic hook test skill",
+        SkillType::Combat,
+    );
+    skill_def.script = Some("skills/phase2_test_skill.rhai".to_string());
+    templates.skills.insert(skill_def.id.clone(), skill_def);
+    oxide_core::templates::register_global_templates(Arc::new(templates));
+
+    let engine = ScriptEngine::new(&temp_dir);
+    let mut world = World::new();
+    let mut learned = LearnedSkills::new();
+    learned.set_rank("phase2_test_skill", 50);
+    let actor = world.spawn((learned,));
+    let target = world.spawn(());
+
+    let bonus_swings = engine
+        .execute_combat_round_hook(actor, target, &mut world)
+        .unwrap();
+    assert_eq!(bonus_swings, 2);
+
+    let (hp, mana, stamina) = engine
+        .execute_regen_tick_hook(actor, 10, 8, 6, &mut world)
+        .unwrap();
+    assert_eq!((hp, mana, stamina), (15, 11, 8));
+
+    let buy_price = engine
+        .execute_haggle_hook(actor, target, 100, true, &mut world)
+        .unwrap();
+    assert_eq!(buy_price, 90);
+
+    let sell_price = engine
+        .execute_haggle_hook(actor, target, 100, false, &mut world)
+        .unwrap();
+    assert_eq!(sell_price, 110);
+
+    if let Some(prev) = prev_templates {
+        oxide_core::templates::register_global_templates(prev);
+    }
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn test_phase2_generic_ecs_primitives() {
+    use oxide_core::dice::DiceRoll;
+    use oxide_core::templates::ItemTemplate;
+    use oxide_core::{
+        CombatState, DamageType, Equipment, EquipmentSlot, Experience, Health, Inventory, Item,
+        Level, PendingCast, Player, PlayerState, Position, RestState, ScriptingBridge, Weapon,
+        WeaponHands, WeaponRange,
+    };
+    use std::sync::Arc;
+
+    let _guard = PHASE2_TEMPLATE_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+
+    let temp_dir = std::env::current_dir()
+        .unwrap()
+        .join("target")
+        .join(format!("temp_phase2_prims_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(&temp_dir).unwrap();
+
+    std::fs::write(
+        temp_dir.join("phase2_prims.rhai"),
+        r#"
+fn on_trigger() {
+    assert(is_in_combat(actor));
+    assert(get_combat_target(actor) == target);
+    assert(redirect_combat_target(actor, self));
+    assert(get_combat_target(actor) == self);
+
+    assert(interrupt_cast(target));
+
+    let wep = get_equipped_in_slot(actor, "weapon");
+    assert(wep != ());
+    assert(get_item_template_id(wep) == "phase2_test_blade");
+    assert(get_weapon_damage_type(wep) == "slash");
+    let tags = get_item_tags(wep);
+    assert(tags.contains("weapon"));
+    assert(tags.contains("sword"));
+    assert(tags.contains("keen"));
+    assert(item_has_tag(wep, "silver"));
+    assert(!item_has_tag(wep, "blunt"));
+
+    let dropped = unequip_slot(actor, "weapon");
+    assert(dropped == wep);
+    assert(get_equipped_in_slot(actor, "weapon") == ());
+
+    assert(is_player_ghost(target));
+    assert(revive_ghost(target, self, 0.5, 0.5));
+    assert(!is_player_ghost(target));
+
+    true
+}
+"#,
+    )
+    .unwrap();
+
+    let prev_templates = oxide_core::templates::get_global_templates();
+    let mut templates = prev_templates
+        .as_ref()
+        .map(|t| (**t).clone())
+        .unwrap_or_default();
+    let mut item_tmpl = ItemTemplate {
+        id: "phase2_test_blade".to_string(),
+        name: "Test Blade".to_string(),
+        description: "A keen silver sword.".to_string(),
+        item_type: "weapon".to_string(),
+        subtype: "sword".to_string(),
+        ..Default::default()
+    };
+    item_tmpl
+        .params
+        .insert("tags".to_string(), "keen, silver".to_string());
+    templates.items.insert(item_tmpl.id.clone(), item_tmpl);
+    oxide_core::templates::register_global_templates(Arc::new(templates));
+
+    let engine = ScriptEngine::new(&temp_dir);
+    let mut world = World::new();
+
+    let room = world.spawn((Room::new("Arena", "A testing arena."),));
+    let sword = world.spawn((
+        Item::new("phase2_test_blade"),
+        Weapon {
+            damage_dice: DiceRoll::new(1, 6, 0),
+            damage_type: DamageType::Slash,
+            speed: 1.0,
+            range: WeaponRange::Melee,
+            hands: WeaponHands::OneHand,
+        },
+    ));
+    let mut eq = Equipment::new();
+    eq.equip(EquipmentSlot::Weapon, sword);
+
+    let ghost = world.spawn((
+        Player::new(1),
+        PlayerState::Dead,
+        Health {
+            current: 1,
+            max: 100,
+        },
+        Level(1),
+        Experience(0),
+        Position { room },
+        PendingCast {
+            skill_id: "fireball".to_string(),
+            target: None,
+            args: String::new(),
+            is_dynamic_spell: false,
+        },
+    ));
+    let actor = world.spawn((
+        eq,
+        Inventory(Vec::new()),
+        Position { room },
+        CombatState::Engaged {
+            target: ghost,
+            round_started: std::time::Instant::now(),
+            stance: None,
+        },
+    ));
+
+    let ok = engine
+        .execute_trigger(
+            "phase2_prims.rhai",
+            room,
+            Some(actor),
+            Some(ghost),
+            &mut world,
+        )
+        .unwrap();
+    assert!(ok);
+
+    let mut q_inv = world.query_one::<&Inventory>(actor).unwrap();
+    assert!(q_inv.get().unwrap().0.contains(&sword));
+
+    let mut q_state = world.query_one::<&PlayerState>(ghost).unwrap();
+    assert!(matches!(
+        q_state.get().unwrap(),
+        PlayerState::Resting(RestState::Standing)
+    ));
+
+    if let Some(prev) = prev_templates {
+        oxide_core::templates::register_global_templates(prev);
+    }
+    let _ = std::fs::remove_dir_all(&temp_dir);
 }

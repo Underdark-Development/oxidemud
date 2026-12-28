@@ -470,6 +470,11 @@ pub fn calculate_damage(
 
     final_dmg = (final_dmg + dmg_modifier).max(1);
 
+    let sickness = resurrection_sickness_penalty(world, attacker);
+    if sickness > 0.0 {
+        final_dmg = ((final_dmg as f32) * (1.0 - sickness)).round().max(1.0) as i32;
+    }
+
     (final_dmg, final_type)
 }
 
@@ -596,8 +601,15 @@ pub fn calculate_hit(
     }
 
     let dodge_modifier = crate::systems::skill_use::get_stat_bonus(world, target, &["dodge"]);
+    let sickness = resurrection_sickness_penalty(world, attacker);
+    let sickness_pen = if sickness > 0.0 {
+        ((atk_bab + ability_mod(str)) as f32 * sickness).round() as i32 + 2
+    } else {
+        0
+    };
 
     if roll + atk_bab + ability_mod(str) + dw_penalty + hit_ctx.hit_modifier + atk_modifier
+        - sickness_pen
         >= ac + dodge_modifier
     {
         HitResult::Hit
@@ -1108,9 +1120,21 @@ pub fn run_combat_pulse(world: &mut World) -> Vec<CombatOutcome> {
                     attacker_is_controlled,
                     target_is_controlled,
                 };
+                let bonus_swings = crate::scripting::get_scripting_bridge()
+                    .and_then(|bridge| {
+                        bridge
+                            .execute_combat_round_hook(attacker, target, world)
+                            .ok()
+                    })
+                    .unwrap_or(0)
+                    .min(4);
+                let max_swings = 2u8.saturating_add(bonus_swings);
                 let mut swings = 0u8;
-                while timer >= swing_interval && swings < 2 {
-                    timer -= swing_interval;
+                while (timer >= swing_interval || swings < 1 + bonus_swings) && swings < max_swings
+                {
+                    if timer >= swing_interval {
+                        timer -= swing_interval;
+                    }
                     swings += 1;
 
                     if swings > 1 {
@@ -1470,14 +1494,28 @@ pub(crate) fn apply_damage_with_triggers(
                     * (n.min(rules.groups.xp_bonus_max_members) as f32);
             let total_xp = ((base_xp as f32) * group_bonus) as u64;
             let xp_share = total_xp / (n as u64);
+            let victim_lvl = world
+                .query_one::<&Level>(target)
+                .ok()
+                .and_then(|mut q| q.get().copied())
+                .unwrap_or(Level(1))
+                .0;
 
             for member in group_members_in_room {
+                let member_lvl = world
+                    .query_one::<&Level>(member)
+                    .ok()
+                    .and_then(|mut q| q.get().copied())
+                    .unwrap_or(Level(1))
+                    .0;
+                let scaled_share =
+                    scale_kill_xp_by_level_diff(xp_share, victim_lvl, member_lvl, &rules);
                 let penalty_mult = world
                     .query_one::<&crate::components::MultiClassInfo>(member)
                     .ok()
                     .and_then(|mut q| q.get().map(|mc| mc.xp_penalty_multiplier()))
                     .unwrap_or(1.0);
-                let member_xp = ((xp_share as f32) * penalty_mult).round() as u64;
+                let member_xp = ((scaled_share as f32) * penalty_mult).round() as u64;
 
                 let mut xp_updated = false;
                 if let Ok(mut q) = world.query_one::<&mut crate::Experience>(member) {
@@ -1496,12 +1534,25 @@ pub(crate) fn apply_damage_with_triggers(
             }
         } else {
             // Solo XP
+            let victim_lvl = world
+                .query_one::<&Level>(target)
+                .ok()
+                .and_then(|mut q| q.get().copied())
+                .unwrap_or(Level(1))
+                .0;
+            let attacker_lvl = world
+                .query_one::<&Level>(attacker)
+                .ok()
+                .and_then(|mut q| q.get().copied())
+                .unwrap_or(Level(1))
+                .0;
+            let scaled_xp = scale_kill_xp_by_level_diff(base_xp, victim_lvl, attacker_lvl, &rules);
             let penalty_mult = world
                 .query_one::<&crate::components::MultiClassInfo>(attacker)
                 .ok()
                 .and_then(|mut q| q.get().map(|mc| mc.xp_penalty_multiplier()))
                 .unwrap_or(1.0);
-            xp_gained = ((base_xp as f32) * penalty_mult).round() as u64;
+            xp_gained = ((scaled_xp as f32) * penalty_mult).round() as u64;
 
             let mut xp_updated = false;
             if let Ok(mut q) = world.query_one::<&mut crate::Experience>(attacker) {
@@ -1641,16 +1692,25 @@ pub fn handle_combatant_down(world: &mut World, victim: Entity) {
 }
 
 pub fn handle_death(world: &mut World, victim: Entity) -> Option<Entity> {
+    let is_player = world
+        .query_one::<&crate::Player>(victim)
+        .is_ok_and(|mut q| q.get().is_some());
+    let rules = crate::game_rules();
+
+    if is_player && rules.death.death_durability_loss_percent > 0.0 {
+        apply_equipment_durability_loss_percent(
+            world,
+            victim,
+            rules.death.death_durability_loss_percent,
+        );
+    }
+
     let corpse = spawn_corpse(world, victim, None);
 
     handle_combatant_down(world, victim);
 
-    let is_player = world
-        .query_one::<&crate::Player>(victim)
-        .is_ok_and(|mut q| q.get().is_some());
-
     if is_player {
-        let rules = crate::game_rules();
+        clear_reclaim_grace(world, victim);
         if rules.death.drop_inventory_on_death {
             if let Ok(mut q) = world.query_one::<&mut Inventory>(victim) {
                 if let Some(inv) = q.get() {
@@ -1674,33 +1734,82 @@ pub fn handle_death(world: &mut World, victim: Entity) -> Option<Entity> {
             .unwrap_or(Level(1))
             .0;
 
+        let mut death_xp_lost = 0u64;
         if let Ok(mut q) = world.query_one::<&mut crate::Experience>(victim) {
             if let Some(xp) = q.get() {
                 let current_xp = xp.0;
                 let max_back = rules.death.xp_loss_max_levels_back;
                 let min_level = level.saturating_sub(max_back).max(1);
-                let base_xp_current = crate::Experience::for_level_with(level, &rules);
-                let base_xp_min = crate::Experience::for_level_with(min_level, &rules);
+                let cp = world
+                    .query_one::<&crate::LearnedGroups>(victim)
+                    .ok()
+                    .and_then(|mut q| q.get().map(|lg| lg.creation_points))
+                    .filter(|&c| c > 0)
+                    .unwrap_or(rules.progression.base_creation_points);
+                let base_xp_current =
+                    crate::Experience::for_level_for_character(level, cp, 1.0, &rules);
+                let base_xp_min =
+                    crate::Experience::for_level_for_character(min_level, cp, 1.0, &rules);
                 let max_loss = base_xp_current.saturating_sub(base_xp_min);
 
                 let loss = ((current_xp as f64) * rules.death.xp_loss_percent).round() as u64;
                 let final_loss = loss.min(max_loss);
+                death_xp_lost = final_loss;
 
                 xp.0 = current_xp.saturating_sub(final_loss);
             }
         }
 
-        if let Ok(mut q) = world.query_one::<&mut Health>(victim) {
-            if let Some(hp) = q.get() {
-                hp.current = 1;
+        if death_xp_lost > 0 {
+            if let Some(corpse_ent) = corpse {
+                if let Ok(mut q) = world.query_one::<&mut Corpse>(corpse_ent) {
+                    if let Some(c) = q.get() {
+                        c.death_xp_lost = death_xp_lost;
+                    }
+                }
             }
         }
 
-        let _ = crate::systems::player_state::try_transition_player_state(
-            world,
-            victim,
-            crate::systems::player_state::PlayerStateTrigger::Die,
-        );
+        if rules.death.death_mode == "temple_respawn" {
+            if let Ok(mut q) = world.query_one::<&mut Health>(victim) {
+                if let Some(hp) = q.get() {
+                    hp.current = ((hp.max as f32 * rules.death.temple_respawn_hp_percent).round()
+                        as i32)
+                        .clamp(1, hp.max);
+                }
+            }
+            if let Ok(mut q) = world.query_one::<&mut crate::Mana>(victim) {
+                if let Some(mana) = q.get() {
+                    mana.current = ((mana.max as f32 * rules.death.temple_respawn_mana_percent)
+                        .round() as u16)
+                        .min(mana.max);
+                }
+            }
+            if let Ok(mut q) = world.query_one::<&mut crate::Stamina>(victim) {
+                if let Some(stam) = q.get() {
+                    stam.current = ((stam.max as f32 * rules.death.temple_respawn_stamina_percent)
+                        .round() as u16)
+                        .min(stam.max);
+                }
+            }
+            let _ = crate::systems::player_state::try_transition_player_state(
+                world,
+                victim,
+                crate::systems::player_state::PlayerStateTrigger::Stand,
+            );
+        } else {
+            if let Ok(mut q) = world.query_one::<&mut Health>(victim) {
+                if let Some(hp) = q.get() {
+                    hp.current = 1;
+                }
+            }
+
+            let _ = crate::systems::player_state::try_transition_player_state(
+                world,
+                victim,
+                crate::systems::player_state::PlayerStateTrigger::Die,
+            );
+        }
         let _ = world.remove_one::<LastMessenger>(victim);
 
         let current_room = world
@@ -1846,6 +1955,7 @@ pub fn spawn_corpse(world: &mut World, victim: Entity, _killer: Option<Entity>) 
             decay_secs,
             lootable_by,
             faction_id,
+            death_xp_lost: 0,
         },
         corpse_name,
         inv,
@@ -1854,17 +1964,272 @@ pub fn spawn_corpse(world: &mut World, victim: Entity, _killer: Option<Entity>) 
     )))
 }
 
+/// Scale kill XP according to the level difference between defeated mob and player.
+pub fn scale_kill_xp_by_level_diff(
+    base_xp: u64,
+    mob_level: u8,
+    player_level: u8,
+    rules: &crate::GameRules,
+) -> u64 {
+    let cb = &rules.combat;
+    if !cb.kill_xp_level_diff_enabled || base_xp == 0 {
+        return base_xp;
+    }
+    let diff = mob_level as i32 - player_level as i32;
+    let mult = if diff > 0 {
+        (1.0 + diff as f64 * cb.kill_xp_diff_bonus_per_level).min(cb.kill_xp_max_multiplier)
+    } else if diff < 0 {
+        let below = (-diff) as u8;
+        if below >= cb.kill_xp_gray_con_diff {
+            cb.kill_xp_gray_min_multiplier
+        } else {
+            (1.0 - below as f64 * cb.kill_xp_diff_penalty_per_level)
+                .max(cb.kill_xp_gray_min_multiplier)
+        }
+    } else {
+        1.0
+    };
+    ((base_xp as f64) * mult).round().max(0.0) as u64
+}
+
+pub const EFFECT_RECLAIM_GRACE: &str = "system:reclaim_grace";
+pub const EFFECT_RESURRECTION_SICKNESS: &str = "system:resurrection_sickness";
+
+pub fn apply_reclaim_grace(world: &mut World, entity: Entity, secs: u64) {
+    if secs == 0 {
+        return;
+    }
+    let mut effects = world
+        .query_one::<&crate::ActiveScriptEffects>(entity)
+        .ok()
+        .and_then(|mut q| q.get().cloned())
+        .unwrap_or_default();
+    effects.add_or_replace(crate::ActiveScriptEffect {
+        id: EFFECT_RECLAIM_GRACE.to_string(),
+        display_name: "Spirit Grace".to_string(),
+        source: EFFECT_RECLAIM_GRACE.to_string(),
+        description: "Recently reclaimed; creatures ignore you until you act.".to_string(),
+        remaining_secs: secs.min(u32::MAX as u64) as u32,
+        expire_message: Some("Your spirit grace fades.".to_string()),
+        affects_display: Some("spirit grace".to_string()),
+        show_remaining_time: true,
+        visible_in_affects: true,
+        name_prefix: None,
+        name_suffix: None,
+        short_desc_override: None,
+        visible_on_look: false,
+        look_aura: None,
+        expire_conditions: vec![],
+        params: Default::default(),
+    });
+    let _ = world.insert(entity, (effects,));
+}
+
+pub fn clear_reclaim_grace(world: &mut World, entity: Entity) {
+    if let Ok(mut q) = world.query_one::<&mut crate::ActiveScriptEffects>(entity) {
+        if let Some(effects) = q.get() {
+            effects.remove(EFFECT_RECLAIM_GRACE);
+        }
+    }
+}
+
+pub fn has_reclaim_grace(world: &World, entity: Entity) -> bool {
+    world
+        .query_one::<&crate::ActiveScriptEffects>(entity)
+        .ok()
+        .and_then(|mut q| q.get().map(|e| e.has(EFFECT_RECLAIM_GRACE)))
+        .unwrap_or(false)
+}
+
+pub fn apply_resurrection_sickness(world: &mut World, entity: Entity, secs: u64, penalty: f64) {
+    if secs == 0 || penalty <= 0.0 {
+        return;
+    }
+    let mut effects = world
+        .query_one::<&crate::ActiveScriptEffects>(entity)
+        .ok()
+        .and_then(|mut q| q.get().cloned())
+        .unwrap_or_default();
+    let mut params = std::collections::HashMap::new();
+    params.insert("penalty".to_string(), format!("{penalty:.4}"));
+    effects.add_or_replace(crate::ActiveScriptEffect {
+        id: EFFECT_RESURRECTION_SICKNESS.to_string(),
+        display_name: "Resurrection Sickness".to_string(),
+        source: EFFECT_RESURRECTION_SICKNESS.to_string(),
+        description: "Weakened from returning without your body.".to_string(),
+        remaining_secs: secs.min(u32::MAX as u64) as u32,
+        expire_message: Some("Your resurrection sickness lifts.".to_string()),
+        affects_display: Some("resurrection sickness".to_string()),
+        show_remaining_time: true,
+        visible_in_affects: true,
+        name_prefix: None,
+        name_suffix: None,
+        short_desc_override: None,
+        visible_on_look: false,
+        look_aura: None,
+        expire_conditions: vec![],
+        params,
+    });
+    let _ = world.insert(entity, (effects,));
+}
+
+pub fn resurrection_sickness_penalty(world: &World, entity: Entity) -> f32 {
+    world
+        .query_one::<&crate::ActiveScriptEffects>(entity)
+        .ok()
+        .and_then(|mut q| {
+            q.get().and_then(|effs| {
+                effs.effects
+                    .iter()
+                    .find(|e| e.id == EFFECT_RESURRECTION_SICKNESS)
+                    .and_then(|e| e.params.get("penalty")?.parse::<f32>().ok())
+            })
+        })
+        .unwrap_or(0.0)
+        .clamp(0.0, 0.75)
+}
+
+/// Reduce durability of all equipped items with a `Durability` component by `pct` (0.0..=1.0).
+/// Returns the number of items degraded.
+pub fn apply_equipment_durability_loss_percent(
+    world: &mut World,
+    entity: Entity,
+    pct: f64,
+) -> usize {
+    if pct <= 0.0 {
+        return 0;
+    }
+    let items: Vec<Entity> = world
+        .query_one::<&Equipment>(entity)
+        .ok()
+        .and_then(|mut q| q.get().map(|eq| eq.slots.iter().map(|(_, e)| *e).collect()))
+        .unwrap_or_default();
+    let mut degraded = 0usize;
+    for item in items {
+        if let Ok(mut q) = world.query_one::<&mut crate::components::Durability>(item) {
+            if let Some(dur) = q.get() {
+                if dur.current > 0 {
+                    let loss = ((dur.max as f64) * pct).ceil().max(1.0) as u16;
+                    dur.current = dur.current.saturating_sub(loss);
+                    degraded += 1;
+                }
+            }
+        }
+    }
+    if degraded > 0 {
+        let _ = world.insert(entity, (crate::Dirty,));
+    }
+    degraded
+}
+
+/// Outcome of reviving a player ghost.
+#[derive(Debug, Clone, Default)]
+pub struct ReviveOutcome {
+    pub xp_refunded: u64,
+    pub durability_items_degraded: usize,
+    pub corpse_despawned: bool,
+}
+
+/// Options controlling how a player ghost is revived.
+#[derive(Debug, Clone, Copy)]
+pub struct ReviveOptions {
+    pub corpse: Option<Entity>,
+    pub dest_room: Option<Entity>,
+    pub xp_refund_percent: f64,
+    pub hp_percent: f32,
+    pub apply_sickness: bool,
+    pub extra_durability_pct: f64,
+}
+
+/// Shared ghost revival helper used by `reclaim`, `revive`, and script `revive_ghost`.
+pub fn revive_player_ghost(
+    world: &mut World,
+    ghost: Entity,
+    opts: ReviveOptions,
+) -> Result<ReviveOutcome, String> {
+    let is_ghost = world
+        .query_one::<&PlayerState>(ghost)
+        .ok()
+        .and_then(|mut q| q.get().map(|s| matches!(s, PlayerState::Dead)))
+        .unwrap_or(false);
+    if !is_ghost {
+        return Err("Target is not a ghost.".to_string());
+    }
+
+    let mut outcome = ReviveOutcome::default();
+    if let Some(corpse_ent) = opts.corpse {
+        let xp_lost = world
+            .query_one::<&Corpse>(corpse_ent)
+            .ok()
+            .and_then(|mut q| q.get().map(|c| c.death_xp_lost))
+            .unwrap_or(0);
+        if xp_lost > 0 && opts.xp_refund_percent > 0.0 {
+            let refund = ((xp_lost as f64) * opts.xp_refund_percent.clamp(0.0, 1.0)).round() as u64;
+            if refund > 0 {
+                if let Ok(mut q) = world.query_one::<&mut crate::Experience>(ghost) {
+                    if let Some(xp) = q.get() {
+                        xp.0 = xp.0.saturating_add(refund);
+                        outcome.xp_refunded = refund;
+                    }
+                }
+            }
+        }
+        let _ = world.despawn(corpse_ent);
+        outcome.corpse_despawned = true;
+    }
+
+    if let Some(room) = opts.dest_room {
+        let _ = world.insert(ghost, (Position::new(room),));
+    }
+
+    if let Ok(mut q) = world.query_one::<&mut Health>(ghost) {
+        if let Some(hp) = q.get() {
+            hp.current = ((hp.max as f32 * opts.hp_percent).round() as i32).clamp(1, hp.max);
+        }
+    }
+
+    if opts.apply_sickness {
+        let d = &crate::game_rules().death;
+        apply_resurrection_sickness(
+            world,
+            ghost,
+            d.revive_sickness_secs,
+            d.revive_sickness_penalty_percent,
+        );
+    }
+
+    if opts.extra_durability_pct > 0.0 {
+        outcome.durability_items_degraded =
+            apply_equipment_durability_loss_percent(world, ghost, opts.extra_durability_pct);
+    }
+
+    let _ = crate::try_transition_player_state(
+        world,
+        ghost,
+        crate::systems::player_state::PlayerStateTrigger::Revive,
+    );
+    let _ = world.insert(ghost, (crate::Dirty,));
+    Ok(outcome)
+}
+
 /// Grant XP to the attacker based on victim level.
 pub fn grant_xp(world: &mut World, attacker: Entity, victim: Entity) {
+    let rules = crate::game_rules();
     let victim_level = world
         .query_one::<&Level>(victim)
         .ok()
         .and_then(|mut q| q.get().copied())
         .unwrap_or(Level(1))
-        .0 as u64;
+        .0;
+    let attacker_level = world
+        .query_one::<&Level>(attacker)
+        .ok()
+        .and_then(|mut q| q.get().copied())
+        .unwrap_or(Level(1))
+        .0;
 
-    let mut xp_gain =
-        victim_level.saturating_pow(2) * crate::game_rules().combat.kill_xp_base_factor;
+    let base_xp = (victim_level as u64).saturating_pow(2) * rules.combat.kill_xp_base_factor;
+    let mut xp_gain = scale_kill_xp_by_level_diff(base_xp, victim_level, attacker_level, &rules);
 
     let penalty_mult = world
         .query_one::<&crate::components::MultiClassInfo>(attacker)

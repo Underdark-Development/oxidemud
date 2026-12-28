@@ -1967,10 +1967,55 @@ fn send_server_greeting(conn: &mut dyn Connection, registry: &ConnectionRegistry
 // XP and Level-up
 // ---------------------------------------------------------------------------
 
+fn character_xp_params(
+    world: &World,
+    entity: Entity,
+    templates: Option<&TemplateRegistry>,
+    rules: &oxide_core::GameRules,
+) -> (u16, f64) {
+    let cp = world
+        .query_one::<&oxide_core::LearnedGroups>(entity)
+        .ok()
+        .and_then(|mut q| q.get().map(|lg| lg.creation_points))
+        .filter(|&c| c > 0)
+        .unwrap_or(rules.progression.base_creation_points);
+    let race_xp_mult = world
+        .query_one::<&oxide_core::Race>(entity)
+        .ok()
+        .and_then(|mut q| q.get().map(|r| r.0.clone()))
+        .and_then(|rid| templates.and_then(|t| t.get_race(&rid).map(|r| r.xp_multiplier)))
+        .unwrap_or(1.0);
+    (cp, race_xp_mult)
+}
+
+fn roll_level_resource_gain(
+    min: Option<u8>,
+    max: Option<u8>,
+    fallback: u16,
+    bonus: i32,
+    floor: i32,
+) -> u16 {
+    let base = match (min, max) {
+        (Some(lo), Some(hi)) if hi >= lo => {
+            if lo == hi {
+                lo as i32
+            } else {
+                fastrand::i32(lo as i32..=hi as i32)
+            }
+        }
+        (Some(lo), _) => lo as i32,
+        (_, Some(hi)) => hi as i32,
+        (None, None) => fallback as i32,
+    };
+    (base + bonus).max(floor) as u16
+}
+
 /// Grant XP to a player entity, checking for level-ups.
 /// Returns level-up messages to be sent to the player.
 pub fn award_xp(world: &mut World, entity: Entity) -> Vec<String> {
     let rules = oxide_core::game_rules();
+    let templates = get_templates();
+    let (cp, race_xp_mult) = character_xp_params(world, entity, templates.as_deref(), &rules);
     let max_level = rules.progression.max_level;
     let level = get_level(world, entity);
     if level >= max_level {
@@ -1978,7 +2023,8 @@ pub fn award_xp(world: &mut World, entity: Entity) -> Vec<String> {
     }
     let xp = get_experience(world, entity);
 
-    let threshold = oxide_core::Experience::for_next_level_with(level, &rules);
+    let threshold =
+        oxide_core::Experience::for_next_level_for_character(level, cp, race_xp_mult, &rules);
     if xp < threshold {
         return Vec::new();
     }
@@ -2004,7 +2050,12 @@ pub fn award_xp(world: &mut World, entity: Entity) -> Vec<String> {
             break;
         }
         let current_xp = get_experience(world, entity);
-        let next_threshold = oxide_core::Experience::for_next_level_with(current_level, &rules);
+        let next_threshold = oxide_core::Experience::for_next_level_for_character(
+            current_level,
+            cp,
+            race_xp_mult,
+            &rules,
+        );
         if current_xp < next_threshold {
             break;
         }
@@ -2012,15 +2063,46 @@ pub fn award_xp(world: &mut World, entity: Entity) -> Vec<String> {
         let new_level = current_level + 1;
         let excess = current_xp - next_threshold;
 
-        // HP gain: hit die + CON mod
         let attrs = get_attributes(world, entity);
         let con_mod = (attrs.constitution as i32 - 10) / 2;
+        let int_mod = (attrs.intelligence as i32 - 10) / 2;
+        let wis_mod = (attrs.wisdom as i32 - 10) / 2;
+        let str_mod = (attrs.strength as i32 - 10) / 2;
+        let dex_mod = (attrs.dexterity as i32 - 10) / 2;
         let hit_die = get_hit_die(world, entity);
+
+        let class_id = world
+            .query_one::<&oxide_core::Class>(entity)
+            .ok()
+            .and_then(|mut q| q.get().map(|c| c.0.clone()));
+        let class_tpl = class_id
+            .as_deref()
+            .and_then(|cid| templates.as_ref().and_then(|t| t.get_class(cid)).cloned());
+
+        let accumulative = rules.progression.resource_growth_mode == "accumulative";
+        let hp_gain = if accumulative {
+            if let Some(ref ct) = class_tpl {
+                if ct.hp_gain_min.is_some() || ct.hp_gain_max.is_some() {
+                    roll_level_resource_gain(
+                        ct.hp_gain_min,
+                        ct.hp_gain_max,
+                        hit_die.max(1) as u16,
+                        con_mod,
+                        1,
+                    ) as i32
+                } else {
+                    (hit_die + con_mod).max(1)
+                }
+            } else {
+                (hit_die + con_mod).max(1)
+            }
+        } else {
+            (hit_die + con_mod).max(1)
+        };
 
         // Update components
         if let Ok(mut q) = world.query_one::<&mut oxide_core::Health>(entity) {
             if let Some(health) = q.get() {
-                let hp_gain = (hit_die + con_mod).max(1);
                 health.max += hp_gain;
                 if rules.progression.full_heal_on_level_up {
                     health.current = health.max;
@@ -2040,39 +2122,69 @@ pub fn award_xp(world: &mut World, entity: Entity) -> Vec<String> {
             }
         }
 
-        // Recalculate Mana pool: from_formula(level, int, wis), current clamped to new max
+        let mut mana_gain_msg = 0u16;
         if let Ok(mut q) = world.query_one::<&mut oxide_core::Mana>(entity) {
             if let Some(mana) = q.get() {
-                let formula_mana = oxide_core::Mana::from_formula(
-                    new_level as u16,
-                    attrs.intelligence as u16,
-                    attrs.wisdom as u16,
-                );
-                mana.max = formula_mana.max;
-                mana.current = mana.current.min(mana.max);
+                if accumulative {
+                    let g = roll_level_resource_gain(
+                        class_tpl.as_ref().and_then(|c| c.mana_gain_min),
+                        class_tpl.as_ref().and_then(|c| c.mana_gain_max),
+                        rules.regen.mana_per_level,
+                        int_mod.max(wis_mod).max(0),
+                        0,
+                    );
+                    mana.max = mana.max.saturating_add(g);
+                    mana_gain_msg = g;
+                    if rules.progression.full_heal_on_level_up {
+                        mana.current = mana.max;
+                    } else {
+                        mana.current = mana.current.min(mana.max);
+                    }
+                } else {
+                    let formula_mana = oxide_core::Mana::from_formula(
+                        new_level as u16,
+                        attrs.intelligence as u16,
+                        attrs.wisdom as u16,
+                    );
+                    mana.max = formula_mana.max;
+                    mana.current = mana.current.min(mana.max);
+                }
             }
         }
 
-        // Recalculate Stamina pool: from_formula(level, str, dex), current clamped to new max
+        let mut stam_gain_msg = 0u16;
         if let Ok(mut q) = world.query_one::<&mut oxide_core::Stamina>(entity) {
             if let Some(stamina) = q.get() {
-                let formula_stamina = oxide_core::Stamina::from_formula(
-                    new_level as u16,
-                    attrs.strength as u16,
-                    attrs.dexterity as u16,
-                );
-                stamina.max = formula_stamina.max;
-                stamina.current = stamina.current.min(stamina.max);
+                if accumulative {
+                    let g = roll_level_resource_gain(
+                        class_tpl.as_ref().and_then(|c| c.stamina_gain_min),
+                        class_tpl.as_ref().and_then(|c| c.stamina_gain_max),
+                        rules.regen.stamina_per_level,
+                        str_mod.max(dex_mod).max(0),
+                        1,
+                    );
+                    stamina.max = stamina.max.saturating_add(g);
+                    stam_gain_msg = g;
+                    if rules.progression.full_heal_on_level_up {
+                        stamina.current = stamina.max;
+                    } else {
+                        stamina.current = stamina.current.min(stamina.max);
+                    }
+                } else {
+                    let formula_stamina = oxide_core::Stamina::from_formula(
+                        new_level as u16,
+                        attrs.strength as u16,
+                        attrs.dexterity as u16,
+                    );
+                    stamina.max = formula_stamina.max;
+                    stamina.current = stamina.current.min(stamina.max);
+                }
             }
         }
 
-        // Recalculate CombatStats per class progression & unlock ROM group skills
-        let class_id = world
-            .query_one::<&oxide_core::Class>(entity)
-            .ok()
-            .and_then(|mut q| q.get().map(|c| c.0.clone()));
+        // Recalculate CombatStats per class progression & unlock group skills
         let mut unlocked_names: Vec<String> = Vec::new();
-        if let (Some(c_id), Some(t)) = (class_id, get_templates()) {
+        if let (Some(c_id), Some(t)) = (class_id, templates.as_ref()) {
             if let Some(class_template) = t.get_class(&c_id) {
                 let new_combat_stats = class_template.calculate_combat_stats(new_level);
                 let _ = world.insert(entity, (new_combat_stats,));
@@ -2089,7 +2201,7 @@ pub fn award_xp(world: &mut World, entity: Entity) -> Vec<String> {
                     .and_then(|mut q| q.get().cloned())
                     .unwrap_or_default();
                 let newly_unlocked = oxide_core::unlock_skills_for_level(
-                    &t,
+                    t,
                     &c_id,
                     &learned_groups,
                     &mut learned,
@@ -2109,6 +2221,33 @@ pub fn award_xp(world: &mut World, entity: Entity) -> Vec<String> {
         }
 
         let _ = world.insert(entity, (oxide_core::Dirty,));
+
+        // Grant practice points on level-up: (base + WIS_mod + INT_mod).max(min)
+        let practice_gain = (rules.progression.practice_points_base + wis_mod + int_mod)
+            .max(rules.progression.practice_points_min as i32) as u32;
+        if let Ok(mut q) = world.query_one::<&mut oxide_core::PracticePoints>(entity) {
+            if let Some(pp) = q.get() {
+                pp.0 = pp.0.saturating_add(practice_gain);
+            }
+        }
+
+        let train_gain = if rules.progression.separate_train_pool {
+            rules.progression.train_points_per_level
+        } else {
+            0
+        };
+        if train_gain > 0 {
+            let mut updated_tp = false;
+            if let Ok(mut q) = world.query_one::<&mut oxide_core::TrainPoints>(entity) {
+                if let Some(tp) = q.get() {
+                    tp.0 = tp.0.saturating_add(train_gain);
+                    updated_tp = true;
+                }
+            }
+            if !updated_tp {
+                let _ = world.insert(entity, (oxide_core::TrainPoints(train_gain),));
+            }
+        }
 
         // Persist to DB
         if let Some(conn_db) = conn_db {
@@ -2134,27 +2273,47 @@ pub fn award_xp(world: &mut World, entity: Entity) -> Vec<String> {
                             "Failed to persist level-up experience component"
                         );
                     }
+                    if let Ok(mut mq) = world.query_one::<&oxide_core::Mana>(entity) {
+                        if let Some(mana) = mq.get() {
+                            let _ = oxide_data::save_mana_component(
+                                conn_db,
+                                db_id.0,
+                                mana.current as i32,
+                                Some(mana.max as i32),
+                            );
+                        }
+                    }
+                    if let Ok(mut sq) = world.query_one::<&oxide_core::Stamina>(entity) {
+                        if let Some(stam) = sq.get() {
+                            let _ = oxide_data::save_stamina_component(
+                                conn_db,
+                                db_id.0,
+                                stam.current as i32,
+                                Some(stam.max as i32),
+                            );
+                        }
+                    }
+                    if let Ok(mut tq) = world.query_one::<&oxide_core::TrainPoints>(entity) {
+                        if let Some(tp) = tq.get() {
+                            let _ = oxide_data::save_train_points(conn_db, db_id.0, tp.0 as i64);
+                        }
+                    }
                 }
             }
         }
 
-        // Grant practice points on level-up: (base + WIS_mod + INT_mod).max(min)
-        let wis_mod = (attrs.wisdom as i32 - 10) / 2;
-        let int_mod = (attrs.intelligence as i32 - 10) / 2;
-        let practice_gain = (rules.progression.practice_points_base + wis_mod + int_mod)
-            .max(rules.progression.practice_points_min as i32) as u32;
-        if let Ok(mut q) = world.query_one::<&mut oxide_core::PracticePoints>(entity) {
-            if let Some(pp) = q.get() {
-                pp.0 = pp.0.saturating_add(practice_gain);
-            }
-        }
-
-        let pp_msg = format!(" {} practice point(s).", practice_gain);
-
+        let pool_msg = if accumulative {
+            format!(" Mana +{mana_gain_msg}, Stamina +{stam_gain_msg}.")
+        } else {
+            String::new()
+        };
+        let train_msg = if train_gain > 0 {
+            format!(" {train_gain} train(s),")
+        } else {
+            String::new()
+        };
         messages.push(format!(
-            "You advance to level {new_level}! HP increased by {}.{}",
-            (hit_die + con_mod).max(1),
-            pp_msg,
+            "You advance to level {new_level}! HP +{hp_gain}.{pool_msg}{train_msg} {practice_gain} practice point(s).",
         ));
         if !unlocked_names.is_empty() {
             messages.push(format!(
@@ -2447,7 +2606,8 @@ pub fn reconcile_hot_safe_world(world: &mut World, new_reg: &TemplateRegistry) -
             } else {
                 let ent = world.spawn((
                     oxide_core::Room::new(&room_tpl.name, &room_tpl.description)
-                        .with_script(room_tpl.script.clone()),
+                        .with_script(room_tpl.script.clone())
+                        .with_sector(room_tpl.sector.clone()),
                     oxide_core::RoomFlags(f_bits),
                     RoomKey(key.clone()),
                     oxide_core::ScriptParams(room_tpl.params.clone()),
@@ -2624,7 +2784,13 @@ pub fn apply_class_progression(
     }
     let next_level = current_level + 1;
     let xp = get_experience(world, player);
-    let threshold = oxide_core::Experience::for_next_level_with(current_level, &rules);
+    let (cp, race_xp_mult) = character_xp_params(world, player, Some(templates), &rules);
+    let threshold = oxide_core::Experience::for_next_level_for_character(
+        current_level,
+        cp,
+        race_xp_mult,
+        &rules,
+    );
 
     if xp < threshold {
         return Err(format!(
@@ -2705,6 +2871,19 @@ pub fn apply_class_progression(
     }
     if !updated_pp {
         let _ = world.insert(player, (oxide_core::PracticePoints(practice_gain),));
+    }
+    if rules.progression.separate_train_pool && rules.progression.train_points_per_level > 0 {
+        let train_gain = rules.progression.train_points_per_level;
+        let mut updated_tp = false;
+        if let Ok(mut q) = world.query_one::<&mut oxide_core::TrainPoints>(player) {
+            if let Some(tp) = q.get() {
+                tp.0 = tp.0.saturating_add(train_gain);
+                updated_tp = true;
+            }
+        }
+        if !updated_tp {
+            let _ = world.insert(player, (oxide_core::TrainPoints(train_gain),));
+        }
     }
 
     let mut unlocked_names: Vec<String> = Vec::new();
@@ -2865,11 +3044,12 @@ mod tests {
     #[test]
     fn single_level_up_grants_practice_points() {
         let mut world = World::new();
+        // Default build_scaled mode: 1000 XP per level.
         let e = make_player(&mut world, 1, 1000, Attributes::default());
         award_xp(&mut world, e);
 
         assert_eq!(get_level(&world, e), 2);
-        assert_eq!(get_experience(&world, e), 200);
+        assert_eq!(get_experience(&world, e), 0);
 
         let mut q = world.query_one::<&Health>(e).unwrap();
         let health = q.get().unwrap();
@@ -2879,20 +3059,29 @@ mod tests {
         let mut q = world.query_one::<&PracticePoints>(e).unwrap();
         let pp = q.get().unwrap();
         assert_eq!(pp.0, 2);
+
+        let mut q = world.query_one::<&oxide_core::TrainPoints>(e).unwrap();
+        let tp = q.get().unwrap();
+        assert_eq!(tp.0, 1);
     }
 
     #[test]
     fn multiple_level_ups_grant_practice_points_each() {
         let mut world = World::new();
+        // Default build_scaled mode: 1000 XP/lvl -> 5000 XP advances 1 -> 6 (5 level-ups).
         let e = make_player(&mut world, 1, 5000, Attributes::default());
         award_xp(&mut world, e);
 
-        assert_eq!(get_level(&world, e), 3);
-        assert_eq!(get_experience(&world, e), 1500);
+        assert_eq!(get_level(&world, e), 6);
+        assert_eq!(get_experience(&world, e), 0);
 
         let mut q = world.query_one::<&PracticePoints>(e).unwrap();
         let pp = q.get().unwrap();
-        assert_eq!(pp.0, 4);
+        assert_eq!(pp.0, 10);
+
+        let mut q = world.query_one::<&oxide_core::TrainPoints>(e).unwrap();
+        let tp = q.get().unwrap();
+        assert_eq!(tp.0, 5);
     }
 
     #[test]
@@ -2988,6 +3177,15 @@ mod tests {
             allowed_groups: vec![],
             default_skills: vec![],
             creation_points: 40,
+            hp_gain_min: None,
+            hp_gain_max: None,
+            mana_gain_min: None,
+            mana_gain_max: None,
+            stamina_gain_min: None,
+            stamina_gain_max: None,
+            starting_hp: None,
+            starting_mana: None,
+            starting_stamina: None,
         };
         registry.classes.insert("warrior".to_string(), warrior);
         let registry = Arc::new(registry);
@@ -3028,6 +3226,15 @@ mod tests {
             allowed_groups: vec![],
             default_skills: vec![],
             creation_points: 40,
+            hp_gain_min: None,
+            hp_gain_max: None,
+            mana_gain_min: None,
+            mana_gain_max: None,
+            stamina_gain_min: None,
+            stamina_gain_max: None,
+            starting_hp: None,
+            starting_mana: None,
+            starting_stamina: None,
         };
 
         // Level 1
@@ -3077,6 +3284,15 @@ mod tests {
             allowed_groups: vec![],
             default_skills: vec![],
             creation_points: 40,
+            hp_gain_min: None,
+            hp_gain_max: None,
+            mana_gain_min: None,
+            mana_gain_max: None,
+            stamina_gain_min: None,
+            stamina_gain_max: None,
+            starting_hp: None,
+            starting_mana: None,
+            starting_stamina: None,
         };
 
         // Level 5
@@ -3163,6 +3379,11 @@ mod tests {
             )
             .unwrap();
 
+        crate::update_templates(|reg| {
+            reg.rules.progression.resource_growth_mode = "formula".to_string();
+            reg.rules.progression.xp_mode = "curve".to_string();
+        })
+        .unwrap();
         award_xp(&mut world, e);
 
         assert_eq!(get_level(&world, e), 2);
@@ -3202,6 +3423,10 @@ mod tests {
         }
 
         award_xp(&mut world, e);
+        crate::update_templates(|reg| {
+            reg.rules = oxide_core::GameRules::default();
+        })
+        .unwrap();
 
         assert_eq!(get_level(&world, e), 3);
 
@@ -3376,6 +3601,15 @@ description = "Default spawn point"
             allowed_groups: vec!["combat".into()],
             default_skills: vec![],
             creation_points: 40,
+            hp_gain_min: None,
+            hp_gain_max: None,
+            mana_gain_min: None,
+            mana_gain_max: None,
+            stamina_gain_min: None,
+            stamina_gain_max: None,
+            starting_hp: None,
+            starting_mana: None,
+            starting_stamina: None,
         };
         registry.classes.insert("mage".into(), mage);
 
@@ -3392,9 +3626,12 @@ description = "Default spawn point"
         lg.add_group("combat");
         lg.add_standalone("meditation");
 
+        let rules = oxide_core::game_rules();
         let e = world.spawn((
             oxide_core::Level(1),
-            oxide_core::Experience(oxide_core::Experience::for_next_level(1)),
+            oxide_core::Experience(oxide_core::Experience::for_next_level_for_character(
+                1, 40, 1.0, &rules,
+            )),
             oxide_core::Class("mage".into()),
             Health::new(20),
             Attributes::new(10, 10, 14, 12, 10, 10),
