@@ -11,7 +11,7 @@ description: >-
 
 ## Toolchain & Scoped Verification
 
-1. Always run Cargo with working directory `oxidemud/` (not `--manifest-path` from a parent directory) so `rust-toolchain.toml` pins the required `rustc` version (`1.98`).
+1. Always run Cargo with working directory `oxidemud/` (not `--manifest-path` from a parent directory) so `rust-toolchain.toml` pins the required `rustc` version (`1.101`).
 2. Inside the sandbox, pass `--offline` to Cargo commands.
 3. Prefer fast scoped checks over full workspace test runs (per `AGENTS.md`, `lefthook` handles staged crate tests on commit):
    - Typecheck: `cd oxidemud && cargo check -p <crate> --offline`
