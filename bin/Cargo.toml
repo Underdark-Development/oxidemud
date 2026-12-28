@@ -10,14 +10,14 @@ name = "oxide-server"
 path = "src/main.rs"
 
 [dependencies]
-oxide-core = { path = "../core" }
-oxide-server = { path = "../server" }
-oxide-data = { path = "../data" }
-oxide-scripting = { path = "../scripting" }
-tokio = { version = "1", features = ["net", "io-util", "macros", "sync", "rt-multi-thread", "signal", "io-std"] }
-toml = "1.2"
-tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-chrono = "0.4"
-uuid = { version = "1", features = ["v4"] }
-rusqlite = { version = "0.44", features = ["bundled"] }
+oxide-core.workspace = true
+oxide-server.workspace = true
+oxide-data.workspace = true
+oxide-scripting.workspace = true
+tokio = { workspace = true, features = ["net", "io-util", "macros", "sync", "rt-multi-thread", "signal", "io-std"] }
+toml.workspace = true
+tracing.workspace = true
+tracing-subscriber = { workspace = true, features = ["env-filter"] }
+chrono.workspace = true
+uuid.workspace = true
+rusqlite.workspace = true

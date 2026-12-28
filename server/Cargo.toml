@@ -6,17 +6,17 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-oxide-core = { path = "../core" }
-oxide-data = { path = "../data" }
-oxide-ws-rpc = { path = "../ws-rpc" }
-tokio = { version = "1", features = ["net", "io-util", "macros", "sync", "time", "rt"] }
-serde = { version = "1", features = ["derive"] }
-toml = "1.2"
-tracing = "0.1"
-fastrand = "2"
+oxide-core.workspace = true
+oxide-data.workspace = true
+oxide-ws-rpc.workspace = true
+tokio = { workspace = true, features = ["net", "io-util", "macros", "sync", "time", "rt"] }
+serde.workspace = true
+toml.workspace = true
+tracing.workspace = true
+fastrand.workspace = true
 axum = { version = "0.8", features = ["macros", "ws"] }
-serde_json = "1"
-uuid = { version = "1", features = ["v4"] }
+serde_json.workspace = true
+uuid.workspace = true
 notify = "9"
 sysinfo = "0.40"
 

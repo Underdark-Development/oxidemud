@@ -6,8 +6,8 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-oxide-core = { path = "../core" }
-hecs = "0.10"
+oxide-core.workspace = true
+hecs.workspace = true
 rhai = { version = "1.19", features = ["sync", "no_module"] }
-fastrand = "2.0"
-tracing = "0.1"
+fastrand.workspace = true
+tracing.workspace = true

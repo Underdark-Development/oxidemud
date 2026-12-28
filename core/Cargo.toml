@@ -6,9 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-fastrand = "2"
-hecs = "0.10"
-serde = { version = "1", features = ["derive"] }
-toml = "1.2"
-toml_edit = "0.25"
-tracing = "0.1"
+fastrand.workspace = true
+hecs.workspace = true
+serde.workspace = true
+toml.workspace = true
+toml_edit.workspace = true
+tracing.workspace = true

@@ -6,22 +6,22 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-oxide-core = { path = "../core" }
-oxide-scripting = { path = "../scripting" }
-oxide-ws-rpc = { path = "../ws-rpc" }
+oxide-core.workspace = true
+oxide-scripting.workspace = true
+oxide-ws-rpc.workspace = true
 ratatui = { version = "0.30", default-features = false, features = ["crossterm", "layout-cache"] }
-tokio = { version = "1", features = ["macros", "rt", "time", "sync"] }
+tokio = { workspace = true, features = ["macros", "rt", "time", "sync"] }
 color-eyre = "0.6"
-tracing = "0.1"
-tracing-subscriber = "0.3"
-serde = { version = "1", features = ["derive"] }
-toml = "1.2"
+tracing.workspace = true
+tracing-subscriber.workspace = true
+serde.workspace = true
+toml.workspace = true
 dirs = "7"
 clap = { version = "4", features = ["derive"] }
-tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"] }
-serde_json = "1"
+tokio-tungstenite.workspace = true
+serde_json.workspace = true
 http = "1"
-futures-util = "0.3"
+futures-util.workspace = true
 unicode-width = "0.2"
 
 
