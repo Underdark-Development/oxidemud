@@ -1,6 +1,6 @@
 # OxideMUD Content Directory (`content/`)
 
-This directory contains all game data templates, server configuration files, text banners, and dynamic Rhai scripts. OxideMUD follows a strict **driver/content separation design**: the engine binary (`oxide-server`) provides networking, persistence, and ECS execution, while all game content, balance formulas, and scripting logic live in this directory.
+This directory contains all game data templates, realm rules, text banners, and dynamic Rhai scripts. OxideMUD follows a strict **driver/content separation design**: the engine binary (`oxide-server`) provides networking, persistence, and realm simulation, while all game content, balance rules, and scripting logic live in this directory.
 
 ---
 
@@ -11,9 +11,9 @@ The following server-level data and text asset files live in the root of `conten
 - **`motd.txt`** — Message of the Day banner displayed to players immediately after logging into the game.
 - **`banner.txt`** — Welcome ASCII art banner displayed on initial socket connection before authentication.
 - **`reserved_names.toml`** — Reserved character names and staff prefixes blocked during character creation (`system`, `imm_only`, `blocked_prefixes`, `creatures`, and `custom`).
-- **`rules.toml`** — Configurable world gameplay rules (`format_version = 1`), covering all 9 gameplay domains: `[progression]`, `[creation]`, `[skills]`, `[combat]`, `[death]`, `[regen]`, `[groups]`, `[economy]`, and `[world]`. Comments are placed strictly on lines above each section/key. Note that `recall` is a non-overridable built-in engine skill whose behavior knobs (`recall_starting_rank`, `recall_stamina_cost_percent`, `recall_skill_check_enabled`) live under `[world]`.
+- **`rules.toml`** — Configurable realm gameplay rules (`format_version = 1`), covering all 9 gameplay domains: `[progression]`, `[creation]`, `[skills]`, `[combat]`, `[death]`, `[regen]`, `[groups]`, `[economy]`, and `[world]`. Comments are placed strictly on lines above each section/key. Note that `recall` is a non-overridable built-in engine skill whose behavior knobs (`recall_starting_rank`, `recall_stamina_cost_percent`, `recall_skill_check_enabled`) live under `[world]`.
 - **`socials.toml`** — Social emote verb definitions (`bounce`, `nod`, `smile`, `giggle`, etc.) supporting target and untargeted messaging.
-- **`weather.toml`** — World weather system data definitions, seasonal climate weight matrices, base weather types, and room/area weather modifiers.
+- **`weather.toml`** — Realm weather data definitions, seasonal climate weight matrices, base weather types, and room/area weather modifiers.
 
 > **Note:** `server.toml` (the master engine configuration file) lives in the **server base directory** alongside `content/`, not inside `content/`.
 

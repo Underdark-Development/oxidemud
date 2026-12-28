@@ -11,7 +11,7 @@ This is a Rust project with working source code across workspace crates + TOML c
 
 ## Workspace layout
 
-See [`ARCHITECTURE.md`](ARCHITECTURE.md#cargo-workspace) for full Cargo workspace crate descriptions and dependency DAG.
+See [`ARCHITECTURE.md`](ARCHITECTURE.md#workspace--dependency-dag) for full Cargo workspace crate descriptions and dependency DAG.
 
 ```
 core/       — ECS components, systems, events, resources
@@ -31,7 +31,7 @@ bin/        — Server binary entrypoint (main.rs)
 These rules are absolute. No PR, no matter how small, may violate them.
 
 - **Core-to-Tooling Alignment:** Any change in `core` that alters template types, fields, file format conventions, or validation rules MUST update `tui/` (spade) and `mcp/` in the same session. The core crate defines the content representation; both consumers must stay consistent.
-- **State Machine Event Dispatch:** All major subsystem transitions (Combat, AI, Login, Room) must follow explicit state machine patterns with defined states and valid transitions. Transitions emit a typed `GameEvent` over `tokio::sync::broadcast`. Transitions that fail validation are silently ignored. See ARCHITECTURE.md State Machine Pattern.
+- **State Machine Transitions:** Major stateful subsystems (`CombatState`, `AiState`, `PlayerState`, `LoginState`) must use explicit state enums with validated transition functions that return typed outcome/transition values to callers; invalid transitions fail cleanly without side effects. See [`ARCHITECTURE.md`](ARCHITECTURE.md#state-machines).
 - **Zero Panics in Runtime:** Prohibit `.unwrap()` and `.expect()` in runtime and packet-handling logic. All fallible operations must use `Result<T, EngineError>` with `thiserror`. ECS queries that may fail use `World::query` with pattern matching, not `World::query_one` on potentially absent entities.
 - **CPU Offloading & Lock Safety:** CPU-heavy tasks (e.g., Argon2 password hashing) MUST run via `tokio::task::spawn_blocking`, outside of database locks and `Mutex` guards. Never hold a lock while executing expensive computation.
 - **Zero `unsafe` Code:** No `unsafe` blocks anywhere in the codebase. No exceptions. If you believe `unsafe` is necessary, open a discussion first.
@@ -64,7 +64,7 @@ These rules are absolute. No PR, no matter how small, may violate them.
 - **Dependency DAG** — See [`ARCHITECTURE.md`](ARCHITECTURE.md#dependency-dag) for the crate DAG and layering rules. No circular dependencies.
 - **Minimal `pub`** — prefer `pub(crate)` within a crate; re-export key types at `lib.rs`.
 - **Feature gates** — Cargo features for optional pieces (e.g. `mccp`), not `cfg` checks.
-- **Module tree** — mirror `ARCHITECTURE.md` `src/` layout exactly; one file per component/system type.
+- **Module tree** — follow one-file-per-component/system-type layout across crate `src/` trees.
 - **No `pub use` dep wildcards** — wrap external types (e.g. hecs `Entity`, `World`) in newtypes or facade functions.
 - **Thin components, fat systems** — components are data-only newtype structs with no logic. All game logic lives in stateless systems that operate on `&mut World`. Encapsulate raw external types behind newtypes.
 - **Commit generated code** — if codegen exists, commit the output and document the generation command.
@@ -83,14 +83,14 @@ These rules are absolute. No PR, no matter how small, may violate them.
 - **Thin components** — components are data-only structs with no logic. Use newtypes for type safety (e.g. `struct Health(i32)`).
 - **Fat systems** — all logic lives in systems (functions operating on `World`). Systems are stateless; state lives in resources or components.
 - **Queries** — prefer `World::query` over `World::query_one` unless fetching a singleton. Use `With`/`Without` filters for subset queries.
-- **Events** — use the event bus for cross-system communication, not direct system coupling.
+- **Decoupled outcomes** — systems return typed outcome/transition values to callers rather than coupling directly to networking or other systems.
 
 ### Modular design
 
 - **Single responsibility** — each module, type, and function does one thing. If a function needs "and" in its description, split it.
 - **Minimal `pub`** — start everything `pub(crate)`; make `pub` only when another crate needs it. Re-export the public API at `lib.rs`.
 - **Dependency injection** — pass dependencies as function parameters, not globals. Systems receive `&mut World` and `&Resources`.
-- **No circular dependencies** — the crate DAG (`core` and `ws-rpc` have no workspace deps; `data` and `scripting` → `core`; `server` → `core`, `data`, `ws-rpc`; `bin` → `core`, `server`, `data`, `scripting`; `tui` → `core`, `scripting`, `ws-rpc`; `mcp` → `core`, `ws-rpc`) is enforced at build time.
+- **No circular dependencies** — the crate DAG (`core` and `ws-rpc` have no workspace deps; `data` and `scripting` → `core`; `mcp` → `core`; `server` → `core`, `data`, `ws-rpc`, `mcp` (`http-server`); `bin` → `core`, `server`, `data`, `scripting`; `tui` → `core`, `scripting`, `ws-rpc`) is enforced at build time.
 - **Strongly prefer code reuse over reimplementation** — when an existing command, system, or function already provides the behavior you need, call it rather than duplicating its logic in a different layer. If the architecture lacks a clean connection point (callback, event, hook), introduce the needed abstraction instead of taking a shortcut.
 - **Strongly prefer clean modular boundaries** — every module, crate, and system has a defined responsibility. A change that spans layers should add a proper bridge, not blur the lines. Best practices over laziness: if doing it right requires a refactor, do the refactor.
 

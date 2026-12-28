@@ -1,16 +1,17 @@
 # Builder Manual
 
-This manual is for world builders and game designers. It describes the structure of game content templates, online creation (OLC) commands, and validation rules.
+This manual is for realm builders and game designers. It describes the layout and format of content templates, `content/rules.toml`, in-game creation (OLC) commands, and validation rules.
 
 ---
 
 ## Content Directory Layout
 
-All game content templates live in TOML files under the `content/` directory (with `server.toml` sitting alongside `content/` in the server base directory):
+All realm content templates live in TOML files under the `content/` directory (with `server.toml` sitting alongside `content/` in the server base directory):
 
 ```
 content/
 ├── README.md                         # Overview of content categories
+├── rules.toml                        # Configurable realm gameplay rules
 ├── areas/
 │   └── <area_id>/
 │       ├── area.toml                 # Area metadata and spawn points
@@ -33,6 +34,8 @@ content/
 │   └── <deity_id>.toml               # Deities, domains, and blessings
 ├── skills/
 │   └── <skill_id>.toml               # Skills and spells
+├── skill_groups/
+│   └── <group_id>.toml               # Skill and spell group definitions
 ├── recipes/                          # Optional crafting blueprints
 │   └── <recipe_id>.toml
 ├── quests/
@@ -67,17 +70,37 @@ content/
 
 ---
 
-## Core Template Schemas
+## General Conventions
 
 ### Template Versioning
 
-All TOML template files accept an optional top-level `format_version` integer (currently `1`; omitted defaults to legacy `0`). Files targeting a newer version than the running engine fail preflight and startup validation. Run `oxide-server --migrate-content [--write]` (or `just migrate-content [--write]`) to stamp or upgrade templates cleanly while preserving comments.
+All TOML template files accept an optional top-level `format_version` integer (currently `1`; omitted defaults to legacy `0`). Files targeting a newer version than the running engine fail preflight and startup validation. Run `oxide-server --migrate-content [--write]` to stamp or upgrade templates cleanly while preserving comments.
 
 ### Room Key Notation
 
 Cross-area room references use **colon notation**: `area_id:room_id` (for example, `starting_vale:town_square`). Dots are reserved strictly for nested sub-area IDs (for example, `starting_vale.sewers:sewer_entrance`). Within the same area, exits, `patrol_route`, and `wander_rooms` accept bare room IDs.
 
+### Realm Gameplay Rules (`content/rules.toml`)
+
+Server-wide gameplay defaults live in `content/rules.toml` (`format_version = 1`), organized into 9 optional sections:
+
+- **`[progression]`** — `max_level`, `xp_mode` (`"build_scaled"` or `"curve"`), `separate_train_pool`, `resource_growth_mode`, training/practice costs, and multiclass XP penalties.
+- **`[creation]`** — Character-per-account limit, allowed stat allocation methods, point-buy budget/costs, standard array, rerolls, and description limits.
+- **`[skills]`** — `max_skill_rank`, `practice_cap`, INT-scaled practice gains, legacy caps, improve-by-use chances, and dynamic skill limit.
+- **`[combat]`** — `pulse_secs`, `pvp_enabled`, `flee_dc`, kill XP scaling, casting interruption on damage, and default unarmed attack.
+- **`[death]`** — `death_mode` (`"ghost"` or `"temple_respawn"`), HP thresholds, XP loss/refund tiers, gear drop flags, corpse decay timers, `ghost_pass_doors`, reclaim grace, Resurrection Sickness, durability wear, and ghost speech garbling.
+- **`[regen]`** — Big-tick min/max intervals, base regen rates, Mana/Stamina formula coefficients, and rest-state multipliers.
+- **`[groups]`** — Maximum party size, invite timeout, and group XP bonus settings.
+- **`[economy]`** — Inventory cap, default shop haggling settings, alias cap, and player report cooldown/length.
+- **`[world]`** — Default area reset and weather tick intervals, AI wander threshold, room pulse bounds, linkdead expiry timers, built-in `recall` behavior, and `sector_move_costs`.
+
+Place comments strictly on lines above each section or key (avoid trailing inline comments). Staged edits to `content/rules.toml` are restart-required and take effect after restarting `oxide-server`.
+
+> **Built-In `recall` Skill:** Realms cannot define a custom skill with `id = "recall"`. `recall` is a non-overridable built-in skill configured through the `[world]` section of `content/rules.toml`.
+
 ---
+
+## Geography: Areas & Rooms
 
 ### Areas
 
@@ -125,8 +148,6 @@ strong_wind = 10
 
 > **Intentional Non-Euclidean / Maze Geometry:** Content validation warns on mismatched exit distances, non-opposite return exits, and overlapping same-area 3D map coordinates. Add `"non_euclidean"` to an area's `flags` (suppresses all spatial warnings in that area) or a room's `flags` (suppresses warnings involving that room). Fatal validation errors are never suppressed.
 
----
-
 ### Rooms
 
 Stored at `content/areas/<area_id>/rooms/<room_id>.toml`.
@@ -136,10 +157,11 @@ id = "temple_square"
 area = "midgaard"
 name = "Temple Square"
 description = "A large open square paved with granite cobblestones."
+sector = "city"        # Looked up in [world.sector_move_costs] in rules.toml
 allow_revive = true    # Ghosts can revive here without their corpse
 z = 0                  # Optional explicit map floor Z-index (inferred if omitted)
 flags = ["portal_in"]
-script = "rooms/square.rhai"  # Optional Rhai script (say/entity hooks)
+script = "rooms/square.rhai"  # Optional Rhai script (say/pulse/entity hooks)
 
 # Exits are a table keyed by direction (shorthand string or detailed table)
 [exits]
@@ -166,6 +188,11 @@ template_id = "torch"
 count = 1
 ```
 
+Optional room fields:
+
+- **`sector`** — Terrain key (e.g., `city`, `inside`, `field`, `forest`, `hills`, `mountain`, `water`, `air`, `desert`, `swamp`) looked up in `[world.sector_move_costs]` in `content/rules.toml` for movement stamina costs.
+- **`[params]`** — Optional string-to-string table passed to attached scripts (for example, `pulse_interval_secs` and `pulse_when_empty`).
+
 #### Room Flags
 
 | Flag              | Effect                                                       |
@@ -179,8 +206,6 @@ count = 1
 | `no_recall`       | Blocks `recall` from the room.                               |
 | `silent`          | Blocks `shout` from entering or leaving the room.            |
 | `non_euclidean`   | Suppresses spatial exit/coordinate validation warnings here. |
-
-Rooms also support an optional `[params]` string-to-string table passed to attached scripts.
 
 #### Room Weather Fields
 
@@ -213,19 +238,7 @@ The `open`, `close`, `lock`, and `unlock` commands operate on both door exits an
 
 ---
 
-### Reserved Character Names (`reserved_names.toml`)
-
-`content/reserved_names.toml` controls which character names are blocked during character creation, organized into five lists:
-
-- **`system`**: Engine, targeting, and menu keywords blocked for everyone.
-- **`imm_only`**: Staff and authority names reserved exclusively for Immortal+ accounts.
-- **`blocked_prefixes`**: Lowercase prefixes (e.g. `admin`, `imm`, `god`, `gm`, `mod`) reserved exclusively for Immortal+ accounts.
-- **`creatures`**: Generic fantasy creatures, beasts, monsters, races, classes, and NPC archetypes blocked for everyone.
-- **`custom`**: Realm-specific custom names blocked for everyone.
-
-If `reserved_names.toml` is missing, built-in fallback lists apply automatically. In addition to `reserved_names.toml`, character creation automatically rejects names matching any loaded deity, mob/NPC, race, class, faction, stance, area, room, portal keyword, skill, social, built-in command, script-registered command, or contextual entity command registered on loaded rooms, mobs, or items.
-
----
+## Entities & Gear: Mobs & Items
 
 ### Mobs
 
@@ -336,7 +349,7 @@ chance = 25
 | `aggro_mobs`       | Bool    | `false`    | If true, aggroes on other NPCs.                                                         |
 | `aggro_race`       | Array   | `[]`       | Only aggro specific races (empty = all races).                                          |
 | `trainer_types`    | Array   | `[]`       | Training categories: `attributes`, `combat`, `weapon`, `magic`, `crafting`.             |
-| `languages`        | Array   | `[]`       | Languages the NPC knows.                                                                |
+| `languages`        | Array   | `[]`       | Languages stored on the template (metadata only; no translation system yet).            |
 | `scripts`          | Array   | `[]`       | Script hooks (AI pulse uses `event = "ai"`).                                            |
 | `health`           | Section | —          | `{ current, max }` starting hit points.                                                 |
 | `attributes`       | Section | —          | `{ strength, dexterity, intelligence, wisdom, constitution, charisma }` (default `10`). |
@@ -347,8 +360,6 @@ chance = 25
 | `params`           | Table   | `{}`       | Optional string key-value parameters passed to attached scripts.                        |
 
 > **Note on `treasure_class`:** While `treasure_class` is accepted in loot entry parsing, entries without an `item` template ID are currently skipped during loot rolls.
-
----
 
 ### Items
 
@@ -424,8 +435,6 @@ piece_type = "gloves"
 | `triggers`           | Array        | Event-driven trigger definitions (see below).                                                                                                                                                         |
 | `params`             | Table        | Optional string key-value parameters passed to attached scripts.                                                                                                                                      |
 
----
-
 ### Item Triggers
 
 Triggers fire skills or Rhai scripts on game events for **equipped, non-broken items only** (inventory items and broken items do not trigger).
@@ -447,8 +456,6 @@ target = "target"                # "self" or opponent (default opponent if omitt
 | `on_hit`    | Combat hit resolves (fires on both sides) |
 
 Multiple triggers on the same item roll independently.
-
----
 
 ### Item Sets
 
@@ -475,34 +482,60 @@ effects = [
 - Canonical `stat` names: `strength`, `dexterity`, `intelligence`, `wisdom`, `constitution`, `charisma`, `ac`, `armor_class`, `damage`, `attack`, `hit`, `to_hit`, `dodge`.
 - Optional `params` table for script metadata.
 
----
+### Item Rarity, Quality & Affixes
 
-### Combat Stances
+Items have two independent tier axes:
 
-Stored in `content/stances/<stance_id>.toml`. Players switch stances with the `stance` command. Built-in fallback stances are `defensive`, `offensive` (alias `aggressive`), and `berserk`; the default content tree ships `defensive.toml`, `evasive.toml`, and `offensive.toml`.
+- **Rarity** (`rarity`): `common`, `uncommon`, `rare`, `epic`, `legendary`, `artifact` (random loot currently rolls `common` through `legendary`, with 0–4 affixes).
+- **Quality** (`quality`): `poor`, `standard`, `fine`, `masterwork` (craftsmanship tier).
+
+| Tier      | Max Affixes |
+| --------- | ----------- |
+| Common    | 0           |
+| Uncommon  | 1           |
+| Rare      | 2           |
+| Epic      | 3           |
+| Legendary | 4           |
+
+#### Affix Templates
+
+Stored in `content/affixes/<affix_id>.toml`.
 
 ```toml
-id = "evasive"
-name = "Evasive"
-ac_bonus = 3
-attack_penalty = 1
-damage_bonus = 0
-ac_penalty = 0
-min_level = 3
+id = "of_might"
+name = "of Might"
+description = "+2 Strength"
+type = "suffix"                # prefix or suffix
+stat = "strength"              # target stat name (or use `element` for elemental damage)
+amount = "2"                   # integer or dice notation (e.g. "1d6")
+quality_min = "uncommon"       # minimum rarity required to roll this affix
+slot = ["weapon", "torso"]     # eligible slots
+weight = 5                     # relative selection weight (default 1)
 ```
 
-| Field            | Type    | Default | Description                                       |
-| ---------------- | ------- | ------- | ------------------------------------------------- |
-| `id`             | String  | —       | Unique stance identifier.                         |
-| `name`           | String  | —       | Display name.                                     |
-| `ac_bonus`       | Integer | `0`     | Flat bonus added to AC.                           |
-| `attack_penalty` | Integer | `0`     | Penalty subtracted from attack rolls.             |
-| `damage_bonus`   | Integer | `0`     | Flat bonus added to damage.                       |
-| `ac_penalty`     | Integer | `0`     | Penalty subtracted from AC.                       |
-| `min_level`      | Integer | `1`     | Minimum character level required.                 |
-| `params`         | Table   | `{}`    | Optional string key-value parameters for scripts. |
+Include `"of "` directly in suffix `name` values (the engine does not auto-prepend `"of "`). When inspected with `examine`, rolled affixes are displayed in brackets alongside the item name (`[affix1 affix2] <item>`). Elemental damage affixes use `element` (e.g. `"cold"`) with dice notation in `amount` (e.g. `"1d6"`). Optional `params` table is supported.
 
 ---
+
+## Character Systems
+
+### Races
+
+Stored in `content/races/<race_id>.toml`.
+
+- Core fields: `id`, `name`, `description`, `[attributes]` (full names, default `10`), `xp_multiplier` (default `1.0`, scales build-scaled XP per level), `allowed_classes`, `allowed_alignments`, `racial_abilities` (passive IDs), `age_default` (default `20`), `age_max` (default `100`), optional `[unarmed_attack]`, optional `params`.
+- `[allowed_genders.<key>]`: `subject`, `object`, `possessive` pronoun strings.
+- `[appearance_bounds]`: `height_min`/`height_max`, `weight_min`/`weight_max`, `allowed_builds`, `allowed_hair_colors`, `allowed_eye_colors`, `allowed_skin_tones`.
+
+### Classes
+
+Stored in `content/classes/<class_id>.toml`.
+
+- Core fields: `id`, `name`, `description`, `prestige` (bool), `hit_die` (default `8`), `[attribute_mods]`, `bab` (`full`/`medium`/`poor`), `fort_save`/`ref_save`/`will_save` (`good`/`poor`), `allowed_races`, `allowed_alignments`, `auto_skills`, `skill_pool`, `starting_skill_slots` (default `3`), `starting_items`, `[starting_gold]` (`copper`, `silver`, `gold`, `platinum`), `params`.
+- Optional skill group fields: `base_groups` (granted free at creation), `default_groups` (default creation bundle), `allowed_groups` (available for Customize / `gain`), `default_skills` (standalone default skills), `creation_points` (creation point budget, default `40`). When any of `base_groups`/`default_groups`/`allowed_groups` is non-empty, character creation uses the Default vs. Customize flow instead of `skill_pool`.
+- Optional resource growth fields: `hp_gain_min`/`hp_gain_max`, `mana_gain_min`/`mana_gain_max`, `stamina_gain_min`/`stamina_gain_max`, `starting_hp`/`starting_mana`/`starting_stamina`.
+- `deity_policy`: `"any"`, `"none"`, `"required"`, or `{ subset = ["deity_a", "deity_b"] }`.
+- `[prestige_gate]` (for prestige classes): `requires_class`, `requires_skills`, `requires_race`, `requires_alignment`, `requires_quest`, `requires_faction`, `requires_level`.
 
 ### Skills & Spells
 
@@ -544,23 +577,20 @@ script = "skills/power_strike.rhai"
 | `effect`             | Table   | No       | Effect variant: `damage`, `heal`, `buff`, `debuff`, `teleport`, `script`, or `spawn`.                              |
 | `allowed_classes`    | Array   | No       | Permitted classes (empty = all).                                                                                   |
 | `allowed_races`      | Array   | No       | Permitted races (empty = all).                                                                                     |
-| `requires_skill`     | String  | No       | Prerequisite skill ID (checked for DAG cycles).                                                                    |
+| `requires_skill`     | String  | No       | Prerequisite skill ID (checked for circular prerequisite chains).                                                  |
 | `must_train`         | Bool    | No       | Requires visiting a trainer to learn/advance.                                                                      |
 | `trainer_types`      | Array   | No       | Trainer categories that can teach this skill.                                                                      |
 | `use_while_fighting` | Bool    | No       | Whether usable during combat.                                                                                      |
+| `use_while_sitting`  | Bool    | No       | Whether usable while sitting/resting.                                                                              |
 | `is_spell`           | Bool    | No       | `true` for spells (`spells` list, `cast '<spell>'`); `false` for skills (`skills` list, direct commands/passives). |
 | `class_levels`       | Map     | No       | Per-class unlock level overrides (`1..=50`), falling back to `level_requirement`.                                  |
 | `class_costs`        | Map     | No       | Per-class Creation Point (CP) cost when bought standalone during Customize or `gain`.                              |
+| `script`             | String  | No       | Rhai script path relative to `content/scripts/`.                                                                   |
+| `params`             | Table   | No       | Optional string key-value parameters.                                                                              |
 
 ### Skill & Spell Groups
 
 Stored in `content/skill_groups/<group_id>.toml`.
-
-### World Gameplay Rules (`content/rules.toml`)
-
-Server-wide gameplay constants (such as `max_level`, XP curve, creation stat methods, practice caps, PvP toggle, death/corpse rules, regen multipliers, group limits, economy limits, and built-in `recall` settings) live in `content/rules.toml` (`format_version = 1`). All comments should be placed on lines above each section or key (no trailing inline comments). Staged edits to `content/rules.toml` are classified as `RestartRequired` and take effect after restarting `oxide-server`.
-
-Worlds do not need to—and **cannot**—define a skill with `id = "recall"`. `recall` is a non-overridable built-in engine skill configured through `[world]` in `content/rules.toml`.
 
 ```toml
 id = "combat"
@@ -582,12 +612,6 @@ level = 22
 # class_levels = { mage = 22 }
 # starting_rank = 1
 ```
-
-| `use_while_sitting` | Bool | No | Whether usable while sitting/resting. |
-| `script` | String | No | Rhai script path relative to `content/scripts/`. |
-| `params` | Table | No | Optional string key-value parameters. |
-
----
 
 ### Passive Traits
 
@@ -612,7 +636,41 @@ amount = 1
 | `effects`     | Array  | Array of `{ effect_type, target, amount? }` entries. |
 | `params`      | Table  | Optional string key-value parameters.                |
 
+### Combat Stances
+
+Stored in `content/stances/<stance_id>.toml`. Players switch stances with the `stance` command. Built-in fallback stances are `defensive`, `offensive` (alias `aggressive`), and `berserk`; the default content tree ships `defensive.toml`, `evasive.toml`, and `offensive.toml`.
+
+```toml
+id = "evasive"
+name = "Evasive"
+ac_bonus = 3
+attack_penalty = 1
+damage_bonus = 0
+ac_penalty = 0
+min_level = 3
+```
+
+| Field            | Type    | Default | Description                                       |
+| ---------------- | ------- | ------- | ------------------------------------------------- |
+| `id`             | String  | —       | Unique stance identifier.                         |
+| `name`           | String  | —       | Display name.                                     |
+| `ac_bonus`       | Integer | `0`     | Flat bonus added to AC.                           |
+| `attack_penalty` | Integer | `0`     | Penalty subtracted from attack rolls.             |
+| `damage_bonus`   | Integer | `0`     | Flat bonus added to damage.                       |
+| `ac_penalty`     | Integer | `0`     | Penalty subtracted from AC.                       |
+| `min_level`      | Integer | `1`     | Minimum character level required.                 |
+| `params`         | Table   | `{}`    | Optional string key-value parameters for scripts. |
+
+### Deities
+
+Stored in `content/deities/<deity_id>.toml`.
+
+- Fields: `id`, `name`, `description`, `alignment`, `symbol`, `favored_weapon`, `tenets`, `domains`, `allowed_races`, `allowed_classes`, `allowed_alignments`, `params`.
+- `[prayer_effect]`: `buff_id`, `duration_secs`, `cooldown_secs`, `description`.
+
 ---
+
+## Realm Systems: Quests, Factions, Shops & Crafting
 
 ### Quests
 
@@ -642,8 +700,6 @@ Stored in `content/quests/<quest_id>.toml`.
 - **Explore**: `{ type = "Explore", room = "midgaard:temple_altar" }`
 - **Talk**: `{ type = "Talk", npc = "old_hermit" }`
 
----
-
 ### Factions
 
 Stored in `content/factions/<faction_id>.toml`.
@@ -659,8 +715,6 @@ Stored in `content/factions/<faction_id>.toml`.
 | `ranks`             | Array   | Yes      | `[[ranks]]` entries with `name` and `threshold`.                             |
 | `relationships`     | Map     | No       | Inter-faction propagation multipliers keyed by other faction ID.             |
 | `aggro_below`       | Integer | Yes      | Standing threshold below which faction NPCs automatically attack the player. |
-
----
 
 ### Shops
 
@@ -704,41 +758,6 @@ price = 0    # 0 uses item's base value; non-zero overrides base copper price be
 | `price_mods`   | Map     | Price multiplier per faction rank (defaults to `1.0` if no match).                                       |
 | `params`       | Map     | Haggling knobs: `haggle_floor`, `insult_floor`, `haggle_rounds`, `haggle_cooldown_secs`.                 |
 
----
-
-### Races
-
-Stored in `content/races/<race_id>.toml`.
-
-- Core fields: `id`, `name`, `description`, `[attributes]` (full names, default `10`), `allowed_classes`, `allowed_alignments`, `racial_abilities` (passive IDs), `age_default` (default `20`), `age_max` (default `100`), optional `[unarmed_attack]`, optional `params`.
-- `[allowed_genders.<key>]`: `subject`, `object`, `possessive` pronoun strings.
-- `[appearance_bounds]`: `height_min`/`height_max`, `weight_min`/`weight_max`, `allowed_builds`, `allowed_hair_colors`, `allowed_eye_colors`, `allowed_skin_tones`.
-
----
-
-### Classes
-
-Stored in `content/classes/<class_id>.toml`.
-
-- Core fields: `id`, `name`, `description`, `prestige` (bool), `hit_die` (default `8`), `[attribute_mods]`, `bab` (`full`/`medium`/`poor`), `fort_save`/`ref_save`/`will_save` (`good`/`poor`), `allowed_races`, `allowed_alignments`, `auto_skills`, `skill_pool`, `starting_skill_slots` (default `3`), `starting_items`, `[starting_gold]` (`copper`, `silver`, `gold`, `platinum`), `params`.
-- Optional skill group fields: `base_groups` (granted free at creation), `default_groups` (default creation bundle), `allowed_groups` (available for Customize / `gain`), `default_skills` (standalone default skills), `creation_points` (creation point budget, default `40`). When any of `base_groups`/`default_groups`/`allowed_groups` is non-empty, character creation uses the Default vs. Customize flow instead of `skill_pool`.
-- Optional class resource growth fields: `hp_gain_min`/`hp_gain_max`, `mana_gain_min`/`mana_gain_max`, `stamina_gain_min`/`stamina_gain_max`, `starting_hp`/`starting_mana`/`starting_stamina`.
-- Optional race field: `xp_multiplier` (default `1.0`).
-- Optional room field: `sector` (looked up in `[world.sector_move_costs]` in `content/rules.toml`).
-- `deity_policy`: `"any"`, `"none"`, `"required"`, or `{ subset = ["deity_a", "deity_b"] }`.
-- `[prestige_gate]` (for prestige classes): `requires_class`, `requires_skills`, `requires_race`, `requires_alignment`, `requires_quest`, `requires_faction`, `requires_level`.
-
----
-
-### Deities
-
-Stored in `content/deities/<deity_id>.toml`.
-
-- Fields: `id`, `name`, `description`, `alignment`, `symbol`, `favored_weapon`, `tenets`, `domains`, `allowed_races`, `allowed_classes`, `allowed_alignments`, `params`.
-- `[prayer_effect]`: `buff_id`, `duration_secs`, `cooldown_secs`, `description`.
-
----
-
 ### Crafting Recipes
 
 Stored in `content/recipes/<recipe_id>.toml` (optional directory).
@@ -747,13 +766,25 @@ Stored in `content/recipes/<recipe_id>.toml` (optional directory).
 
 ---
 
+## Realm-Wide Config & Assets
+
+### Reserved Character Names (`reserved_names.toml`)
+
+`content/reserved_names.toml` controls which character names are blocked during character creation, organized into five lists:
+
+- **`system`**: Engine, targeting, and menu keywords blocked for everyone.
+- **`imm_only`**: Staff and authority names reserved exclusively for Immortal+ accounts.
+- **`blocked_prefixes`**: Lowercase prefixes (e.g. `admin`, `imm`, `god`, `gm`, `mod`) reserved exclusively for Immortal+ accounts.
+- **`creatures`**: Generic fantasy creatures, beasts, monsters, races, classes, and NPC archetypes blocked for everyone.
+- **`custom`**: Realm-specific custom names blocked for everyone.
+
+If `reserved_names.toml` is missing, built-in fallback lists apply automatically. In addition to `reserved_names.toml`, character creation automatically rejects names matching any loaded deity, mob/NPC, race, class, faction, stance, area, room, portal keyword, skill, social, built-in command, script-registered command, or contextual entity command registered on loaded rooms, mobs, or items.
+
 ### Social Emotes (`socials.toml`)
 
 Stored at `content/socials.toml` as a table keyed by social ID. Each entry supports `name`, `char_no_target`, `room_no_target`, `char_self`, `room_self`, `char_target`, `room_target`, and `target_char`.
 
 Pronoun tokens: `$n`/`$N` (actor/target name), `$m`/`$M` (him/her/them), `$s`/`$S` (his/her/their), `$o`/`$O` (he/she/they).
-
----
 
 ### Weather (`weather.toml`)
 
@@ -763,8 +794,6 @@ Stored at `content/weather.toml`.
 - `[seasons.<season>]`: `available = [...]` list of condition IDs.
 - `[zones.<zone>.<season>]`: Probability weight map for each weather condition.
 
----
-
 ### Text Assets (`motd.txt` & `banner.txt`)
 
 - `content/motd.txt` — Message of the Day shown after login (supports color tags, hot-reloaded on save).
@@ -772,48 +801,13 @@ Stored at `content/weather.toml`.
 
 ---
 
-### Item Rarity, Quality & Affixes
-
-Items have two independent tier axes:
-
-- **Rarity** (`rarity`): `common`, `uncommon`, `rare`, `epic`, `legendary`, `artifact` (random loot currently rolls `common` through `legendary`, with 0–4 affixes).
-- **Quality** (`quality`): `poor`, `standard`, `fine`, `masterwork` (craftsmanship tier).
-
-| Tier      | Max Affixes |
-| --------- | ----------- |
-| Common    | 0           |
-| Uncommon  | 1           |
-| Rare      | 2           |
-| Epic      | 3           |
-| Legendary | 4           |
-
-#### Affix Templates
-
-Stored in `content/affixes/<affix_id>.toml`.
-
-```toml
-id = "of_might"
-name = "of Might"
-description = "+2 Strength"
-type = "suffix"                # prefix or suffix
-stat = "strength"              # target stat name (or use `element` for elemental damage)
-amount = "2"                   # integer or dice notation (e.g. "1d6")
-quality_min = "uncommon"       # minimum rarity required to roll this affix
-slot = ["weapon", "torso"]     # eligible slots
-weight = 5                     # relative selection weight (default 1)
-```
-
-Include `"of "` directly in suffix `name` values (the engine does not auto-prepend `"of "`). When inspected with `examine`, rolled affixes are displayed in brackets alongside the item name (`[affix1 affix2] <item>`). Elemental damage affixes use `element` (e.g. `"cold"`) with dice notation in `amount` (e.g. `"1d6"`). Optional `params` table is supported.
-
----
-
 ## In-Game Builder (OLC) Commands
 
-Builders and higher staff inspect and edit the world in-game using OLC commands. On a running server, **all content-mutating OLC commands require entering Builder Preview mode first** (`@preview enter`) and write exclusively to `content/.staging/` without affecting live players or committed files until published.
+Builders and higher staff inspect and edit the realm in-game using OLC commands. On a running server, **all content-mutating OLC commands require entering Builder Preview mode first** (`@preview enter`) and write exclusively to `content/.staging/` without affecting live players or committed files until published.
 
-### Preview & World Building (Builder+)
+### Preview & Realm Building (Builder+)
 
-- `@preview <enter|exit|reload|status>` — Enter or exit the isolated Builder Preview world (`[PREVIEW]` prompt), reload from committed + `.staging/`, or inspect staging diff/revision status.
+- `@preview <enter|exit|reload|status>` — Enter or exit the isolated Builder Preview realm (`[PREVIEW]` prompt), reload from committed + `.staging/`, or inspect staging diff/revision status.
 - `@area <create|list|edit|delete|reset|save|desc>` — Manage area templates (`desc <area_id> [show|raw|edit]`; mutations require preview mode).
 - `@dig <direction> <room_id> <room_name>` — Digs a new room and bidirectional exit (preview mode; refused in the Void).
 - `@link <direction> <target_room_key>` — Links an exit from the current room (preview mode; refused in or to the Void).
@@ -825,13 +819,13 @@ Builders and higher staff inspect and edit the world in-game using OLC commands.
 - `@mob <add|remove|desc|edit>` — Spawns/despawns mobs in the room or edits mob template descriptions/fields (template edits require preview mode).
 - `@item <create|desc|edit|delete>` — Creates, edits, or deletes item templates in preview mode (`desc` supports `show`/`raw`/`edit`).
 - `@load <item|mob> <template_id> [count] [player]` (alias: `@spawn`) — Spawns items (count 1–20; targeting another player requires Immortal+) or mobs (count 1–10).
-- `@validate [area_id]` — Reports fatal cross-reference errors on the active registry (preview or live).
+- `@validate [area_id]` — Reports fatal cross-reference errors on the loaded realm templates (preview or live).
 - `@report <list [open|closed]|view <id>|close <id> [notes]|reply <id> <message>>` — Manages player bug/idea/typo/complaint reports.
 - `immtalk` (alias: `imm`), `wizwho`, `wizin`, `holylight` — Staff communication and visibility controls (see [Immortal Guide](immortal_guide.md)).
 
 ### Other `@` Staff Commands
 
-- `@locate [item|mob|player|room] <query>` — Searches the world for matching entities (Immortal+).
+- `@locate [item|mob|player|room] <query>` — Searches the realm for matching entities (Immortal+).
 - `@starter <player|self> [class_id]` — Grants starter equipment/setup (Immortal+).
 - `@teleport <player> <area:room_id|target_player>` — Teleports a player (Immortal+).
 - `@award <xp_amount>` — Grants XP to yourself (Admin).
@@ -842,16 +836,16 @@ There are no in-game `@commit` or `@discard` commands; publishing or discarding 
 
 ## Validation and Integrity Checks
 
-The engine validates content on startup, via `oxide-server --validate-content`, and through the MCP `validate` (full errors + warnings) and `validate_content_dag` tools.
+The engine validates content on startup, via `oxide-server --validate-content`, and through the MCP `validate` (full errors + warnings) and `validate_content_dag` (circular skill prerequisite check) tools.
 
 **Fatal errors** (block startup/commit):
 
 - Invalid TOML syntax or unsupported `format_version`.
 - Broken exit, portal, spawn, room content, quest (`Explore`), or mob patrol/wander room references (including non-adjacent consecutive patrol steps).
-- Missing referenced templates (races, classes, sets, shops, factions, skills, loot items, quest NPCs/items/factions, prerequisites, container `key_template_id`, consumable `depleted_template`).
+- Missing referenced templates (races, classes, sets, shops, factions, skills, skill groups, loot items, quest NPCs/items/factions, prerequisites, container `key_template_id`, consumable `depleted_template`).
 - Invalid `item_type`, `rarity`, `quality`, `weapon.hands`, negative `armor.base`, or canonical stat names on skills, sets, non-elemental affixes, and passives.
 - Invalid class/item/mob constraints (class `auto_skills`/`skill_pool`/`starting_items` mismatches, non-prestige class `level_requirement > 1` starting items, mob equipment slot mismatch, two-handed weapon + shield conflict).
-- Circular skill prerequisite dependencies (`validate_content_dag`).
+- Circular skill prerequisite chains (`validate_content_dag`).
 
 **Non-fatal warnings**:
 
@@ -867,7 +861,7 @@ The engine validates content on startup, via `oxide-server --validate-content`, 
 Local `.toml` template hot-reloading is **disabled** so live player state, items, and room entities never drift out of sync with disk edits. Instead, publishing follows two paths:
 
 - **Local disk edits / MCP offline mode:** Edit TOML files under `content/`, validate (`oxide-mcp` `validate` or `oxide-server --validate-content`), and **restart the game server** to load the updated templates. (Rhai scripts, `content/motd.txt`, and `content/banner.txt` hot-reload automatically when saved.)
-- **Live server workflow (MCP online mode & in-game `@preview`):**
+- **Live server workflow (MCP remote mode & in-game `@preview`):**
   1. Both MCP writes and in-game `@preview` OLC edits write into `content/.staging/` rather than committed files or live memory.
   2. Builders test uncommitted changes in-game via `@preview enter` / `@preview reload`.
   3. Staff commit hot-safe changes (or Admins commit structural/deletion changes that require a restart) via MCP `content_commit`, `/ws/rpc`, or Spade. Deletions are checked for database referential integrity before committing. Structural/delete commits promote to disk and flag the server as pending restart.

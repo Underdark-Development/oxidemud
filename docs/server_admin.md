@@ -16,12 +16,12 @@ The server is distributed as a precompiled executable (`oxide-server`).
 
 ### 2. Docker Compose Deployment (Recommended)
 
-OxideMUD includes a `Dockerfile` and `docker-compose.yml` configured for containerized deployment. The image runs `oxide-server` as the non-root `oxide` user via a `setpriv` entrypoint that fixes ownership on bind-mounted directories.
+OxideMUD includes a `Dockerfile` and `docker-compose.yml` configured for containerized deployment. The image runs `oxide-server` as the non-root `oxide` user and automatically adjusts ownership on bind-mounted directories.
 
 #### File Layout & Volumes
 
 - `./server.toml` (mapped to `/app/server.toml`) — Master server configuration file.
-- `./content/` (mapped to `/app/content`) — Game world templates, scripts, banners, and data files.
+- `./content/` (mapped to `/app/content`) — Realm templates, scripts, banners, and data files.
 - `./data/` (mapped to `/app/data`) — SQLite database (`mud.db`) and hourly backups (`data/backups/`).
 - `./logs/` (mapped to `/app/logs`) — Rotating log files (`oxide_server_log_*.log`).
 
@@ -53,25 +53,22 @@ For bare-metal or systemd hosts, use `scripts/install.sh`:
 
 - `--install-dir <path>` — Target directory (defaults to `~/.oxidemud`, or the invoking user's home under `sudo`).
 - `--merge` / `--overwrite` — Mutually exclusive content upgrade modes. By default upgrades preserve existing `content/` and write baseline templates to `content.default/`. `--merge` copies non-conflicting new files; `--overwrite` backs up and replaces `content/`.
-- `--install-service` — Installs systemd units (`oxide.service`, `oxide-mcp.socket`, `oxide-mcp@.service`).
-- `--install-mcp`, `--mcp-port <port>`, `--create-symlinks` / `--no-symlinks`, `--non-interactive`.
+- `--install-service` — Installs the systemd service unit (`oxide.service`).
+- `--create-symlinks` / `--no-symlinks`, `--non-interactive`.
 - Upgrades create a WAL-safe pre-upgrade database backup (`mud.db.pre-upgrade-*`, mode `0600`).
 
 Remote VPS helper: `scripts/deploy.sh <host> [port]` supports `--native`, `-t/--target`, `--merge`, and `--overwrite`.
 
 ### 4. Ansible Automation Deployment
 
-The distribution includes [deploy.yml](../ansible/deploy.yml) for pushing precompiled releases from a local admin machine to a remote VPS (Docker or systemd). Copy `ansible/.env.example` to `.env`, set `VPS_HOST`, `VPS_USER`, `VPS_PORT`, `VPS_KEY_PATH`, and `INSTALL_DIR` / `RUN_AS_USER`, then run `ansible-playbook ansible/deploy.yml` (or `just deploy-ansible`).
+The distribution includes [deploy.yml](../ansible/deploy.yml) for pushing precompiled releases from a local admin machine to a remote VPS (Docker or systemd). Copy `ansible/.env.example` to `.env`, set `VPS_HOST`, `VPS_USER`, `VPS_PORT`, `VPS_KEY_PATH`, and `INSTALL_DIR` / `RUN_AS_USER`, then run `ansible-playbook ansible/deploy.yml`.
 
-### 5. GitHub Actions CI/CD
+### 5. Automated VPS Deployment & Restart
 
-The repository ships five workflows under `.github/workflows/`:
+For automated remote operations, the repository includes two operator-facing workflows under `.github/workflows/`:
 
-- **`ci.yml`** — Runs `cargo fmt --check`, `cargo clippy --workspace -- -D warnings`, and the workspace test suite on pushes to `main` and pull requests.
-- **`release.yml`** — Manual release workflow (`auto`, `patch`, `minor`, or `major`). Bumps version with cocogitto, creates a prefix-less tag (e.g. `0.16.1`), cross-compiles `x86_64-unknown-linux-musl`, publishes the GitHub Release, and dispatches `deploy.yml`. Accepts optional `content_mode` (`preserve`, `merge`, `overwrite`).
-- **`deploy.yml`** — Downloads the release tarball, uploads it over SSH, and runs the installer to **stage** files on the VPS (never restarts the running server). Skipped unless `VPS_DEPLOY_ENABLED` is `true`.
-- **`restart.yml`** — Manual companion to Deploy for `docker` mode. Rebuilds the image with `--no-cache`, sets `docker update --restart=no` on the old container so Docker doesn't respawn it, and sends `SIGUSR1` (`docker kill --signal=SIGUSR1`) to trigger an internal 5-minute announced restart countdown before starting the new image.
-- **`trigger-website-rebuild.yml`** — Triggers a rebuild of the documentation website when releases publish.
+- **`deploy.yml`** — Downloads the release tarball, uploads it over SSH, and runs the installer to **stage** files on the VPS (never restarts the running server). Supports `content_mode` (`preserve`, `merge`, `overwrite`). Skipped unless `VPS_DEPLOY_ENABLED` is `true`.
+- **`restart.yml`** — Companion to `deploy.yml` for `docker` mode. Rebuilds the image cleanly, disables auto-respawn on the old container, and sends `SIGUSR1` to trigger an internal 5-minute announced restart countdown before starting the new container.
 
 | Kind     | Name                 | Value                                                    |
 | :------- | :------------------- | :------------------------------------------------------- |
@@ -87,14 +84,16 @@ The repository ships five workflows under `.github/workflows/`:
 
 ### 6. CLI Options & Path Layout
 
-| Flag                 | Short | Default         | Description                                                             |
-| :------------------- | :---- | :-------------- | :---------------------------------------------------------------------- |
-| `--help`             | `-h`  | —               | Print usage information and exit.                                       |
-| `--version`          | `-V`  | —               | Print version and exit.                                                 |
-| `--base-dir <dir>`   | `-B`  | `<current dir>` | Base directory; all paths below resolve relative to it.                 |
-| `--host <IP>`        | `-H`  | `127.0.0.1`     | Bind IP for the Telnet listener.                                        |
-| `--port <port>`      | `-p`  | `4000`          | Bind TCP port for the Telnet listener.                                  |
-| `--validate-content` | —     | —               | Strictly validate `server.toml` + content tree, print report, and exit. |
+| Flag                 | Short | Default         | Description                                                                |
+| :------------------- | :---- | :-------------- | :------------------------------------------------------------------------- |
+| `--help`             | `-h`  | —               | Print usage information and exit.                                          |
+| `--version`          | `-V`  | —               | Print version and exit.                                                    |
+| `--base-dir <dir>`   | `-B`  | `<current dir>` | Base directory; all paths below resolve relative to it.                    |
+| `--host <IP>`        | `-H`  | `127.0.0.1`     | Bind IP for the Telnet listener.                                           |
+| `--port <port>`      | `-p`  | `4000`          | Bind TCP port for the Telnet listener.                                     |
+| `--validate-content` | —     | —               | Strictly validate `server.toml` + content tree, print report, and exit.    |
+| `--migrate-content`  | —     | —               | Upgrade `server.toml` + content templates (dry-run by default), then exit. |
+| `--write`            | —     | —               | Apply upgrades in place when paired with `--migrate-content`.              |
 
 Derived paths: `<base>/server.toml`, `<base>/content`, `<base>/content/motd.txt`, `<base>/content/banner.txt`, `<base>/data/mud.db`, `<base>/data/backups`, `<base>/logs`.
 
@@ -125,12 +124,19 @@ max_delay_mins = 300              # Cap for delayed shutdown requests (minutes)
 
 [api]
 enabled = true
-bind_addr = "0.0.0.0:8080"        # Fallback code default is "127.0.0.1:8080"
+bind_addr = "0.0.0.0:8080"        # Default if omitted is "127.0.0.1:8080"
 
 [api.tls]
 # Native TLS serving is not yet enabled on the HTTP/WS listener.
 # Terminate TLS at a reverse proxy (Cloudflare Tunnel, Caddy, Nginx) for public deployments.
 allow_insecure_http = true
+
+[api.mcp]
+enabled = true
+# Loopback hosts, realm_url's host, and api.tls.acme_domain are allowed automatically.
+# Add extra hostnames when serving behind a proxy or tunnel on another public domain.
+# allowed_hosts = ["mud.example.com"]
+max_body_bytes = 2097152          # 2 MiB default request body limit
 
 [websocket]
 enabled = true
@@ -185,24 +191,25 @@ The server samples host and cgroup memory every second, reserving `max(15%, 128 
 
 ---
 
-## REST & WebSocket API Reference
+## REST, WebSocket & MCP API Reference
 
 The API listener mounts:
 
 - **REST (64 KiB body cap):** `GET /api/players`, `GET /api/character/:name`, and 18 `POST /api/imm/*` routes (`put_item`, `teleport`, `force_command`, `kick`, `set_stat`, `load_mob`, `load_item`, `gecho`, `advance`, `stat`, `heal`, `damage`, `kill`, `revive`, `set_alignment`, `set_faction`, `purge_room`, `shutdown`).
+- **Streamable HTTP MCP:** `/mcp` — Embedded stateless MCP endpoint for AI agents (configurable via `[api.mcp]`; `2 MiB` default body cap). See [MCP Integration Guide](mcp_integration.md).
 - **WebSockets:** `GET /ws/spade` (telemetry + live logs) and `GET /ws/rpc` (JSON-RPC 2.0 for Spade, MCP, and automation).
-- **Authentication & Scopes:** Bearer UUID API keys. `/ws/spade` requires the `spade` scope and `Immortal+` access. REST and `/ws/rpc` accept either `mcp` or `spade` scope with per-method role checks (`Builder+` for `simulate.*`, `Immortal+` for `content.*` and most `imm.*`, `Admin` for `imm.shutdown`, `imm.cancel_shutdown`, and restart-required `content.commit`).
+- **Authentication & Scopes:** Bearer UUID API keys. `/ws/spade` requires the `spade` scope and `Immortal+` access. REST, `/mcp`, and `/ws/rpc` accept either `mcp` or `spade` scope with per-method role checks (`Builder+` for `simulate.*`, `Immortal+` for `content.*` and most `imm.*`, `Admin` for `imm.shutdown`, `imm.cancel_shutdown`, and restart-required `content.commit`).
 - **Safety & Limits:** Destructive endpoints (`force_command`, `kick`, `kill`, `purge_room`, `shutdown`, `cancel_shutdown`, `content.delete`, `content.delete_batch`, `content.commit`, `content.discard`) require `confirm: true`. Content writes are capped at `1 MiB`, `/ws/rpc` allows `16` concurrent calls per connection, and online simulations cap at `2` concurrent runs with a `10s` timeout.
 
 ---
 
 ## Persistence and SQLite WAL Mode
 
-The engine stores live game state in memory and persists accounts, characters, and world state to SQLite (`data/mud.db`) with Unix `0o600` file permissions enforced on open:
+The engine stores live game state in memory and persists accounts, characters, and realm state to SQLite (`data/mud.db`) with Unix `0600` file permissions enforced on open:
 
-- `PRAGMA journal_mode = WAL` — concurrent reads alongside writes.
-- `PRAGMA foreign_keys = ON` — relational integrity enforcement.
-- `PRAGMA busy_timeout = 5000` — waits up to 5 seconds on lock contention.
+- **Write-Ahead Logging (WAL):** Allows concurrent reads alongside writes.
+- **Foreign-Key Integrity:** Enforces relational constraints across saved records.
+- **Lock Wait Timeout:** Waits up to 5 seconds on brief database lock contention.
 
 Every **5 seconds** during maintenance, modified player records flush to SQLite. Every **hour**, an online hot backup writes to `data/backups/`, keeping **7 daily** and **4 weekly** backups automatically.
 
@@ -215,29 +222,32 @@ Every **5 seconds** during maintenance, modified player records flush to SQLite.
 1. Parse CLI options.
 2. Load `server.toml`.
 3. Initialize stdout, live-broadcast, and rotating file logging (and prune expired logs).
-4. Load content templates under `content/` (areas, rooms, mobs, items, races, classes, deities, skills, recipes, quests, factions, shops, affixes, sets, passives, stances, scripts, `reserved_names.toml`, `socials.toml`, `weather.toml`, `motd.txt`, `banner.txt`).
+4. Load content templates under `content/` (areas, rooms, mobs, items, races, classes, deities, skills, skill groups, recipes, quests, factions, shops, affixes, sets, passives, stances, scripts, `rules.toml`, `reserved_names.toml`, `socials.toml`, `weather.toml`, `motd.txt`, `banner.txt`).
 5. Validate templates (zero spawns emits a warning and falls back to the Void).
-6. Open SQLite database (applying migrations and `0o600` permissions).
-7. Seed the initial world (including the permanent Void room).
+6. Open SQLite database (applying migrations and `0600` permissions).
+7. Seed the initial realm (including the permanent Void room).
 8. Initialize the Rhai scripting runtime (lazy per-script compilation).
 9. Bind Telnet and API/WebSocket listeners and start the game loop.
 
 ### Game Loop Ticks
 
+Intervals marked _(configurable)_ default to the values shown and can be tuned in `content/rules.toml`:
+
 - **Player State (250 ms):** Stun timers and spellcast completion.
 - **Skill Decay (1 s):** Cooldowns and timed effect expirations.
-- **Combat Pulse (2 s):** Combat attacks, weapon timers, AI pulses, stances, and group formations.
+- **Room Pulse (2 s):** Room-attached Rhai ambient pulse scripts (per-room intervals bounded by `content/rules.toml`).
+- **Combat Pulse (2 s, _configurable_):** Combat attacks, weapon timers, AI pulses, stances, and group formation effects.
 - **Maintenance (5 s):** Corpse decay, skill-gate checks, group disconnect-grace cleanup (60s), linkdead combat expiry (15s post-combat / 180s cap), shop restocks, area resets, dirty DB flush, hourly log pruning, and hourly backups.
 - **Set Bonus (10 s):** Equipment set bonus re-evaluation.
 - **Time (default 24 s):** Advances 1 in-game minute per `real_minutes_per_game_hour` real seconds.
-- **Weather (300 s):** Rolls per-area weather updates.
-- **Big Tick (30–90 s random):** HP/resource regeneration, unconscious bleed-out, and prompt refresh.
+- **Weather (300 s, _configurable_):** Rolls per-area weather updates.
+- **Big Tick (30–90 s random, _configurable_):** HP/resource regeneration, unconscious bleed-out, and prompt refresh.
 
 ### Hot-Reload, Staging & Live Commits
 
 - **Local `.toml` template hot-reload is disabled.** Local edits to TOML templates require a server restart. Rhai scripts (`content/scripts/`), `content/motd.txt`, and `content/banner.txt` hot-reload automatically.
 - **Staging overlay (`content/.staging/`):** Live edits via MCP online mode or `@preview` OLC stage into `content/.staging/` (deletions tracked in `tombstones.json`), isolated from live players and ignored by the file watcher.
-- **Publishing (`content.commit`):** Validates the merged tree and checks SQLite referential integrity before promoting files. Hot-safe edits commit live for `Immortal+` with `confirm: true`. Deletions and structural edits (races, classes, skills, passives, sets, affixes, stances) require `Admin` + `confirm: true`, promote to disk, flag the server as pending restart, and optionally schedule shutdown via `delay_mins`. Use `content.status`, `content.diff`, and `content.discard` to inspect or revert staged changes.
+- **Publishing (`content.commit`):** Validates the merged tree and checks database referential integrity before promoting files. Hot-safe edits commit live for `Immortal+` with `confirm: true`. Deletions and structural edits (`rules.toml`, races, classes, skills, skill groups, passives, sets, affixes, stances) require `Admin` + `confirm: true`, promote to disk, flag the server as pending restart, and optionally schedule shutdown via `delay_mins`. Use `content.status`, `content.diff`, and `content.discard` to inspect or revert staged changes.
 
 ### Signals & Graceful Shutdown
 
@@ -246,7 +256,7 @@ Every **5 seconds** during maintenance, modified player records flush to SQLite.
 - **`SIGUSR1`:** Schedules a 5-minute announced restart countdown.
 - **Console / In-Game / API:** `shutdown now` (console bare `shutdown` prompts `y/N`; in-game bare `shutdown` only prints usage), `shutdown <minutes>` (capped at `[shutdown] max_delay_mins`, default `300`), `shutdown cancel`.
 
-During shutdown, the server stops accepting new connections, notifies connected players, waits up to **5 seconds** for the game loop and active connections to drain, saves and despawns remaining linkdead combat entities, saves online players, world time, and weather states, and exits cleanly.
+During shutdown, the server stops accepting new connections, notifies connected players, waits up to **5 seconds** for the game loop and active connections to drain, saves and despawns remaining linkdead combat entities, saves online players, realm time, and weather states, and exits cleanly.
 
 ---
 
@@ -274,7 +284,7 @@ Logs write to stdout, the live Spade broadcast stream, and rotating files in `<b
   - `error` — Failures in core infrastructure such as database I/O, migrations/backups, password hashing, file watching, or background task crashes.
   - `warn` — Security alerts (failed logins, brute-force IP cooldowns, rate-limit/flood disconnects, unauthorized API/RPC calls, path traversal blocks), memory-pressure load shedding, timeouts, script load/runtime errors, recoverable data issues, and destructive or high-privilege staff/console audit events.
   - `info` — Server lifecycle milestones (startup, shutdown, migrations, hot-reloads, backups), connections opening/closing, account and character lifecycle events, session takeovers, content staging/commits, and non-destructive state-changing staff API actions.
-  - `debug` — Verbose diagnostics and routine gameplay details (world time/season changes, partial set-bonus checks, skill-gate auto-unequips, per-tick shutdown countdown broadcasts, read-only API calls, socket read/write errors, and prompt updates).
+  - `debug` — Verbose diagnostics and routine gameplay details (realm time/season changes, partial set-bonus checks, skill-gate auto-unequips, per-tick shutdown countdown broadcasts, read-only API calls, socket read/write errors, and prompt updates).
 
 ### Console Commands
 

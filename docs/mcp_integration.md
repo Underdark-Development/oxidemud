@@ -1,6 +1,6 @@
 # MCP Integration Guide
 
-This guide is for developers and administrators setting up the **Model Context Protocol (MCP)** server. The MCP server allows AI agents (e.g., Claude Desktop, Cursor, or custom IDE plugins) to read, write, edit, and validate the MUD game world database and TOML templates.
+This guide is for server administrators and realm builders setting up the **Model Context Protocol (MCP)** server. MCP allows AI agents (e.g., Claude Desktop, Cursor, or custom IDE plugins) to inspect, edit, validate, and simulate your OxideMUD realm templates and live server state.
 
 ---
 
@@ -36,8 +36,8 @@ No local install is needed to connect to a running OxideMUD server. Generate an 
 
 For local development against `oxide-server` running on loopback, use `http://127.0.0.1:8080/mcp`.
 
-- **Stateless:** Each request is self-contained (`json_response = true`), with no server-side session state; agent connections survive `oxide-server` restarts without stale session errors.
-- **Per-caller RBAC:** Every request authenticates via `Authorization: Bearer <key>` (`mcp` or `spade` scope). Permissions (Mortal / Immortal / Admin), Wizin visibility filtering, `confirm: true` checks, staging isolation, simulation concurrency limits, and OOM shedding match `/ws/rpc`.
+- **Stateless:** Each request is self-contained with no server-side session state; agent connections survive `oxide-server` restarts without stale session errors.
+- **Per-caller RBAC:** Every request authenticates via `Authorization: Bearer <key>` (`mcp` or `spade` scope). Permissions (Mortal / Immortal / Admin), Wizin visibility filtering, `confirm: true` checks, staging isolation, simulation concurrency limits, and memory-pressure load shedding match `/ws/rpc`.
 - **Server Configuration (`server.toml`):** Optional `[api.mcp]` table controls `enabled` (default `true`), `allowed_hosts` (for `Host`-header DNS rebinding checks; loopback hosts, `realm_url`'s host, and `api.tls.acme_domain` are added automatically), and `max_body_bytes` (default `2097152`).
 
 ---
@@ -65,10 +65,10 @@ Defaults to `./content` if `content_path` is omitted. For live servers, connect 
 
 AI agents can execute the following tools via JSON-RPC calls:
 
-### World Editing (CRUD)
+### Realm Editing (CRUD)
 
 - `list_areas` / `get_area` — Lists all registered areas or retrieves metadata for a single area.
-- `create_area` / `delete_area` — Creates or deletes area configurations (`delete_area` requires `confirm: true` and uses atomic batch deletion in Online Mode).
+- `create_area` / `delete_area` — Creates or deletes area configurations (`delete_area` requires `confirm: true` and uses atomic batch deletion in Remote Mode).
 - `list_rooms` / `get_room` — Retrieves room structures.
 - `create_room` / `update_room` / `delete_room` — Manages room instances (`delete_room` requires `confirm: true`).
 - `link_rooms` — Connects two rooms via directional exits (supports optional `bidirectional: bool`).
@@ -76,21 +76,21 @@ AI agents can execute the following tools via JSON-RPC calls:
 - `list_mobs` / `get_mob` / `create_mob` / `delete_mob` — Manages NPC templates (`delete_*` requires `confirm: true`).
 - `list_items` / `get_item` / `create_item` / `delete_item` — Manages item templates.
 - `list_shops` / `get_shop` / `create_shop` / `delete_shop` — Manages shop templates (similar CRUD sets exist for `quests`, `factions`, `recipes`, `deities`, `stances`, `sets`, `affixes`, `passives`, `skills`, `skill_groups`, `races`, `classes`, `mobs`, and `items`; all `delete_*` tools require `confirm: true`).
-- `list_socials` / `get_social` / `create_social` / `update_social` / `delete_social` — Manages social emotes in `socials.toml` (comment-preserving via `toml_edit`; `delete_social` requires `confirm: true`).
+- `list_socials` / `get_social` / `create_social` / `update_social` / `delete_social` — Manages social emotes in `socials.toml` (preserves existing comments; `delete_social` requires `confirm: true`).
 - `get_weather` / `update_weather_condition` / `delete_weather_condition` — Reads and updates weather conditions in `weather.toml` (`delete_weather_condition` requires `confirm: true`; `condition_type` is `'base'` or `'modifier'`).
 - `get_reserved_names` / `update_reserved_names` — Reads or updates `system`, `imm_only`, `blocked_prefixes`, `creatures`, and `custom` arrays in `content/reserved_names.toml`.
-- `get_game_rules` / `update_game_rules` — Reads `content/rules.toml` (or built-in defaults if absent) and updates specific `[section]` keys while preserving above-line `#` comments via `toml_edit`. Validates rules before writing; staged changes require a server restart.
+- `get_game_rules` / `update_game_rules` — Reads `content/rules.toml` (or built-in defaults if absent) and updates specific `[section]` keys while preserving above-line `#` comments. Validates rules before writing; staged changes require a server restart.
 - `update_template` — Updates fields inline on any template (stamps `format_version`; rejects `category == "rooms"` in favor of `update_room`; supports nested dotted sub-area IDs like `vale.sewers`).
 - `create_*` and `create_area` refuse to overwrite existing template IDs.
 
-### Staging & Publishing (Online Only)
+### Staging & Publishing (Remote Mode Only)
 
-All `create_*`, `update_*`, and `delete_*` edits in Online Mode write/tombstone into `content/.staging/` on the server without touching committed files or affecting live players. Builders can inspect uncommitted edits in-game using `@preview enter`.
+All `create_*`, `update_*`, and `delete_*` edits in Remote Mode write/tombstone into `content/.staging/` on the server without touching committed files or affecting live players. Builders can inspect uncommitted edits in-game using `@preview enter`.
 
 - `content_status` — Shows staged additions, modifications, deletions, current `revision`, `pending_restart` flag, and commit classification (`hot_safe` vs `restart_required`).
-- `content_commit` — Validates the merged tree (including SQLite referential integrity on deleted templates) and promotes `.staging/` to committed content (requires `confirm: true`):
-  - **`HotSafe` edits** (areas, rooms, items, mobs, shops, recipes, quests, factions, deities, dialogues, socials, weather, etc.; no deletes or structural files): any `Immortal+` key can commit and reconcile changes live into `WORLD`/`TEMPLATES` without restart.
-  - **`RestartRequired` edits** (any template deletion, or additions/edits to `rules.toml`, `races`, `classes`, `skills`, `skill_groups`, `passives`, `sets`, `affixes`, `stances`): requires `Admin` access, promotes files to disk, sets `pending_restart = true`, and optionally triggers graceful shutdown when `auto_restart: true` (with optional `delay_mins`).
+- `content_commit` — Validates the merged tree (including database referential integrity on deleted templates) and promotes `.staging/` to committed content (requires `confirm: true`):
+  - **Hot-safe edits** (areas, rooms, items, mobs, shops, recipes, quests, factions, deities, dialogues, socials, weather, etc.; no deletes or structural files): any `Immortal+` key can commit and apply changes live to the running realm without a restart.
+  - **Restart-required edits** (any template deletion, or additions/edits to `rules.toml`, `races`, `classes`, `skills`, `skill_groups`, `passives`, `sets`, `affixes`, `stances`): requires `Admin` access, promotes files to disk, sets `pending_restart = true`, and optionally triggers graceful shutdown when `auto_restart: true` (with optional `delay_mins`).
 - `content_discard` — Reverts all uncommitted changes in `.staging/` (requires `confirm: true`).
 
 ### Template Lists & Inspect
@@ -112,7 +112,7 @@ All `create_*`, `update_*`, and `delete_*` edits in Online Mode write/tombstone 
 
 ### Simulation Tools
 
-All simulation tools execute real `oxide-core` game systems against the active content registry. In **Online Mode**, simulations run **server-side** on the OxideMUD server via `/ws/rpc` (`simulate.*`) against the merged `committed + .staging/` content and server database (requires `Builder+` access; capped at 2 concurrent runs with a 10-second timeout; pauses under memory pressure; never falls back to local simulation). In **Offline Mode**, simulations run locally inside `oxide-mcp` against local `content/` files.
+All simulation tools execute the engine's actual gameplay rules against the active templates. In **Remote Mode**, simulations run **server-side** on `oxide-server` against the merged `committed + .staging/` content and server database (requires `Builder+` access; capped at 2 concurrent runs with a 10-second timeout; pauses under memory pressure; never falls back to local simulation). In **Offline Mode**, simulations run locally inside `oxide-mcp` against local `content/` files.
 
 - `simulate_combat` — Simulates `N` combat rounds between two mob templates (or a mob and a player-level character).
 - `simulate_loot` — Rolls loot drops from a mob template across multiple iterations (optional `detailed: bool`).
@@ -121,12 +121,12 @@ All simulation tools execute real `oxide-core` game systems against the active c
 - `simulate_gear_loadout` — Simulates final stats with `equipped_items`.
 - `simulate_shop_transaction` — Simulates buy/sell pricing across reputation levels.
 - `simulate_character_creation` — Simulates starting stats, pools, and auto-learned skills for race/class combos.
-- `simulate_crafting` — Simulates crafting odds, station checks, and quality outputs (optional `player_name` in Online Mode).
-- `simulate_skill_use` — Simulates skill checks and resource costs (optional `actor_name` in Online Mode).
-- `simulate_prayer` — Simulates prayer effects, cooldowns, and deity checks (optional `player_name` in Online Mode).
-- `simulate_prestige_eligibility` — Evaluates prestige prerequisites (optional `player_name` in Online Mode).
+- `simulate_crafting` — Simulates crafting odds, station checks, and quality outputs (optional `player_name` in Remote Mode).
+- `simulate_skill_use` — Simulates skill checks and resource costs (optional `actor_name` in Remote Mode).
+- `simulate_prayer` — Simulates prayer effects, cooldowns, and deity checks (optional `player_name` in Remote Mode).
+- `simulate_prestige_eligibility` — Evaluates prestige prerequisites (optional `player_name` in Remote Mode).
 - `simulate_group_formation` — Simulates group formation positioning and tactical stat bonuses.
-- `simulate_death_penalty` — Simulates XP loss, corpse creation, and ghost transitions (optional `player_name` in Online Mode).
+- `simulate_death_penalty` — Simulates XP loss, corpse creation, and ghost transitions (optional `player_name` in Remote Mode).
 
 ### Online Immortal Tools (`/mcp` Streamable HTTP)
 
@@ -142,7 +142,7 @@ When connected to a running `oxide-server` via `/mcp`, live immortal operations,
 - `imm_load_item` — Spawns an item template directly into a specified room.
 - `imm_gecho` — Broadcasts a global echo message to all online players.
 - `imm_advance` — Advances a player to a target level.
-- `imm_stat` — Inspects ECS components and stats of a player or NPC entity.
+- `imm_stat` — Inspects live stats, vitals, and state of a player or NPC.
 - `imm_heal` — Fully restores a target's HP, mana, and stamina.
 - `imm_damage` — Deals direct damage to a target entity.
 - `imm_kill` — Instantly kills a target entity (requires `confirm: true`).
@@ -176,7 +176,7 @@ Prompts provide structured workflow checklists for AI assistants:
 
 - `design_area` (`theme`, optional `level_range`) — Inspects existing content, guides staged room/mob/item authoring, validates integrity, and simulates combat/drops before commit.
 - `balance_encounter` (`mob_id`, optional `player_level`) — Runs `simulate_combat`, `simulate_loot`, and `simulate_death_penalty` against a mob template to tune encounters safely.
-- `review_staged_changes` — Inspects `content_status`, validates templates and skill DAGs, and prepares a `HotSafe` vs `RestartRequired` commit summary.
+- `review_staged_changes` — Inspects `content_status`, validates templates and skill prerequisite chains, and prepares a hot-safe vs. restart-required commit summary.
 
 ---
 
@@ -205,4 +205,4 @@ MCP access at `/mcp` requires an API key with the `mcp` (or `spade`) scope. `mcp
 apikey generate myagent --scope mcp
 ```
 
-Keys can be scoped to `mcp` (`/ws/rpc` and REST access for AI agents), `spade` (builder access via Spade TUI, including `/ws/spade`), or both. Keys support optional expiration (`--expires 30d`) and can be revoked at any time.
+Keys can be scoped to `mcp` (`/mcp`, `/ws/rpc`, and REST access for AI agents), `spade` (builder access via Spade TUI, including `/ws/spade`), or both. Keys support optional expiration (`--expires 30d`) and can be revoked at any time.

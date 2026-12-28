@@ -11,15 +11,15 @@ Staff are organized into five hierarchical access levels. Each tier inherits all
 | Access Level | Role          | Scope & Authority                                                                     |
 | :----------- | :------------ | :------------------------------------------------------------------------------------ |
 | `Player`     | Player        | Standard gameplay commands.                                                           |
-| `Builder`    | Builder       | World-building (OLC), preview world, report moderation, and staff visibility/chat.    |
+| `Builder`    | Builder       | Realm-building (OLC), preview realm, report moderation, and staff visibility/chat.    |
 | `Immortal`   | Moderator     | Player moderation, teleportation, inspection, Void bypass, and multi-character login. |
 | `God`        | Administrator | Mob possession (`switch`/`return`) and future ban/freeze/restore/clone tools.         |
 | `Admin`      | System Owner  | XP awards, server shutdown, restart-required commits, and full staff visibility.      |
 
 > [!IMPORTANT]
-> Command dispatch requires the caller's access level to meet or exceed the command's required tier.
+> Staff commands require the caller's access level to meet or exceed the command's required tier.
 >
-> **Remote & AI Agent Staff Access:** Immortal+ operations (`put_item`, `teleport`, `force_command`, `kick`, `set_stat`, `load_mob`, `load_item`, `gecho`, `advance`, `stat`, `heal`, `damage`, `kill`, `revive`, `set_alignment`, `set_faction`, `purge_room`, `shutdown`, and `cancel_shutdown` over `/ws/rpc`) are available via REST (`/api/imm/*`), `/ws/rpc`, and MCP tools (`imm_*`). Destructive endpoints (`force_command`, `kick`, `kill`, `purge_room`, `shutdown`, `cancel_shutdown`) require `confirm: true`. Server shutdown and cancel-shutdown require `Admin` authority. See [MCP Integration Guide](mcp_integration.md).
+> **Remote & AI Agent Staff Access:** Immortal+ operations (`put_item`, `teleport`, `force_command`, `kick`, `set_stat`, `load_mob`, `load_item`, `gecho`, `advance`, `stat`, `heal`, `damage`, `kill`, `revive`, `set_alignment`, `set_faction`, `purge_room`, `shutdown`, and `cancel_shutdown` over `/ws/rpc` or `/mcp`) are available via REST (`/api/imm/*`), `/ws/rpc`, and embedded Streamable HTTP `/mcp` tools (`imm_*`). Destructive endpoints (`force_command`, `kick`, `kill`, `purge_room`, `shutdown`, `cancel_shutdown`) require `confirm: true`. Server shutdown and cancel-shutdown require `Admin` authority. See [MCP Integration Guide](mcp_integration.md).
 
 ---
 
@@ -27,7 +27,7 @@ Staff are organized into five hierarchical access levels. Each tier inherits all
 
 ### Builder Commands (Implemented)
 
-- `@preview <enter|exit|reload|status>` — Enter or exit the isolated Builder Preview world (`[PREVIEW]` prompt), reload from committed + `.staging/`, or inspect staging diff/revision status. All live-server content-mutating OLC commands require preview mode.
+- `@preview <enter|exit|reload|status>` — Enter or exit the isolated Builder Preview realm (`[PREVIEW]` prompt), reload from committed + `.staging/`, or inspect staging diff/revision status. All live-server content-mutating OLC commands require preview mode.
 - `@area <create|list|edit|delete|reset|save|desc>` — Manage area templates (`desc <area_id> [show|raw|edit]`).
 - `@dig <direction> <room_id> <room_name>` — Dig a new room and bidirectional exit.
 - `@link <direction> <target_room_key>` / `@unlink <direction>` — Link or remove room exits.
@@ -38,7 +38,7 @@ Staff are organized into five hierarchical access levels. Each tier inherits all
 - `@mob <add|remove|desc|edit>` — Spawn/despawn mobs or edit mob template descriptions/fields.
 - `@item <create|desc|edit|delete>` — Create, edit, or delete item templates (preview mode).
 - `@load <item|mob> <template_id> [count] [player]` (alias: `@spawn`) — Spawn items (count `1`–`20`; spawning for _another_ player requires `Immortal+`) or mobs (count `1`–`10`).
-- `@validate [area_id]` — Run fatal cross-reference validation on the active registry.
+- `@validate [area_id]` — Run fatal cross-reference validation on the loaded realm templates.
 - `@report <list [open|closed]|view <id>|close <id> [notes]|reply <id> <message>>` — Review, reply to, and close player bug/idea/typo/complaint reports (players are notified of unread replies on login).
 - `immtalk <text>` (alias: `imm`) — Private staff chat channel.
 - `wizwho` — Lists online staff with `[Rank] Name`.
@@ -50,7 +50,7 @@ The multi-line description editor used by `@desc edit`, `@area desc edit`, `@mob
 ### Immortal Commands (Implemented)
 
 - `stat [self|me|room|<player>|<mob>]` — Inspect detailed entity stats and properties (no args = current room; does not inspect items).
-- `@locate [item|mob|player|room] <query>` — Locate items (including in containers/floors), mobs, players, or rooms across the world.
+- `@locate [item|mob|player|room] <query>` — Locate items (including in containers/floors), mobs, players, or rooms across the realm.
 - `@starter <player|self> [class_id]` — Grant class starter equipment.
 - `@teleport <target_player> <area:room_id|target_player>` — Teleport a player to a room or another player.
 - `slay <mob_or_player>` — Instantly kill a mob or player in the current room (rank-gated; refuses possessed mobs).
@@ -125,7 +125,7 @@ Holy Light bypasses normal concealment checks:
 
 ---
 
-## Auditing and Tracing
+## Auditing and Activity Logs
 
 All administrative, destructive, and privileged staff actions are logged for security and auditing purposes:
 

@@ -1,6 +1,6 @@
 //! Color and style conventions for common MUD display elements.
 //!
-//! Follows the conventions table in ARCHITECTURE.md (Text Formatting & Color).
+//! ROM 2.4–inspired color and style defaults for rooms, exits, speech, and errors.
 
 use super::color::Color;
 use super::rich_text::{Modifier, RichText, Segment};

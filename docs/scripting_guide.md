@@ -14,7 +14,7 @@ Rhai is an embedded, lightweight, sandboxed scripting language.
 
 ## 2. The Security Sandbox
 
-Because scripts can be edited by world builders and reloaded live, the Rhai engine enforces strict resource and filesystem limits:
+Because scripts can be edited by realm builders and reloaded live, the Rhai engine enforces strict resource and filesystem limits:
 
 | Metric                   | Bounded Limit      | Protection                                            |
 | :----------------------- | :----------------- | :---------------------------------------------------- |
@@ -82,6 +82,7 @@ All messaging calls are capped at **64 messages per script execution frame**:
 | `set_attr(e, attr, val)`               | Clamped to `[3, 50]`.                                                                                                                     |
 | `get_skill_rank(e, skill_id)`          | Current learned skill rank.                                                                                                               |
 | `set_skill_rank(e, skill_id, rank)`    | Clamped to `[0, 1000]`.                                                                                                                   |
+| `try_improve_skill(e, skill_id, ok)`   | Rolls organic improve-by-use progression per `content/rules.toml` rules; returns `bool`.                                                  |
 | `set_script_param(key, val)`           | Sets a script parameter on `self` (or pass `(entity, key, val)`).                                                                         |
 | `rand(low, high)`                      | Inclusive random integer (auto-swaps if `low > high`).                                                                                    |
 
@@ -93,9 +94,15 @@ All messaging calls are capped at **64 messages per script execution frame**:
 - `HitContext` (passed as `hit_ctx` in `on_combat_hit`):
   - Properties: `.attacker`, `.target`, `.is_offhand` (read-only), `.is_aborted`, `.hit_modifier`.
   - Methods: `.abort(reason)`, `.override_hit(outcome)`.
+- `is_in_combat(entity)` — Returns whether the entity is currently engaged in combat.
+- `get_combat_target(entity)` — Returns the entity's current combat target handle, or `()` if not in combat.
+- `redirect_combat_target(attacker, new_target)` — Redirects an engaged combatant to a new target; returns `bool`.
+- `interrupt_cast(target)` — Interrupts an in-progress spell cast; returns `bool`.
+- `is_player_ghost(entity)` — Returns whether the entity is currently a dead player ghost.
+- `revive_ghost(ghost, room, xp_refund_pct, hp_pct)` — Revives a player ghost into `room` with the specified XP refund fraction and HP fraction (respects the player's `no_resurrect` toggle); returns `bool`.
 - `to_string(damage_type)` — Formats a damage type value.
 
-### 4.5 World, Rooms, Movement & Spawning
+### 4.5 Realm, Rooms, Movement & Spawning
 
 - `get_room(entity)` — Returns the entity's current room handle.
 - `entities_in_room()` / `entities_in_room(room)` / `entities(room)` — Lists entities in the current or given room.
@@ -125,6 +132,12 @@ All messaging calls are capped at **64 messages per script execution frame**:
 ### 4.7 Equipment, Quests, Registration & Assertions
 
 - `is_equipped(item)` — Returns whether an item is currently equipped.
+- `get_equipped_in_slot(entity, slot_name)` — Returns the item entity equipped in `slot_name`, or `()` if empty.
+- `unequip_slot(target, slot_name)` — Unequips the item in `slot_name` to inventory (or room floor if no inventory) and returns the item entity, or `()`.
+- `get_item_template_id(item)` — Returns the item's template ID string.
+- `get_item_tags(item)` — Returns an array of tags for the item (`item_type`, `subtype`, `weapon_type`, and comma-separated `params.tags`).
+- `item_has_tag(item, tag)` — Case-insensitive check against the item's tags; returns `bool`.
+- `get_weapon_damage_type(item)` — Returns the weapon's damage type string.
 - `accept_quest(player, quest_id)` / `complete_quest(player, quest_id)` — Accepts or completes a quest; returns `bool`.
 - `is_on_quest(player, quest_id)` / `has_completed_quest(player, quest_id)` — Checks quest status; returns `bool`.
 - `register_skill(id, name, command, script, help_text, short [, allowed_classes])` — Dynamically registers a skill (capped at **128 total dynamic skills/spells**).
@@ -136,19 +149,22 @@ All messaging calls are capped at **64 messages per script execution frame**:
 
 ## 5. Hook & Entrypoint Reference
 
-| Trigger / Context                             | Entrypoint Called                                  | Scope Variables Provided                                                                                                         |
-| :-------------------------------------------- | :------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------- |
-| Item trigger (`on_hit`/`on_wear`/`on_remove`) | `fn on_trigger()`                                  | `self` (item), `actor`, `target`, plus trigger/entity `params`.                                                                  |
-| Combat hit hook                               | `fn on_combat_hit()` returning `hit_ctx`           | `hit_ctx` (runs across learned skill scripts of both sides).                                                                     |
-| Combat damage hook                            | `fn on_combat_damage(damage, damage_type)`         | Returns modified damage integer (clamped `>= 0`).                                                                                |
-| Mob AI pulse (`event = "ai"`)                 | `fn on_ai_pulse()`                                 | `self`, plus mob `params`. Returning a value suppresses default AI for that pulse.                                               |
-| Room pulse (room `script`)                    | `fn on_room_pulse()`                               | `self`, `room`, plus room `params` (`pulse_interval_secs` default `10`, clamped `2..=3600`; `pulse_when_empty = "true"` opt-in). |
-| Room / NPC / Item say hook                    | `fn on_say()`                                      | `self`, `speaker`, `message`, plus `params`.                                                                                     |
-| Template skill / spell use                    | `fn on_use()`                                      | `actor`, `target`.                                                                                                               |
-| Dynamic skill / spell                         | `on_use()` → `on_cast()` → `main()` → top-level    | `actor`, `args`.                                                                                                                 |
-| Contextual entity command                     | `on_command()` → `main()` → top-level              | `self`, `actor`, `args`.                                                                                                         |
-| Quest lifecycle script                        | **Top-level script body** (not a function)         | `player`, `quest_id`, `rewards` (`xp`, `gold`, `items`, `faction`).                                                              |
-| Command `script_predicate`                    | Inline expression, or file `can_use()` → top-level | `actor`, `target`.                                                                                                               |
+| Trigger / Context                             | Entrypoint Called                                            | Scope Variables Provided                                                                                                         |
+| :-------------------------------------------- | :----------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------- |
+| Item trigger (`on_hit`/`on_wear`/`on_remove`) | `fn on_trigger()`                                            | `self` (item), `actor`, `target`, plus trigger/entity `params`.                                                                  |
+| Combat hit hook                               | `fn on_combat_hit()` returning `hit_ctx`                     | `hit_ctx` (runs across learned skill scripts of both sides).                                                                     |
+| Combat damage hook                            | `fn on_combat_damage(damage, damage_type)`                   | Returns modified damage integer (clamped `>= 0`).                                                                                |
+| Combat round hook                             | `fn on_combat_round(attacker, target)`                       | Runs across attacker's learned skill scripts each round; returns bonus swings (`0..=4`).                                         |
+| Regen tick hook                               | `fn on_regen_tick(entity, hp_gain, mana_gain, stamina_gain)` | Returns modified `#{ hp, mana, stamina }` map or `[hp, mana, stamina]` array.                                                    |
+| Haggle hook                                   | `fn on_haggle(buyer, shopkeeper, base_price, is_buying)`     | Runs across buyer's learned skill scripts during shop pricing; returns adjusted copper price (`>= 1`).                           |
+| Mob AI pulse (`event = "ai"`)                 | `fn on_ai_pulse()`                                           | `self`, plus mob `params`. Returning a value suppresses default AI for that pulse.                                               |
+| Room pulse (room `script`)                    | `fn on_room_pulse()`                                         | `self`, `room`, plus room `params` (`pulse_interval_secs` default `10`, clamped `2..=3600`; `pulse_when_empty = "true"` opt-in). |
+| Room / NPC / Item say hook                    | `fn on_say()`                                                | `self`, `speaker`, `message`, plus `params`.                                                                                     |
+| Template skill / spell use                    | `fn on_use()`                                                | `actor`, `target`.                                                                                                               |
+| Dynamic skill / spell                         | `on_use()` → `on_cast()` → `main()` → top-level              | `actor`, `args`.                                                                                                                 |
+| Contextual entity command                     | `on_command()` → `main()` → top-level                        | `self`, `actor`, `args`.                                                                                                         |
+| Quest lifecycle script                        | **Top-level script body** (not a function)                   | `player`, `quest_id`, `rewards` (`xp`, `gold`, `items`, `faction`).                                                              |
+| Command `script_predicate`                    | Inline expression, or file `can_use()` → top-level           | `actor`, `target`.                                                                                                               |
 
 ---
 
@@ -173,7 +189,7 @@ Scripts can embed automated tests directly alongside production logic using eith
 1. **Co-located `fn test_*()` functions** (recommended) — discovered automatically when no `//#test` blocks are present.
 2. **Inline `//#test [name]` ... `//#end` blocks** — stripped automatically before production compilation.
 
-Each test runs in an isolated sandbox world pre-populated with:
+Each test runs in an isolated sandbox realm pre-populated with:
 
 - `room` (with a `north` exit),
 - `item` (`"Test Dagger"`),
@@ -406,7 +422,7 @@ fn on_say() {
 
 ### 8.7 Ambient Room Pulse (`on_room_pulse`)
 
-Runs on a dedicated 2-second scheduler (`room_pulse_tick`, decoupled from combat). Each room defaults to a **10-second** interval and skips empty rooms; override via room `params` (`pulse_interval_secs` clamped `2..=3600`, `pulse_when_empty = "true"`).
+Runs on a dedicated 2-second room pulse scheduler (decoupled from combat). Each room defaults to a **10-second** interval and skips empty rooms; override via room `params` (`pulse_interval_secs` clamped `2..=3600`, `pulse_when_empty = "true"`).
 
 ```rhai
 fn on_room_pulse() {

@@ -1,24 +1,28 @@
 # Game Mechanics
 
-This document is a reference for admins and world builders covering the mechanics, formulas, and player-facing systems that drive combat, progression, exploration, economy, and social play in OxideMUD.
+This reference is for server administrators and realm builders covering the rules, formulas, and player-facing systems that drive combat, progression, exploration, economy, and social play in OxideMUD.
+
+> **Configurable Defaults:** Gameplay numbers described below (such as `max_level = 50`, XP mode, practice caps, PvP toggle, death/corpse behavior, regen multipliers, economy limits, movement stamina, and `recall` settings) reflect default values configurable in `content/rules.toml`.
 
 ---
 
 ## Combat System
 
-Combat runs on a periodic **Combat Pulse (every 2 seconds)**. Each pulse, engaged combatants swing based on their weapon speed timer (minimum `0.5s` swing interval; fast weapons can strike more than once per pulse).
+Combat runs on a periodic **Combat Pulse** (default **every 2 seconds**, configurable via `combat.pulse_secs`). Each pulse, engaged combatants swing based on their weapon speed timer (minimum `0.5s` swing interval; fast weapons can strike more than once per pulse).
 
 ### 1. Attack Flow
 
-1. **Target Verification:** Checks that attacker and target exist, are conscious/alive, in the same room, and allowed to fight (safe rooms block combat, and PvP is currently blocked for mortals).
+1. **Target Verification:** Checks that attacker and target exist, are conscious/alive, in the same room, and allowed to fight (safe rooms block combat; mortal PvP is disabled by default and controlled by `combat.pvp_enabled` in `content/rules.toml`).
 2. **Hit Check:** Rolls a `d20` and compares against the defender's Armor Class plus dodge bonuses.
 3. **Damage Calculation:** Calculates base damage, applies modifiers and resistances, and triggers post-hit elemental affix damage and durability wear.
-4. **Effects & Interruptions:** Taking damage interrupts active spellcasting. Active on-hit triggers and combat hooks fire for both sides.
-5. **Death & Rewards:** NPCs die at `HP <= 0`. Players fall unconscious at `HP <= 0` and die at `HP <= -10`.
+4. **Effects & Interruptions:** Taking damage interrupts active spellcasting when `combat.interrupt_casting_on_damage` is enabled. Active on-hit triggers and combat hooks fire for both sides.
+5. **Death & Rewards:** NPCs die at `HP <= 0`. Players fall unconscious at `HP <= 0` and die at `HP <= -10` (configurable under `[death]`).
 
 ### 2. To-Hit Formula
 
-\[ \text{Roll} + \text{BAB} + \text{Strength Modifier} + \text{Attack Bonuses} + \text{Stance} + \text{Dual Wield Penalty} + \text{Modifiers} \ge \text{AC} + \text{Dodge} \]
+```text
+Roll + BAB + Strength Modifier + Attack Bonuses + Stance + Dual Wield Penalty + Modifiers >= AC + Dodge
+```
 
 - **Roll:** Random integer from `1` to `20`.
 - **BAB (Base Attack Bonus):** Derived from class progression (falls back to character level when absent).
@@ -31,7 +35,9 @@ Combat runs on a periodic **Combat Pulse (every 2 seconds)**. Each pulse, engage
 
 ### 3. Defense (Armor Class) Formula
 
-\[ \text{AC} = 10 + \text{Level} + \text{Dexterity Modifier} + \text{Innate Armor} + \text{Equipped Armor} + \text{AC Bonuses} + \text{Stance} \]
+```text
+AC = 10 + Level + Dexterity Modifier + Innate Armor + Equipped Armor + AC Bonuses + Stance
+```
 
 - **Equipped Armor:** Sum of `base + bonus` across all non-broken equipped armor and shields (broken items with `durability == 0` contribute `0`).
 - **Shield Bonus:** A shield contributes its actual armor value (not a flat `+2`).
@@ -39,16 +45,16 @@ Combat runs on a periodic **Combat Pulse (every 2 seconds)**. Each pulse, engage
 
 ### 4. Damage Formula
 
-- **Armed (Melee/Ranged):**
-  \[ \text{Damage} = \text{Weapon Dice} + \text{Strength Bonus} + \text{Damage Bonuses} + \text{Stance} + \text{Weather} \]
-  - **One-Handed:** Full Strength Modifier.
-  - **Two-Handed:** `1.5×` Strength Modifier (rounded).
-  - **Off-Hand (Dual-Wield):** `0.5×` Strength Modifier (rounded).
-  - **Weather:** Matching `damage_<type>` and `ranged_attack` modifiers.
-- **Unarmed:**
-  \[ \text{Damage} = \text{Unarmed Dice} + \text{Strength Modifier} + \text{Level Bonus} \]
-  - Uses the entity's configurable unarmed attack (defaults to `1d4` bludgeon, `2.0s` speed).
-  - **Level Bonus:** `Level / 5` (integer division) applies to **players only**, not NPCs.
+```text
+Armed:   Damage = Weapon Dice + Strength Bonus + Damage Bonuses + Stance + Weather
+Unarmed: Damage = Unarmed Dice + Strength Modifier + Level Bonus
+```
+
+- **One-Handed:** Full Strength Modifier.
+- **Two-Handed:** `1.5×` Strength Modifier (rounded).
+- **Off-Hand (Dual-Wield):** `0.5×` Strength Modifier (rounded).
+- **Weather:** Matching `damage_<type>` and `ranged_attack` modifiers.
+- **Unarmed:** Uses the entity's configurable unarmed attack (defaults to `1d4` bludgeon, `2.0s` speed). **Level Bonus** (`Level / 5`, integer division) applies to **players only**, not NPCs.
 
 Final damage is clamped to a minimum of `1`, modified by script damage hooks, and followed by any post-hit elemental affix damage.
 
@@ -56,8 +62,8 @@ Final damage is clamped to a minimum of `1`, modified by script damage hooks, an
 
 - **Two-Handed:** `1.5×` Strength damage bonus, **`1.2×` swing interval** (slower swings), and automatically unequips any shield/off-hand item.
 - **Dual-Wield:** Primary hand `-2` to hit, off-hand `-4` to hit (halved to `-1` / `-2` with **Ambidexterity**). Off-hand deals `0.5×` Strength damage.
-- **Flee (`flee`):** Checks `1d20 + DEX_mod >= 10` and moves through a random open, unlocked, visible exit.
-- **Spellcasting (`use` / `cast`):** Cast times resolve every 250 ms and are **interrupted when taking damage**.
+- **Flee (`flee`):** Checks `1d20 + DEX_mod >= combat.flee_dc` (default `10`) and moves through a random open, unlocked, visible exit.
+- **Spellcasting (`use` / `cast`):** Cast times resolve every 250 ms and are **interrupted when taking damage** by default.
 
 ### 6. Item Durability & Repair
 
@@ -81,80 +87,56 @@ Ten damage types are supported: `slash`, `pierce`, `bludgeon`, `fire`, `cold`, `
 
 ---
 
-## Corpse & Looting
-
-When a character or NPC dies, a transient corpse spawns in the room (not saved to the database).
-
-- **Player corpses:** Hold both the player's **inventory and equipped items**; decay after **30 minutes** (1800s).
-- **NPC corpses:** NPC equipped items are despawned on death; NPC corpses hold the NPC's inventory plus **rolled loot-table drops**; decay after **5 minutes** (300s).
-- **Expiration:** Remaining items drop onto the room floor when the corpse decays.
-
-### Loot Rules
-
-All four loot rules are actively enforced by `loot`:
-
-- **Public:** Anyone can loot (default for NPC corpses).
-- **OwnerOnly:** Only the owner can loot (default for player corpses).
-- **GroupOnly:** Only the owner or their group members can loot.
-- **Faction:** Only players meeting the required faction standing can loot.
-
-### Looting Commands
-
-- `loot <corpse>` — Transfers **both inventory and equipped items** from the corpse to your inventory (subject to the corpse's loot rule).
-- `reclaim` — Restores your own corpse in the same room directly back to inventory and equipment slots.
-
----
-
-## Death, Unconscious & Ghost System
+## Death, Unconsciousness, Ghosts & Corpses
 
 | Condition           | Entity Type | Result                                                  |
 | ------------------- | ----------- | ------------------------------------------------------- |
 | `HP <= 0`           | NPC         | Immediate death; corpse with loot drops, NPC despawned. |
 | `-10 < HP <= 0`     | Player      | **Unconscious**; bleeds **1 HP per big tick**.          |
-| `HP <= -10`         | Player      | **Dead (ghost)**; corpse spawned, moved to recall room. |
-| `die` (unconscious) | Player      | Voluntary death; enters ghost state immediately.        |
+| `HP <= -10`         | Player      | **Dead**; death mode triggers (`ghost` or respawn).     |
+| `die` (unconscious) | Player      | Voluntary death; triggers death handling immediately.   |
 
-### Player Death Flow
+### Death Modes (`death.death_mode`)
 
-1. Corpse spawns with the player's inventory and equipment.
-2. Attackers retarget; player inventory and equipment are cleared.
-3. **XP penalty:** Lose **10% of current XP**, capped to prevent de-leveling more than 5 levels (minimum level 1), using the cubic curve `level³ × 100`.
-4. HP resets to `1` and the player enters ghost state.
-5. Player returns to their recall room (if already in the Void, they remain in the Void).
+- **`ghost` (default):** Spawns a player corpse, resets HP to `1`, returns the player to their recall room as a ghost (if already in the Void, they remain there), and lets them recover via `reclaim` or temple `revive`.
+- **`temple_respawn`:** Respawns the player alive immediately at their recall temple with reduced resources (defaults: `5%` HP, `10%` Mana, `10%` Stamina).
 
-### NPC Death & XP Sharing
+### Gear Safety & XP Penalty
 
-When an NPC dies, XP is split among eligible conscious group members in the same room with a group bonus of `1.0 + 0.1 × min(party_size, 5)`, adjusted by any multiclass XP penalty.
+- **Equipment & Inventory on Death:** By default (`drop_equipment_on_death = false`, `drop_inventory_on_death = false`), gear stays safely on the player (taking `death_durability_loss_percent`, default `5%`, durability wear) so restarts or corpse decay cannot permanently destroy items. If dropping is enabled, items transfer to the player's corpse instead.
+- **XP Penalty:** Lose `death.xp_loss_percent` (default **10%**) of current XP, capped to prevent losing more than `death.xp_loss_max_levels_back` (default **5**) levels (minimum level 1).
 
-### Unconscious State
+### Corpses & Looting
 
-Players at `-10 < HP <= 0` lose **1 HP per big tick** (30–90s randomized, so from 0 HP bleed-out takes up to 10 big ticks). Only `quit`, `score`, `help`, and `die` are allowed.
+When a character or NPC dies, a transient corpse spawns in the room (not saved across server restarts):
 
-### Ghost State
+- **Player corpses:** Decay after **30 minutes** (`player_corpse_decay_secs = 1800`).
+- **NPC corpses:** NPC equipped items despawn on death; NPC corpses hold inventory plus **rolled loot-table drops** and decay after **5 minutes** (`npc_corpse_decay_secs = 300`).
+- **Expiration:** Remaining items drop onto the room floor when a corpse decays.
+- **Loot rules** (enforced by `loot`):
+  - **Public:** Anyone can loot (default for NPC corpses).
+  - **OwnerOnly:** Only the owner can loot (default for player corpses).
+  - **GroupOnly:** Only the owner or their group members can loot.
+  - **Faction:** Only players meeting the required faction standing can loot.
+- **Commands:**
+  - `loot <corpse>` — Transfers items from a corpse to your inventory (subject to the loot rule).
+  - `corpse` (alias: `locatecorpse`) — Shows your corpse's room, decay countdown, and a shortest-path direction hint.
+  - `reclaim` — Recovers your corpse from the same or an adjacent room (`reclaim_adjacent_room = true`), refunds `reclaim_xp_refund_percent` (default **50%**) of death XP loss, restores HP (`reclaim_hp_percent`), and grants `reclaim_grace_secs` (default **8s**) of non-aggro protection (cleared immediately on attack or offensive cast).
+  - `revive` — With your corpse nearby, delegates to `reclaim`. Without your corpse in an `allow_revive` room, restores life and HP while applying optional **Resurrection Sickness** (`revive_sickness_secs = 120`, `-25%` combat penalty) and extra durability wear (`revive_extra_durability_loss_percent = 10%`).
 
-| Allowed                                     | Blocked                                        |
-| ------------------------------------------- | ---------------------------------------------- |
-| `look`, `say` (ghost text), `tell`, `reply` | Combat, equipment, and inventory commands      |
-| `die`, `reclaim`, `revive`, room movement   | Rest state changes (`sit`, `rest`, `sleep`, …) |
-| `score`, `help`, `quit`                     |                                                |
+### Unconscious & Ghost States
 
-Normal players cannot see ghosts directly; when a ghost arrives, they see _"You feel a sudden chill in the air."_ Observers with **`detect_ghost`**, other ghosts, `Immortal+` staff, or `HolyLight` see the ghost normally.
+Players at `-10 < HP <= 0` lose **1 HP per big tick** (30–90s randomized, configurable). Only `quit`, `score`, `help`, and `die` are allowed while unconscious.
 
-### Reclaiming & Reviving
+| Ghost Allowed                                | Ghost Blocked                                  |
+| -------------------------------------------- | ---------------------------------------------- |
+| `look`, `say` (ghost text), `tell`, `reply`  | Combat, equipment, and inventory commands      |
+| `die`, `corpse`, `reclaim`, `revive`, moving | Rest state changes (`sit`, `rest`, `sleep`, …) |
+| `score`, `help`, `quit`                      |                                                |
 
-- **`reclaim`** — With your corpse in the same room, restores all inventory and equipment, restores full HP, and despawns the corpse.
-- **`revive`** — With your corpse in the same room, delegates to `reclaim`. Without your corpse in an `allow_revive` room, restores full HP and life while leaving items in the corpse.
-
----
-
-## The Void
-
-The Void (`system:void`) is a permanent, indestructible room present on every server:
-
-- **Fallback spawn:** Used automatically when no area defines a valid starting spawn.
-- **Isolation:** Non-staff cannot leave by movement, doors, recall, portals, teleport, or death, and cannot send/receive global communication (`tell`, `reply`, `whisper`, channels, `shout`, `gsay`/`gtell`). Room-local `say` and `emote` still work. Skills are disabled.
-- **Staff bypass:** `Immortal+` staff can move, teleport, and communicate freely in the Void (Builders do not bypass isolation).
-- **Building protection:** Digging, linking, unlinking, portals, renaming, and deletion are refused in or targeting the Void.
+- **Doors:** Controlled by `ghost_pass_doors` — defaults to `"closed"` (ghosts phase through closed unlocked doors; `"all"` passes locked doors too; `"none"` blocks both).
+- **Speech Garbling:** Optional `ghost_speech_garble` (default `false`) turns ghost local `say` into eerie whispers for living non-staff listeners without ghost sight while keeping custom ghost-say colors intact.
+- **Visibility:** Living players cannot see ghosts directly; when a ghost arrives, they see _"You feel a sudden chill in the air."_ Observers with **`detect_ghost`**, other ghosts, `Immortal+` staff, or `HolyLight` see ghosts normally.
 
 ---
 
@@ -173,68 +155,65 @@ The Void (`system:void`) is a permanent, indestructible room present on every se
 - `sit` — Transitions from Standing, Resting, or Sleeping to Sitting.
 - `rest` — Transitions to Resting.
 - `sleep` — Transitions to Sleeping.
-- `wake` — Transitions from Sleeping, Sitting, or Resting to **Standing**.
-- `stand` — Transitions to Standing.
+- `wake` / `stand` — Transitions back to **Standing**.
 
-Stun, casting, unconscious, and dead block rest commands. Combat does not block `sit`/`rest`/`sleep`; instead, sitting or resting combatants are automatically stood up on the next combat pulse.
+Stun, casting, unconscious, and dead block rest commands. Sitting or resting combatants are automatically stood up on the next combat pulse.
 
 ### Game Loop Ticks
 
-| Tick         | Interval         | Responsibility                                                                                                                                                                  |
-| ------------ | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Player State | 250 ms           | Stun timers and spellcast completion.                                                                                                                                           |
-| Skill Decay  | 1 s              | Cooldowns and timed effect expirations.                                                                                                                                         |
-| Combat Pulse | 2 s              | Attacks, weapon timers, AI pulses, stances, and group formation effects.                                                                                                        |
-| Maintenance  | 5 s              | Corpse decay, skill-gate auto-unequip, group grace cleanup (60s), linkdead combat expiry, shop restocks, area resets, dirty DB flush, hourly log pruning, and hourly DB backup. |
-| Set Bonus    | 10 s             | Re-evaluates equipment set bonuses.                                                                                                                                             |
-| Time         | Config (def 24s) | Advances 1 in-game minute every `real_minutes_per_game_hour` real seconds.                                                                                                      |
-| Weather      | 300 s (5 min)    | Rolls per-area weather updates.                                                                                                                                                 |
-| Big Tick     | 30–90 s          | HP and resource pool regeneration, unconscious bleed-out, and prompt refresh.                                                                                                   |
+Intervals marked _(configurable)_ default to the values below and can be tuned in `content/rules.toml`:
+
+| Tick         | Interval             | Responsibility                                                                                                                                                           |
+| ------------ | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Player State | 250 ms               | Stun timers and spellcast completion.                                                                                                                                    |
+| Skill Decay  | 1 s                  | Cooldowns and timed effect expirations.                                                                                                                                  |
+| Room Pulse   | 2 s                  | Room-attached Rhai ambient pulse scripts.                                                                                                                                |
+| Combat Pulse | 2 s _(configurable)_ | Attacks, weapon timers, AI pulses, stances, and group formation effects.                                                                                                 |
+| Maintenance  | 5 s                  | Corpse decay, skill-gate auto-unequip, group grace cleanup (60s), linkdead expiry, shop restocks, area resets, dirty DB flush, hourly log pruning, and hourly DB backup. |
+| Set Bonus    | 10 s                 | Re-evaluates equipment set bonuses.                                                                                                                                      |
+| Time         | Config (def 24 s)    | Advances 1 in-game minute every `real_minutes_per_game_hour` real seconds.                                                                                               |
+| Weather      | 300 s _(conf.)_      | Rolls per-area weather updates.                                                                                                                                          |
+| Big Tick     | 30–90 s _(conf.)_    | HP and resource pool regeneration, unconscious bleed-out, and prompt refresh.                                                                                            |
 
 ### Regen Formulas
 
 - **HP:** `(1 + max(0, (CON - 10) / 2)) × rest_multiplier × (tick_secs / 6.0)`, rounded, minimum `1` (capped to missing HP).
-- **Resource Pools:** `base_per_6s × rest_multiplier × (tick_secs / 6.0)` where `base_per_6s` is **Stamina `3`**, **Mana `2`**, **Energy `2`**, and **Psi `1`**.
+- **Resource Pools:** `base_per_6s × rest_multiplier × (tick_secs / 6.0)` where default `base_per_6s` is **Stamina `3`** and **Mana `2`**. _(Engine-reserved `Energy` and `Psi` pools default to `2` and `1` internally but are not yet enabled on player characters.)_
 
 ---
 
-## Class Progression, Multi-Classing & Prestige
+## Progression, Classes, Multi-Classing & Prestige
 
+- **XP Mode (`progression.xp_mode`):**
+  - **`"build_scaled"` (default):** Flat `base_xp_per_level` scaled by extra creation points above `base_creation_points` and the race's `xp_multiplier`.
+  - **`"curve"`:** Uses an explicit `xp_table` or `level^xp_curve_exponent * xp_curve_multiplier` (default `level³ × 100`).
+- **Kill XP & Group Sharing:** When `combat.kill_xp_level_diff_enabled = true`, kill XP scales by the level difference between mob and player. When an NPC dies, XP is split among eligible conscious group members in the same room with a group bonus of `1.0 + 0.1 × min(party_size, 5)`, adjusted by any multiclass XP penalty.
+- **Training & Practice Pools:** By default (`progression.separate_train_pool = true`), characters maintain separate **Training Points** (attributes, HP/Mana/Stamina, `gain`) and **Practice Points** (skills/spells). Exchange between pools at a trainer using `gain convert` / `gain revert` (default ratio `10` practice points per `1` training point). Set `separate_train_pool = false` to use a single unified Practice Points pool.
+- **Resource Growth (`progression.resource_growth_mode`):**
+  - **`"accumulative"` (default):** Adds class-based HP, Mana, and Stamina gains on level-up and persists max values.
+  - **`"formula"`:** Recalculates Mana (`level × 4 + INT × 2 + WIS × 2`) and Stamina (`level × 12 + STR × 2 + DEX × 2`) from level and attributes.
 - **BAB Progression:** `full` (`level`), `medium` (`level × 3 / 4`), `poor` (`level / 2`).
 - **Saving Throws (`Fortitude`/CON, `Reflex`/DEX, `Will`/WIS):** `good` (`2 + level / 2`), `poor` (`level / 3`); checks roll `1d20 + base_save + ability_mod >= DC`.
-- **Level-Up Gains:** HP `+max(1, hit_die + CON_mod)` (full heal), Mana `level × 4 + INT × 2 + WIS × 2`, Stamina `level × 12 + STR × 2 + DEX × 2`, Practice Points `max(1, 2 + WIS_mod + INT_mod)`.
-- **Multi-Classing & Prestige:** Commands `@advance [class_id]`, `@multi_class <class_id>`, and `@prestige <class_id>`. Cumulative BAB/saves apply, with a **20% XP penalty** per non-favored class beyond the first. Prestige classes enforce level, class, skill, race, alignment, quest, and faction gates.
+- **Multi-Classing & Prestige:** Commands `@advance [class_id]`, `@multi_class <class_id>`, and `@prestige <class_id>`. Cumulative BAB/saves apply, with a **20% XP penalty** per non-favored class beyond the first (configurable under `[progression]`). Prestige classes enforce level, class, skill, race, alignment, quest, and faction gates.
 
 ---
 
-## Skills, Practice & Stances
+## Skills, Spells, Training & Stances
 
-> **Note:** Default gameplay constants documented below (`max_level = 50`, XP formula, practice caps, PvP toggle, death/corpse rules, regen multipliers, economy limits, and `recall` settings) are configurable in `content/rules.toml`. The `recall` skill itself is a non-overridable built-in engine skill.
+Custom skill and spell behaviors can be authored in Rhai scripts — see the [Scripting Guide](scripting_guide.md) for available hooks and scripting functions.
 
-- **Legacy Mode (no `skill_groups`):** Classes that do not define `base_groups`/`default_groups`/`allowed_groups` use `auto_skills` + `skill_pool`/`starting_skill_slots` at creation, with max practice rank `legacy_practice_base_cap + level × legacy_practice_per_level` (default `level × 5 + 5`, `+1` per practice point).
+- **Legacy Mode (no skill groups):** Classes that do not define `base_groups`/`default_groups`/`allowed_groups` use `auto_skills` + `skill_pool`/`starting_skill_slots` at creation, with max practice rank `legacy_practice_base_cap + level × legacy_practice_per_level` (default `level × 5 + 5`, `+1` per practice point).
 - **Group-Based Skill & Spell Progression Mode:**
   - **Base Groups (`base_groups`):** Granted free at character creation (built-in `recall` is always seeded at `world.recall_starting_rank`, default `50%`, plus any class weapon basic in `base_groups` at `40%`).
-  - **Default vs. Customize Creation:** Players choose either the class's Default bundle (`default_groups` + `default_skills`) or Customize by spending Creation Points (`creation_points`, default `40`) across `allowed_groups` and standalone skills with `class_costs`.
+  - **Default vs. Customize Creation:** Players choose either the class's Default bundle (`default_groups` + `default_skills`) or Customize by spending Creation Points (default `40`) across `allowed_groups` and standalone skills with `class_costs`.
   - **Level-Gated Unlocks (`1–50`):** Entries unlock at `1%` (or `starting_rank`) as the character reaches their class unlock level during creation or level-up.
   - **Strict `skills` vs. `spells` Separation:**
     - `skills` (`sk`): Lists non-spell skills (`is_spell = false`) grouped by level with `%` proficiency (or `n/a` if not yet unlocked). Active skills can be invoked directly as commands (or via `use <skill> [target]`); passive skills trigger automatically.
     - `spells` (`sp`): Lists spells (`is_spell = true`) grouped by level with `%` proficiency and mana cost. Cast via `cast '<spell>' [target]` (supports quoted multi-word names and unquoted single-word names).
   - **Practice & Improve-by-Use:** At a matching trainer, `practice <skill|spell>` spends 1 practice point for an INT-scaled gain (`10–30%`) up to the **`75%`** practice cap. Beyond `75%`, abilities improve organically through live use up to `max_rank` (`100%`).
-  - **Gain (`gain [list|info <name>|<name>]`):** At a trainer, spend practice points (`cp_cost.max(1)`) to purchase additional allowed groups or standalone skills post-creation, immediately unlocking entries at or below your current level.
-- **Training & Practice Pools:** By default (`progression.separate_train_pool = true`), characters maintain separate **`TrainPoints`** (spent at trainers via `train <attr|hp|mana|stamina>` and `gain <group|skill>`) and **`PracticePoints`** (spent via `practice <skill|spell>` up to `skills.practice_cap`). Use `gain convert` / `gain revert` to exchange between pools at `gain_convert_practices_per_train` (default `10:1`).
-- **XP Progression (`xp_mode`):** Defaults to `"build_scaled"` (`base_xp_per_level` scaled by extra creation points above `base_creation_points` and `RaceTemplate.xp_multiplier`). Set `xp_mode = "curve"` to use `xp_table` or `level^xp_curve_exponent * xp_curve_multiplier`. Kill XP scales by level difference when `combat.kill_xp_level_diff_enabled = true`.
-- **Movement Stamina & Sectors:** When `world.movement_stamina_enabled = true`, moving between rooms deducts stamina from `world.sector_move_costs` based on destination `Room.sector` (ghosts and staff are exempt).
-- **Enhanced Death & Ghost Recovery (`death_mode = "ghost"` | `"temple_respawn"`):**
-  - By default (`drop_equipment_on_death = false`, `drop_inventory_on_death = false`), gear stays safely on the player (taking `death_durability_loss_percent` wear) so restarts or decay cannot permanently delete items.
-  - **`corpse` (`locatecorpse`):** Shows corpse room, decay countdown, and spirit-sense BFS direction hint.
-  - **`ghost_pass_doors`:** Defaults to `"closed"` (ghosts phase through closed unlocked doors; `"all"` also passes locked doors; `"none"` blocks both).
-  - **`reclaim`:** Works from the same or adjacent room (`reclaim_adjacent_room = true`), refunds `reclaim_xp_refund_percent` (`50%`) of death XP loss, and grants `reclaim_grace_secs` (`8s`) of non-aggro protection (cleared on attack/offensive cast).
-  - **`revive`:** Temple altar bailout applies `revive_sickness_secs` (`120s`, `-25%` combat penalty) and `revive_extra_durability_loss_percent` (`10%`) wear.
-  - **`ghost_speech_garble`:** Optional toggle (default `false`) that garbles ghost local `say` for living non-staff listeners without ghost sight while keeping custom ghost-say colors intact.
-- **Generic Scripting Hooks for Custom Skills:** `oxide-core` remains genre-agnostic — worlds define passive and active skills via `content/skills/*.toml` + Rhai scripts using `on_combat_round`, `on_regen_tick`, and `on_haggle` hooks alongside generic ECS primitives (`try_improve_skill`, `redirect_combat_target`, `interrupt_cast`, `unequip_slot`, `revive_ghost`, `get_equipped_in_slot`, `get_item_template_id`, `get_item_tags`, `item_has_tag`, `get_weapon_damage_type`, `is_player_ghost`, `is_in_combat`, `get_combat_target`).
-
+  - **Gain (`gain [list|info <name>|<name>]`):** At a trainer, spend points (creation point cost, minimum `1`) to purchase additional allowed groups or standalone skills post-creation, immediately unlocking entries at or below your current level.
 - **`practice [skill]`** — Lists skills or spends 1 practice point at a matching trainer.
-- **`train [attribute]`** — Lists costs or raises an attribute by 1 (3 points for prime attribute, 5 for others, cap **`50`**). Immediately recalculates max HP/Mana/Stamina.
+- **`train [attr|hp|mana|stamina]`** — Lists costs or trains stats/pools at a trainer (in separate-pool mode, attributes cost `train_attribute_cost`, default `1` training point; in unified-pool mode, `3` for prime attribute and `5` for others, cap **`50`**).
 - **Skill Gates:** Checked on equip **and** every 5s maintenance tick; items failing a requirement are auto-unequipped back to inventory and set bonuses recalculate.
 - **`stance [name]`** — Switches combat stance and expires any effects tied to stance changes:
 
@@ -247,18 +226,34 @@ Stun, casting, unconscious, and dead block rest commands. Combat does not block 
 
 ---
 
-## Visibility, Stealth & Linkdead Combat
+## Movement, Sectors, Doors & Portals
+
+- **Directions:** `n`, `s`, `e`, `w`, `u`, `d`, `ne`, `nw`, `se`, `sw`.
+- **Movement Stamina & Sectors:** When `world.movement_stamina_enabled = true`, moving between rooms deducts stamina based on the destination room's `sector` looked up in `world.sector_move_costs` (ghosts and staff are exempt).
+- **Doors & Containers:** `open`, `close`, `lock`, and `unlock` work on both door exits (template fields `door`, `closed`, `locked`, `key_id`) and closable/lockable containers.
+- **Portals:** `enter <portal>` moves through keyword portals and brings followers.
+- **Recall & Bind:** `recall`/`rec`/`/` is a non-overridable built-in engine skill that costs `world.recall_stamina_cost_percent` of current stamina (default `50%`), disengages combat, and respects `no_recall` and the Void. `bind`/`setrecall` sets recall in `safe` rooms only.
+- **Follow:** `follow <player>` / `unfollow` (respects `toggle follow`).
+
+---
+
+## Visibility, Stealth, Linkdead & The Void
 
 - **Visibility:** All visibility, room broadcasts, and target checks evaluate `Wizin` first (beating `HolyLight` for under-ranked observers; Admin `wizin 4` is visible only to Admins with `HolyLight`). Stealth checks cover `invisible`, `hidden`, `sneaking`, `blind`, and detectors (`detect_invis`, `detect_hidden`, `detect_ghost`).
 - **Combat & Movement:** Moving breaks `hidden`; entering combat breaks `hidden` and `invisible` and reveals mortal invisibility/stealth to the opponent.
-- **Linkdead Combat Persistence:** Disconnecting mid-combat keeps the character in-world (`[Linkdead]` in `look`) until **15 seconds after combat ends/death** or a **180-second hard cap**, after which the character is saved and despawned.
+- **Linkdead Combat Persistence:** Disconnecting mid-combat keeps the character in-realm (`[Linkdead]` in `look`) until **15 seconds after combat ends/death** or a **180-second hard cap** (both configurable under `[world]`), after which the character is saved and removed.
+- **The Void (`system:void`):** A permanent, indestructible room present on every server:
+  - **Fallback spawn:** Used automatically when no area defines a valid starting spawn.
+  - **Isolation:** Non-staff cannot leave by movement, doors, recall, portals, teleport, or death, and cannot send/receive global communication (`tell`, `reply`, `whisper`, channels, `shout`, `gsay`/`gtell`). Room-local `say` and `emote` still work. Skills are disabled.
+  - **Staff bypass:** `Immortal+` staff can move, teleport, and communicate freely in the Void (Builders do not bypass isolation).
+  - **Building protection:** Digging, linking, unlinking, portals, renaming, and deletion are refused in or targeting the Void.
 
 ---
 
 ## Groups & Formations
 
 - **`group [status|invite|accept|leave|disband|kick|loot|formation|leader|say|tell]`**
-- Max **6 members**, 30s invite expiry, 60s disconnect grace period.
+- Max **6 members** (configurable), 30s invite expiry, 60s disconnect grace period.
 - Loot modes: `freeforall`, `roundrobin`, `master`.
 - Six formations (`default`, `line`, `scattered`, `column`, `wedge`, `shieldwall`) applying combat stat modifiers during the combat pulse.
 
@@ -273,20 +268,10 @@ Stun, casting, unconscious, and dead block rest commands. Combat does not block 
 
 ---
 
-## Movement, Doors & Portals
-
-- **Directions:** `n`, `s`, `e`, `w`, `u`, `d`, `ne`, `nw`, `se`, `sw`.
-- **Doors & Containers:** `open`, `close`, `lock`, and `unlock` work on both door exits (template fields `door`, `closed`, `locked`, `key_id`) and closable/lockable containers.
-- **Portals:** `enter <portal>` moves through keyword portals and brings followers.
-- **Recall & Bind:** `recall`/`rec`/`/` costs `world.recall_stamina_cost_percent` of current stamina (default 50%), disengages combat, and respects `no_recall` and the Void. `recall` is a non-overridable built-in engine skill. `bind`/`setrecall` sets recall in `safe` rooms only.
-- **Follow:** `follow <player>` / `unfollow` (respects `toggle follow`).
-
----
-
 ## NPC AI & Area Resets
 
 - **AI Modes:** `idle`, `wander`, `patrol`, `aggro`. NPCs flee below 25% HP (up to 3 attempts per engagement), suppress aggro in safe rooms, and check level-based aggro (`target_level <= npc_level + 3`).
-- **Area Resets:** Default every **15 minutes (900s)** (`secs = 0` disables). Respawns missing mobs/floor items and resets doors to template defaults.
+- **Area Resets:** Default every **15 minutes (900s)** (`secs = 0` disables; configurable default under `[world]`). Respawns missing mobs/floor items and resets doors to template defaults.
 
 ---
 
@@ -308,7 +293,7 @@ Stun, casting, unconscious, and dead block rest commands. Combat does not block 
 
 - **`prompt [template|reset]`** — View, set, or reset your prompt.
 - **`width <columns>`** — Set line wrapping width (`0` = unlimited).
-- **`toggle <resurrect|follow|portal>`** — Toggles `resurrect` (alias `res`; stored flag, not yet enforced by `reclaim`/`revive`), `follow` (blocks following), or `portal` (alias `teleport`; blocks player-targeted teleport/portal).
+- **`toggle <resurrect|follow|portal>`** — Toggles `resurrect` (alias `res`; blocks player-cast resurrection scripts — self `reclaim`/`revive` are unaffected), `follow` (blocks following), or `portal` (alias `teleport`; blocks player-targeted teleport/portal).
 
 ---
 
@@ -320,12 +305,12 @@ Stun, casting, unconscious, and dead block rest commands. Combat does not block 
 | `emote` (`,`, `:`)                                                                      | Room         | Local emote.                                                              |
 | `whisper <player> <msg>`                                                                | Room         | Private room speech.                                                      |
 | `shout <msg>`                                                                           | Area         | Broadcasts to same-area players (blocked by `silent` rooms, not doors).   |
-| `tell` (`>`), `reply` (`<`, `r`)                                                        | Global       | Private messaging across the world.                                       |
-| `gsay`, `gtell` (`;`)                                                                   | Group        | Room-only or world-wide group chat.                                       |
-| `ooc` (`=`), `gossip` (`.`, `goss`), `newbie` (`[`, `newb`, lvl 1–5), `auction` (`auc`) | Global (OOC) | World channels toggled via `channel [name [on\|off]]` (`channels` alias). |
+| `tell` (`>`), `reply` (`<`, `r`)                                                        | Global       | Private messaging across the realm.                                       |
+| `gsay`, `gtell` (`;`)                                                                   | Group        | Room-only or realm-wide group chat.                                       |
+| `ooc` (`=`), `gossip` (`.`, `goss`), `newbie` (`[`, `newb`, lvl 1–5), `auction` (`auc`) | Global (OOC) | Realm channels toggled via `channel [name [on\|off]]` (`channels` alias). |
 
 - **Chat Markup Sanitization:** Players may use foreground colors (`black` remaps to `bright-black`) and mild modifiers (`bold`, `dim`, `italic`, `underline`, `strike`). Background colors, `blink`, `hidden`, and `reverse` are stripped; unknown or unclosed braces render literally.
-- **Aliases:** `alias`, `alias <name>`, `alias <name> <command>`, `unalias <name>`. Alias names **cannot contain spaces** (max 32 chars; command max 256 chars; max 64 aliases per character; cannot self-reference or override `alias`/`unalias`). Example: `alias gc gtell` then `gc hello` runs `gtell hello`.
+- **Aliases:** `alias`, `alias <name>`, `alias <name> <command>`, `unalias <name>`. Alias names **cannot contain spaces** (max 32 chars; command max 256 chars; max 64 aliases per character by default; cannot self-reference or override `alias`/`unalias`). Example: `alias gc gtell` then `gc hello` runs `gtell hello`.
 
 ---
 
@@ -361,16 +346,16 @@ Stun, casting, unconscious, and dead block rest commands. Combat does not block 
 | `deposit <amount \| all>`  | Deposits whole gold, automatically converting wallet platinum/gold/silver/copper as needed. |
 | `withdraw <amount \| all>` | Withdraws gold from your bank balance into your wallet.                                     |
 
-- **Shops (requires NPC with `shop`):** `list`, `buy <item> [offer]`, `sell <item>`, `value <item>`. Enforces max 200 carried items and `STR × 10` lbs carry limit on purchase. Default haggling params: `75%` floor, `60%` insult threshold, `4` rounds, `300s` cooldown.
+- **Shops (requires NPC with `shop`):** `list`, `buy <item> [offer]`, `sell <item>`, `value <item>`. Enforces max 200 carried items (configurable) and `STR × 10` lbs carry limit on purchase. Default haggling params: `75%` floor, `60%` insult threshold, `4` rounds, `300s` cooldown.
 
 ---
 
 ## General Commands
 
 - `score` / `stats` — Adaptive two-column character sheet showing base/effective attributes, AC, BAB, saves, carried weight, wallet, posture, and staff badges.
-- `affects` / `effects` / `spells` — Lists active buffs, debuffs, and script effects.
+- `affects` / `effects` — Lists active buffs, debuffs, and script effects.
 - `who`, `motd`, `help [topic|command]` (`?`), `socials` + social emotes.
-- `bug`, `idea`, `typo`, `complaint`/`complain` — Submit player reports (500-char limit, 30s cooldown; unread staff replies notify on login).
+- `bug`, `idea`, `typo`, `complaint`/`complain` — Submit player reports (500-char limit, 30s cooldown by default; unread staff replies notify on login).
 - `quit` — Exact-match only; returns to character selection (blocked in combat for mortals).
 
 ---
@@ -379,5 +364,5 @@ Stun, casting, unconscious, and dead block rest commands. Combat does not block 
 
 - **Clock Model:** Default `real_minutes_per_game_hour = 24`, advancing 1 in-game minute every 24 real seconds (**1 in-game hour = 24 real minutes**, **1 in-game day = 9.6 real hours**). Configurable under `[time]` in `server.toml`.
 - **Periods & Calendar:** `Night`, `Midnight`, `Dawn`, `Morning`, `Noon`, `Afternoon`, `Dusk`, `Evening` across 4 seasons (`Spring`, `Summer`, `Autumn`, `Winter`, 30 days each).
-- **Weather:** Rolled **once per area every 5 minutes**, then modified per room via `no_weather`, `exclude_weather`, and `additional_weather`. Severe weather broadcasts `[Weather] <desc>` to occupants. Effects apply `damage_<type>`, `ranged_accuracy`, `ranged_accuracy_pct`, `ranged_attack`, and `dexterity`.
+- **Weather:** Rolled **once per area** (default every 5 minutes), then modified per room via `no_weather`, `exclude_weather`, and `additional_weather`. Severe weather broadcasts `[Weather] <desc>` to occupants. Effects apply `damage_<type>`, `ranged_accuracy`, `ranged_accuracy_pct`, `ranged_attack`, and `dexterity`.
 - **Commands:** `time` and `weather`. Prompt variables `%t` (time) and `%w` (weather).

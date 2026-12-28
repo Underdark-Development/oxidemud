@@ -1,7 +1,7 @@
 //! Semantic design tokens and style helpers for the spade TUI.
 //!
 //! This module is the single source of truth for the spade visual language
-//! (see the "Spade UI/UX Design Guide" section of `ARCHITECTURE.md`). Components
+//! (see the "Spade TUI Design Contract" section of `ARCHITECTURE.md`). Components
 //! and screens must reference these tokens and helpers instead of raw colors so
 //! the palette and styling stay consistent across the application.
 //!

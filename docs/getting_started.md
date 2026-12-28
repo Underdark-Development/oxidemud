@@ -28,7 +28,7 @@ docker compose up -d --build
 This builds a lightweight runtime image using the bundled precompiled server binary (running as the non-root `oxide` user inside the container) and mounts your local directory for persistent data:
 
 - `server.toml` → `/app/server.toml` (Server configuration)
-- `content/` → `/app/content/` (Game world templates, zones, and rooms)
+- `content/` → `/app/content/` (Game realm templates, zones, and rooms)
 - `data/` → `/app/data/` (SQLite game database and backups)
 - `logs/` → `/app/logs/` (Server logs)
 
@@ -126,7 +126,7 @@ OxideMUD supports Telnet for player sessions and authenticated WebSockets (`/ws/
   ```bash
   telnet localhost 4000
   ```
-- **Spade TUI World Builder & Live Dashboard:**
+- **Spade TUI Realm Builder & Live Dashboard:**
   Online Builder mode requires a `spade`-scoped API key for an `Immortal+` account (generate one from the server console with `apikey generate <username> --scope spade`):
   ```bash
   ./bin/spade connect ws://localhost:8080/ws/spade --api-key <API_KEY>
@@ -138,9 +138,9 @@ OxideMUD supports Telnet for player sessions and authenticated WebSockets (`/ws/
 ### Accounts, Character Selection & Character Creation
 
 - **Accounts:** Account usernames (3–20 characters: letters, digits, `_`, `-`) and character names are matched case-insensitively while preserving your chosen capitalization. Passwords must be at least 8 characters. Creating a new account signs you directly into Character Selection. Press Enter on a blank password prompt to back out or cancel cleanly.
-- **Limits & Takeover:** Non-staff accounts are capped at 10 characters, and reserved names in `content/reserved_names.toml` are blocked. Logging into a regular account from a second client disconnects the previous session (Immortal+ staff may log into multiple different characters concurrently).
+- **Limits & Takeover:** Non-staff accounts are capped at 10 characters by default (configurable in `content/rules.toml`), and reserved names in `content/reserved_names.toml` are blocked. Logging into a regular account from a second client disconnects the previous session (Immortal+ staff may log into multiple different characters concurrently).
 - **Character Selection:** Shows each character's display name, level, current location, and online/linkdead status. Available commands include `<num>` / `play <num>`, `create`, `delete <num>` (requires typing the character's name to confirm), `password`, `motd`, `who`, `logout`, `delaccount`, `help`, and `quit`.
-- **Character Creation:** Supports `back` and `cancel` across steps, picking options by number or name, qualitative `info <race|class|skill>` details, live character attribute preview during allocation (race offsets relative to 10 plus class modifiers and your chosen base values), an Appearance menu (`Customize`, `Accept`, or `Randomize`), a multi-line description editor (`/l`, `/r`, `/d [n]`, `/c`, `/h`, `.`), and section editing (`e <section>`) directly from the final summary.
+- **Character Creation:** Supports `back` and `cancel` across steps, picking options by number or name, qualitative `info <race|class|skill>` details, live character attribute preview during allocation (using the methods enabled in `content/rules.toml`; race offsets relative to 10 plus class modifiers and your chosen base values), an Appearance menu (`Customize`, `Accept`, or `Randomize`), a multi-line description editor (`/l`, `/r`, `/d [n]`, `/c`, `/h`, `.`), and section editing (`e <section>`) directly from the final summary.
 
 ---
 
@@ -166,3 +166,10 @@ For a running server, AI agents connect **directly** to `oxide-server`'s embedde
   ```bash
   ./bin/oxide-mcp ./content
   ```
+
+---
+
+## Next Steps
+
+- **Server Administrators:** Read the [Server Administration Guide](server_admin.md) for deployment, TLS proxy setup, backups, API keys, and console commands, and the [Immortal Guide](immortal_guide.md) for staff permissions and moderation.
+- **Realm Builders:** Read the [Builder Manual](builder_manual.md) for content templates and OLC commands, the [Game Mechanics](game_mechanics.md) reference for how rules behave in play, the [Spade Manual](spade_manual.md) for the visual studio, and the [Scripting Guide](scripting_guide.md) for Rhai behaviors.

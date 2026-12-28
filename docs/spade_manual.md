@@ -1,6 +1,6 @@
 # Spade Manual
 
-**Spade** is the interactive terminal studio for OxideMUD. Named after the `@dig` command, it gives builders and administrators a unified terminal interface for creating rooms, editing world templates, running validations, testing Rhai scripts, and monitoring live servers.
+**Spade** is the interactive terminal studio for OxideMUD. Named after the `@dig` command, it gives builders and administrators a unified terminal interface for creating rooms, editing realm templates, running validations, testing Rhai scripts, and monitoring live servers.
 
 ---
 
@@ -9,7 +9,7 @@
 | Command                               | Mode                              | Description                                                                                                                   |
 | :------------------------------------ | :-------------------------------- | :---------------------------------------------------------------------------------------------------------------------------- |
 | `spade` / `spade --mode offline`      | Offline Builder                   | Local template editor, 3D map view, content validator, script console, and offline connection prompt.                         |
-| `spade --mode online --url wss://...` | Online Builder                    | Live WebSocket connection for synchronized world editing, server telemetry, player administration, and real-time log streams. |
+| `spade --mode online --url wss://...` | Online Builder                    | Live WebSocket connection for synchronized realm editing, server telemetry, player administration, and real-time log streams. |
 | `spade connect <target> [port]`       | Online Builder                    | Shortcut into Online Builder mode (accepts URL or `host [port]`, requires API key).                                           |
 | _(No CLI subcommand yet)_             | Integrated MUD Client _(Planned)_ | Built-in player MUD client mode with saved connection profiles, scrollback, and macros.                                       |
 
@@ -29,7 +29,7 @@ Switch between offline and online modes while running via the **Command Palette*
 
 - **Menu Bar** (`World` / `View` / `Help`): Press `Alt+W`, `Alt+V`, `Alt+H` or click a menu label to open it. Use `←`/`→` to switch between open menus.
 - **Command Palette (`Ctrl+P`)**: Fuzzy search across screens, entity creators, save/sync actions, and entity commands.
-- **Status Bar & Shortcut Hints**: Each screen renders a contextual shortcut bar (`HintBar`) at the bottom of its main content pane, right above the 2-row bottom status bar. Row 0 shows `unsaved changes`, `syntax errors`, and `validation errors` on the left and your mode/connection badge on the right; Row 1 displays transient 5-second status/error/success messages.
+- **Status Bar & Shortcut Hints**: Each screen renders a contextual shortcut bar at the bottom of its main content pane, right above the 2-row bottom status bar. Row 0 shows `unsaved changes`, `syntax errors`, and `validation errors` on the left and your mode/connection badge on the right; Row 1 displays transient 5-second status/error/success messages.
 
 ### Navigating vs. Editing
 
@@ -44,9 +44,9 @@ Switch between offline and online modes while running via the **Command Palette*
 
 ### Entities Editor
 
-Split-pane editor for world templates and shared configuration assets:
+Split-pane editor for realm templates and shared configuration assets:
 
-- **World Tree (Left Pane)**: Organizes templates by category (`races`, `classes`, `items`, `mobs`, `areas` & `rooms`, `stances`, `sets`, `affixes`, `passives`, `skills`, `shops`, `deities`, `quests`, `factions`, `recipes`) plus shared **Config & Assets** (`reserved_names.toml`, `socials.toml`, `weather.toml`, `motd.txt`, `banner.txt`).
+- **World Tree (Left Pane)**: Organizes templates by category (`races`, `classes`, `items`, `mobs`, `areas` & `rooms`, `stances`, `sets`, `affixes`, `passives`, `skills`, `shops`, `deities`, `quests`, `factions`, `recipes`) plus shared **Config & Assets** (`rules.toml`, `reserved_names.toml`, `socials.toml`, `weather.toml`, `motd.txt`, `banner.txt`).
   - Search across both entity names and IDs with `/`.
   - In Online Mode, click the `Sync (Ctrl+R)` chip in the header to re-sync from the server.
   - Right-click any entity or category header for quick actions (`Open / Edit`, `Duplicate`, `New Entity`, `Delete`).
@@ -54,12 +54,12 @@ Split-pane editor for world templates and shared configuration assets:
   - **Form & Raw TOML Views**: Toggle between structured editing and live-validated Raw TOML with `Ctrl+E` or the header pills. Click `Show empty (o)` or press `o` to reveal unset optional fields; press `/` to filter fields live (`Enter` keeps the filter active while navigating, `Esc` clears it).
   - **Sectioned Form**: Fields are grouped into collapsible sections (`Space` / `Enter` / `←` / `→`) with readable labels, checkboxes (`☑` / `☐`), dropdowns (`▾`), multiline editors (`✎`), `Open Script` inline badges on script fields, and `(unset)` markers. Multiline fields open a word-wrapped editor (`Ctrl+Enter`/`Ctrl+S` or `Save` to commit, `Esc`/`Cancel` to discard). Use `Home`/`End`/`PageUp`/`PageDown` to jump through rows, `Ctrl+Shift+D` to duplicate, `Shift+D` to delete (with confirmation), and `World -> Revert Entity` (or Command Palette `Revert Selected Entity Changes`) to discard edits on the selected entity. In Raw TOML view, `Ctrl+Z` / `Ctrl+Y` undo and redo edits.
   - **Lists & Nested Entries**: Simple tag and flag lists (`tags`, `flags`, `prerequisites`, etc.) open multi-select pickers or tag editors. Structured lists (`spawns`, `loot`, `steps`, `rewards`, etc.) render collapsible entry rows with reorder (`Alt+↑`/`Alt+↓`), edit, delete (`-`/`Delete`), and script buttons (`▲`, `▼`, `✎`, `✕`, `Script`); pressing `Enter`, `✎`, `+`, `=`, or `a` opens a dedicated entry editor (discarding newly added rows if you choose `Cancel`).
-  - **Config & Text Assets**: `reserved_names.toml`, `socials.toml`, `weather.toml`, `motd.txt`, and `banner.txt` load from disk offline or from the server online and save directly.
+  - **Config & Text Assets**: `rules.toml`, `reserved_names.toml`, `socials.toml`, `weather.toml`, `motd.txt`, and `banner.txt` load from disk offline or from the server online and save directly.
   - **Automatic Drafts**: Unsaved new entities persist automatically in `~/.config/spade/drafts.json` across restarts.
 
 ### Map View
 
-Interactive 2-pane 3D world map for navigating areas, inspecting room connections, digging or linking exits, and jumping straight to the **Entities Editor**:
+Interactive 2-pane 3D realm map for navigating areas, inspecting room connections, digging or linking exits, and jumping straight to the **Entities Editor**:
 
 - **Top Toolbar**: Switch areas (`a` or click `Area:`, with room count shown beside it), step vertical Z-index floors (`[` / `]`, `<` / `>`, `\` to reset to `0`, or click `-` / `Z:` / `+`), change zoom (`+` / `-` / `0` across **25%**, **100%**, and **150%**), open fuzzy **Quick Jump** (`/`), and toggle the right **Inspector** (`i`).
 - **Map Canvas**:
@@ -94,7 +94,7 @@ Rhai script editor and test runner:
 Real-time server telemetry and administration:
 
 - **Offline / Disconnected**: Displays the centered Connect card (`Connect to Server (C)`).
-- **Connected**: Displays connection status, realm name/version, OxideMUD engine version, host/ping/uptime, process RSS memory (with peak), CPU load (with peak), active player capacity (with peak, linkdead, and lobby session counts when non-zero), a switchable telemetry sparkline (`m` or click to cycle **Tick Drift**, **Commands/min**, and **CPU History**), full in-game clock & date, `DB` size / `WAL` dirty state / live backup age, `Server` totals (`Accts`, `Chars`, `cmds/min`, `logins`), `Live` entity counts, full `Content` template counts, and filterable Server Logs (severity tabs, `/` text filter, pause-pinned scrollback, `Shift+C` or `Ctrl+L` clear, `Ctrl+E` export).
+- **Connected**: Displays connection status, realm name/version, OxideMUD engine version, host/ping/uptime, process RSS memory (with peak), CPU load (with peak), active player capacity (with peak, linkdead, and lobby session counts when non-zero), a switchable telemetry sparkline (`m` or click to cycle **Tick Drift**, **Commands/min**, and **CPU History**), full in-game clock & date, database size / pending saves / live backup age, `Server` totals (`Accts`, `Chars`, `cmds/min`, `logins`), `Live` entity counts, full `Content` template counts, and filterable Server Logs (severity tabs, `/` text filter, pause-pinned scrollback, `Shift+C` or `Ctrl+L` clear, `Ctrl+E` export).
 - **Conditional Status Banners**: Appears automatically above the main split when a **Shutdown/Restart Countdown** is active (live `MM:SS` timer with `Cancel (X)` confirmation) or when **Staged Content** changes or a pending restart exist (`Review (P)` jumps directly to the Staging tab).
 - **Tabbed Right Pane (`Players` | `World & Areas` | `Staging`)**: Switch tabs by clicking or pressing `[`/`]` while the right pane is focused (`P` jumps to Staging).
   - **Players**: Sortable 5-column table with colored staff role chips and live status pill chips (`LD` linkdead, `⚔` combat, `W1`–`W4` wizin level, `MOB` possession; `GHOST` appears in the HP column), inline `/` player search, mouse-wheel scrolling, and click/`Enter` action menu (`Inspect Player` / `i`, `Jump to Room (Map)`, `Edit Room Template`, `Heal`/`Revive`, `Teleport Player...` / `t` with `Tab` room auto-completion, `Force Command...`, `Kick Player...` / `Shift+K`).
@@ -127,7 +127,6 @@ Toggleable client telemetry, RPC, and network diagnostics overlay (`View -> Spad
 | `Ctrl+Z` / `Ctrl+Y`         | Undo / redo edits in Raw TOML view (Entity Inspector)                                              |
 | `o`                         | Toggle unset optional fields (`Show empty`) in Entity Inspector form                               |
 | `Arrows` / `hjkl` / `yubn`  | 8-way cardinal + diagonal exit navigation in Map View                                              |
-| `+` / `-` / `0`             | Zoom (`25%` / `100%` / `150%`) or adjust exit distance in Map View Inspector                       |
 | `[` / `]` / `\`             | Step Z-index floor down / up / reset to `0` (`PageUp`/`PageDown` also step Z) in Map View          |
 | `+` / `=` / `-` / `0`       | Zoom (`25%` / `100%` / `150%`) or adjust exit distance in Map View Inspector                       |
 | `d` / `D` / `L` / `p` / `P` | Dig dialog / Quick-Dig / Link exit / Follow portal / Add portal in Map View                        |

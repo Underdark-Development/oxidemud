@@ -1,5 +1,5 @@
 # Weather system configuration
-# See ARCHITECTURE.md for full weather system design.
+# See docs/game_mechanics.md for weather system behavior.
 
 # ---------------------------------------------------------------------------
 # Conditions — each weather type with display text, severity, and effects
