@@ -115,41 +115,40 @@ pub fn handle_group_invite(
 
     // If inviter is in a group, verify they are the leader and the group is not full
     let mut group_id_opt = None;
-    if let Ok(mut q) = world.query_one::<&GroupMember>(inviter) {
-        if let Some(gm) = q.get() {
-            if gm.role != GroupRole::Leader {
-                return Err("Only the group leader can invite new members.".to_string());
-            }
-            group_id_opt = Some(gm.group_id);
+    if let Ok(mut q) = world.query_one::<&GroupMember>(inviter)
+        && let Some(gm) = q.get()
+    {
+        if gm.role != GroupRole::Leader {
+            return Err("Only the group leader can invite new members.".to_string());
+        }
+        group_id_opt = Some(gm.group_id);
 
-            // Check group size limit
-            let max_members = crate::game_rules().groups.max_members;
-            if let Ok(mut q_group) = world.query_one::<&Group>(gm.group_id) {
-                if let Some(group) = q_group.get() {
-                    if group.members.len() >= max_members {
-                        return Err(format!("The group is full (max {max_members} members)."));
-                    }
-                }
-            }
+        // Check group size limit
+        let max_members = crate::game_rules().groups.max_members;
+        if let Ok(mut q_group) = world.query_one::<&Group>(gm.group_id)
+            && let Some(group) = q_group.get()
+            && group.members.len() >= max_members
+        {
+            return Err(format!("The group is full (max {max_members} members)."));
         }
     }
 
     // Add invite
     let gm_ent = get_or_create_group_manager(world);
-    if let Ok(mut q_gm) = world.query_one::<&mut GroupManager>(gm_ent) {
-        if let Some(gm) = q_gm.get() {
-            // Remove any stale invite to the same target from the same inviter
-            gm.invites
-                .retain(|inv| !(inv.target == target && inv.from == inviter));
+    if let Ok(mut q_gm) = world.query_one::<&mut GroupManager>(gm_ent)
+        && let Some(gm) = q_gm.get()
+    {
+        // Remove any stale invite to the same target from the same inviter
+        gm.invites
+            .retain(|inv| !(inv.target == target && inv.from == inviter));
 
-            gm.invites.push(GroupInvite {
-                target,
-                from: inviter,
-                group_id: group_id_opt,
-                expires_at: Instant::now()
-                    + Duration::from_secs(crate::game_rules().groups.invite_timeout_secs),
-            });
-        }
+        gm.invites.push(GroupInvite {
+            target,
+            from: inviter,
+            group_id: group_id_opt,
+            expires_at: Instant::now()
+                + Duration::from_secs(crate::game_rules().groups.invite_timeout_secs),
+        });
     }
 
     Ok(format!("You invite {} to join your group.", target_name))
@@ -162,16 +161,16 @@ pub fn handle_group_accept(
     let gm_ent = get_or_create_group_manager(world);
     let mut invite_opt = None;
 
-    if let Ok(mut q_gm) = world.query_one::<&mut GroupManager>(gm_ent) {
-        if let Some(gm) = q_gm.get() {
-            // Clean expired invites first
-            let now = Instant::now();
-            gm.invites.retain(|inv| inv.expires_at > now);
+    if let Ok(mut q_gm) = world.query_one::<&mut GroupManager>(gm_ent)
+        && let Some(gm) = q_gm.get()
+    {
+        // Clean expired invites first
+        let now = Instant::now();
+        gm.invites.retain(|inv| inv.expires_at > now);
 
-            // Find invite for invitee
-            if let Some(pos) = gm.invites.iter().position(|inv| inv.target == invitee) {
-                invite_opt = Some(gm.invites.remove(pos));
-            }
+        // Find invite for invitee
+        if let Some(pos) = gm.invites.iter().position(|inv| inv.target == invitee) {
+            invite_opt = Some(gm.invites.remove(pos));
         }
     }
 
@@ -201,20 +200,20 @@ pub fn handle_group_accept(
         // Joining existing group
         let mut success = false;
 
-        if let Ok(mut q_group) = world.query_one::<&mut Group>(group_entity) {
-            if let Some(group) = q_group.get() {
-                if group.members.len() >= crate::game_rules().groups.max_members {
-                    return Err("The group is full.".to_string());
-                }
-                group.members.push(GroupMemberInfo {
-                    entity: Some(invitee),
-                    db_id: invitee_db_id,
-                    name: invitee_name.clone(),
-                    joined_at: Instant::now(),
-                    disconnected_at: None,
-                });
-                success = true;
+        if let Ok(mut q_group) = world.query_one::<&mut Group>(group_entity)
+            && let Some(group) = q_group.get()
+        {
+            if group.members.len() >= crate::game_rules().groups.max_members {
+                return Err("The group is full.".to_string());
             }
+            group.members.push(GroupMemberInfo {
+                entity: Some(invitee),
+                db_id: invitee_db_id,
+                name: invitee_name.clone(),
+                joined_at: Instant::now(),
+                disconnected_at: None,
+            });
+            success = true;
         }
 
         if success {
@@ -314,30 +313,29 @@ pub fn handle_group_leave(
     let mut lone_member_to_clean = None;
     let mut new_leader_to_insert = None;
 
-    if let Ok(mut q_group) = world.query_one::<&mut Group>(group_entity) {
-        if let Some(group) = q_group.get() {
-            // Remove member from group list
-            group.members.retain(|m| m.entity != Some(member));
+    if let Ok(mut q_group) = world.query_one::<&mut Group>(group_entity)
+        && let Some(group) = q_group.get()
+    {
+        // Remove member from group list
+        group.members.retain(|m| m.entity != Some(member));
 
-            let active_members: Vec<Entity> =
-                group.members.iter().filter_map(|m| m.entity).collect();
+        let active_members: Vec<Entity> = group.members.iter().filter_map(|m| m.entity).collect();
 
-            if active_members.is_empty() {
-                disbanded = true;
-                leave_msg = "You left the group. The group has disbanded.".to_string();
-            } else if active_members.len() == 1 && group.members.len() == 1 {
-                // Only 1 member left total (no disconnected grace members) -> disband
-                disbanded = true;
-                lone_member_to_clean = Some(active_members[0]);
-                leave_msg = "You left the group. The group has disbanded.".to_string();
-            } else {
-                remaining_active = active_members.clone();
-                if group.leader == member {
-                    // Leader left -> transfer leadership to next active member
-                    let new_leader = active_members[0];
-                    group.leader = new_leader;
-                    new_leader_to_insert = Some(new_leader);
-                }
+        if active_members.is_empty() {
+            disbanded = true;
+            leave_msg = "You left the group. The group has disbanded.".to_string();
+        } else if active_members.len() == 1 && group.members.len() == 1 {
+            // Only 1 member left total (no disconnected grace members) -> disband
+            disbanded = true;
+            lone_member_to_clean = Some(active_members[0]);
+            leave_msg = "You left the group. The group has disbanded.".to_string();
+        } else {
+            remaining_active = active_members.clone();
+            if group.leader == member {
+                // Leader left -> transfer leadership to next active member
+                let new_leader = active_members[0];
+                group.leader = new_leader;
+                new_leader_to_insert = Some(new_leader);
             }
         }
     }
@@ -385,10 +383,10 @@ pub fn handle_group_disband(
     let group_entity = gm.group_id;
     let mut active_members = Vec::new();
 
-    if let Ok(mut q_group) = world.query_one::<&Group>(group_entity) {
-        if let Some(group) = q_group.get() {
-            active_members = group.members.iter().filter_map(|m| m.entity).collect();
-        }
+    if let Ok(mut q_group) = world.query_one::<&Group>(group_entity)
+        && let Some(group) = q_group.get()
+    {
+        active_members = group.members.iter().filter_map(|m| m.entity).collect();
     }
 
     for member in &active_members {
@@ -421,40 +419,39 @@ pub fn handle_group_kick(
     let mut disbanded = false;
     let mut lone_member_to_clean = None;
 
-    if let Ok(mut q_group) = world.query_one::<&mut Group>(group_entity) {
-        if let Some(group) = q_group.get() {
-            if let Some(pos) = group
-                .members
-                .iter()
-                .position(|m| m.name.eq_ignore_ascii_case(target_name))
-            {
-                if group.members[pos].entity == Some(leader) {
-                    return Err(
-                        "You cannot kick yourself. Use 'group disband' or 'group leave'."
-                            .to_string(),
-                    );
-                }
-                let m_info = group.members.remove(pos);
-                kicked_entity = m_info.entity;
+    if let Ok(mut q_group) = world.query_one::<&mut Group>(group_entity)
+        && let Some(group) = q_group.get()
+    {
+        if let Some(pos) = group
+            .members
+            .iter()
+            .position(|m| m.name.eq_ignore_ascii_case(target_name))
+        {
+            if group.members[pos].entity == Some(leader) {
+                return Err(
+                    "You cannot kick yourself. Use 'group disband' or 'group leave'.".to_string(),
+                );
+            }
+            let m_info = group.members.remove(pos);
+            kicked_entity = m_info.entity;
 
-                let active_members: Vec<Entity> =
-                    group.members.iter().filter_map(|m| m.entity).collect();
+            let active_members: Vec<Entity> =
+                group.members.iter().filter_map(|m| m.entity).collect();
 
-                if group.members.len() <= 1 || active_members.is_empty() {
-                    disbanded = true;
-                    if group.members.len() == 1 && active_members.len() == 1 {
-                        lone_member_to_clean = Some(active_members[0]);
-                    } else if active_members.len() > 1 {
-                        unreachable!();
-                    } else {
-                        for ent in active_members {
-                            lone_member_to_clean = Some(ent);
-                        }
+            if group.members.len() <= 1 || active_members.is_empty() {
+                disbanded = true;
+                if group.members.len() == 1 && active_members.len() == 1 {
+                    lone_member_to_clean = Some(active_members[0]);
+                } else if active_members.len() > 1 {
+                    unreachable!();
+                } else {
+                    for ent in active_members {
+                        lone_member_to_clean = Some(ent);
                     }
                 }
-            } else {
-                return Err(format!("{} is not in your group.", target_name));
             }
+        } else {
+            return Err(format!("{} is not in your group.", target_name));
         }
     }
 
@@ -501,10 +498,10 @@ pub fn handle_group_loot(
         _ => return Err("Invalid loot mode. Choose: freeforall, roundrobin, master".to_string()),
     };
 
-    if let Ok(mut q_group) = world.query_one::<&mut Group>(gm.group_id) {
-        if let Some(group) = q_group.get() {
-            group.loot_mode = mode;
-        }
+    if let Ok(mut q_group) = world.query_one::<&mut Group>(gm.group_id)
+        && let Some(group) = q_group.get()
+    {
+        group.loot_mode = mode;
     }
 
     Ok(mode)
@@ -539,10 +536,10 @@ pub fn handle_group_formation(
             ),
         };
 
-    if let Ok(mut q_group) = world.query_one::<&mut Group>(gm.group_id) {
-        if let Some(group) = q_group.get() {
-            group.formation = formation;
-        }
+    if let Ok(mut q_group) = world.query_one::<&mut Group>(gm.group_id)
+        && let Some(group) = q_group.get()
+    {
+        group.formation = formation;
     }
 
     Ok(formation)
@@ -566,27 +563,27 @@ pub fn handle_group_leader(
     let group_entity = gm.group_id;
     let mut new_leader_entity = None;
 
-    if let Ok(mut q_group) = world.query_one::<&mut Group>(group_entity) {
-        if let Some(group) = q_group.get() {
-            if let Some(m) = group
-                .members
-                .iter()
-                .find(|m| m.name.eq_ignore_ascii_case(target_name))
-            {
-                if m.entity.is_none() {
-                    return Err(format!(
-                        "{} is disconnected. Cannot transfer leadership.",
-                        target_name
-                    ));
-                }
-                new_leader_entity = m.entity;
-            } else {
-                return Err(format!("{} is not in your group.", target_name));
+    if let Ok(mut q_group) = world.query_one::<&mut Group>(group_entity)
+        && let Some(group) = q_group.get()
+    {
+        if let Some(m) = group
+            .members
+            .iter()
+            .find(|m| m.name.eq_ignore_ascii_case(target_name))
+        {
+            if m.entity.is_none() {
+                return Err(format!(
+                    "{} is disconnected. Cannot transfer leadership.",
+                    target_name
+                ));
             }
+            new_leader_entity = m.entity;
+        } else {
+            return Err(format!("{} is not in your group.", target_name));
+        }
 
-            if let Some(new_leader) = new_leader_entity {
-                group.leader = new_leader;
-            }
+        if let Some(new_leader) = new_leader_entity {
+            group.leader = new_leader;
         }
     }
 
@@ -630,30 +627,30 @@ pub fn handle_player_disconnect_group(world: &mut World, player_entity: Entity) 
         let mut lone_to_clean = None;
         let mut new_leader_to_insert = None;
 
-        if let Ok(mut q_group) = world.query_one::<&mut Group>(group_entity) {
-            if let Some(group) = q_group.get() {
-                if let Some(m) = group
-                    .members
-                    .iter_mut()
-                    .find(|m| m.entity == Some(player_entity))
-                {
-                    m.entity = None;
-                    m.disconnected_at = Some(Instant::now());
-                }
+        if let Ok(mut q_group) = world.query_one::<&mut Group>(group_entity)
+            && let Some(group) = q_group.get()
+        {
+            if let Some(m) = group
+                .members
+                .iter_mut()
+                .find(|m| m.entity == Some(player_entity))
+            {
+                m.entity = None;
+                m.disconnected_at = Some(Instant::now());
+            }
 
-                let active_members: Vec<Entity> =
-                    group.members.iter().filter_map(|m| m.entity).collect();
+            let active_members: Vec<Entity> =
+                group.members.iter().filter_map(|m| m.entity).collect();
 
-                if active_members.is_empty() {
-                    // All members offline - cleanup tick will handle it
-                } else if active_members.len() == 1 && group.members.len() == 1 {
-                    disband_group = true;
-                    lone_to_clean = Some(active_members[0]);
-                } else if group.leader == player_entity {
-                    let new_leader = active_members[0];
-                    group.leader = new_leader;
-                    new_leader_to_insert = Some(new_leader);
-                }
+            if active_members.is_empty() {
+                // All members offline - cleanup tick will handle it
+            } else if active_members.len() == 1 && group.members.len() == 1 {
+                disband_group = true;
+                lone_to_clean = Some(active_members[0]);
+            } else if group.leader == player_entity {
+                let new_leader = active_members[0];
+                group.leader = new_leader;
+                new_leader_to_insert = Some(new_leader);
             }
         }
 
@@ -713,10 +710,10 @@ pub fn handle_player_login_group(
     if let Some((group_entity, is_leader)) = join_opt {
         let role = if is_leader {
             // Update group's leader field to target the new entity
-            if let Ok(mut q_group) = world.query_one::<&mut Group>(group_entity) {
-                if let Some(group) = q_group.get() {
-                    group.leader = player_entity;
-                }
+            if let Ok(mut q_group) = world.query_one::<&mut Group>(group_entity)
+                && let Some(group) = q_group.get()
+            {
+                group.leader = player_entity;
             }
             GroupRole::Leader
         } else {
@@ -761,10 +758,10 @@ pub fn run_group_cleanup(world: &mut World, current_time: Instant) {
 
     for group_ent in groups_to_disband {
         let mut active_members = Vec::new();
-        if let Ok(mut q_group) = world.query_one::<&Group>(group_ent) {
-            if let Some(group) = q_group.get() {
-                active_members = group.members.iter().filter_map(|m| m.entity).collect();
-            }
+        if let Ok(mut q_group) = world.query_one::<&Group>(group_ent)
+            && let Some(group) = q_group.get()
+        {
+            active_members = group.members.iter().filter_map(|m| m.entity).collect();
         }
         for member in active_members {
             let _ = world.remove_one::<GroupMember>(member);
@@ -774,10 +771,10 @@ pub fn run_group_cleanup(world: &mut World, current_time: Instant) {
     }
 
     for (group_ent, members) in groups_to_update {
-        if let Ok(mut q_group) = world.query_one::<&mut Group>(group_ent) {
-            if let Some(group) = q_group.get() {
-                group.members = members;
-            }
+        if let Ok(mut q_group) = world.query_one::<&mut Group>(group_ent)
+            && let Some(group) = q_group.get()
+        {
+            group.members = members;
         }
     }
 }
@@ -1129,24 +1126,32 @@ mod tests {
         assert!(effs2.iter().any(|e| e.source == "formation"
             && e.stat == Some("attack".to_string())
             && e.amount == Some(2)));
-        assert!(!effs2
-            .iter()
-            .any(|e| e.source == "formation" && e.stat == Some("ac".to_string())));
+        assert!(
+            !effs2
+                .iter()
+                .any(|e| e.source == "formation" && e.stat == Some("ac".to_string()))
+        );
 
         // Clear Dirty, then run formation effects again with no changes: Dirty must NOT be re-added
         let _ = world.remove_one::<crate::Dirty>(p1);
         let _ = world.remove_one::<crate::Dirty>(p2);
         let _ = world.remove_one::<crate::Dirty>(p3);
         run_formation_effects(&mut world);
-        assert!(!world
-            .query_one::<&crate::Dirty>(p1)
-            .is_ok_and(|mut q| q.get().is_some()));
-        assert!(!world
-            .query_one::<&crate::Dirty>(p2)
-            .is_ok_and(|mut q| q.get().is_some()));
-        assert!(!world
-            .query_one::<&crate::Dirty>(p3)
-            .is_ok_and(|mut q| q.get().is_some()));
+        assert!(
+            !world
+                .query_one::<&crate::Dirty>(p1)
+                .is_ok_and(|mut q| q.get().is_some())
+        );
+        assert!(
+            !world
+                .query_one::<&crate::Dirty>(p2)
+                .is_ok_and(|mut q| q.get().is_some())
+        );
+        assert!(
+            !world
+                .query_one::<&crate::Dirty>(p3)
+                .is_ok_and(|mut q| q.get().is_some())
+        );
     }
 
     #[test]
@@ -1187,9 +1192,11 @@ mod tests {
 
         let now = Instant::now();
         run_group_cleanup(&mut world, now + Duration::from_secs(30));
-        assert!(world
-            .query_one::<&Group>(group_ent)
-            .is_ok_and(|mut q| q.get().is_some()));
+        assert!(
+            world
+                .query_one::<&Group>(group_ent)
+                .is_ok_and(|mut q| q.get().is_some())
+        );
 
         run_group_cleanup(&mut world, now + Duration::from_secs(65));
         assert!(world.query_one::<&Group>(group_ent).is_err());

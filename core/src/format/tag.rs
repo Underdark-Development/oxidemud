@@ -239,11 +239,11 @@ pub fn parse_tags(input: &str) -> RichText {
                 } else if let Some(bits) = modifier_from_name(token) {
                     next_modifiers.set(bits);
                     matched_any = true;
-                } else if let Some(bg_tag) = token.strip_prefix("bg:") {
-                    if let Some(color) = color_from_name(bg_tag) {
-                        next_bg = color;
-                        matched_any = true;
-                    }
+                } else if let Some(bg_tag) = token.strip_prefix("bg:")
+                    && let Some(color) = color_from_name(bg_tag)
+                {
+                    next_bg = color;
+                    matched_any = true;
                 }
             }
             if !matched_any {

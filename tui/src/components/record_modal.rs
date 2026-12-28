@@ -16,8 +16,8 @@ use toml::Value;
 
 use crate::components::modal::{Modal, ModalKeyAction};
 use crate::components::{
-    humanize_key, Button, Checkbox, Chip, DropdownAction, DropdownList, InputFilter, ScrollState,
-    TextInput,
+    Button, Checkbox, Chip, DropdownAction, DropdownList, InputFilter, ScrollState, TextInput,
+    humanize_key,
 };
 use crate::theme::{self, ButtonVariant};
 
@@ -676,10 +676,10 @@ impl RecordModal {
         if let Some((f_idx, mut dd)) = self.open_select.take() {
             match dd.handle_key(key) {
                 DropdownAction::Selected(idx) => {
-                    if let Some(field) = self.fields.get_mut(f_idx) {
-                        if let RecordFieldValue::Select { selected, .. } = &mut field.value {
-                            *selected = idx;
-                        }
+                    if let Some(field) = self.fields.get_mut(f_idx)
+                        && let RecordFieldValue::Select { selected, .. } = &mut field.value
+                    {
+                        *selected = idx;
                     }
                 }
                 DropdownAction::Dismiss => {}
@@ -746,46 +746,45 @@ impl RecordModal {
         }
 
         // Permanent TagList input captures typing directly while allowing Tab/Up/Down navigation.
-        if let Some(field) = self.fields.get_mut(self.focused_index) {
-            if let RecordFieldValue::TagList {
+        if let Some(field) = self.fields.get_mut(self.focused_index)
+            && let RecordFieldValue::TagList {
                 tags,
                 selected,
                 input,
             } = &mut field.value
-            {
-                match key.code {
-                    KeyCode::Esc => {
-                        if !input.text.is_empty() {
-                            input.clear();
-                            return None;
-                        }
-                        return Some(false);
-                    }
-                    KeyCode::Enter => {
-                        if commit_pending_tags(input, tags, selected) {
-                            return None;
-                        }
-                        self.flush_all_tag_inputs();
-                        return Some(true);
-                    }
-                    KeyCode::Backspace if input.text.is_empty() && !tags.is_empty() => {
-                        let idx = (*selected).min(tags.len() - 1);
-                        tags.remove(idx);
-                        if *selected >= tags.len() && !tags.is_empty() {
-                            *selected = tags.len() - 1;
-                        }
+        {
+            match key.code {
+                KeyCode::Esc => {
+                    if !input.text.is_empty() {
+                        input.clear();
                         return None;
                     }
-                    KeyCode::Tab
-                    | KeyCode::BackTab
-                    | KeyCode::Up
-                    | KeyCode::Down
-                    | KeyCode::Left
-                    | KeyCode::Right => {}
-                    _ => {
-                        input.handle_key(key);
+                    return Some(false);
+                }
+                KeyCode::Enter => {
+                    if commit_pending_tags(input, tags, selected) {
                         return None;
                     }
+                    self.flush_all_tag_inputs();
+                    return Some(true);
+                }
+                KeyCode::Backspace if input.text.is_empty() && !tags.is_empty() => {
+                    let idx = (*selected).min(tags.len() - 1);
+                    tags.remove(idx);
+                    if *selected >= tags.len() && !tags.is_empty() {
+                        *selected = tags.len() - 1;
+                    }
+                    return None;
+                }
+                KeyCode::Tab
+                | KeyCode::BackTab
+                | KeyCode::Up
+                | KeyCode::Down
+                | KeyCode::Left
+                | KeyCode::Right => {}
+                _ => {
+                    input.handle_key(key);
+                    return None;
                 }
             }
         }
@@ -810,22 +809,21 @@ impl RecordModal {
                 None
             }
             KeyCode::Enter => {
-                if let Some(field) = self.fields.get(self.focused_index) {
-                    if let RecordFieldValue::Select { options, selected } = &field.value {
-                        if !options.is_empty() {
-                            let anchor = self
-                                .select_rects
-                                .iter()
-                                .find(|(idx, _)| *idx == self.focused_index)
-                                .map(|(_, r)| *r)
-                                .unwrap_or_else(|| Rect::new(24, 8, 20, 1));
-                            self.open_select = Some((
-                                self.focused_index,
-                                DropdownList::new(options.clone(), *selected, anchor),
-                            ));
-                            return None;
-                        }
-                    }
+                if let Some(field) = self.fields.get(self.focused_index)
+                    && let RecordFieldValue::Select { options, selected } = &field.value
+                    && !options.is_empty()
+                {
+                    let anchor = self
+                        .select_rects
+                        .iter()
+                        .find(|(idx, _)| *idx == self.focused_index)
+                        .map(|(_, r)| *r)
+                        .unwrap_or_else(|| Rect::new(24, 8, 20, 1));
+                    self.open_select = Some((
+                        self.focused_index,
+                        DropdownList::new(options.clone(), *selected, anchor),
+                    ));
+                    return None;
                 }
                 self.flush_all_tag_inputs();
                 Some(true)
@@ -931,20 +929,19 @@ impl RecordModal {
                             input.handle_key(key);
                         }
                         RecordFieldValue::Select { options, selected } => {
-                            if let KeyCode::Char(c) = key.code {
-                                if !key
+                            if let KeyCode::Char(c) = key.code
+                                && !key
                                     .modifiers
                                     .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
-                                    && !options.is_empty()
-                                {
-                                    let lc = c.to_ascii_lowercase();
-                                    let n = options.len();
-                                    for step in 1..=n {
-                                        let idx = (*selected + step) % n;
-                                        if options[idx].to_ascii_lowercase().starts_with(lc) {
-                                            *selected = idx;
-                                            break;
-                                        }
+                                && !options.is_empty()
+                            {
+                                let lc = c.to_ascii_lowercase();
+                                let n = options.len();
+                                for step in 1..=n {
+                                    let idx = (*selected + step) % n;
+                                    if options[idx].to_ascii_lowercase().starts_with(lc) {
+                                        *selected = idx;
+                                        break;
                                     }
                                 }
                             }
@@ -964,10 +961,10 @@ impl RecordModal {
         if let Some((f_idx, mut dd)) = self.open_select.take() {
             match dd.handle_mouse(mouse) {
                 DropdownAction::Selected(idx) => {
-                    if let Some(field) = self.fields.get_mut(f_idx) {
-                        if let RecordFieldValue::Select { selected, .. } = &mut field.value {
-                            *selected = idx;
-                        }
+                    if let Some(field) = self.fields.get_mut(f_idx)
+                        && let RecordFieldValue::Select { selected, .. } = &mut field.value
+                    {
+                        *selected = idx;
                     }
                 }
                 DropdownAction::Dismiss => {}
@@ -1226,14 +1223,18 @@ mod tests {
         let modal = RecordModal::from_toml_table("Edit Loot", &map, &catalog);
 
         assert_eq!(modal.fields.len(), 2);
-        assert!(modal
-            .fields
-            .iter()
-            .any(|f| f.key == "item" && f.label == "Item"));
-        assert!(modal
-            .fields
-            .iter()
-            .any(|f| f.key == "chance" && f.label == "Chance"));
+        assert!(
+            modal
+                .fields
+                .iter()
+                .any(|f| f.key == "item" && f.label == "Item")
+        );
+        assert!(
+            modal
+                .fields
+                .iter()
+                .any(|f| f.key == "chance" && f.label == "Chance")
+        );
 
         let exported = modal.to_toml_table();
         assert_eq!(

@@ -217,11 +217,11 @@ impl TextEditorModal {
         {
             let y = text_area.y + (cursor_vrow - self.scroll) as u16;
             let x = text_area.x + (cursor_vcol as u16).min(text_area.width.saturating_sub(1));
-            if self.cursor_is_visible() {
-                if let Some(cell) = buf.cell_mut((x, y)) {
-                    cell.set_bg(theme::PRIMARY);
-                    cell.set_fg(theme::BG);
-                }
+            if self.cursor_is_visible()
+                && let Some(cell) = buf.cell_mut((x, y))
+            {
+                cell.set_bg(theme::PRIMARY);
+                cell.set_fg(theme::BG);
             }
         }
 
@@ -423,22 +423,21 @@ impl TextEditorModal {
                         _ => TextEditorAction::Handled,
                     };
                 }
-                if let Some(rect) = self.editor_rect {
-                    if mouse.column >= rect.x
-                        && mouse.column < rect.x + rect.width
-                        && mouse.row >= rect.y
-                        && mouse.row < rect.y + rect.height
-                    {
-                        self.focus = TextEditorFocus::Editor;
-                        self.reset_blink();
-                        let rel_row = (mouse.row - rect.y) as usize;
-                        let rel_col = (mouse.column - rect.x) as usize;
-                        let target_row = self.scroll + rel_row;
-                        let width = self.last_text_width.max(1);
-                        self.cursor = visual_to_cursor(&self.text, target_row, rel_col, width);
-                        self.desired_col = None;
-                        return TextEditorAction::Handled;
-                    }
+                if let Some(rect) = self.editor_rect
+                    && mouse.column >= rect.x
+                    && mouse.column < rect.x + rect.width
+                    && mouse.row >= rect.y
+                    && mouse.row < rect.y + rect.height
+                {
+                    self.focus = TextEditorFocus::Editor;
+                    self.reset_blink();
+                    let rel_row = (mouse.row - rect.y) as usize;
+                    let rel_col = (mouse.column - rect.x) as usize;
+                    let target_row = self.scroll + rel_row;
+                    let width = self.last_text_width.max(1);
+                    self.cursor = visual_to_cursor(&self.text, target_row, rel_col, width);
+                    self.desired_col = None;
+                    return TextEditorAction::Handled;
                 }
                 TextEditorAction::Handled
             }

@@ -1,4 +1,4 @@
-use crate::{templates::TriggerDef, Durability, Entity, Equipment, World};
+use crate::{Durability, Entity, Equipment, World, templates::TriggerDef};
 
 /// Evaluate item triggers for an entity when a specific event fires.
 /// Scans only the entity's equipped, non-broken items for triggers matching `event`,
@@ -72,48 +72,39 @@ pub fn execute_triggered_effects(
             _ => opponent.or(Some(actor)),
         };
 
-        if let Some(ref script) = tr.script {
-            if !script.is_empty() {
-                if let Some(bridge) = crate::scripting::get_scripting_bridge() {
-                    let _ = bridge.execute_trigger(
-                        script,
-                        tr.item,
-                        Some(actor),
-                        resolved_target,
-                        world,
-                    );
-                }
-            }
+        if let Some(ref script) = tr.script
+            && !script.is_empty()
+            && let Some(bridge) = crate::scripting::get_scripting_bridge()
+        {
+            let _ = bridge.execute_trigger(script, tr.item, Some(actor), resolved_target, world);
         }
 
-        if !tr.cast.is_empty() {
-            if let Some(templates) = crate::templates::get_global_templates() {
-                let skill_def = templates.skills.get(&tr.cast).or_else(|| {
-                    templates
-                        .resolve_skill(&tr.cast, None)
-                        .ok()
-                        .and_then(|id| templates.skills.get(&id))
-                });
-                if let Some(skill) = skill_def {
-                    if let Some(ref effect) = skill.effect {
-                        let effect_msgs = crate::systems::skill_use::apply_skill_effect_no_triggers(
-                            world,
-                            actor,
-                            resolved_target,
-                            effect,
-                            &skill.name,
-                            &templates,
-                        );
-                        msgs.extend(effect_msgs);
-                    }
-                    if let Some(ref script) = skill.script {
-                        if !script.is_empty() {
-                            if let Some(bridge) = crate::scripting::get_scripting_bridge() {
-                                let _ =
-                                    bridge.execute_use_skill(script, actor, resolved_target, world);
-                            }
-                        }
-                    }
+        if !tr.cast.is_empty()
+            && let Some(templates) = crate::templates::get_global_templates()
+        {
+            let skill_def = templates.skills.get(&tr.cast).or_else(|| {
+                templates
+                    .resolve_skill(&tr.cast, None)
+                    .ok()
+                    .and_then(|id| templates.skills.get(&id))
+            });
+            if let Some(skill) = skill_def {
+                if let Some(ref effect) = skill.effect {
+                    let effect_msgs = crate::systems::skill_use::apply_skill_effect_no_triggers(
+                        world,
+                        actor,
+                        resolved_target,
+                        effect,
+                        &skill.name,
+                        &templates,
+                    );
+                    msgs.extend(effect_msgs);
+                }
+                if let Some(ref script) = skill.script
+                    && !script.is_empty()
+                    && let Some(bridge) = crate::scripting::get_scripting_bridge()
+                {
+                    let _ = bridge.execute_use_skill(script, actor, resolved_target, world);
                 }
             }
         }

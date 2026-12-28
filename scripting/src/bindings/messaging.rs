@@ -31,10 +31,10 @@ pub fn register(engine: &mut Engine) {
         }
         let target_ent = current_script_context().and_then(|ctx| ctx.actor.or(Some(ctx.entity)));
         record_captured_message(target_ent, &msg);
-        if let Some(ent) = target_ent {
-            if let Some(bridge) = oxide_core::scripting::get_message_bridge() {
-                bridge.send_to_entity(ent, &msg);
-            }
+        if let Some(ent) = target_ent
+            && let Some(bridge) = oxide_core::scripting::get_message_bridge()
+        {
+            bridge.send_to_entity(ent, &msg);
         }
     });
 
@@ -44,10 +44,10 @@ pub fn register(engine: &mut Engine) {
             return;
         }
         record_captured_message(None, &msg);
-        if let Some(room) = current_script_context().and_then(|ctx| ctx.room) {
-            if let Some(bridge) = oxide_core::scripting::get_message_bridge() {
-                bridge.echo_to_room(room, &msg);
-            }
+        if let Some(room) = current_script_context().and_then(|ctx| ctx.room)
+            && let Some(bridge) = oxide_core::scripting::get_message_bridge()
+        {
+            bridge.echo_to_room(room, &msg);
         }
     });
     engine.register_fn("echo_except", |msg: String, exclude: rhai::Array| {
@@ -55,14 +55,14 @@ pub fn register(engine: &mut Engine) {
             return;
         }
         record_captured_message(None, &msg);
-        if let Some(room) = current_script_context().and_then(|ctx| ctx.room) {
-            if let Some(bridge) = oxide_core::scripting::get_message_bridge() {
-                let excluded_entities: Vec<Entity> = exclude
-                    .into_iter()
-                    .filter_map(|v| v.try_cast::<Entity>())
-                    .collect();
-                bridge.echo_to_room_except(room, &msg, &excluded_entities);
-            }
+        if let Some(room) = current_script_context().and_then(|ctx| ctx.room)
+            && let Some(bridge) = oxide_core::scripting::get_message_bridge()
+        {
+            let excluded_entities: Vec<Entity> = exclude
+                .into_iter()
+                .filter_map(|v| v.try_cast::<Entity>())
+                .collect();
+            bridge.echo_to_room_except(room, &msg, &excluded_entities);
         }
     });
 

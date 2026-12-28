@@ -1,8 +1,8 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-use crate::templates::weather::{ConditionType, WeatherConfig, WeatherEffects};
 use crate::Season;
+use crate::templates::weather::{ConditionType, WeatherConfig, WeatherEffects};
 
 /// Component attached to room entities tracking active per-room weather state.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,12 +70,11 @@ pub fn resolve_weather_weights(
         if let Some(season_weights) = matrix.get(&season_key) {
             weights = season_weights.clone();
         }
-    } else if let Some(zone_id) = params.area_weather_zone {
-        if let Some(zone_seasons) = config.zones.get(zone_id) {
-            if let Some(season_weights) = zone_seasons.get(&season_key) {
-                weights = season_weights.clone();
-            }
-        }
+    } else if let Some(zone_id) = params.area_weather_zone
+        && let Some(zone_seasons) = config.zones.get(zone_id)
+        && let Some(season_weights) = zone_seasons.get(&season_key)
+    {
+        weights = season_weights.clone();
     }
 
     // Filter by season availability (if season defines available conditions)
@@ -152,16 +151,16 @@ pub fn get_effective_weather_effects(
 ) -> crate::templates::weather::WeatherEffects {
     let mut combined = crate::templates::weather::WeatherEffects::default();
 
-    if let Some(ref base_id) = weather_state.base {
-        if let Some(def) = config.conditions.get(base_id) {
-            combined.combine(&def.effects);
-        }
+    if let Some(ref base_id) = weather_state.base
+        && let Some(def) = config.conditions.get(base_id)
+    {
+        combined.combine(&def.effects);
     }
 
-    if let Some(ref mod_id) = weather_state.modifier {
-        if let Some(def) = config.conditions.get(mod_id) {
-            combined.combine(&def.effects);
-        }
+    if let Some(ref mod_id) = weather_state.modifier
+        && let Some(def) = config.conditions.get(mod_id)
+    {
+        combined.combine(&def.effects);
     }
 
     combined

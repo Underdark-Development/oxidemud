@@ -21,18 +21,17 @@ pub fn run_skill_gate_pulse(world: &mut World) {
 
         let mut to_unequip: Vec<(EquipmentSlot, Entity)> = Vec::new();
 
-        if let Ok(mut q) = world.query_one::<&Equipment>(entity) {
-            if let Some(eq) = q.get() {
-                for (slot, item_entity) in &eq.slots {
-                    if let Some(req) = world
-                        .query_one::<&ItemSkillRequirement>(*item_entity)
-                        .ok()
-                        .and_then(|mut q| q.get().cloned())
-                    {
-                        if skills.rank(&req.id) < req.level {
-                            to_unequip.push((*slot, *item_entity));
-                        }
-                    }
+        if let Ok(mut q) = world.query_one::<&Equipment>(entity)
+            && let Some(eq) = q.get()
+        {
+            for (slot, item_entity) in &eq.slots {
+                if let Some(req) = world
+                    .query_one::<&ItemSkillRequirement>(*item_entity)
+                    .ok()
+                    .and_then(|mut q| q.get().cloned())
+                    && skills.rank(&req.id) < req.level
+                {
+                    to_unequip.push((*slot, *item_entity));
                 }
             }
         }
@@ -47,18 +46,17 @@ pub fn run_skill_gate_pulse(world: &mut World) {
                 .query_one::<&mut Equipment>(entity)
                 .ok()
                 .and_then(|mut eq| eq.get().and_then(|e| e.unequip(&slot)));
-            if let Some(removed) = removed {
-                if let Ok(mut inv) = world.query_one::<&mut crate::Inventory>(entity) {
-                    if let Some(inv) = inv.get() {
-                        inv.0.push(removed);
-                        unequipped_any = true;
-                        tracing::debug!(
-                            "skill_gate entity={entity:?}: auto-unequipped {item_entity:?} from {slot:?} (requires {} level >= {})",
-                            req_id(&item_entity, world),
-                            req_level(&item_entity, world),
-                        );
-                    }
-                }
+            if let Some(removed) = removed
+                && let Ok(mut inv) = world.query_one::<&mut crate::Inventory>(entity)
+                && let Some(inv) = inv.get()
+            {
+                inv.0.push(removed);
+                unequipped_any = true;
+                tracing::debug!(
+                    "skill_gate entity={entity:?}: auto-unequipped {item_entity:?} from {slot:?} (requires {} level >= {})",
+                    req_id(&item_entity, world),
+                    req_level(&item_entity, world),
+                );
             }
         }
 

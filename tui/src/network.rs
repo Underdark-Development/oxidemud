@@ -1,7 +1,7 @@
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 use tokio_tungstenite::{connect_async, tungstenite::protocol::Message};
@@ -421,12 +421,12 @@ impl SpadeNetworkClient {
                     }
                 };
 
-                if let Some(ref key) = api_key {
-                    if let Ok(value) = http::HeaderValue::from_str(&format!("Bearer {key}")) {
-                        request
-                            .headers_mut()
-                            .insert(http::header::AUTHORIZATION, value);
-                    }
+                if let Some(ref key) = api_key
+                    && let Ok(value) = http::HeaderValue::from_str(&format!("Bearer {key}"))
+                {
+                    request
+                        .headers_mut()
+                        .insert(http::header::AUTHORIZATION, value);
                 }
 
                 // Connect to JSON-RPC first; do not open /ws/spade telemetry if RPC failed.
@@ -517,12 +517,11 @@ impl SpadeNetworkClient {
                                         }
                                     }
                                     Some(cmd) = cmd_rx.recv() => {
-                                        if let Ok(json_str) = serde_json::to_string(&cmd) {
-                                            if write.send(Message::Text(json_str.into())).await.is_err() {
+                                        if let Ok(json_str) = serde_json::to_string(&cmd)
+                                            && write.send(Message::Text(json_str.into())).await.is_err() {
                                                 drop_reason = "telemetry send failed";
                                                 break;
                                             }
-                                        }
                                     }
                                     msg = read.next() => {
                                         match msg {
@@ -540,11 +539,10 @@ impl SpadeNetworkClient {
                                                         let _ = log_tx.send(log_line.clone());
                                                     }
                                                     let _ = telemetry_tx.send(telemetry);
-                                                } else if let Ok(val) = serde_json::from_str::<serde_json::Value>(&txt) {
-                                                    if let Some(log_msg) = val.get("log").and_then(|l| l.as_str()) {
+                                                } else if let Ok(val) = serde_json::from_str::<serde_json::Value>(&txt)
+                                                    && let Some(log_msg) = val.get("log").and_then(|l| l.as_str()) {
                                                         let _ = log_tx.send(log_msg.to_string());
                                                     }
-                                                }
                                             }
                                             Some(Ok(Message::Ping(data))) => {
                                                 if write.send(Message::Pong(data)).await.is_err() {

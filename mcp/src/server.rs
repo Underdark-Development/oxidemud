@@ -12,8 +12,8 @@ use rmcp::model::{
 };
 use rmcp::service::RequestContext;
 use rmcp::{
-    tool, tool_handler, tool_router, transport::stdio, ErrorData, RoleServer, ServerHandler,
-    ServiceExt,
+    ErrorData, RoleServer, ServerHandler, ServiceExt, tool, tool_handler, tool_router,
+    transport::stdio,
 };
 
 fn to_tool_result(text: String) -> CallToolResult {
@@ -1827,10 +1827,14 @@ impl ServerHandler for OxideMcpServer {
         let prompts = vec![
             Prompt::new(
                 "design_area",
-                Some("Step-by-step workflow to design, build, validate, and simulate a new area cleanly."),
+                Some(
+                    "Step-by-step workflow to design, build, validate, and simulate a new area cleanly.",
+                ),
                 Some(vec![
                     PromptArgument::new("theme")
-                        .with_description("Narrative theme or setting for the area (e.g. 'sunken dwarven forge')")
+                        .with_description(
+                            "Narrative theme or setting for the area (e.g. 'sunken dwarven forge')",
+                        )
                         .with_required(true),
                     PromptArgument::new("level_range")
                         .with_description("Target character level range (e.g. '10-15')")
@@ -1839,19 +1843,25 @@ impl ServerHandler for OxideMcpServer {
             ),
             Prompt::new(
                 "balance_encounter",
-                Some("Analyze and tune a mob's combat balance and loot tables using real oxide-core simulators."),
+                Some(
+                    "Analyze and tune a mob's combat balance and loot tables using real oxide-core simulators.",
+                ),
                 Some(vec![
                     PromptArgument::new("mob_id")
                         .with_description("Mob template ID to evaluate and tune")
                         .with_required(true),
                     PromptArgument::new("player_level")
-                        .with_description("Target player level for encounter simulation (default 1)")
+                        .with_description(
+                            "Target player level for encounter simulation (default 1)",
+                        )
                         .with_required(false),
                 ]),
             ),
             Prompt::new(
                 "review_staged_changes",
-                Some("Inspect pending .staging/ changes, run full validation, and decide on HotSafe vs RestartRequired commit."),
+                Some(
+                    "Inspect pending .staging/ changes, run full validation, and decide on HotSafe vs RestartRequired commit.",
+                ),
                 Some(vec![]),
             ),
         ];
@@ -1930,7 +1940,9 @@ async fn read_resource_by_uri(
             let rest = uri.trim_start_matches("oxide://rooms/");
             let Some((area_id, room_id)) = rest.split_once('/') else {
                 return Err(ErrorData::resource_not_found(
-                    format!("Invalid room resource URI (expected oxide://rooms/{{area_id}}/{{room_id}}): {uri}"),
+                    format!(
+                        "Invalid room resource URI (expected oxide://rooms/{{area_id}}/{{room_id}}): {uri}"
+                    ),
                     None,
                 ));
             };
@@ -1957,7 +1969,9 @@ async fn read_resource_by_uri(
             let rest = uri.trim_start_matches("oxide://templates/");
             let Some((category, id)) = rest.split_once('/') else {
                 return Err(ErrorData::resource_not_found(
-                    format!("Invalid template resource URI (expected oxide://templates/{{category}}/{{id}}): {uri}"),
+                    format!(
+                        "Invalid template resource URI (expected oxide://templates/{{category}}/{{id}}): {uri}"
+                    ),
                     None,
                 ));
             };
@@ -1988,10 +2002,9 @@ async fn read_resource_by_uri(
         }
     };
 
-    Ok(ReadResourceResult::new(vec![ResourceContents::text(
-        text, uri,
-    )
-    .with_mime_type(mime)]))
+    Ok(ReadResourceResult::new(vec![
+        ResourceContents::text(text, uri).with_mime_type(mime),
+    ]))
 }
 
 fn render_prompt_by_name(

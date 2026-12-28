@@ -339,18 +339,21 @@ mod tests {
         let old = "l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\n";
         let new = "L1\nl2\nl3\nl4\nl5\nl6\nl7\nL8\n";
         let diff = DiffView::from_texts(old, new, 1);
-        assert!(diff
-            .lines
-            .iter()
-            .any(|l| l.kind == DiffLineKind::Separator && l.text == "···"));
-        assert!(diff
-            .lines
-            .iter()
-            .any(|l| l.kind == DiffLineKind::Context && l.text == "l2"));
-        assert!(diff
-            .lines
-            .iter()
-            .any(|l| l.kind == DiffLineKind::Context && l.text == "l7"));
+        assert!(
+            diff.lines
+                .iter()
+                .any(|l| l.kind == DiffLineKind::Separator && l.text == "···")
+        );
+        assert!(
+            diff.lines
+                .iter()
+                .any(|l| l.kind == DiffLineKind::Context && l.text == "l2")
+        );
+        assert!(
+            diff.lines
+                .iter()
+                .any(|l| l.kind == DiffLineKind::Context && l.text == "l7")
+        );
         assert!(!diff.lines.iter().any(|l| l.text == "l4"));
     }
 

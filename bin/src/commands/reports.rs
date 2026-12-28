@@ -1,5 +1,5 @@
 use oxide_core as core;
-use oxide_core::{get_name, get_pos_room, AccessLevel, World};
+use oxide_core::{AccessLevel, World, get_name, get_pos_room};
 use oxide_server::{Command, CommandHelp, Connection, ConnectionRegistry, Server};
 
 pub fn register(server: &mut Server) {
@@ -59,10 +59,10 @@ fn check_and_record_report_cooldown(entity: core::Entity, cooldown_secs: u64) ->
     let mut map = map_lock.lock().unwrap_or_else(|e| e.into_inner());
     let now = Instant::now();
     let cooldown = Duration::from_secs(cooldown_secs);
-    if let Some(&last) = map.get(&entity) {
-        if now.duration_since(last) < cooldown {
-            return false;
-        }
+    if let Some(&last) = map.get(&entity)
+        && now.duration_since(last) < cooldown
+    {
+        return false;
     }
     if map.len() > 2048 {
         map.retain(|_, &mut t| now.duration_since(t) < cooldown);
@@ -170,10 +170,8 @@ fn submit_report(
         }
         let has_staff_access =
             core::effective_access_level(world, other) >= core::AccessLevel::Builder;
-        if has_staff_access {
-            if let Some(tx) = registry.sender(other) {
-                let _ = tx.send(alert_bytes.clone());
-            }
+        if has_staff_access && let Some(tx) = registry.sender(other) {
+            let _ = tx.send(alert_bytes.clone());
         }
     }
 }

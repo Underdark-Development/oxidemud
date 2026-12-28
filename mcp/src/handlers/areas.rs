@@ -3,12 +3,12 @@
 use std::collections::HashMap;
 use std::fs;
 
+use oxide_core::SkillDef;
 use oxide_core::templates::{
     AffixDef, AreaTemplate, ClassTemplate, DeityTemplate, ExitTemplate, FactionDef, ItemTemplate,
     MobTemplate, PassiveDef, QuestDef, RaceTemplate, RecipeDef, RoomContent, RoomPortalTemplate,
     RoomTemplate, SetDef, ShopTemplate, StanceDef,
 };
-use oxide_core::SkillDef;
 use rmcp::handler::server::wrapper::Parameters;
 
 use crate::content;
@@ -187,13 +187,12 @@ pub async fn create_area(ctx: &HandlerContext<'_>, params: Parameters<CreateArea
                 p.id
             );
         }
-        if let Some((parent_id, _)) = p.id.rsplit_once('.') {
-            if !files
+        if let Some((parent_id, _)) = p.id.rsplit_once('.')
+            && !files
                 .iter()
                 .any(|f| area_id_from_rel_path(f).as_deref() == Some(parent_id))
-            {
-                return format!("Error: parent area '{parent_id}' not found");
-            }
+        {
+            return format!("Error: parent area '{parent_id}' not found");
         }
         let area_rel = format!("{area_rel_dir}/area.toml");
         let room_rel = format!("{area_rel_dir}/rooms/start.toml");
@@ -214,14 +213,13 @@ pub async fn create_area(ctx: &HandlerContext<'_>, params: Parameters<CreateArea
         Ok(v) => v,
         Err(e) => return format!("Error: {e}"),
     };
-    if let Some((parent_id, _)) = p.id.rsplit_once('.') {
-        if file_map
+    if let Some((parent_id, _)) = p.id.rsplit_once('.')
+        && file_map
             .get("areas")
             .and_then(|m| m.get(parent_id))
             .is_none()
-        {
-            return format!("Error: parent area '{parent_id}' not found");
-        }
+    {
+        return format!("Error: parent area '{parent_id}' not found");
     }
     if area_dir.join("area.toml").exists()
         || file_map.get("areas").and_then(|m| m.get(&p.id)).is_some()
@@ -533,7 +531,7 @@ pub async fn delete_room(ctx: &HandlerContext<'_>, params: Parameters<DeleteRoom
             return format!(
                 "Error: room '{}' not found in area '{}'",
                 p.room_id, p.area_id
-            )
+            );
         }
     };
 
@@ -1012,10 +1010,10 @@ pub async fn update_template(
         if let Err(e) = ctx.write_online_file(&rel, &out).await {
             return format!("Error: {e}");
         }
-    } else if let Some(path) = local_path {
-        if let Err(e) = fs::write(&path, &out) {
-            return format!("Error: failed to write {}: {e}", path.display());
-        }
+    } else if let Some(path) = local_path
+        && let Err(e) = fs::write(&path, &out)
+    {
+        return format!("Error: failed to write {}: {e}", path.display());
     }
     format!(
         "Updated {} field(s) on {}/{}",
@@ -1112,9 +1110,11 @@ mod tests {
         .await;
         assert!(res_dup.starts_with("Error:"));
         assert!(res_dup.contains("already exists"));
-        assert!(fs::read_to_string(dir.join("areas/vale/area.toml"))
-            .unwrap()
-            .contains("Original"));
+        assert!(
+            fs::read_to_string(dir.join("areas/vale/area.toml"))
+                .unwrap()
+                .contains("Original")
+        );
 
         let res_sub = create_area(
             &ctx,
@@ -1127,9 +1127,10 @@ mod tests {
         .await;
         assert_eq!(res_sub, "Created area 'vale.sewers'");
         assert!(dir.join("areas/vale/areas/sewers/area.toml").exists());
-        assert!(dir
-            .join("areas/vale/areas/sewers/rooms/start.toml")
-            .exists());
+        assert!(
+            dir.join("areas/vale/areas/sewers/rooms/start.toml")
+                .exists()
+        );
 
         let (reg, _) = ctx.load().await.unwrap();
         assert!(reg.areas.contains_key("vale"));

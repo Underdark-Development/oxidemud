@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use oxide_core::systems;
 use oxide_core::templates::TemplateRegistry;
-use oxide_core::{run_player_state_decay, World};
+use oxide_core::{World, run_player_state_decay};
 
 use tokio::sync::Mutex;
 use tokio::time::interval;
@@ -261,11 +261,10 @@ pub fn spawn_game_loop(
                                 Instant::now(),
                             );
                         }
-                        if let Some(ref db) = db {
-                            if let Ok(db_guard) = db.try_lock() {
+                        if let Some(ref db) = db
+                            && let Ok(db_guard) = db.try_lock() {
                                 save_online_players(&mut w, &db_guard, false);
                             }
-                        }
                     }
 
                     if last_log_prune.elapsed() >= Duration::from_secs(3600) {
@@ -371,8 +370,8 @@ pub fn spawn_game_loop(
                                                 &mut w,
                                             );
                                         }
-                                    } else if let Some(templates) = crate::get_templates() {
-                                        if let Some(skill_def) = templates.skills.get(&pending.skill_id) {
+                                    } else if let Some(templates) = crate::get_templates()
+                                        && let Some(skill_def) = templates.skills.get(&pending.skill_id) {
                                             match oxide_core::can_use_skill(&w, entity, skill_def, pending.target) {
                                                 Ok(()) => {
                                                     let is_offensive = oxide_core::is_skill_offensive(skill_def);
@@ -380,19 +379,17 @@ pub fn spawn_game_loop(
                                                     if is_offensive {
                                                         let is_imm_plus = oxide_core::effective_access_level(&w, entity)
                                                             >= oxide_core::AccessLevel::Immortal;
-                                                        if !is_imm_plus {
-                                                            if let Some(r) = room {
-                                                                if w.query_one::<&oxide_core::RoomFlags>(r)
+                                                        if !is_imm_plus
+                                                            && let Some(r) = room
+                                                                && w.query_one::<&oxide_core::RoomFlags>(r)
                                                                     .ok()
                                                                     .and_then(|mut q| q.get().map(|f| f.is_safe()))
                                                                     .unwrap_or(false)
                                                                 {
                                                                     block_reason = Some("Violence is not permitted here.");
                                                                 }
-                                                            }
-                                                        }
-                                                        if block_reason.is_none() {
-                                                            if let Some(t) = pending.target {
+                                                        if block_reason.is_none()
+                                                            && let Some(t) = pending.target {
                                                                 if w.query_one::<&oxide_core::Switched>(entity)
                                                                     .ok()
                                                                     .and_then(|mut q| q.get().map(|s| s.original_entity))
@@ -407,7 +404,6 @@ pub fn spawn_game_loop(
                                                                     block_reason = Some("You cannot attack other players yet.");
                                                                 }
                                                             }
-                                                        }
                                                     }
                                                     if let Some(reason) = block_reason {
                                                         cast_output.push(reason.to_string());
@@ -454,9 +450,9 @@ pub fn spawn_game_loop(
                                                     }
                                                     // Invoke AoE scripts once (they iterate targets themselves)
                                                     // and apply fallback cooldown only AFTER the script runs.
-                                                    if let Some(ref script) = skill_def.script {
-                                                        if !script.is_empty() {
-                                                            if let Some(bridge) = oxide_core::get_scripting_bridge() {
+                                                    if let Some(ref script) = skill_def.script
+                                                        && !script.is_empty()
+                                                            && let Some(bridge) = oxide_core::get_scripting_bridge() {
                                                                 if is_aoe {
                                                                     let _ = bridge.execute_use_skill(script, entity, pending.target, &mut w);
                                                                 } else {
@@ -470,8 +466,6 @@ pub fn spawn_game_loop(
                                                                     }
                                                                 }
                                                             }
-                                                        }
-                                                    }
                                                     if skill_def.cooldown_secs > 0 {
                                                         let mut cd_comp = w
                                                             .query_one::<&oxide_core::SkillCooldowns>(entity)
@@ -496,7 +490,6 @@ pub fn spawn_game_loop(
                                                 }
                                             }
                                         }
-                                    }
                                 } else {
                                     cast_output.push("You finish casting your spell.".to_string());
                                     if let (Some(name), Some(room)) = (&name, room) {
@@ -756,21 +749,19 @@ pub fn apply_weather_tick(
         if old_state != new_state {
             let _ = world.insert(room_ent, (new_state.clone(),));
 
-            if let Some(def) = weather_config.conditions.get(&rolled_base) {
-                if def.severity == oxide_core::templates::weather::WeatherSeverity::Severe {
-                    let broadcast_msg = format!("\r\n[Weather] {}\r\n", def.description);
-                    registry.broadcast_to_room(world, room_ent, &broadcast_msg, None);
-                }
+            if let Some(def) = weather_config.conditions.get(&rolled_base)
+                && def.severity == oxide_core::templates::weather::WeatherSeverity::Severe
+            {
+                let broadcast_msg = format!("\r\n[Weather] {}\r\n", def.description);
+                registry.broadcast_to_room(world, room_ent, &broadcast_msg, None);
             }
-            if let Some(ref mod_id) = rolled_mod {
-                if mod_id != &rolled_base {
-                    if let Some(def) = weather_config.conditions.get(mod_id) {
-                        if def.severity == oxide_core::templates::weather::WeatherSeverity::Severe {
-                            let broadcast_msg = format!("\r\n[Weather] {}\r\n", def.description);
-                            registry.broadcast_to_room(world, room_ent, &broadcast_msg, None);
-                        }
-                    }
-                }
+            if let Some(ref mod_id) = rolled_mod
+                && mod_id != &rolled_base
+                && let Some(def) = weather_config.conditions.get(mod_id)
+                && def.severity == oxide_core::templates::weather::WeatherSeverity::Severe
+            {
+                let broadcast_msg = format!("\r\n[Weather] {}\r\n", def.description);
+                registry.broadcast_to_room(world, room_ent, &broadcast_msg, None);
             }
         }
     }

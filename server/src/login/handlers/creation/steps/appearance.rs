@@ -1,9 +1,9 @@
 use oxide_core::templates::TemplateRegistry;
 
+use super::super::super::super::LoginFlow;
 use super::super::super::super::state::{
     CharacterCreateSubstate, CharacterSelectSubstate, LoginState,
 };
-use super::super::super::super::LoginFlow;
 use super::super::helpers::*;
 use super::*;
 

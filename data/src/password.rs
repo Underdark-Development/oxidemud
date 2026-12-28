@@ -25,8 +25,7 @@ mod tests {
 
     #[test]
     fn test_verifies_legacy_argon2_v05_hash() {
-        const LEGACY_V05_HASH: &str =
-            "$argon2id$v=19$m=19456,t=2,p=1$6DL/MKks/nD4ygiBfJpNwg$NqInd5LLRDn96+vY8zNZgWNXSEqKC2WPfdBwm6la9YY";
+        const LEGACY_V05_HASH: &str = "$argon2id$v=19$m=19456,t=2,p=1$6DL/MKks/nD4ygiBfJpNwg$NqInd5LLRDn96+vY8zNZgWNXSEqKC2WPfdBwm6la9YY";
         assert!(verify_password("hunter2", LEGACY_V05_HASH).unwrap());
         assert!(!verify_password("wrong", LEGACY_V05_HASH).unwrap());
     }

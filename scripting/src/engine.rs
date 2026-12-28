@@ -1,6 +1,6 @@
-use crate::bindings;
 use crate::TestResult;
-use rhai::{Engine, AST};
+use crate::bindings;
+use rhai::{AST, Engine};
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use std::sync::RwLock;
@@ -370,14 +370,14 @@ pub fn parse_test_blocks(script: &str) -> Vec<TestBlock> {
             };
             current_start = Some(line_idx);
             current_name = Some(name);
-        } else if trimmed == "//#end" {
-            if let (Some(start), Some(name)) = (current_start.take(), current_name.take()) {
-                blocks.push(TestBlock {
-                    name,
-                    start_line: start,
-                    end_line: line_idx,
-                });
-            }
+        } else if trimmed == "//#end"
+            && let (Some(start), Some(name)) = (current_start.take(), current_name.take())
+        {
+            blocks.push(TestBlock {
+                name,
+                start_line: start,
+                end_line: line_idx,
+            });
         }
     }
     blocks

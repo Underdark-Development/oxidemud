@@ -258,22 +258,22 @@ pub async fn get_quest(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) ->
                 .map(|r| format!("{} {:+}", r.faction_id, r.amount))
                 .collect();
             format!(
-                    "id: {}\nname: {}\ndescription: {}\nlevel_requirement: {}\nrepeatable: {}\nauto_complete: {}\ngiver_npc: {}\nturn_in_npc: {}\nprerequisites: {:?}\nobjectives: [{}]\nrewards: xp={}, gold={}, items=[{}], faction=[{}]",
-                    p.id,
-                    q.name,
-                    q.description,
-                    q.level_requirement,
-                    q.repeatable,
-                    q.auto_complete,
-                    q.giver_npc.as_deref().unwrap_or("none"),
-                    q.turn_in_npc.as_deref().unwrap_or("none"),
-                    q.prerequisites,
-                    objectives.join(", "),
-                    q.rewards.xp,
-                    q.rewards.gold,
-                    rewards_items.join(", "),
-                    rewards_faction.join(", "),
-                )
+                "id: {}\nname: {}\ndescription: {}\nlevel_requirement: {}\nrepeatable: {}\nauto_complete: {}\ngiver_npc: {}\nturn_in_npc: {}\nprerequisites: {:?}\nobjectives: [{}]\nrewards: xp={}, gold={}, items=[{}], faction=[{}]",
+                p.id,
+                q.name,
+                q.description,
+                q.level_requirement,
+                q.repeatable,
+                q.auto_complete,
+                q.giver_npc.as_deref().unwrap_or("none"),
+                q.turn_in_npc.as_deref().unwrap_or("none"),
+                q.prerequisites,
+                objectives.join(", "),
+                q.rewards.xp,
+                q.rewards.gold,
+                rewards_items.join(", "),
+                rewards_faction.join(", "),
+            )
         }
         None => format!("Error: quest '{}' not found", p.id),
     }
@@ -337,11 +337,17 @@ pub async fn get_faction(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) 
                 .map(|r| format!("{} (threshold: {})", r.name, r.threshold))
                 .collect();
             format!(
-                    "id: {}\nname: {}\ndescription: {}\nstarting_standing: {}\nmin_standing: {}\nmax_standing: {}\naggro_below: {}\nranks: [{}]\nrelationships: {:?}",
-                    p.id, f.name, f.description, f.starting_standing,
-                    f.min_standing, f.max_standing, f.aggro_below,
-                    ranks.join(", "), f.relationships,
-                )
+                "id: {}\nname: {}\ndescription: {}\nstarting_standing: {}\nmin_standing: {}\nmax_standing: {}\naggro_below: {}\nranks: [{}]\nrelationships: {:?}",
+                p.id,
+                f.name,
+                f.description,
+                f.starting_standing,
+                f.min_standing,
+                f.max_standing,
+                f.aggro_below,
+                ranks.join(", "),
+                f.relationships,
+            )
         }
         None => format!("Error: faction '{}' not found", p.id),
     }
@@ -401,14 +407,19 @@ pub async fn get_recipe(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -
                 .map(|s| format!("{} rank {}", s.id, s.rank))
                 .unwrap_or_else(|| "none".to_string());
             format!(
-                    "id: {}\nname: {}\ndescription: {}\nstation: {}\nskill_requirement: {}\ndifficulty: {}\nmaterials: [{}]\nresult: {} x{}\nsuccess_chance: {}\nquality_scaling: {}",
-                    p.id, r.name, r.description,
-                    r.station.as_deref().unwrap_or("none"),
-                    skill_req, r.difficulty,
-                    materials.join(", "),
-                    r.result.template_id, r.result.quantity,
-                    r.success_chance, r.quality_scaling,
-                )
+                "id: {}\nname: {}\ndescription: {}\nstation: {}\nskill_requirement: {}\ndifficulty: {}\nmaterials: [{}]\nresult: {} x{}\nsuccess_chance: {}\nquality_scaling: {}",
+                p.id,
+                r.name,
+                r.description,
+                r.station.as_deref().unwrap_or("none"),
+                skill_req,
+                r.difficulty,
+                materials.join(", "),
+                r.result.template_id,
+                r.result.quantity,
+                r.success_chance,
+                r.quality_scaling,
+            )
         }
         None => format!("Error: recipe '{}' not found", p.id),
     }
@@ -479,13 +490,17 @@ pub async fn get_shop(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -> 
                 .collect();
             let params: Vec<String> = s.params.iter().map(|(k, v)| format!("{k}: {v}")).collect();
             format!(
-                    "id: {}\nname: {}\nbuy_rate: {}\nsell_rate: {}\nrestock_secs: {}\nbuy_types: [{}]\nprice_mods: [{}]\nparams: [{}]\ninventory: [{}]",
-                    p.id, s.name, s.buy_rate, s.sell_rate, s.restock_secs,
-                    s.buy_types.join(", "),
-                    price_mods.join(", "),
-                    params.join(", "),
-                    inv.join(", "),
-                )
+                "id: {}\nname: {}\nbuy_rate: {}\nsell_rate: {}\nrestock_secs: {}\nbuy_types: [{}]\nprice_mods: [{}]\nparams: [{}]\ninventory: [{}]",
+                p.id,
+                s.name,
+                s.buy_rate,
+                s.sell_rate,
+                s.restock_secs,
+                s.buy_types.join(", "),
+                price_mods.join(", "),
+                params.join(", "),
+                inv.join(", "),
+            )
         }
         None => format!("Error: shop '{}' not found", p.id),
     }
@@ -545,14 +560,20 @@ pub async fn get_deity(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) ->
                 })
                 .unwrap_or_else(|| "none".to_string());
             format!(
-                    "id: {}\nname: {}\ndescription: {}\nalignment: {}\nsymbol: {}\nfavored_weapon: {}\ntenets: {:?}\ndomains: {:?}\nallowed_races: {:?}\nallowed_classes: {:?}\nallowed_alignments: {:?}\nprayer_effect: {}",
-                    p.id, d.name, d.description,
-                    d.alignment.as_deref().unwrap_or("any"),
-                    d.symbol,
-                    d.favored_weapon.as_deref().unwrap_or("none"),
-                    d.tenets, d.domains, d.allowed_races, d.allowed_classes,
-                    d.allowed_alignments, prayer,
-                )
+                "id: {}\nname: {}\ndescription: {}\nalignment: {}\nsymbol: {}\nfavored_weapon: {}\ntenets: {:?}\ndomains: {:?}\nallowed_races: {:?}\nallowed_classes: {:?}\nallowed_alignments: {:?}\nprayer_effect: {}",
+                p.id,
+                d.name,
+                d.description,
+                d.alignment.as_deref().unwrap_or("any"),
+                d.symbol,
+                d.favored_weapon.as_deref().unwrap_or("none"),
+                d.tenets,
+                d.domains,
+                d.allowed_races,
+                d.allowed_classes,
+                d.allowed_alignments,
+                prayer,
+            )
         }
         None => format!("Error: deity '{}' not found", p.id),
     }
@@ -604,12 +625,12 @@ pub async fn get_stance(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -
         Err(e) => return format!("Error: {e}"),
     };
     match registry.stances.get(&p.id) {
-            Some(s) => format!(
-                "id: {}\nname: {}\nac_bonus: {}\nattack_penalty: {}\ndamage_bonus: {}\nac_penalty: {}\nmin_level: {}",
-                p.id, s.name, s.ac_bonus, s.attack_penalty, s.damage_bonus, s.ac_penalty, s.min_level,
-            ),
-            None => format!("Error: stance '{}' not found", p.id),
-        }
+        Some(s) => format!(
+            "id: {}\nname: {}\nac_bonus: {}\nattack_penalty: {}\ndamage_bonus: {}\nac_penalty: {}\nmin_level: {}",
+            p.id, s.name, s.ac_bonus, s.attack_penalty, s.damage_bonus, s.ac_penalty, s.min_level,
+        ),
+        None => format!("Error: stance '{}' not found", p.id),
+    }
 }
 
 pub async fn create_stance(
@@ -721,16 +742,21 @@ pub async fn get_affix(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) ->
         Err(e) => return format!("Error: {e}"),
     };
     match registry.affixes.get(&p.id) {
-            Some(a) => format!(
-                "id: {}\nname: {}\ndescription: {}\ntype: {}\nelement: {}\namount: {}\nstat: {}\nquality_min: {}\nslot: {:?}\nweight: {}",
-                p.id, a.name, a.description, a.affix_type,
-                a.element.as_deref().unwrap_or("none"),
-                a.amount.as_deref().unwrap_or("none"),
-                a.stat.as_deref().unwrap_or("none"),
-                a.quality_min, a.slot, a.weight,
-            ),
-            None => format!("Error: affix '{}' not found", p.id),
-        }
+        Some(a) => format!(
+            "id: {}\nname: {}\ndescription: {}\ntype: {}\nelement: {}\namount: {}\nstat: {}\nquality_min: {}\nslot: {:?}\nweight: {}",
+            p.id,
+            a.name,
+            a.description,
+            a.affix_type,
+            a.element.as_deref().unwrap_or("none"),
+            a.amount.as_deref().unwrap_or("none"),
+            a.stat.as_deref().unwrap_or("none"),
+            a.quality_min,
+            a.slot,
+            a.weight,
+        ),
+        None => format!("Error: affix '{}' not found", p.id),
+    }
 }
 
 pub async fn create_affix(
@@ -833,16 +859,28 @@ pub async fn get_skill(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) ->
         Err(e) => return format!("Error: {e}"),
     };
     match registry.skills.get(&p.id) {
-            Some(s) => format!(
-                "id: {}\nname: {}\ndescription: {}\nskill_type: {:?}\nis_spell: {}\nmax_rank: {}\nlevel_requirement: {}\ncooldown_secs: {}\ncast_time_ms: {}\ntargeting: {:?}\ncost: {:?}\nallowed_classes: {:?}\nallowed_races: {:?}\nrequires_skill: {}\nmust_train: {}\nclass_levels: {:?}\nclass_costs: {:?}",
-                p.id, s.name, s.description, s.skill_type, s.is_spell, s.max_rank,
-                s.level_requirement, s.cooldown_secs, s.cast_time_ms, s.targeting, s.cost,
-                s.allowed_classes, s.allowed_races,
-                s.requires_skill.as_deref().unwrap_or("none"), s.must_train,
-                s.class_levels, s.class_costs,
-            ),
-            None => format!("Error: skill '{}' not found", p.id),
-        }
+        Some(s) => format!(
+            "id: {}\nname: {}\ndescription: {}\nskill_type: {:?}\nis_spell: {}\nmax_rank: {}\nlevel_requirement: {}\ncooldown_secs: {}\ncast_time_ms: {}\ntargeting: {:?}\ncost: {:?}\nallowed_classes: {:?}\nallowed_races: {:?}\nrequires_skill: {}\nmust_train: {}\nclass_levels: {:?}\nclass_costs: {:?}",
+            p.id,
+            s.name,
+            s.description,
+            s.skill_type,
+            s.is_spell,
+            s.max_rank,
+            s.level_requirement,
+            s.cooldown_secs,
+            s.cast_time_ms,
+            s.targeting,
+            s.cost,
+            s.allowed_classes,
+            s.allowed_races,
+            s.requires_skill.as_deref().unwrap_or("none"),
+            s.must_train,
+            s.class_levels,
+            s.class_costs,
+        ),
+        None => format!("Error: skill '{}' not found", p.id),
+    }
 }
 
 pub async fn create_skill(
@@ -940,13 +978,22 @@ pub async fn get_race(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -> 
     match registry.races.get(&p.id) {
         Some(r) => {
             let mut out = format!(
-                    "id: {}\nname: {}\ndescription: {}\nattributes: STR={} DEX={} INT={} WIS={} CON={} CHA={}\nallowed_classes: {:?}\nallowed_alignments: {:?}\nracial_abilities: {:?}\nage_default: {}\nage_max: {}",
-                    p.id, r.name, r.description,
-                    r.attributes.strength, r.attributes.dexterity, r.attributes.intelligence,
-                    r.attributes.wisdom, r.attributes.constitution, r.attributes.charisma,
-                    r.allowed_classes, r.allowed_alignments, r.racial_abilities,
-                    r.age_default, r.age_max,
-                );
+                "id: {}\nname: {}\ndescription: {}\nattributes: STR={} DEX={} INT={} WIS={} CON={} CHA={}\nallowed_classes: {:?}\nallowed_alignments: {:?}\nracial_abilities: {:?}\nage_default: {}\nage_max: {}",
+                p.id,
+                r.name,
+                r.description,
+                r.attributes.strength,
+                r.attributes.dexterity,
+                r.attributes.intelligence,
+                r.attributes.wisdom,
+                r.attributes.constitution,
+                r.attributes.charisma,
+                r.allowed_classes,
+                r.allowed_alignments,
+                r.racial_abilities,
+                r.age_default,
+                r.age_max,
+            );
             if let Some(ref ua) = r.unarmed_attack {
                 out.push_str(&format!(
                     "\nunarmed_attack: {} {}",
@@ -1006,17 +1053,30 @@ pub async fn get_class(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) ->
         Err(e) => return format!("Error: {e}"),
     };
     match registry.classes.get(&p.id) {
-            Some(c) => format!(
-                "id: {}\nname: {}\ndescription: {}\nprestige: {}\nhit_die: {}\nbab: {}\nfort_save: {}\nref_save: {}\nwill_save: {}\nallowed_races: {:?}\nallowed_alignments: {:?}\nauto_skills: {:?}\nstarting_skill_slots: {}\ndeity_policy: {:?}\nbase_groups: {:?}\ndefault_groups: {:?}\nallowed_groups: {:?}\ndefault_skills: {:?}\ncreation_points: {}",
-                p.id, c.name, c.description, c.prestige, c.hit_die,
-                c.bab, c.fort_save, c.ref_save, c.will_save,
-                c.allowed_races, c.allowed_alignments, c.auto_skills,
-                c.starting_skill_slots, c.deity_policy,
-                c.base_groups, c.default_groups, c.allowed_groups,
-                c.default_skills, c.creation_points,
-            ),
-            None => format!("Error: class '{}' not found", p.id),
-        }
+        Some(c) => format!(
+            "id: {}\nname: {}\ndescription: {}\nprestige: {}\nhit_die: {}\nbab: {}\nfort_save: {}\nref_save: {}\nwill_save: {}\nallowed_races: {:?}\nallowed_alignments: {:?}\nauto_skills: {:?}\nstarting_skill_slots: {}\ndeity_policy: {:?}\nbase_groups: {:?}\ndefault_groups: {:?}\nallowed_groups: {:?}\ndefault_skills: {:?}\ncreation_points: {}",
+            p.id,
+            c.name,
+            c.description,
+            c.prestige,
+            c.hit_die,
+            c.bab,
+            c.fort_save,
+            c.ref_save,
+            c.will_save,
+            c.allowed_races,
+            c.allowed_alignments,
+            c.auto_skills,
+            c.starting_skill_slots,
+            c.deity_policy,
+            c.base_groups,
+            c.default_groups,
+            c.allowed_groups,
+            c.default_skills,
+            c.creation_points,
+        ),
+        None => format!("Error: class '{}' not found", p.id),
+    }
 }
 
 pub async fn create_class(

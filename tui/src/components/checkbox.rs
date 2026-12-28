@@ -24,11 +24,7 @@ pub struct Checkbox<'a> {
 impl<'a> Checkbox<'a> {
     /// Returns the checkbox glyph for inline table cells or list items.
     pub fn glyph(checked: bool) -> &'static str {
-        if checked {
-            "☑"
-        } else {
-            "☐"
-        }
+        if checked { "☑" } else { "☐" }
     }
 
     /// Creates a checkbox with the given label and state.

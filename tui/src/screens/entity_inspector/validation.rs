@@ -72,14 +72,13 @@ impl EntityInspectorScreen {
                                 dir,
                                 exit,
                             )
+                            && exit.distance() != rev_exit.distance()
                         {
-                            if exit.distance() != rev_exit.distance() {
-                                errors.push(format!(
+                            errors.push(format!(
                                     "Warning: exit.{dir}.distance is {}, but return exit '{rev_key}' on '{target_room}' has distance {}",
                                     exit.distance(),
                                     rev_exit.distance()
                                 ));
-                            }
                         }
                     }
                     // Validate portals
@@ -171,22 +170,21 @@ impl EntityInspectorScreen {
                             ));
                         }
                     }
-                    if let Some(ref eq) = item.equipment {
-                        if !eq.slot.is_empty()
-                            && !oxide_core::components::item::EquipmentSlot::all()
-                                .iter()
-                                .any(|s| s.as_str() == eq.slot.to_lowercase())
-                        {
-                            errors.push(format!("equipment.slot: invalid slot '{}'", eq.slot));
-                        }
+                    if let Some(ref eq) = item.equipment
+                        && !eq.slot.is_empty()
+                        && !oxide_core::components::item::EquipmentSlot::all()
+                            .iter()
+                            .any(|s| s.as_str() == eq.slot.to_lowercase())
+                    {
+                        errors.push(format!("equipment.slot: invalid slot '{}'", eq.slot));
                     }
-                    if let Some(ref a) = item.armor {
-                        if a.base < 0 {
-                            errors.push(format!(
-                                "armor.base: armor base ({}) cannot be negative",
-                                a.base
-                            ));
-                        }
+                    if let Some(ref a) = item.armor
+                        && a.base < 0
+                    {
+                        errors.push(format!(
+                            "armor.base: armor base ({}) cannot be negative",
+                            a.base
+                        ));
                     }
                 }
             }

@@ -1,7 +1,7 @@
 use axum::{
     extract::{
-        ws::{Message as AxumWsMessage, WebSocketUpgrade},
         Extension,
+        ws::{Message as AxumWsMessage, WebSocketUpgrade},
     },
     http::StatusCode,
     response::Response,
@@ -9,7 +9,7 @@ use axum::{
 use std::collections::BTreeMap;
 use tracing;
 
-use super::{ws_rpc::require_immortal, AuthedUser};
+use super::{AuthedUser, ws_rpc::require_immortal};
 
 #[derive(Default, Clone)]
 struct SlowDbStats {
@@ -40,40 +40,39 @@ fn collect_slow_db_stats(prev: &SlowDbStats) -> SlowDbStats {
         for entry in entries.flatten() {
             let fname = entry.file_name();
             let name = fname.to_string_lossy();
-            if name.starts_with("backup_") && name.ends_with(".db") {
-                if let Ok(meta) = entry.metadata() {
-                    if let Ok(mtime) = meta.modified() {
-                        if newest.is_none_or(|prev_t| mtime > prev_t) {
-                            newest = Some(mtime);
-                        }
-                    }
-                }
+            if name.starts_with("backup_")
+                && name.ends_with(".db")
+                && let Ok(meta) = entry.metadata()
+                && let Ok(mtime) = meta.modified()
+                && newest.is_none_or(|prev_t| mtime > prev_t)
+            {
+                newest = Some(mtime);
             }
         }
         stats.newest_backup_mtime = newest;
     }
 
-    if let Some(db_lock) = crate::get_db() {
-        if let Ok(db) = db_lock.try_lock() {
-            if stats.db_path.is_none() {
-                stats.db_path = db.path().map(|p| p.to_path_buf());
-            }
-            if let Some(ref path) = stats.db_path {
-                stats.db_size_bytes = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-            }
-            stats.total_accounts = db
-                .conn()
-                .query_row("SELECT COUNT(*) FROM accounts", [], |r| r.get::<_, i64>(0))
-                .unwrap_or(0)
-                .max(0) as usize;
-            stats.total_characters = db
-                .conn()
-                .query_row("SELECT COUNT(*) FROM characters", [], |r| {
-                    r.get::<_, i64>(0)
-                })
-                .unwrap_or(0)
-                .max(0) as usize;
+    if let Some(db_lock) = crate::get_db()
+        && let Ok(db) = db_lock.try_lock()
+    {
+        if stats.db_path.is_none() {
+            stats.db_path = db.path().map(|p| p.to_path_buf());
         }
+        if let Some(ref path) = stats.db_path {
+            stats.db_size_bytes = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+        }
+        stats.total_accounts = db
+            .conn()
+            .query_row("SELECT COUNT(*) FROM accounts", [], |r| r.get::<_, i64>(0))
+            .unwrap_or(0)
+            .max(0) as usize;
+        stats.total_characters = db
+            .conn()
+            .query_row("SELECT COUNT(*) FROM characters", [], |r| {
+                r.get::<_, i64>(0)
+            })
+            .unwrap_or(0)
+            .max(0) as usize;
     }
 
     stats
@@ -607,8 +606,8 @@ pub(super) async fn ws_spade_handler(
 
                         let staging_rev = super::staging::current_revision_public();
                         if cached_staging_rev != Some(staging_rev) {
-                            if let Some(content_dir) = crate::get_content_path() {
-                                if let Ok(st) = tokio::task::spawn_blocking(move || super::staging::status_sync(&content_dir)).await {
+                            if let Some(content_dir) = crate::get_content_path()
+                                && let Ok(st) = tokio::task::spawn_blocking(move || super::staging::status_sync(&content_dir)).await {
                                     cached_staging = serde_json::json!({
                                         "dirty": st.get("dirty").and_then(|v| v.as_bool()).unwrap_or(false),
                                         "added": st.get("added").and_then(|v| v.as_array()).map(|a| a.len()).unwrap_or(0),
@@ -618,7 +617,6 @@ pub(super) async fn ws_spade_handler(
                                         "pending_restart": crate::is_pending_restart(),
                                     });
                                 }
-                            }
                             cached_staging_rev = Some(staging_rev);
                         } else if let Some(obj) = cached_staging.as_object_mut() {
                             obj.insert(

@@ -469,11 +469,11 @@ impl CommandPalette {
         }
 
         let cursor_x = inner.x + 2 + self.input.chars().count().min(max_input_chars) as u16;
-        if cursor_x < inner.x + inner.width {
-            if let Some(cell) = buf.cell_mut((cursor_x, inner.y)) {
-                cell.set_bg(theme::HOVER);
-                cell.set_fg(theme::BG);
-            }
+        if cursor_x < inner.x + inner.width
+            && let Some(cell) = buf.cell_mut((cursor_x, inner.y))
+        {
+            cell.set_bg(theme::HOVER);
+            cell.set_fg(theme::BG);
         }
 
         let sep_y = inner.y + 1;
@@ -517,10 +517,12 @@ impl CommandPalette {
             let row_rect = Rect::new(inner.x, item_y, inner.width, 1);
             self.item_rects.push(row_rect);
 
-            if let Some((mx, my)) = mouse_pos {
-                if mx >= row_rect.x && mx < row_rect.x + row_rect.width && my == row_rect.y {
-                    self.hovered_index = Some(item_idx);
-                }
+            if let Some((mx, my)) = mouse_pos
+                && mx >= row_rect.x
+                && mx < row_rect.x + row_rect.width
+                && my == row_rect.y
+            {
+                self.hovered_index = Some(item_idx);
             }
 
             let is_hovered = self.hovered_index == Some(item_idx);

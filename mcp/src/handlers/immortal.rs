@@ -2,7 +2,7 @@
 
 use rmcp::handler::server::wrapper::Parameters;
 
-use crate::context::{rpc_call_error_string, HandlerContext};
+use crate::context::{HandlerContext, rpc_call_error_string};
 use crate::params::*;
 
 pub async fn list_connected_players(ctx: &HandlerContext<'_>) -> String {

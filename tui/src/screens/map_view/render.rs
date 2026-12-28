@@ -14,11 +14,11 @@ use crate::screens::Screen;
 use crate::theme::{self, ButtonVariant};
 
 use super::layout::{
-    dir_delta, normalize_dir, short_dir, AreaLayout, EdgeKind, PlacedRoom, PLANAR_DIRS,
+    AreaLayout, EdgeKind, PLANAR_DIRS, PlacedRoom, dir_delta, normalize_dir, short_dir,
 };
 use super::{
-    serialize_room_canonical_toml, InspectorAction, InspectorEntry, MapPane, MapViewScreen,
-    ZoomLevel,
+    InspectorAction, InspectorEntry, MapPane, MapViewScreen, ZoomLevel,
+    serialize_room_canonical_toml,
 };
 
 impl MapViewScreen {
@@ -459,20 +459,19 @@ impl MapViewScreen {
         }
 
         // 3. Draw tightly attached 8-way + Up/Down dig stubs and portal/cross-area pill tags
-        if let Some(sel_id) = selected_room_id {
-            if let Some(sel_placed) = layout.rooms.get(sel_id) {
-                if sel_placed.coord.2 == self.active_z {
-                    self.render_selected_stubs(
-                        &layout,
-                        sel_placed,
-                        inner,
-                        buf,
-                        mouse_pos,
-                        &world_to_screen,
-                        (node_w, node_h),
-                    );
-                }
-            }
+        if let Some(sel_id) = selected_room_id
+            && let Some(sel_placed) = layout.rooms.get(sel_id)
+            && sel_placed.coord.2 == self.active_z
+        {
+            self.render_selected_stubs(
+                &layout,
+                sel_placed,
+                inner,
+                buf,
+                mouse_pos,
+                &world_to_screen,
+                (node_w, node_h),
+            );
         }
     }
 
@@ -1348,11 +1347,7 @@ fn draw_room_node(
             let s = Style::default()
                 .fg(theme::WARNING)
                 .add_modifier(Modifier::BOLD);
-            if is_hovered {
-                s.bg(theme::BG_DARK)
-            } else {
-                s
-            }
+            if is_hovered { s.bg(theme::BG_DARK) } else { s }
         } else if is_hovered {
             Style::default()
                 .fg(theme::FG)
@@ -1778,11 +1773,10 @@ fn set_char_safe(buf: &mut Buffer, area: Rect, x: i32, y: i32, ch: char, style: 
         && x < (area.x + area.width) as i32
         && y >= area.y as i32
         && y < (area.y + area.height) as i32
+        && let Some(cell) = buf.cell_mut((x as u16, y as u16))
     {
-        if let Some(cell) = buf.cell_mut((x as u16, y as u16)) {
-            cell.set_char(ch);
-            cell.set_style(style);
-        }
+        cell.set_char(ch);
+        cell.set_style(style);
     }
 }
 

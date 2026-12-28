@@ -204,17 +204,18 @@ fn migrate_areas_recursive(dir: &Path, write: bool, report: &mut MigrationReport
             migrate_content_file(&area_file, "areas", write, report);
         }
         let rooms_dir = path.join("rooms");
-        if rooms_dir.exists() && !is_symlink(&rooms_dir) {
-            if let Ok(room_entries) = fs::read_dir(&rooms_dir) {
-                let mut room_paths: Vec<PathBuf> = room_entries
-                    .flatten()
-                    .map(|e| e.path())
-                    .filter(|p| !is_symlink(p) && p.extension().is_some_and(|ext| ext == "toml"))
-                    .collect();
-                room_paths.sort();
-                for room_path in room_paths {
-                    migrate_content_file(&room_path, "rooms", write, report);
-                }
+        if rooms_dir.exists()
+            && !is_symlink(&rooms_dir)
+            && let Ok(room_entries) = fs::read_dir(&rooms_dir)
+        {
+            let mut room_paths: Vec<PathBuf> = room_entries
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| !is_symlink(p) && p.extension().is_some_and(|ext| ext == "toml"))
+                .collect();
+            room_paths.sort();
+            for room_path in room_paths {
+                migrate_content_file(&room_path, "rooms", write, report);
             }
         }
         let sub_areas_dir = path.join("areas");
@@ -272,13 +273,11 @@ fn migrate_content_file(path: &Path, category: &str, write: bool, report: &mut M
     set_root_version_key(&mut doc, "format_version", target);
     let updated = doc.to_string();
 
-    if write {
-        if let Err(e) = atomic_write_file(path, &updated) {
-            report
-                .errors
-                .push(format!("{}: failed to write: {e}", path.display()));
-            return;
-        }
+    if write && let Err(e) = atomic_write_file(path, &updated) {
+        report
+            .errors
+            .push(format!("{}: failed to write: {e}", path.display()));
+        return;
     }
 
     report.changes.push(MigrationChange {

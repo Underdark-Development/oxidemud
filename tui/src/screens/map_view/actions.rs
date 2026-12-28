@@ -540,23 +540,20 @@ impl MapViewScreen {
             }
         };
 
-        if two_way {
-            if let Some(target_tmpl) = self
+        if two_way
+            && let Some(target_tmpl) = self
                 .registry
                 .areas
                 .get(&target_area)
                 .and_then(|a| a.rooms.get(&target_room))
-            {
-                if target_tmpl
-                    .exits
-                    .keys()
-                    .any(|k| normalize_dir(k) == rev_dir)
-                {
-                    return Err(format!(
-                        "Target '{target_room}' already has a '{rev_dir}' exit"
-                    ));
-                }
-            }
+            && target_tmpl
+                .exits
+                .keys()
+                .any(|k| normalize_dir(k) == rev_dir)
+        {
+            return Err(format!(
+                "Target '{target_room}' already has a '{rev_dir}' exit"
+            ));
         }
 
         let source_room = {
@@ -1157,47 +1154,45 @@ impl MapViewScreen {
 
         if state.remove_reverse
             && !(state.target_area == *area_id && state.target_room == *source_id)
-        {
-            if let Some(target_room) = self
+            && let Some(target_room) = self
                 .registry
                 .areas
                 .get_mut(&state.target_area)
                 .and_then(|a| a.rooms.get_mut(&state.target_room))
-            {
-                let mut changed = false;
-                match &state.target {
-                    UnlinkTarget::Exit { .. } => {
-                        let rev_keys: Vec<String> = target_room
-                            .exits
-                            .iter()
-                            .filter(|(_, tpl)| {
-                                let (ra, rr) = split_room_ref(tpl.dest(), &state.target_area);
-                                ra == *area_id && rr == *source_id
-                            })
-                            .map(|(k, _)| k.clone())
-                            .collect();
-                        for k in rev_keys {
-                            target_room.exits.remove(&k);
-                            changed = true;
-                        }
-                    }
-                    UnlinkTarget::Portal { .. } => {
-                        let before = target_room.portals.len();
-                        target_room.portals.retain(|p| {
-                            let (ra, rr) = split_room_ref(&p.dest, &state.target_area);
-                            !(ra == *area_id && rr == *source_id)
-                        });
-                        changed = target_room.portals.len() != before;
+        {
+            let mut changed = false;
+            match &state.target {
+                UnlinkTarget::Exit { .. } => {
+                    let rev_keys: Vec<String> = target_room
+                        .exits
+                        .iter()
+                        .filter(|(_, tpl)| {
+                            let (ra, rr) = split_room_ref(tpl.dest(), &state.target_area);
+                            ra == *area_id && rr == *source_id
+                        })
+                        .map(|(k, _)| k.clone())
+                        .collect();
+                    for k in rev_keys {
+                        target_room.exits.remove(&k);
+                        changed = true;
                     }
                 }
-                if changed {
-                    edits.push(StagedRoomEdit {
-                        area_id: state.target_area.clone(),
-                        room_id: state.target_room.clone(),
-                        room: target_room.clone(),
-                        is_new: false,
+                UnlinkTarget::Portal { .. } => {
+                    let before = target_room.portals.len();
+                    target_room.portals.retain(|p| {
+                        let (ra, rr) = split_room_ref(&p.dest, &state.target_area);
+                        !(ra == *area_id && rr == *source_id)
                     });
+                    changed = target_room.portals.len() != before;
                 }
+            }
+            if changed {
+                edits.push(StagedRoomEdit {
+                    area_id: state.target_area.clone(),
+                    room_id: state.target_room.clone(),
+                    room: target_room.clone(),
+                    is_new: false,
+                });
             }
         }
 
@@ -1283,10 +1278,10 @@ fn find_return_exit_key(
         .exits
         .iter()
         .filter(|(k, tpl)| {
-            if let Some(ex) = exclude_norm_dir {
-                if normalize_dir(k) == ex {
-                    return false;
-                }
+            if let Some(ex) = exclude_norm_dir
+                && normalize_dir(k) == ex
+            {
+                return false;
             }
             let (ra, rr) = split_room_ref(tpl.dest(), target_area);
             ra == source_area && rr == source_room

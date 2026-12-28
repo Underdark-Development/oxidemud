@@ -122,14 +122,13 @@ pub fn save_player_progress(
         for &item_entity in &inventory.0 {
             if let Ok(mut item_q) =
                 world.query_one::<(&oxide_core::Item, Option<&DbId>)>(item_entity)
+                && let Some((item, opt_db_id)) = item_q.get()
             {
-                if let Some((item, opt_db_id)) = item_q.get() {
-                    inventory_items.push((
-                        item_entity,
-                        item.template_id.clone(),
-                        opt_db_id.map(|d| d.0),
-                    ));
-                }
+                inventory_items.push((
+                    item_entity,
+                    item.template_id.clone(),
+                    opt_db_id.map(|d| d.0),
+                ));
             }
         }
     }
@@ -145,15 +144,14 @@ pub fn save_player_progress(
         for &(slot, item_entity) in &equipment.slots {
             if let Ok(mut item_q) =
                 world.query_one::<(&oxide_core::Item, Option<&DbId>)>(item_entity)
+                && let Some((item, opt_db_id)) = item_q.get()
             {
-                if let Some((item, opt_db_id)) = item_q.get() {
-                    equipment_items.push((
-                        slot,
-                        item_entity,
-                        item.template_id.clone(),
-                        opt_db_id.map(|d| d.0),
-                    ));
-                }
+                equipment_items.push((
+                    slot,
+                    item_entity,
+                    item.template_id.clone(),
+                    opt_db_id.map(|d| d.0),
+                ));
             }
         }
     }
@@ -380,10 +378,10 @@ pub fn save_player_progress(
             oxide_data::save_age_component(conn, db_id, age.0 as i32)?;
         }
 
-        if let Some(ref deity) = deity {
-            if let Some(ref deity_id) = deity.0 {
-                oxide_data::save_deity_component(conn, db_id, deity_id)?;
-            }
+        if let Some(ref deity) = deity
+            && let Some(ref deity_id) = deity.0
+        {
+            oxide_data::save_deity_component(conn, db_id, deity_id)?;
         }
 
         if let Some(ref quest_log) = quest_log {
@@ -686,10 +684,10 @@ pub fn save_player_positions(world: &mut World, db: &oxide_data::Database) {
 
 pub fn save_world_time(world: &World, db: &oxide_data::Database) {
     let mut q = world.query::<&oxide_core::GameTime>();
-    if let Some((_, gt)) = q.into_iter().next() {
-        if let Err(e) = db.save_world_time(gt.hour, gt.minute, gt.day, gt.season.name(), gt.year) {
-            tracing::error!(error = %e, "Failed to save world time to database");
-        }
+    if let Some((_, gt)) = q.into_iter().next()
+        && let Err(e) = db.save_world_time(gt.hour, gt.minute, gt.day, gt.season.name(), gt.year)
+    {
+        tracing::error!(error = %e, "Failed to save world time to database");
     }
 }
 
@@ -845,11 +843,11 @@ pub fn load_weather_states_with_templates(
             }
         });
 
-        if let Some((area_no_weather, rt_opt)) = room_tmpl {
-            if area_no_weather || rt_opt.is_some_and(|r| r.no_weather) {
-                *ws = oxide_core::WeatherState::new(Some("clear"), None::<String>);
-                continue;
-            }
+        if let Some((area_no_weather, rt_opt)) = room_tmpl
+            && (area_no_weather || rt_opt.is_some_and(|r| r.no_weather))
+        {
+            *ws = oxide_core::WeatherState::new(Some("clear"), None::<String>);
+            continue;
         }
 
         if let Some((base, modifier)) = zone_map.get(area_id) {
@@ -1184,8 +1182,10 @@ exclude_weather = ["thunderstorm"]
             .0
             .retain(|&e| e != sword);
         save_player_progress(&mut world, player, &db).unwrap();
-        assert!(oxide_data::load_item_component(conn, sword_db_id)
-            .unwrap()
-            .is_none());
+        assert!(
+            oxide_data::load_item_component(conn, sword_db_id)
+                .unwrap()
+                .is_none()
+        );
     }
 }

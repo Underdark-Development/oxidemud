@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
 use oxide_core::{
-    Direction, Entity, Exit, FloorItems, PortalExit, Position, Room, RoomExits, RoomPortals, World,
-    PORTAL_HIDDEN,
+    Direction, Entity, Exit, FloorItems, PORTAL_HIDDEN, PortalExit, Position, Room, RoomExits,
+    RoomPortals, World,
 };
 
 pub fn init_world() -> World {
@@ -127,35 +127,34 @@ fn resolve_area_links(
         let mut exits = Vec::new();
 
         for (dir_str, exit_tpl) in &room_tpl.exits {
-            if let Some(direction) = Direction::try_from(dir_str) {
-                if let Some(dest_entity) = resolve_dest_entity(&area.id, exit_tpl.dest(), room_map)
+            if let Some(direction) = Direction::try_from(dir_str)
+                && let Some(dest_entity) = resolve_dest_entity(&area.id, exit_tpl.dest(), room_map)
+            {
+                let mut exit = Exit::new(direction, dest_entity);
+                if let oxide_core::ExitTemplate::Detailed {
+                    door,
+                    closed,
+                    locked,
+                    key_id,
+                    hidden,
+                    ..
+                } = exit_tpl
                 {
-                    let mut exit = Exit::new(direction, dest_entity);
-                    if let oxide_core::ExitTemplate::Detailed {
-                        door,
-                        closed,
-                        locked,
-                        key_id,
-                        hidden,
-                        ..
-                    } = exit_tpl
-                    {
-                        if *door {
-                            exit.flags |= oxide_core::EXIT_IS_DOOR;
-                        }
-                        if *closed {
-                            exit.flags |= oxide_core::EXIT_IS_CLOSED;
-                        }
-                        if *locked {
-                            exit.flags |= oxide_core::EXIT_IS_LOCKED;
-                        }
-                        if *hidden {
-                            exit.flags |= oxide_core::EXIT_HIDDEN;
-                        }
-                        exit.key_id = key_id.clone();
+                    if *door {
+                        exit.flags |= oxide_core::EXIT_IS_DOOR;
                     }
-                    exits.push(exit);
+                    if *closed {
+                        exit.flags |= oxide_core::EXIT_IS_CLOSED;
+                    }
+                    if *locked {
+                        exit.flags |= oxide_core::EXIT_IS_LOCKED;
+                    }
+                    if *hidden {
+                        exit.flags |= oxide_core::EXIT_HIDDEN;
+                    }
+                    exit.key_id = key_id.clone();
                 }
+                exits.push(exit);
             }
         }
 
@@ -253,12 +252,11 @@ fn spawn_area_contents(
             for _ in 0..item_spawn.count {
                 spawned_items.push(item_tpl.spawn(world));
             }
-            if !spawned_items.is_empty() {
-                if let Ok(mut q) = world.query_one::<&mut FloorItems>(room_entity) {
-                    if let Some(floor) = q.get() {
-                        floor.0.extend(spawned_items);
-                    }
-                }
+            if !spawned_items.is_empty()
+                && let Ok(mut q) = world.query_one::<&mut FloorItems>(room_entity)
+                && let Some(floor) = q.get()
+            {
+                floor.0.extend(spawned_items);
             }
         }
     }

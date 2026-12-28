@@ -219,11 +219,11 @@ fn respawn_room_deficit(
                 new_items.push(item_tpl.spawn(world));
                 spawned += 1;
             }
-            if let Ok(mut q) = world.query_one::<&mut FloorItems>(room_entity) {
-                if let Some(floor) = q.get() {
-                    floor.0.extend(new_items);
-                    continue;
-                }
+            if let Ok(mut q) = world.query_one::<&mut FloorItems>(room_entity)
+                && let Some(floor) = q.get()
+            {
+                floor.0.extend(new_items);
+                continue;
             }
             let _ = world.insert(room_entity, (FloorItems(new_items),));
         }
@@ -237,17 +237,13 @@ fn respawn_room_deficit(
             locked,
             ..
         } = exit_tpl
+            && let Some(dir) = Direction::try_from(dir_str)
+            && let Ok(mut q) = world.query_one::<&mut RoomExits>(room_entity)
+            && let Some(exits) = q.get()
+            && let Some(exit) = exits.0.iter_mut().find(|e| e.direction == dir)
         {
-            if let Some(dir) = Direction::try_from(dir_str) {
-                if let Ok(mut q) = world.query_one::<&mut RoomExits>(room_entity) {
-                    if let Some(exits) = q.get() {
-                        if let Some(exit) = exits.0.iter_mut().find(|e| e.direction == dir) {
-                            exit.set_closed(*closed || *locked);
-                            exit.set_locked(*locked);
-                        }
-                    }
-                }
-            }
+            exit.set_closed(*closed || *locked);
+            exit.set_locked(*locked);
         }
     }
 
@@ -316,11 +312,11 @@ pub fn run_area_reset_pulse(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Room;
     use crate::templates::{
         AreaTemplate, ItemSpawnEntry, ItemTemplate, MobSpawnEntry, MobTemplate, ResetInterval,
         RoomContent, RoomTemplate,
     };
-    use crate::Room;
 
     fn make_test_registry(reset_interval: Option<ResetInterval>) -> TemplateRegistry {
         let mut reg = TemplateRegistry::new();
@@ -491,21 +487,21 @@ health = { current = 20, max = 20 }
     fn test_area_reset_tracks_unbounded_wanderers_and_resets_doors() {
         let mut reg = make_test_registry(Some(ResetInterval { secs: 60 }));
         reg.mobs.get_mut("goblin").unwrap().ai_mode = "wander".to_string();
-        if let Some(area) = reg.areas.get_mut("vale") {
-            if let Some(cave) = area.rooms.get_mut("cave") {
-                cave.exits.insert(
-                    "north".to_string(),
-                    ExitTemplate::Detailed {
-                        dest: "other:hall".to_string(),
-                        door: true,
-                        closed: true,
-                        locked: true,
-                        key_id: Some("k".to_string()),
-                        distance: None,
-                        hidden: false,
-                    },
-                );
-            }
+        if let Some(area) = reg.areas.get_mut("vale")
+            && let Some(cave) = area.rooms.get_mut("cave")
+        {
+            cave.exits.insert(
+                "north".to_string(),
+                ExitTemplate::Detailed {
+                    dest: "other:hall".to_string(),
+                    door: true,
+                    closed: true,
+                    locked: true,
+                    key_id: Some("k".to_string()),
+                    distance: None,
+                    hidden: false,
+                },
+            );
         }
 
         let mut world = World::new();

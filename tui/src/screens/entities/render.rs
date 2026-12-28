@@ -373,11 +373,11 @@ impl EntitiesScreen {
         }
 
         // Full-viewport overlays render LAST over the dimmed live Tree + Detail canvas
-        if let Some(ref mut detail) = self.detail {
-            if detail.modal_overlay_active() {
-                detail.render_overlay(area, buf, mouse_pos);
-                return;
-            }
+        if let Some(ref mut detail) = self.detail
+            && detail.modal_overlay_active()
+        {
+            detail.render_overlay(area, buf, mouse_pos);
+            return;
         }
         if self.preview.is_some() {
             self.render_preview(area, buf, mouse_pos);

@@ -95,15 +95,14 @@ impl EntityInspectorScreen {
         if !self.is_draft && old_path != new_path {
             if self.category == "areas" {
                 if let (Some(old_parent), Some(new_parent)) = (old_path.parent(), new_path.parent())
+                    && old_parent.exists()
                 {
-                    if old_parent.exists() {
-                        if let Some(grandparent) = new_parent.parent() {
-                            std::fs::create_dir_all(grandparent)
-                                .map_err(|e| format!("cannot create dir: {e}"))?;
-                        }
-                        std::fs::rename(old_parent, new_parent)
-                            .map_err(|e| format!("failed to rename area dir: {e}"))?;
+                    if let Some(grandparent) = new_parent.parent() {
+                        std::fs::create_dir_all(grandparent)
+                            .map_err(|e| format!("cannot create dir: {e}"))?;
                     }
+                    std::fs::rename(old_parent, new_parent)
+                        .map_err(|e| format!("failed to rename area dir: {e}"))?;
                 }
             } else {
                 if old_path.exists() {
@@ -407,10 +406,10 @@ impl EntityInspectorScreen {
         {
             let mut new_path = path.clone();
             if self.category == "areas" {
-                if let Some(parent) = path.parent() {
-                    if let Some(grandparent) = parent.parent() {
-                        return Ok(grandparent.join(target_id).join("area.toml"));
-                    }
+                if let Some(parent) = path.parent()
+                    && let Some(grandparent) = parent.parent()
+                {
+                    return Ok(grandparent.join(target_id).join("area.toml"));
                 }
             } else {
                 new_path.set_file_name(format!("{target_id}.toml"));

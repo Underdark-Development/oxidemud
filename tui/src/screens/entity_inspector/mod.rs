@@ -160,19 +160,18 @@ impl EntityInspectorScreen {
             clean_snapshot: None,
         };
         screen.load_table();
-        if is_raw_content_category(&screen.category) {
-            if let Ok(path) = screen.resolve_save_path() {
-                if let Ok(content) = std::fs::read_to_string(&path) {
-                    let mode = if matches!(screen.category.as_str(), "motd" | "banner") {
-                        raw_editor::Mode::Text
-                    } else {
-                        raw_editor::Mode::Toml
-                    };
-                    screen.raw_editor = RawTomlEditor::for_mode(mode);
-                    screen.raw_editor.set_content(&content);
-                    screen.view_mode = ViewMode::RawToml;
-                }
-            }
+        if is_raw_content_category(&screen.category)
+            && let Ok(path) = screen.resolve_save_path()
+            && let Ok(content) = std::fs::read_to_string(&path)
+        {
+            let mode = if matches!(screen.category.as_str(), "motd" | "banner") {
+                raw_editor::Mode::Text
+            } else {
+                raw_editor::Mode::Toml
+            };
+            screen.raw_editor = RawTomlEditor::for_mode(mode);
+            screen.raw_editor.set_content(&content);
+            screen.view_mode = ViewMode::RawToml;
         }
         screen.clean_snapshot = if screen.is_draft {
             None
@@ -203,10 +202,10 @@ impl EntityInspectorScreen {
     /// Sets the clean baseline snapshot and recomputes [`EntityInspectorScreen::dirty`].
     pub fn set_clean_snapshot(&mut self, snapshot: Option<String>) {
         self.clean_snapshot = snapshot;
-        if is_raw_content_category(&self.category) {
-            if let Some(ref base) = self.clean_snapshot {
-                self.raw_editor.set_clean_content(base.clone());
-            }
+        if is_raw_content_category(&self.category)
+            && let Some(ref base) = self.clean_snapshot
+        {
+            self.raw_editor.set_clean_content(base.clone());
         }
         self.recompute_dirty();
     }
@@ -341,14 +340,14 @@ impl EntityInspectorScreen {
         if prev_selected.is_none() {
             // Land initial selection on the first actual field rather than a SectionHeader
             for _ in 0..self.table.rows.len() {
-                if let Some(sel) = self.table.selected {
-                    if matches!(
+                if let Some(sel) = self.table.selected
+                    && matches!(
                         self.row_metadata.get(sel),
                         Some(dynamic_form::RowMeta::SectionHeader { .. })
-                    ) {
-                        self.table.select_next();
-                        continue;
-                    }
+                    )
+                {
+                    self.table.select_next();
+                    continue;
                 }
                 break;
             }
@@ -525,10 +524,10 @@ impl EntityInspectorScreen {
 
     fn get_array_len(&self, prefix: &str) -> usize {
         for meta in &self.row_metadata {
-            if let dynamic_form::RowMeta::ArrayHeader { field, count, .. } = meta {
-                if field == prefix {
-                    return *count;
-                }
+            if let dynamic_form::RowMeta::ArrayHeader { field, count, .. } = meta
+                && field == prefix
+            {
+                return *count;
             }
         }
         0
@@ -850,14 +849,14 @@ impl EntityInspectorScreen {
             self.table.rows[row][0].trim().to_string()
         };
 
-        if let Some(value) = value_opt {
-            if value != old_value {
-                if self.update_registry(&field, &value).is_ok() {
-                    self.recompute_dirty();
-                    self.load_table();
-                } else {
-                    self.table.rows[row][1] = old_value;
-                }
+        if let Some(value) = value_opt
+            && value != old_value
+        {
+            if self.update_registry(&field, &value).is_ok() {
+                self.recompute_dirty();
+                self.load_table();
+            } else {
+                self.table.rows[row][1] = old_value;
             }
         }
     }
@@ -976,10 +975,10 @@ impl EntityInspectorScreen {
             record_index + 1
         );
         let mut modal = RecordModal::from_toml_table_for_array(title, array_path, record, &catalog);
-        if let Some(target) = initial_field {
-            if let Some(pos) = modal.fields.iter().position(|f| f.key == target) {
-                modal.focused_index = pos;
-            }
+        if let Some(target) = initial_field
+            && let Some(pos) = modal.fields.iter().position(|f| f.key == target)
+        {
+            modal.focused_index = pos;
         }
 
         self.edit_mode = EditMode::RecordModal(Box::new(RecordModalState {
@@ -1071,20 +1070,12 @@ impl Screen for EntityInspectorScreen {
     }
 
     fn unsaved_count(&self) -> usize {
-        if self.dirty {
-            1
-        } else {
-            0
-        }
+        if self.dirty { 1 } else { 0 }
     }
 
     fn syntax_error_count(&self) -> usize {
         if let Some(ref err) = self.raw_editor.error {
-            if !err.message.is_empty() {
-                1
-            } else {
-                0
-            }
+            if !err.message.is_empty() { 1 } else { 0 }
         } else {
             0
         }

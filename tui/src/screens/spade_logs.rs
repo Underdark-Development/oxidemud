@@ -7,8 +7,8 @@ use ratatui::{
     widgets::{Block, BorderType, Borders, List, ListItem, Widget},
 };
 
-use crate::components::{split_highlight_utf8, Chip, HintBar, LogStream};
-use crate::screens::{has_action_modifier, Screen, ScreenAction};
+use crate::components::{Chip, HintBar, LogStream, split_highlight_utf8};
+use crate::screens::{Screen, ScreenAction, has_action_modifier};
 use crate::theme::{self, ButtonVariant};
 
 pub struct SpadeLogsScreen {
@@ -97,52 +97,52 @@ fn format_client_log_line(line: &str, filter_query: &str) -> Line<'static> {
 
     let mut rest = line;
     // 1. Extract first bracket [HH:MM:SS]
-    if rest.starts_with('[') {
-        if let Some(end) = rest.find(']') {
-            let ts = &rest[..=end];
-            split_highlight_utf8(
-                ts,
-                filter_query,
-                Style::default().fg(theme::FG_MUTED),
-                highlight_style,
-                &mut spans,
-            );
-            spans.push(Span::raw(" "));
-            rest = rest[end + 1..].trim_start();
-        }
+    if rest.starts_with('[')
+        && let Some(end) = rest.find(']')
+    {
+        let ts = &rest[..=end];
+        split_highlight_utf8(
+            ts,
+            filter_query,
+            Style::default().fg(theme::FG_MUTED),
+            highlight_style,
+            &mut spans,
+        );
+        spans.push(Span::raw(" "));
+        rest = rest[end + 1..].trim_start();
     }
 
     // 2. Extract tag e.g. [NETWORK], [RPC], [ERROR], [WARN], etc.
-    if rest.starts_with('[') {
-        if let Some(end) = rest.find(']') {
-            let tag = &rest[..=end];
-            let upper = tag.to_uppercase();
-            let style = if upper.contains("ERROR") || upper.contains("FAIL") {
-                Style::default()
-                    .fg(theme::DANGER)
-                    .add_modifier(Modifier::BOLD)
-            } else if upper.contains("WARN") {
-                Style::default()
-                    .fg(theme::WARNING)
-                    .add_modifier(Modifier::BOLD)
-            } else if upper.contains("RPC") {
-                Style::default()
-                    .fg(theme::PRIMARY)
-                    .add_modifier(Modifier::BOLD)
-            } else if upper.contains("NETWORK") {
-                Style::default()
-                    .fg(theme::POSITIVE)
-                    .add_modifier(Modifier::BOLD)
-            } else {
-                Style::default()
-                    .fg(theme::FG_BRIGHT)
-                    .add_modifier(Modifier::BOLD)
-            };
+    if rest.starts_with('[')
+        && let Some(end) = rest.find(']')
+    {
+        let tag = &rest[..=end];
+        let upper = tag.to_uppercase();
+        let style = if upper.contains("ERROR") || upper.contains("FAIL") {
+            Style::default()
+                .fg(theme::DANGER)
+                .add_modifier(Modifier::BOLD)
+        } else if upper.contains("WARN") {
+            Style::default()
+                .fg(theme::WARNING)
+                .add_modifier(Modifier::BOLD)
+        } else if upper.contains("RPC") {
+            Style::default()
+                .fg(theme::PRIMARY)
+                .add_modifier(Modifier::BOLD)
+        } else if upper.contains("NETWORK") {
+            Style::default()
+                .fg(theme::POSITIVE)
+                .add_modifier(Modifier::BOLD)
+        } else {
+            Style::default()
+                .fg(theme::FG_BRIGHT)
+                .add_modifier(Modifier::BOLD)
+        };
 
-            split_highlight_utf8(tag, filter_query, style, highlight_style, &mut spans);
-            spans.push(Span::raw(" "));
-            rest = rest[end + 1..].trim_start();
-        }
+        split_highlight_utf8(tag, filter_query, style, highlight_style, &mut spans);
+        spans.push(Span::raw(" "));
+        rest = rest[end + 1..].trim_start();
     }
 
     split_highlight_utf8(
@@ -417,21 +417,21 @@ impl Screen for SpadeLogsScreen {
                     );
                 }
             }
-        } else if let Some((ref msg, t)) = self.stream.toast {
-            if t.elapsed().as_secs() < 4 {
-                let avail_w = (header_inner.x + header_inner.width).saturating_sub(curr_x + 1);
-                let msg_disp: String = msg.chars().take(avail_w as usize).collect();
-                let msg_w = msg_disp.chars().count() as u16;
-                let toast_x = header_inner.x + header_inner.width.saturating_sub(msg_w);
-                buf.set_string(
-                    toast_x,
-                    chip_y,
-                    msg_disp,
-                    Style::default()
-                        .fg(theme::PRIMARY)
-                        .add_modifier(Modifier::BOLD),
-                );
-            }
+        } else if let Some((ref msg, t)) = self.stream.toast
+            && t.elapsed().as_secs() < 4
+        {
+            let avail_w = (header_inner.x + header_inner.width).saturating_sub(curr_x + 1);
+            let msg_disp: String = msg.chars().take(avail_w as usize).collect();
+            let msg_w = msg_disp.chars().count() as u16;
+            let toast_x = header_inner.x + header_inner.width.saturating_sub(msg_w);
+            buf.set_string(
+                toast_x,
+                chip_y,
+                msg_disp,
+                Style::default()
+                    .fg(theme::PRIMARY)
+                    .add_modifier(Modifier::BOLD),
+            );
         }
 
         // 2. Log viewport

@@ -530,14 +530,16 @@ starting_rank = 1
         bad.classes.get_mut("mage").unwrap().default_groups = vec!["basics".into()];
         let errs = bad.validate();
         assert!(errs.iter().any(|e| e.message.contains("nonexistent")));
-        assert!(errs
-            .iter()
-            .any(|e| e.message.contains("must be between 1 and 50")));
+        assert!(
+            errs.iter()
+                .any(|e| e.message.contains("must be between 1 and 50"))
+        );
         assert!(errs.iter().any(|e| e.message.contains("ghost_class")));
         assert!(errs.iter().any(|e| e.message.contains("max_rank")));
-        assert!(errs
-            .iter()
-            .any(|e| e.message.contains("not listed in allowed_groups")));
+        assert!(
+            errs.iter()
+                .any(|e| e.message.contains("not listed in allowed_groups"))
+        );
     }
 
     #[test]
@@ -595,16 +597,22 @@ starting_rank = 1
         let spells = accessible_skills_for_character(&reg, "mage", &lg, &ls, true);
         assert!(skills.iter().any(|(_, id, r)| id == "recall" && *r == 50));
         assert!(skills.iter().any(|(_, id, r)| id == "staff" && *r == 40));
-        assert!(skills
-            .iter()
-            .any(|(lvl, id, r)| *lvl == 6 && id == "meditation" && *r == 0));
+        assert!(
+            skills
+                .iter()
+                .any(|(lvl, id, r)| *lvl == 6 && id == "meditation" && *r == 0)
+        );
         assert!(!skills.iter().any(|(_, id, _)| id == "fireball"));
-        assert!(spells
-            .iter()
-            .any(|(lvl, id, r)| *lvl == 1 && id == "magic_missile" && *r == 1));
-        assert!(spells
-            .iter()
-            .any(|(lvl, id, r)| *lvl == 20 && id == "fireball" && *r == 0));
+        assert!(
+            spells
+                .iter()
+                .any(|(lvl, id, r)| *lvl == 1 && id == "magic_missile" && *r == 1)
+        );
+        assert!(
+            spells
+                .iter()
+                .any(|(lvl, id, r)| *lvl == 20 && id == "fireball" && *r == 0)
+        );
 
         // Deterministic improve-by-use checks
         let fireball = reg.get_skill("fireball").unwrap();

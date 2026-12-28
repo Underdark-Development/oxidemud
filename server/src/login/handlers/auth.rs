@@ -2,13 +2,13 @@ use std::sync::Arc;
 
 use tokio::sync::Mutex;
 
-use oxide_core::templates::TemplateRegistry;
 use oxide_core::AccessLevel;
+use oxide_core::templates::TemplateRegistry;
 
+use super::super::LoginFlow;
 use super::super::state::{
     ChangePasswordSubstate, CharacterSelectSubstate, LoginState, LoginSubstate,
 };
-use super::super::LoginFlow;
 use super::creation::helpers::escape_tags;
 
 // ---------------------------------------------------------------------------
@@ -150,76 +150,73 @@ pub async fn handle_username_state(
     }
 
     // API key login: @apikey <key>
-    if let Some(rest) = input.strip_prefix("@apikey") {
-        if rest.is_empty() || rest.starts_with(' ') {
-            let key = rest.trim();
-            if key.is_empty() {
-                lines.push("{yellow}Usage:{/} @apikey <your-api-key>".to_string());
-                return lines;
-            }
-            let db = match db {
-                Some(d) => d,
-                None => return lines,
-            };
-            let (account_id, username, access_level) = {
-                let db_guard = db.lock().await;
-                match oxide_data::validate_api_key(db_guard.conn(), key, Some("spade")) {
-                    Ok(Some(t)) => t,
-                    Ok(None) => {
-                        crate::rate_limit::record_failed_login(flow.peer_ip);
-                        lines.push("{red}Invalid or expired API key.{/}".to_string());
-                        flow.strikes += 1;
-                        tracing::warn!(
-                            target: "security",
-                            ip = ?flow.peer_ip,
-                            strikes = flow.strikes,
-                            "Failed telnet @apikey authentication"
-                        );
-                        if flow.strikes >= 3 {
-                            lines.push(
-                                "{red}Too many failed attempts. Disconnecting.{/}".to_string(),
-                            );
-                            flow.disconnect_requested = true;
-                        }
-                        return lines;
-                    }
-                    Err(e) => {
-                        tracing::error!(error = %e, "Database error validating telnet API key");
-                        lines.push(format!("{{red}}Database error: {e}{{/}}"));
-                        return lines;
-                    }
-                }
-            };
-
-            {
-                let db_guard = db.lock().await;
-                let _ = oxide_data::update_last_login(db_guard.conn(), account_id);
-            }
-
-            tracing::info!(
-                account_id,
-                username = %username,
-                ip = ?flow.peer_ip,
-                "Account authenticated via @apikey"
-            );
-            flow.strikes = 0;
-            flow.account_id = Some(account_id);
-            flow.account_access = parse_access_level(&access_level);
-            let safe_user = escape_tags(&username);
-            flow.account_username = Some(username);
-            lines.push(format!(
-                "{{green}}Welcome, {safe_user}!{{/}} (authenticated via API key)"
-            ));
-            if !world_building_ready(templates) {
-                lines.push(
-                    "World building is still in progress — please check back later.".to_string(),
-                );
-                flow.disconnect_requested = true;
-                return lines;
-            }
-            flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::List);
+    if let Some(rest) = input.strip_prefix("@apikey")
+        && (rest.is_empty() || rest.starts_with(' '))
+    {
+        let key = rest.trim();
+        if key.is_empty() {
+            lines.push("{yellow}Usage:{/} @apikey <your-api-key>".to_string());
             return lines;
         }
+        let db = match db {
+            Some(d) => d,
+            None => return lines,
+        };
+        let (account_id, username, access_level) = {
+            let db_guard = db.lock().await;
+            match oxide_data::validate_api_key(db_guard.conn(), key, Some("spade")) {
+                Ok(Some(t)) => t,
+                Ok(None) => {
+                    crate::rate_limit::record_failed_login(flow.peer_ip);
+                    lines.push("{red}Invalid or expired API key.{/}".to_string());
+                    flow.strikes += 1;
+                    tracing::warn!(
+                        target: "security",
+                        ip = ?flow.peer_ip,
+                        strikes = flow.strikes,
+                        "Failed telnet @apikey authentication"
+                    );
+                    if flow.strikes >= 3 {
+                        lines.push("{red}Too many failed attempts. Disconnecting.{/}".to_string());
+                        flow.disconnect_requested = true;
+                    }
+                    return lines;
+                }
+                Err(e) => {
+                    tracing::error!(error = %e, "Database error validating telnet API key");
+                    lines.push(format!("{{red}}Database error: {e}{{/}}"));
+                    return lines;
+                }
+            }
+        };
+
+        {
+            let db_guard = db.lock().await;
+            let _ = oxide_data::update_last_login(db_guard.conn(), account_id);
+        }
+
+        tracing::info!(
+            account_id,
+            username = %username,
+            ip = ?flow.peer_ip,
+            "Account authenticated via @apikey"
+        );
+        flow.strikes = 0;
+        flow.account_id = Some(account_id);
+        flow.account_access = parse_access_level(&access_level);
+        let safe_user = escape_tags(&username);
+        flow.account_username = Some(username);
+        lines.push(format!(
+            "{{green}}Welcome, {safe_user}!{{/}} (authenticated via API key)"
+        ));
+        if !world_building_ready(templates) {
+            lines
+                .push("World building is still in progress — please check back later.".to_string());
+            flow.disconnect_requested = true;
+            return lines;
+        }
+        flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::List);
+        return lines;
     }
 
     let username = input;
@@ -974,9 +971,11 @@ mod tests {
 
         // Short new password retries in place
         let lines = handle_change_password_new_state(&mut flow, "short");
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("must be at least 8 characters")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("must be at least 8 characters"))
+        );
         assert_eq!(
             flow.state,
             LoginState::CharacterSelect(CharacterSelectSubstate::ChangePassword(

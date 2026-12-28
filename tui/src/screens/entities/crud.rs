@@ -227,24 +227,23 @@ impl EntitiesScreen {
         // Restore pristine version from self.registry into self.working_registry
         copy_entity_between_registries(&self.registry, &mut self.working_registry, &cat, &id);
 
-        if let Some(ref detail) = self.detail {
-            if detail.category == cat && detail.template_id == id {
-                let mut new_detail = EntityInspectorScreen::new(
-                    self.working_registry.clone(),
-                    cat.clone(),
-                    id.clone(),
-                    self.file_map.clone(),
-                    Some(self.content_path.clone()),
-                    false,
-                );
-                if crate::screens::entity_inspector::is_raw_content_category(&cat)
-                    && self.is_online()
-                {
-                    let baseline = self.remote_raw_files.get(&cat).cloned().unwrap_or_default();
-                    new_detail.set_raw_content(&baseline);
-                }
-                self.detail = Some(new_detail);
+        if let Some(ref detail) = self.detail
+            && detail.category == cat
+            && detail.template_id == id
+        {
+            let mut new_detail = EntityInspectorScreen::new(
+                self.working_registry.clone(),
+                cat.clone(),
+                id.clone(),
+                self.file_map.clone(),
+                Some(self.content_path.clone()),
+                false,
+            );
+            if crate::screens::entity_inspector::is_raw_content_category(&cat) && self.is_online() {
+                let baseline = self.remote_raw_files.get(&cat).cloned().unwrap_or_default();
+                new_detail.set_raw_content(&baseline);
             }
+            self.detail = Some(new_detail);
         }
         self.rebuild_tree();
         Ok(true)
@@ -275,10 +274,10 @@ impl EntitiesScreen {
             let key = ("rooms".to_string(), edit.room_id.clone());
             self.unsaved.insert(key.clone());
 
-            if edit.is_new || self.draft_data.contains_key(&key) {
-                if let Ok(toml_str) = toml::to_string_pretty(&edit.room) {
-                    self.insert_draft("rooms".to_string(), edit.room_id.clone(), toml_str);
-                }
+            if (edit.is_new || self.draft_data.contains_key(&key))
+                && let Ok(toml_str) = toml::to_string_pretty(&edit.room)
+            {
+                self.insert_draft("rooms".to_string(), edit.room_id.clone(), toml_str);
             }
 
             if edit.is_new {
@@ -333,27 +332,28 @@ impl EntitiesScreen {
     pub fn commit_saved_entity(&mut self, cat: &str, id: &str) {
         let mut prev_id = None;
         let mut saved_raw: Option<String> = None;
-        if let Some(ref mut detail) = self.detail {
-            if detail.category == cat && detail.template_id == id {
-                let was_id = detail.template_id.clone();
-                if crate::screens::entity_inspector::is_raw_content_category(cat) {
-                    saved_raw = Some(detail.raw_editor.to_string_content());
-                }
-                detail.apply_changes(&mut self.working_registry);
-                detail.mark_clean();
-                if was_id != detail.template_id {
-                    prev_id = Some(was_id);
-                }
+        if let Some(ref mut detail) = self.detail
+            && detail.category == cat
+            && detail.template_id == id
+        {
+            let was_id = detail.template_id.clone();
+            if crate::screens::entity_inspector::is_raw_content_category(cat) {
+                saved_raw = Some(detail.raw_editor.to_string_content());
+            }
+            detail.apply_changes(&mut self.working_registry);
+            detail.mark_clean();
+            if was_id != detail.template_id {
+                prev_id = Some(was_id);
             }
         }
         if crate::screens::entity_inspector::is_raw_content_category(cat) {
             if let Some(prev_unsaved) = self.unsaved_raw_files.remove(cat) {
                 saved_raw.get_or_insert(prev_unsaved);
             }
-            if let Some(raw) = saved_raw {
-                if self.is_online() {
-                    self.remote_raw_files.insert(cat.to_string(), raw);
-                }
+            if let Some(raw) = saved_raw
+                && self.is_online()
+            {
+                self.remote_raw_files.insert(cat.to_string(), raw);
             }
         }
         if let Some(old) = prev_id {
@@ -504,12 +504,10 @@ impl EntitiesScreen {
                         detail.raw_editor.to_string_content(),
                     );
                 }
-                if was_draft {
-                    if let Ok(toml_str) = detail.serialize_registry_data() {
-                        self.draft_data
-                            .insert((detail.category.clone(), new_id.clone()), toml_str);
-                        self.drafts_dirty = true;
-                    }
+                if was_draft && let Ok(toml_str) = detail.serialize_registry_data() {
+                    self.draft_data
+                        .insert((detail.category.clone(), new_id.clone()), toml_str);
+                    self.drafts_dirty = true;
                 }
                 let inserted = self.unsaved.insert((detail.category.clone(), new_id));
                 if inserted || renamed {
@@ -555,11 +553,12 @@ impl EntitiesScreen {
     }
 
     pub(super) fn open_detail(&mut self, category: String, template_id: String) {
-        if let Some(ref detail) = self.detail {
-            if detail.category == category && detail.template_id == template_id {
-                self.focus = Focus::Detail;
-                return;
-            }
+        if let Some(ref detail) = self.detail
+            && detail.category == category
+            && detail.template_id == template_id
+        {
+            self.focus = Focus::Detail;
+            return;
         }
         self.sync_detail_changes();
         let is_draft = self
@@ -609,19 +608,18 @@ impl EntitiesScreen {
         // For rooms, directly insert into the parent area instead of
         // insert_draft_into_registry (which can't handle area-less rooms).
         if category == "rooms" {
-            if let Some(area_id) = context_id {
-                if let Ok(mut room) =
+            if let Some(area_id) = context_id
+                && let Ok(mut room) =
                     toml::from_str::<oxide_core::templates::RoomTemplate>(&toml_str)
-                {
-                    room.area = area_id.to_string();
-                    if let Ok(new_toml) = toml::to_string_pretty(&room) {
-                        if let Some(area) = self.registry.areas.get_mut(area_id) {
-                            area.rooms.insert(id.clone(), room.clone());
-                            self.insert_draft(category.to_string(), id.clone(), new_toml);
-                        }
-                        if let Some(area) = self.working_registry.areas.get_mut(area_id) {
-                            area.rooms.insert(id.clone(), room);
-                        }
+            {
+                room.area = area_id.to_string();
+                if let Ok(new_toml) = toml::to_string_pretty(&room) {
+                    if let Some(area) = self.registry.areas.get_mut(area_id) {
+                        area.rooms.insert(id.clone(), room.clone());
+                        self.insert_draft(category.to_string(), id.clone(), new_toml);
+                    }
+                    if let Some(area) = self.working_registry.areas.get_mut(area_id) {
+                        area.rooms.insert(id.clone(), room);
                     }
                 }
             }
@@ -666,38 +664,38 @@ impl EntitiesScreen {
                 construct_fallback_path(cat, id, area_id)
             };
             let rel_path = clean_remote_path(&raw_path, &self.content_path);
-            if cat == "areas" {
-                if let Some(prefix_dir) = rel_path.strip_suffix("/area.toml") {
-                    let dir_prefix = format!("{prefix_dir}/");
-                    let mut to_delete: Vec<String> = self
-                        .file_map
-                        .values()
-                        .flat_map(|m| m.values())
-                        .map(|p| clean_remote_path(&p.to_string_lossy(), &self.content_path))
-                        .filter(|p| p.starts_with(&dir_prefix))
-                        .collect();
-                    if !to_delete.iter().any(|p| p == &rel_path) {
-                        to_delete.push(rel_path.clone());
-                    }
-                    to_delete.sort_by(|a, b| b.cmp(a));
-                    to_delete.dedup();
-                    self.pending_action = crate::screens::ScreenAction::RpcCall {
-                        method: "content.delete_batch".to_string(),
-                        params: serde_json::json!({
-                            "paths": to_delete,
-                            "confirm": true,
-                        }),
-                        description: format!(
-                            "delete remote area {}",
-                            crate::content::display_ref(cat, id)
-                        ),
-                    };
-                    remove_from_registry(&mut self.working_registry, cat, id);
-                    remove_from_registry(&mut self.registry, cat, id);
-                    self.rebuild_tree();
-                    self.focus = Focus::Tree;
-                    return;
+            if cat == "areas"
+                && let Some(prefix_dir) = rel_path.strip_suffix("/area.toml")
+            {
+                let dir_prefix = format!("{prefix_dir}/");
+                let mut to_delete: Vec<String> = self
+                    .file_map
+                    .values()
+                    .flat_map(|m| m.values())
+                    .map(|p| clean_remote_path(&p.to_string_lossy(), &self.content_path))
+                    .filter(|p| p.starts_with(&dir_prefix))
+                    .collect();
+                if !to_delete.iter().any(|p| p == &rel_path) {
+                    to_delete.push(rel_path.clone());
                 }
+                to_delete.sort_by(|a, b| b.cmp(a));
+                to_delete.dedup();
+                self.pending_action = crate::screens::ScreenAction::RpcCall {
+                    method: "content.delete_batch".to_string(),
+                    params: serde_json::json!({
+                        "paths": to_delete,
+                        "confirm": true,
+                    }),
+                    description: format!(
+                        "delete remote area {}",
+                        crate::content::display_ref(cat, id)
+                    ),
+                };
+                remove_from_registry(&mut self.working_registry, cat, id);
+                remove_from_registry(&mut self.registry, cat, id);
+                self.rebuild_tree();
+                self.focus = Focus::Tree;
+                return;
             }
             self.pending_action = crate::screens::ScreenAction::RpcCall {
                 method: "content.delete".to_string(),

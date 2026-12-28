@@ -230,11 +230,7 @@ impl RawTomlEditor {
         if a == b {
             return None;
         }
-        if a <= b {
-            Some((a, b))
-        } else {
-            Some((b, a))
-        }
+        if a <= b { Some((a, b)) } else { Some((b, a)) }
     }
 
     pub fn copy_selection(&mut self) {
@@ -655,10 +651,10 @@ impl RawTomlEditor {
 
             // Check if error is on this line
             let mut line_error = None;
-            if let Some(ref err) = self.error {
-                if err.line == line_idx {
-                    line_error = Some(err.clone());
-                }
+            if let Some(ref err) = self.error
+                && err.line == line_idx
+            {
+                line_error = Some(err.clone());
             }
 
             if let Some(err) = line_error {
@@ -690,22 +686,23 @@ impl RawTomlEditor {
             buf.set_line(x_start, y, &line, editor_width);
 
             // Render selection highlight overlay
-            if let Some((s_pos, e_pos)) = self.get_selection_range() {
-                if line_idx >= s_pos.0 && line_idx <= e_pos.0 {
-                    let s_col = if line_idx == s_pos.0 { s_pos.1 } else { 0 };
-                    let e_col = if line_idx == e_pos.0 {
-                        e_pos.1
-                    } else {
-                        self.char_len(line_idx)
-                    };
-                    for col in s_col..e_col {
-                        let sel_x = x_start + self.display_col(line_idx, col) as u16;
-                        if sel_x < area.x + area.width {
-                            if let Some(cell) = buf.cell_mut((sel_x, y)) {
-                                cell.set_bg(theme::FG_FAINT);
-                                cell.set_fg(theme::FG);
-                            }
-                        }
+            if let Some((s_pos, e_pos)) = self.get_selection_range()
+                && line_idx >= s_pos.0
+                && line_idx <= e_pos.0
+            {
+                let s_col = if line_idx == s_pos.0 { s_pos.1 } else { 0 };
+                let e_col = if line_idx == e_pos.0 {
+                    e_pos.1
+                } else {
+                    self.char_len(line_idx)
+                };
+                for col in s_col..e_col {
+                    let sel_x = x_start + self.display_col(line_idx, col) as u16;
+                    if sel_x < area.x + area.width
+                        && let Some(cell) = buf.cell_mut((sel_x, y))
+                    {
+                        cell.set_bg(theme::FG_FAINT);
+                        cell.set_fg(theme::FG);
                     }
                 }
             }
@@ -713,11 +710,11 @@ impl RawTomlEditor {
             // Render text cursor if focused
             if is_focused && is_cur_line {
                 let cursor_x = x_start + self.display_col(self.cursor_line, self.cursor_col) as u16;
-                if cursor_x < area.x + area.width {
-                    if let Some(cell) = buf.cell_mut((cursor_x, y)) {
-                        cell.set_bg(Color::White);
-                        cell.set_fg(Color::Black);
-                    }
+                if cursor_x < area.x + area.width
+                    && let Some(cell) = buf.cell_mut((cursor_x, y))
+                {
+                    cell.set_bg(Color::White);
+                    cell.set_fg(Color::Black);
                 }
             }
         }

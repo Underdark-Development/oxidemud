@@ -1,4 +1,4 @@
-use rusqlite::{params, Connection};
+use rusqlite::{Connection, params};
 use serde::Serialize;
 
 /// Template IDs scheduled for deletion that must be checked against persisted
@@ -316,25 +316,35 @@ mod tests {
 
         let issues = check_deleted_template_references(conn, &refs).unwrap();
         assert_eq!(issues.len(), 7, "issues: {issues:?}");
-        assert!(issues
-            .iter()
-            .any(|i| i.kind == "skill_group" && i.id == "combat"));
+        assert!(
+            issues
+                .iter()
+                .any(|i| i.kind == "skill_group" && i.id == "combat")
+        );
         assert!(!issues.iter().any(|i| i.id == "unused_group"));
-        assert!(issues
-            .iter()
-            .any(|i| i.kind == "room" && i.id == "vale:square"));
+        assert!(
+            issues
+                .iter()
+                .any(|i| i.kind == "room" && i.id == "vale:square")
+        );
         assert!(!issues.iter().any(|i| i.id == "vale:unused"));
-        assert!(issues
-            .iter()
-            .any(|i| i.kind == "item" && i.id == "iron_sword"));
+        assert!(
+            issues
+                .iter()
+                .any(|i| i.kind == "item" && i.id == "iron_sword")
+        );
         assert!(!issues.iter().any(|i| i.id == "unused_dagger"));
         assert!(issues.iter().any(|i| i.kind == "race" && i.id == "elf"));
         assert!(issues.iter().any(|i| i.kind == "class" && i.id == "mage"));
-        assert!(issues
-            .iter()
-            .any(|i| i.kind == "skill" && i.id == "fireball"));
-        assert!(issues
-            .iter()
-            .any(|i| i.kind == "deity" && i.id == "solaris"));
+        assert!(
+            issues
+                .iter()
+                .any(|i| i.kind == "skill" && i.id == "fireball")
+        );
+        assert!(
+            issues
+                .iter()
+                .any(|i| i.kind == "deity" && i.id == "solaris")
+        );
     }
 }

@@ -259,9 +259,11 @@ mod tests {
 
         let mut q = world.query_one::<&Vec<ActiveEffect>>(e).unwrap();
         let effects = q.get().unwrap();
-        assert!(effects
-            .iter()
-            .any(|ef| ef.stat == Some("skill:shield_bash".to_string())));
+        assert!(
+            effects
+                .iter()
+                .any(|ef| ef.stat == Some("skill:shield_bash".to_string()))
+        );
     }
 
     #[test]

@@ -1,10 +1,10 @@
 use std::collections::HashMap;
 use std::str::FromStr;
 
-use crate::dice::DiceRoll;
-use crate::templates;
 use crate::DamageType;
 use crate::Entity;
+use crate::dice::DiceRoll;
+use crate::templates;
 
 #[derive(Debug, Clone)]
 pub struct Item {

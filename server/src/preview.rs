@@ -4,10 +4,10 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use oxide_core::templates::TemplateRegistry;
 use oxide_core::{
-    ensure_void_room, is_void_room, AccessLevel, Alignment, Appearance, Attributes, Class,
-    CombatStats, Description, Entity, Equipment, Experience, Gender, Health, Immortal, Inventory,
-    LastActivity, Level, Mana, Name, Player, PlayerState, Position, PracticePoints, Race,
-    RecallRoom, RoomKey, Stamina, VoidRoom, Wallet, World,
+    AccessLevel, Alignment, Appearance, Attributes, Class, CombatStats, Description, Entity,
+    Equipment, Experience, Gender, Health, Immortal, Inventory, LastActivity, Level, Mana, Name,
+    Player, PlayerState, Position, PracticePoints, Race, RecallRoom, RoomKey, Stamina, VoidRoom,
+    Wallet, World, ensure_void_room, is_void_room,
 };
 
 use crate::api::staging;
@@ -174,10 +174,10 @@ fn resolve_preview_room(
     templates: &TemplateRegistry,
     preferred_key: Option<&str>,
 ) -> Entity {
-    if let Some(key) = preferred_key {
-        if let Some(room) = templates.find_room_by_key(world, key) {
-            return room;
-        }
+    if let Some(key) = preferred_key
+        && let Some(room) = templates.find_room_by_key(world, key)
+    {
+        return room;
     }
     for (area_id, area) in &templates.areas {
         if let Some(spawn) = area.spawns.first() {
@@ -403,16 +403,18 @@ pub fn execute_preview_command(
     let Some(preview) = guard.as_mut() else {
         return Err("Preview world is not initialized.".to_string());
     };
-    if let Some(sess) = preview.sessions.get(conn.id()) {
-        if conn.entity() != Some(sess.preview_entity) {
-            conn.set_entity(sess.preview_entity);
-        }
+    if let Some(sess) = preview.sessions.get(conn.id())
+        && conn.entity() != Some(sess.preview_entity)
+    {
+        conn.set_entity(sess.preview_entity);
     }
     commands.execute(&mut preview.world, conn, input, &preview.registry);
-    if conn.is_in_preview() && !conn.is_disconnected() && !conn.has_pending_preview_action() {
-        if let Some(ent) = conn.entity() {
-            send_preview_prompt(&preview.world, ent, &preview.registry);
-        }
+    if conn.is_in_preview()
+        && !conn.is_disconnected()
+        && !conn.has_pending_preview_action()
+        && let Some(ent) = conn.entity()
+    {
+        send_preview_prompt(&preview.world, ent, &preview.registry);
     }
     Ok(())
 }
@@ -494,22 +496,22 @@ pub fn enter_preview(
     // Park live entity in Void and remove from live ConnectionRegistry so live players
     // do not interact with the builder while previewing.
     let void_room = find_void_room(live_world);
-    if let Ok(mut q) = live_world.query_one::<&mut Position>(live_entity) {
-        if let Some(pos) = q.get() {
-            pos.room = void_room;
-        }
+    if let Ok(mut q) = live_world.query_one::<&mut Position>(live_entity)
+        && let Some(pos) = q.get()
+    {
+        pos.room = void_room;
     }
-    if let Some(old_room) = live_room {
-        if old_room != void_room {
-            live_registry.broadcast_to_room_perceived(
-                live_world,
-                old_room,
-                live_entity,
-                false,
-                &format!("{player_name} steps into the Builder Preview realm.\r\n"),
-                None,
-            );
-        }
+    if let Some(old_room) = live_room
+        && old_room != void_room
+    {
+        live_registry.broadcast_to_room_perceived(
+            live_world,
+            old_room,
+            live_entity,
+            false,
+            &format!("{player_name} steps into the Builder Preview realm.\r\n"),
+            None,
+        );
     }
     live_registry.unregister(live_entity);
 
@@ -563,10 +565,10 @@ pub fn exit_preview(
         })
         .unwrap_or_else(|| find_void_room(live_world));
 
-    if let Ok(mut q) = live_world.query_one::<&mut Position>(session.live_entity) {
-        if let Some(pos) = q.get() {
-            pos.room = dest_room;
-        }
+    if let Ok(mut q) = live_world.query_one::<&mut Position>(session.live_entity)
+        && let Some(pos) = q.get()
+    {
+        pos.room = dest_room;
     }
 
     if announce {
@@ -674,10 +676,10 @@ mod tests {
             RoomKey("vale:square".into()),
             Position::new(void_room),
         ));
-        if let Ok(mut q) = live_world.query_one::<&mut Position>(square) {
-            if let Some(p) = q.get() {
-                p.room = square;
-            }
+        if let Ok(mut q) = live_world.query_one::<&mut Position>(square)
+            && let Some(p) = q.get()
+        {
+            p.room = square;
         }
         let player = live_world.spawn((
             Position::new(square),
@@ -711,10 +713,12 @@ mod tests {
         live_registry.register(live_player, conn.output_sender().unwrap());
 
         // Live world does not have the staged room.
-        assert!(!live_world
-            .query::<&RoomKey>()
-            .iter()
-            .any(|(_, rk)| rk.0 == "vale:secret"));
+        assert!(
+            !live_world
+                .query::<&RoomKey>()
+                .iter()
+                .any(|(_, rk)| rk.0 == "vale:secret")
+        );
 
         let msg = enter_preview(&mut live_world, &mut live_registry, &mut conn, &dir).unwrap();
         assert!(msg.contains("Entered Builder Preview World"));

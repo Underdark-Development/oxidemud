@@ -1,20 +1,20 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path as FsPath, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use oxide_data::DeletedTemplateRefs;
 use serde::Serialize;
 
+use super::AuthedUser;
 use super::content_rpc::{
     redacted_rel_path, reject_final_symlink, resolve_content_path, validate_content_write_bounds,
 };
 use super::ws_rpc::{
-    require_admin, require_immortal, rpc_error, ERR_CONTENT_VALIDATION, ERR_INTERNAL,
-    ERR_INVALID_PARAMS, MAX_CONTENT_BYTES,
+    ERR_CONTENT_VALIDATION, ERR_INTERNAL, ERR_INVALID_PARAMS, MAX_CONTENT_BYTES, require_admin,
+    require_immortal, rpc_error,
 };
-use super::AuthedUser;
 use oxide_ws_rpc::RpcErrorBody;
 
 pub(super) const STAGING_DIR_NAME: &str = ".staging";
@@ -129,10 +129,11 @@ fn collect_tree_files(
         }
         if ft.is_dir() {
             collect_tree_files(&path, base, depth + 1, out);
-        } else if ft.is_file() && is_content_asset(&name_str) {
-            if let Ok(rel) = path.strip_prefix(base) {
-                out.insert(normalize_rel(&rel.to_string_lossy()), path);
-            }
+        } else if ft.is_file()
+            && is_content_asset(&name_str)
+            && let Ok(rel) = path.strip_prefix(base)
+        {
+            out.insert(normalize_rel(&rel.to_string_lossy()), path);
         }
     }
 }
@@ -185,11 +186,11 @@ fn materialize_merged_temp(
             continue;
         }
         let dst = temp.join(&rel);
-        if let Some(parent) = dst.parent() {
-            if let Err(e) = fs::create_dir_all(parent) {
-                let _ = fs::remove_dir_all(&temp);
-                return Err(format!("failed to create parent dir for {rel}: {e}"));
-            }
+        if let Some(parent) = dst.parent()
+            && let Err(e) = fs::create_dir_all(parent)
+        {
+            let _ = fs::remove_dir_all(&temp);
+            return Err(format!("failed to create parent dir for {rel}: {e}"));
         }
         if let Err(e) = fs::copy(&src_path, &dst) {
             let _ = fs::remove_dir_all(&temp);
@@ -197,11 +198,11 @@ fn materialize_merged_temp(
         }
     }
 
-    if let Some((rel, content)) = override_write {
-        if let Err(e) = write_file_nested(&temp.join(rel), rel, content) {
-            let _ = fs::remove_dir_all(&temp);
-            return Err(e);
-        }
+    if let Some((rel, content)) = override_write
+        && let Err(e) = write_file_nested(&temp.join(rel), rel, content)
+    {
+        let _ = fs::remove_dir_all(&temp);
+        return Err(e);
     }
 
     Ok(temp)
@@ -241,19 +242,18 @@ pub(super) fn list_merged_sync(
     filter_category: Option<&str>,
     include_content: bool,
 ) -> Result<serde_json::Value, RpcErrorBody> {
-    if let Some(cat) = filter_category {
-        if cat.is_empty()
+    if let Some(cat) = filter_category
+        && (cat.is_empty()
             || cat.contains("..")
             || cat.contains('/')
             || cat.contains('\\')
-            || cat.contains('\0')
-        {
-            return Err(rpc_error(
-                ERR_INVALID_PARAMS,
-                format!("invalid category filter: {cat}"),
-                None,
-            ));
-        }
+            || cat.contains('\0'))
+    {
+        return Err(rpc_error(
+            ERR_INVALID_PARAMS,
+            format!("invalid category filter: {cat}"),
+            None,
+        ));
     }
     let _guard = STAGING_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let merged = merged_file_map(content_dir);
@@ -261,10 +261,10 @@ pub(super) fn list_merged_sync(
 
     for (rel, (disk_path, is_staged)) in merged {
         let category = rel.split('/').next().unwrap_or("").to_string();
-        if let Some(cat) = filter_category {
-            if category != cat {
-                continue;
-            }
+        if let Some(cat) = filter_category
+            && category != cat
+        {
+            continue;
         }
         let (size_bytes, modified_ts) = match fs::metadata(&disk_path) {
             Ok(m) => {
@@ -288,10 +288,11 @@ pub(super) fn list_merged_sync(
             "staged": is_staged,
         });
 
-        if include_content && (size_bytes as usize) <= MAX_CONTENT_BYTES {
-            if let Ok(content_str) = fs::read_to_string(&disk_path) {
-                file_obj["content"] = serde_json::Value::String(content_str);
-            }
+        if include_content
+            && (size_bytes as usize) <= MAX_CONTENT_BYTES
+            && let Ok(content_str) = fs::read_to_string(&disk_path)
+        {
+            file_obj["content"] = serde_json::Value::String(content_str);
         }
         files.push(file_obj);
     }
@@ -480,14 +481,14 @@ pub(super) fn stage_delete_sync(content_dir: &FsPath, rel: &str) -> Result<Strin
     let staged_resolved = resolve_content_path(&stage_root, &norm)?;
     reject_final_symlink(&staged_resolved, rel)?;
 
-    if let Ok(md) = fs::symlink_metadata(&committed_resolved) {
-        if !md.is_file() {
-            return Err(rpc_error(
-                ERR_INVALID_PARAMS,
-                "refusing to delete a directory",
-                None,
-            ));
-        }
+    if let Ok(md) = fs::symlink_metadata(&committed_resolved)
+        && !md.is_file()
+    {
+        return Err(rpc_error(
+            ERR_INVALID_PARAMS,
+            "refusing to delete a directory",
+            None,
+        ));
     }
 
     let tombstones = load_tombstones(content_dir);
@@ -631,16 +632,15 @@ fn collect_deleted_refs(deleted: &[String]) -> DeletedTemplateRefs {
             continue;
         }
         if parts[0] == "areas" {
-            if parts.len() >= 4 && parts[parts.len() - 2] == "rooms" {
-                if let Some((area_sub, file_part)) = norm
+            if parts.len() >= 4
+                && parts[parts.len() - 2] == "rooms"
+                && let Some((area_sub, file_part)) = norm
                     .strip_prefix("areas/")
                     .and_then(|s| s.rsplit_once("/rooms/"))
-                {
-                    if let Some(room_id) = file_part.strip_suffix(".toml") {
-                        let area_id = area_sub.split("/areas/").collect::<Vec<_>>().join(".");
-                        refs.rooms.push(format!("{area_id}:{room_id}"));
-                    }
-                }
+                && let Some(room_id) = file_part.strip_suffix(".toml")
+            {
+                let area_id = area_sub.split("/areas/").collect::<Vec<_>>().join(".");
+                refs.rooms.push(format!("{area_id}:{room_id}"));
             }
             continue;
         }
@@ -752,29 +752,29 @@ pub(super) async fn commit_staged_async(
         None
     };
 
-    if !diff.deleted.is_empty() {
-        if let Some(db_lock) = crate::get_db() {
-            let db = db_lock.lock().await;
-            let issues = oxide_data::check_deleted_template_references(db.conn(), &deleted_refs)
-                .map_err(|e| {
-                    rpc_error(
-                        ERR_INTERNAL,
-                        format!("referential integrity check failed: {e}"),
-                        None,
-                    )
-                })?;
-            if !issues.is_empty() {
-                tracing::warn!(
-                    user = %user.username,
-                    count = issues.len(),
-                    "Rejected content.commit: deleted templates still referenced in SQLite"
-                );
-                return Err(rpc_error(
-                    ERR_CONTENT_VALIDATION,
-                    "refusing commit: deleted templates are still referenced in SQLite",
-                    Some(serde_json::json!({ "integrity_errors": issues })),
-                ));
-            }
+    if !diff.deleted.is_empty()
+        && let Some(db_lock) = crate::get_db()
+    {
+        let db = db_lock.lock().await;
+        let issues = oxide_data::check_deleted_template_references(db.conn(), &deleted_refs)
+            .map_err(|e| {
+                rpc_error(
+                    ERR_INTERNAL,
+                    format!("referential integrity check failed: {e}"),
+                    None,
+                )
+            })?;
+        if !issues.is_empty() {
+            tracing::warn!(
+                user = %user.username,
+                count = issues.len(),
+                "Rejected content.commit: deleted templates still referenced in SQLite"
+            );
+            return Err(rpc_error(
+                ERR_CONTENT_VALIDATION,
+                "refusing commit: deleted templates are still referenced in SQLite",
+                Some(serde_json::json!({ "integrity_errors": issues })),
+            ));
         }
     }
 
@@ -1019,10 +1019,10 @@ pub fn stage_delete_batch_public(content_dir: &FsPath, rels: &[String]) -> Resul
         let committed_resolved =
             resolve_content_path(content_dir, &norm).map_err(format_rpc_error)?;
         reject_final_symlink(&committed_resolved, rel).map_err(format_rpc_error)?;
-        if let Ok(md) = fs::symlink_metadata(&committed_resolved) {
-            if !md.is_file() {
-                return Err(format!("refusing to delete directory path: {rel}"));
-            }
+        if let Ok(md) = fs::symlink_metadata(&committed_resolved)
+            && !md.is_file()
+        {
+            return Err(format!("refusing to delete directory path: {rel}"));
         }
         norms.push(norm);
     }
@@ -1129,9 +1129,11 @@ mod tests {
         .unwrap();
 
         // Committed disk file is untouched; merged view sees staged content.
-        assert!(fs::read_to_string(dir.join("areas/vale/rooms/square.toml"))
-            .unwrap()
-            .contains("Old desc"));
+        assert!(
+            fs::read_to_string(dir.join("areas/vale/rooms/square.toml"))
+                .unwrap()
+                .contains("Old desc")
+        );
         let read = read_merged_sync(&dir, "areas/vale/rooms/square.toml").unwrap();
         assert_eq!(read["staged"], true);
         assert!(read["content"].as_str().unwrap().contains("Staged desc"));
@@ -1185,9 +1187,11 @@ mod tests {
             .unwrap();
         assert_eq!(res["status"], "applied_live");
         assert!(!dir.join(".staging").exists());
-        assert!(fs::read_to_string(dir.join("areas/vale/rooms/square.toml"))
-            .unwrap()
-            .contains("Bright Square"));
+        assert!(
+            fs::read_to_string(dir.join("areas/vale/rooms/square.toml"))
+                .unwrap()
+                .contains("Bright Square")
+        );
         assert!(dir.join("areas/vale/rooms/alley.toml").exists());
 
         // Verify live reconciler spawns new rooms and updates existing rooms.

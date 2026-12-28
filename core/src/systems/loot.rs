@@ -598,11 +598,13 @@ mod tests {
             .unwrap()
             .clone();
         assert_eq!(armor.total(), 5);
-        assert!(world
-            .query_one::<&crate::Durability>(item)
-            .unwrap()
-            .get()
-            .is_some());
+        assert!(
+            world
+                .query_one::<&crate::Durability>(item)
+                .unwrap()
+                .get()
+                .is_some()
+        );
         assert!(
             world
                 .query_one::<&crate::ItemFlags>(item)

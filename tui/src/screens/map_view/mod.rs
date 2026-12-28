@@ -22,7 +22,7 @@ use crate::components::{CommandAction, Dialog, DropdownList, Modal, RecordModal,
 use crate::content::FileMap;
 use crate::screens::{EntityContext, Screen, ScreenAction};
 
-use layout::{build_area_layout, normalize_dir, split_room_ref, AreaLayout, ALL_DIRS};
+use layout::{ALL_DIRS, AreaLayout, build_area_layout, normalize_dir, split_room_ref};
 
 /// 3 percentage-based zoom levels for rendering nodes on the map canvas (`+` / `-` / `0`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -372,11 +372,11 @@ impl MapViewScreen {
         }
         self.layout = build_area_layout(&self.registry, &self.active_area);
         if let Some(ref layout) = self.layout {
-            if let Some((_, ref room_id)) = self.selected_room {
-                if let Some(placed) = layout.rooms.get(room_id) {
-                    self.active_z = placed.coord.2;
-                    return;
-                }
+            if let Some((_, ref room_id)) = self.selected_room
+                && let Some(placed) = layout.rooms.get(room_id)
+            {
+                self.active_z = placed.coord.2;
+                return;
             }
             if !layout.floors.contains(&self.active_z) {
                 self.active_z = if layout.floors.contains(&0) {
@@ -447,15 +447,14 @@ impl MapViewScreen {
             .map(|s| s.room.clone())
             .or_else(|| self.first_room_in_area(&self.active_area));
         self.selected_room = seed.map(|r| (self.active_area.clone(), r));
-        if let Some((_, ref rid)) = self.selected_room {
-            if let Some(z) = self
+        if let Some((_, ref rid)) = self.selected_room
+            && let Some(z) = self
                 .layout
                 .as_ref()
                 .and_then(|l| l.rooms.get(rid))
                 .map(|r| r.coord.2)
-            {
-                self.active_z = z;
-            }
+        {
+            self.active_z = z;
         }
     }
 
@@ -478,56 +477,55 @@ impl MapViewScreen {
     /// Returns the interactive entries (Exits, Portals, Orphans) displayed in the Inspector.
     pub(super) fn inspector_entries(&self) -> Vec<InspectorEntry> {
         let mut entries = Vec::new();
-        if let Some((ref area_id, ref room_id)) = self.selected_room {
-            if let Some(room) = self
+        if let Some((ref area_id, ref room_id)) = self.selected_room
+            && let Some(room) = self
                 .registry
                 .areas
                 .get(area_id)
                 .and_then(|a| a.rooms.get(room_id))
-            {
-                let mut sorted_exits: Vec<(&String, &oxide_core::templates::ExitTemplate)> =
-                    room.exits.iter().collect();
-                sorted_exits.sort_by_key(|(d, _)| {
-                    let norm = normalize_dir(d);
-                    let rank = ALL_DIRS
-                        .iter()
-                        .position(|&x| x == norm)
-                        .unwrap_or(ALL_DIRS.len());
-                    (rank, norm)
+        {
+            let mut sorted_exits: Vec<(&String, &oxide_core::templates::ExitTemplate)> =
+                room.exits.iter().collect();
+            sorted_exits.sort_by_key(|(d, _)| {
+                let norm = normalize_dir(d);
+                let rank = ALL_DIRS
+                    .iter()
+                    .position(|&x| x == norm)
+                    .unwrap_or(ALL_DIRS.len());
+                (rank, norm)
+            });
+            for (raw_dir, exit_tpl) in sorted_exits {
+                let (ta, tr) = split_room_ref(exit_tpl.dest(), area_id);
+                let is_broken = self
+                    .registry
+                    .areas
+                    .get(&ta)
+                    .and_then(|a| a.rooms.get(&tr))
+                    .is_none();
+                entries.push(InspectorEntry::Exit {
+                    dir: normalize_dir(raw_dir),
+                    target_area: ta,
+                    target_room: tr,
+                    distance: exit_tpl.distance(),
+                    is_broken,
                 });
-                for (raw_dir, exit_tpl) in sorted_exits {
-                    let (ta, tr) = split_room_ref(exit_tpl.dest(), area_id);
-                    let is_broken = self
-                        .registry
-                        .areas
-                        .get(&ta)
-                        .and_then(|a| a.rooms.get(&tr))
-                        .is_none();
-                    entries.push(InspectorEntry::Exit {
-                        dir: normalize_dir(raw_dir),
-                        target_area: ta,
-                        target_room: tr,
-                        distance: exit_tpl.distance(),
-                        is_broken,
-                    });
-                }
+            }
 
-                for (idx, portal) in room.portals.iter().enumerate() {
-                    let (ta, tr) = split_room_ref(&portal.dest, area_id);
-                    let is_broken = self
-                        .registry
-                        .areas
-                        .get(&ta)
-                        .and_then(|a| a.rooms.get(&tr))
-                        .is_none();
-                    entries.push(InspectorEntry::Portal {
-                        index: idx,
-                        keyword: portal.keyword.clone(),
-                        target_area: ta,
-                        target_room: tr,
-                        is_broken,
-                    });
-                }
+            for (idx, portal) in room.portals.iter().enumerate() {
+                let (ta, tr) = split_room_ref(&portal.dest, area_id);
+                let is_broken = self
+                    .registry
+                    .areas
+                    .get(&ta)
+                    .and_then(|a| a.rooms.get(&tr))
+                    .is_none();
+                entries.push(InspectorEntry::Portal {
+                    index: idx,
+                    keyword: portal.keyword.clone(),
+                    target_area: ta,
+                    target_room: tr,
+                    is_broken,
+                });
             }
         }
 
@@ -566,12 +564,11 @@ impl MapViewScreen {
     /// World-space anchor `(x, y, z)` around which the camera centers.
     pub(super) fn camera_anchor(&self) -> (i32, i32, i32) {
         if let Some(ref layout) = self.layout {
-            if let Some((_, ref room_id)) = self.selected_room {
-                if let Some(placed) = layout.rooms.get(room_id) {
-                    if placed.coord.2 == self.active_z {
-                        return placed.coord;
-                    }
-                }
+            if let Some((_, ref room_id)) = self.selected_room
+                && let Some(placed) = layout.rooms.get(room_id)
+                && placed.coord.2 == self.active_z
+            {
+                return placed.coord;
             }
             let on_floor = layout.rooms_on_floor(self.active_z);
             if !on_floor.is_empty() {

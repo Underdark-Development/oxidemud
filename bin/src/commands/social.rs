@@ -1,5 +1,5 @@
 use oxide_core as core;
-use oxide_core::{entities_in_room, get_name, get_pos_room, AccessLevel, World};
+use oxide_core::{AccessLevel, World, entities_in_room, get_name, get_pos_room};
 use oxide_server::{Command, CommandHelp, Connection, ConnectionRegistry, Server};
 
 use super::common::*;
@@ -388,8 +388,10 @@ mod tests {
         let _ = wizin_player;
         cmd_social(&mut world, &mut actor_conn, "wave", "GhostAdmin", &registry);
         let lines = actor_conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("You don't see 'GhostAdmin' here.")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("You don't see 'GhostAdmin' here."))
+        );
     }
 }

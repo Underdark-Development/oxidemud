@@ -19,25 +19,27 @@ impl EventLoop {
     pub fn new() -> color_eyre::Result<Self> {
         let (tx, rx) = mpsc::channel(256);
 
-        std::thread::spawn(move || loop {
-            if crossterm::poll(Duration::from_millis(50)).unwrap_or(false) {
-                match crossterm::read().unwrap_or(CrosstermEvent::Resize(0, 0)) {
-                    CrosstermEvent::Key(key) => {
-                        if matches!(
-                            key.kind,
-                            ratatui::crossterm::event::KeyEventKind::Press
-                                | ratatui::crossterm::event::KeyEventKind::Repeat
-                        ) {
-                            let _ = tx.blocking_send(Event::Key(key));
+        std::thread::spawn(move || {
+            loop {
+                if crossterm::poll(Duration::from_millis(50)).unwrap_or(false) {
+                    match crossterm::read().unwrap_or(CrosstermEvent::Resize(0, 0)) {
+                        CrosstermEvent::Key(key) => {
+                            if matches!(
+                                key.kind,
+                                ratatui::crossterm::event::KeyEventKind::Press
+                                    | ratatui::crossterm::event::KeyEventKind::Repeat
+                            ) {
+                                let _ = tx.blocking_send(Event::Key(key));
+                            }
                         }
+                        CrosstermEvent::Mouse(mouse) => {
+                            let _ = tx.blocking_send(Event::Mouse(mouse));
+                        }
+                        CrosstermEvent::Resize(w, h) => {
+                            let _ = tx.blocking_send(Event::Resize(w, h));
+                        }
+                        _ => {}
                     }
-                    CrosstermEvent::Mouse(mouse) => {
-                        let _ = tx.blocking_send(Event::Mouse(mouse));
-                    }
-                    CrosstermEvent::Resize(w, h) => {
-                        let _ = tx.blocking_send(Event::Resize(w, h));
-                    }
-                    _ => {}
                 }
             }
         });

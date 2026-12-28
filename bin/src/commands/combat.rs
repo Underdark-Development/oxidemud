@@ -1,5 +1,5 @@
 use oxide_core as core;
-use oxide_core::{get_pos_room, AccessLevel, World};
+use oxide_core::{AccessLevel, World, get_pos_room};
 use oxide_server::{Command, CommandHelp, Connection, ConnectionRegistry, Server};
 
 pub const HELP_STANCE: &str = "Usage: stance [normal|defensive|aggressive|berserk]\n  normal      Balanced offense and defense\n  defensive   Less damage, reduced offense\n  aggressive  More damage, reduced defense\n  berserk     Maximum offense, minimum defense";
@@ -55,40 +55,40 @@ pub fn cmd_kill(
         }
     };
 
-    if let Ok(mut q) = world.query_one::<&core::PlayerState>(entity) {
-        if let Some(state) = q.get() {
-            match state {
-                core::PlayerState::Dead => {
+    if let Ok(mut q) = world.query_one::<&core::PlayerState>(entity)
+        && let Some(state) = q.get()
+    {
+        match state {
+            core::PlayerState::Dead => {
+                conn.send_line("You are a ghost! You cannot attack anything.");
+                return;
+            }
+            core::PlayerState::Resting(rest) => match rest {
+                core::RestState::Standing | core::RestState::Sitting => {}
+                core::RestState::Resting => {
+                    conn.send_line("You cannot attack while resting.");
+                    return;
+                }
+                core::RestState::Sleeping => {
+                    conn.send_line("You cannot attack while sleeping.");
+                    return;
+                }
+                core::RestState::Unconscious => {
+                    conn.send_line("You cannot attack while unconscious.");
+                    return;
+                }
+                core::RestState::Dead => {
                     conn.send_line("You are a ghost! You cannot attack anything.");
                     return;
                 }
-                core::PlayerState::Resting(rest) => match rest {
-                    core::RestState::Standing | core::RestState::Sitting => {}
-                    core::RestState::Resting => {
-                        conn.send_line("You cannot attack while resting.");
-                        return;
-                    }
-                    core::RestState::Sleeping => {
-                        conn.send_line("You cannot attack while sleeping.");
-                        return;
-                    }
-                    core::RestState::Unconscious => {
-                        conn.send_line("You cannot attack while unconscious.");
-                        return;
-                    }
-                    core::RestState::Dead => {
-                        conn.send_line("You are a ghost! You cannot attack anything.");
-                        return;
-                    }
-                },
-                core::PlayerState::Stunned { .. } => {
-                    conn.send_line("You are stunned and cannot attack.");
-                    return;
-                }
-                core::PlayerState::Casting { .. } => {
-                    conn.send_line("You are busy casting a spell.");
-                    return;
-                }
+            },
+            core::PlayerState::Stunned { .. } => {
+                conn.send_line("You are stunned and cannot attack.");
+                return;
+            }
+            core::PlayerState::Casting { .. } => {
+                conn.send_line("You are busy casting a spell.");
+                return;
             }
         }
     }
@@ -109,15 +109,13 @@ pub fn cmd_kill(
     let is_imm_plus = conn.access_level() >= AccessLevel::Immortal
         || core::effective_access_level(world, entity) >= AccessLevel::Immortal;
 
-    if !is_imm_plus {
-        if let Ok(mut q) = world.query_one::<&core::RoomFlags>(room) {
-            if let Some(flags) = q.get() {
-                if flags.is_safe() {
-                    conn.send_line("Violence is not permitted here.");
-                    return;
-                }
-            }
-        }
+    if !is_imm_plus
+        && let Ok(mut q) = world.query_one::<&core::RoomFlags>(room)
+        && let Some(flags) = q.get()
+        && flags.is_safe()
+    {
+        conn.send_line("Violence is not permitted here.");
+        return;
     }
 
     let target = {
@@ -147,11 +145,11 @@ pub fn cmd_kill(
         }
     };
 
-    if let Ok(mut q) = world.query_one::<&core::Health>(target) {
-        if q.get().is_some_and(|h| h.is_dead()) {
-            conn.send_line("They are already dead.");
-            return;
-        }
+    if let Ok(mut q) = world.query_one::<&core::Health>(target)
+        && q.get().is_some_and(|h| h.is_dead())
+    {
+        conn.send_line("They are already dead.");
+        return;
     }
 
     if world
@@ -164,13 +162,13 @@ pub fn cmd_kill(
         return;
     }
 
-    if !is_imm_plus && !core::game_rules().combat.pvp_enabled {
-        if let Ok(mut q) = world.query_one::<&core::Player>(target) {
-            if q.get().is_some() {
-                conn.send_line("You cannot attack other players yet.");
-                return;
-            }
-        }
+    if !is_imm_plus
+        && !core::game_rules().combat.pvp_enabled
+        && let Ok(mut q) = world.query_one::<&core::Player>(target)
+        && q.get().is_some()
+    {
+        conn.send_line("You cannot attack other players yet.");
+        return;
     }
 
     core::clear_reclaim_grace(world, entity);
@@ -508,9 +506,11 @@ mod tests {
         .unwrap();
         cmd_kill(&mut world, &mut conn, "kill", "Bob", &conn_reg);
         let blocked_lines = conn.take_lines();
-        assert!(blocked_lines
-            .iter()
-            .any(|l| l.contains("cannot attack other players")));
+        assert!(
+            blocked_lines
+                .iter()
+                .any(|l| l.contains("cannot attack other players"))
+        );
 
         oxide_server::update_templates(|reg| {
             reg.rules.combat.pvp_enabled = true;

@@ -597,7 +597,9 @@ async fn cmd_account_set_access(username: &str, level: &str) {
         }
         if let Some(entity) = target_entity {
             let _ = world.insert(entity, (oxide_core::Dirty,));
-            println!("Updated active session access level for online character of '{username}' to '{normalized_level}'.");
+            println!(
+                "Updated active session access level for online character of '{username}' to '{normalized_level}'."
+            );
         }
     }
 }
@@ -768,7 +770,9 @@ async fn cmd_apikey(args: &str) {
             println!("  apikey generate <username> [options]        Generate a new API key");
             println!("    Options:");
             println!("      --description, -d <text>                Key description");
-            println!("      --scope, -s <mcp,spade>                Comma-separated scopes (default: mcp)");
+            println!(
+                "      --scope, -s <mcp,spade>                Comma-separated scopes (default: mcp)"
+            );
             println!("      --expires, -e <30d|90d|1y>             Expiry duration");
             println!("  apikey list                                 List active API keys");
             println!("  apikey revoke <key>                         Revoke/delete an API key");
@@ -1094,7 +1098,9 @@ async fn cmd_account_create(args: &str) {
         "builder" | "build" => "builder",
         "player" | "play" => "player",
         _ => {
-            println!("Invalid access level '{access_level}'. Valid: player, builder, immortal, god, admin");
+            println!(
+                "Invalid access level '{access_level}'. Valid: player, builder, immortal, god, admin"
+            );
             return;
         }
     };
@@ -1141,13 +1147,12 @@ async fn cmd_account_create(args: &str) {
 
     match oxide_data::create_account(conn.conn(), username, &hash) {
         Ok(account_id) => {
-            if normalized_level != "player" {
-                if let Err(e) =
+            if normalized_level != "player"
+                && let Err(e) =
                     oxide_data::set_account_access_level(conn.conn(), account_id, normalized_level)
-                {
-                    println!("Failed to set access level: {e}");
-                    return;
-                }
+            {
+                println!("Failed to set access level: {e}");
+                return;
             }
             tracing::warn!(
                 target: "audit",

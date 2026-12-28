@@ -1,6 +1,6 @@
 use oxide_core as core;
 use oxide_core::templates::SkillResolveError;
-use oxide_core::{get_pos_room, AccessLevel, FloorItems, Item, Name, World};
+use oxide_core::{AccessLevel, FloorItems, Item, Name, World, get_pos_room};
 use oxide_server::{Command, CommandHelp, Connection, ConnectionRegistry, Server};
 
 use super::common::*;
@@ -374,18 +374,18 @@ fn compute_carried_weight(
     templates: Option<&core::templates::TemplateRegistry>,
 ) -> f32 {
     let mut total = 0.0f32;
-    if let Ok(mut q) = world.query_one::<&core::Inventory>(entity) {
-        if let Some(inv) = q.get() {
-            for &item_ent in &inv.0 {
-                total += super::items::effective_item_weight(world, item_ent, templates);
-            }
+    if let Ok(mut q) = world.query_one::<&core::Inventory>(entity)
+        && let Some(inv) = q.get()
+    {
+        for &item_ent in &inv.0 {
+            total += super::items::effective_item_weight(world, item_ent, templates);
         }
     }
-    if let Ok(mut q) = world.query_one::<&core::Equipment>(entity) {
-        if let Some(eq) = q.get() {
-            for (_slot, item_ent) in &eq.slots {
-                total += super::items::effective_item_weight(world, *item_ent, templates);
-            }
+    if let Ok(mut q) = world.query_one::<&core::Equipment>(entity)
+        && let Some(eq) = q.get()
+    {
+        for (_slot, item_ent) in &eq.slots {
+            total += super::items::effective_item_weight(world, *item_ent, templates);
         }
     }
     total
@@ -1009,11 +1009,7 @@ fn resolve_skill_name_for_practicing(
                 .ok()
                 .and_then(|mut q| q.get().cloned())
                 .is_some_and(|s| s.has(&id));
-            if known {
-                Ok(id)
-            } else {
-                Ok(raw)
-            }
+            if known { Ok(id) } else { Ok(raw) }
         }
         Err(SkillResolveError::NotFound) => Ok(raw),
         Err(SkillResolveError::Multiple(candidates)) => {
@@ -1043,10 +1039,10 @@ fn is_rom_skill_mode(
         .query_one::<&core::Class>(entity)
         .ok()
         .and_then(|mut q| q.get().map(|c| c.0.clone()));
-    if let (Some(cid), Some(t)) = (class_id, templates) {
-        if let Some(c) = t.get_class(&cid) {
-            return c.uses_skill_groups();
-        }
+    if let (Some(cid), Some(t)) = (class_id, templates)
+        && let Some(c) = t.get_class(&cid)
+    {
+        return c.uses_skill_groups();
     }
     false
 }
@@ -1334,37 +1330,37 @@ pub fn cmd_gain(
     }
 
     if let Some(target) = lower.strip_prefix("info ").map(str::trim) {
-        if let Ok(gid) = templates.resolve_skill_group(target, Some(&class.allowed_groups)) {
-            if let Some(g) = templates.get_skill_group(&gid) {
-                conn.send_line(&format!("{} ({}): {}", g.name, g.id, g.description));
-                for entry in &g.entries {
-                    let sname = templates
-                        .get_skill(&entry.skill_id)
-                        .map(|s| s.name.as_str())
-                        .unwrap_or(&entry.skill_id);
-                    conn.send_line(&format!(
-                        "  L{:<2}  {sname}",
-                        entry.unlock_level_for_class(&class_id)
-                    ));
-                }
-                return;
+        if let Ok(gid) = templates.resolve_skill_group(target, Some(&class.allowed_groups))
+            && let Some(g) = templates.get_skill_group(&gid)
+        {
+            conn.send_line(&format!("{} ({}): {}", g.name, g.id, g.description));
+            for entry in &g.entries {
+                let sname = templates
+                    .get_skill(&entry.skill_id)
+                    .map(|s| s.name.as_str())
+                    .unwrap_or(&entry.skill_id);
+                conn.send_line(&format!(
+                    "  L{:<2}  {sname}",
+                    entry.unlock_level_for_class(&class_id)
+                ));
             }
+            return;
         }
         let standalone_ids: Vec<String> =
             core::class_available_standalone_skills(&templates, &class_id)
                 .into_iter()
                 .map(|s| s.id.clone())
                 .collect();
-        if let Ok(sid) = templates.resolve_skill(target, Some(&standalone_ids)) {
-            if let Some(s) = templates.get_skill(&sid) {
-                conn.send_line(&format!(
-                    "{} (L{}): {}",
-                    s.name,
-                    s.unlock_level_for_class(&class_id),
-                    s.description
-                ));
-                return;
-            }
+        if let Ok(sid) = templates.resolve_skill(target, Some(&standalone_ids))
+            && let Some(s) = templates.get_skill(&sid)
+        {
+            conn.send_line(&format!(
+                "{} (L{}): {}",
+                s.name,
+                s.unlock_level_for_class(&class_id),
+                s.description
+            ));
+            return;
         }
         conn.send_line(&format!("No available group or skill matching '{target}'."));
         return;
@@ -1669,11 +1665,11 @@ pub fn cmd_practice(
     let room_entities = core::util::entities_in_room(world, room);
     let mut has_trainer = false;
     for e in &room_entities {
-        if let Ok(mut q) = world.query_one::<&core::Trainer>(*e) {
-            if q.get().is_some() {
-                has_trainer = true;
-                break;
-            }
+        if let Ok(mut q) = world.query_one::<&core::Trainer>(*e)
+            && q.get().is_some()
+        {
+            has_trainer = true;
+            break;
         }
     }
 
@@ -1689,13 +1685,12 @@ pub fn cmd_practice(
 
     let mut can_train_skill = false;
     for e in room_entities {
-        if let Ok(mut q) = world.query_one::<&core::Trainer>(e) {
-            if let Some(t) = q.get() {
-                if t.can_train(&skill_type_str) {
-                    can_train_skill = true;
-                    break;
-                }
-            }
+        if let Ok(mut q) = world.query_one::<&core::Trainer>(e)
+            && let Some(t) = q.get()
+            && t.can_train(&skill_type_str)
+        {
+            can_train_skill = true;
+            break;
         }
     }
 
@@ -1831,31 +1826,31 @@ pub fn cmd_train(
         if separate_train {
             return train_attr_cost;
         }
-        if let (Some(c_id), Some(t)) = (&class_id, &templates) {
-            if let Some(class_template) = t.get_class(c_id) {
-                let c = &class_template.attribute_mods;
-                let mods = [
-                    c.strength,
-                    c.dexterity,
-                    c.intelligence,
-                    c.wisdom,
-                    c.constitution,
-                    c.charisma,
-                ];
-                let max_val = mods.into_iter().max().unwrap_or(0);
-                if max_val > 0 {
-                    let is_prime = match attr_name {
-                        "strength" => c.strength == max_val,
-                        "dexterity" => c.dexterity == max_val,
-                        "intelligence" => c.intelligence == max_val,
-                        "wisdom" => c.wisdom == max_val,
-                        "constitution" => c.constitution == max_val,
-                        "charisma" => c.charisma == max_val,
-                        _ => false,
-                    };
-                    if is_prime {
-                        return prime_cost;
-                    }
+        if let (Some(c_id), Some(t)) = (&class_id, &templates)
+            && let Some(class_template) = t.get_class(c_id)
+        {
+            let c = &class_template.attribute_mods;
+            let mods = [
+                c.strength,
+                c.dexterity,
+                c.intelligence,
+                c.wisdom,
+                c.constitution,
+                c.charisma,
+            ];
+            let max_val = mods.into_iter().max().unwrap_or(0);
+            if max_val > 0 {
+                let is_prime = match attr_name {
+                    "strength" => c.strength == max_val,
+                    "dexterity" => c.dexterity == max_val,
+                    "intelligence" => c.intelligence == max_val,
+                    "wisdom" => c.wisdom == max_val,
+                    "constitution" => c.constitution == max_val,
+                    "charisma" => c.charisma == max_val,
+                    _ => false,
+                };
+                if is_prime {
+                    return prime_cost;
                 }
             }
         }
@@ -1954,11 +1949,11 @@ pub fn cmd_train(
     let room_entities = core::util::entities_in_room(world, room);
     let mut has_trainer = false;
     for e in &room_entities {
-        if let Ok(mut q) = world.query_one::<&core::Trainer>(*e) {
-            if q.get().is_some() {
-                has_trainer = true;
-                break;
-            }
+        if let Ok(mut q) = world.query_one::<&core::Trainer>(*e)
+            && q.get().is_some()
+        {
+            has_trainer = true;
+            break;
         }
     }
 
@@ -1969,13 +1964,12 @@ pub fn cmd_train(
 
     let mut can_train_attr = false;
     for e in room_entities {
-        if let Ok(mut q) = world.query_one::<&core::Trainer>(e) {
-            if let Some(t) = q.get() {
-                if t.can_train("attributes") {
-                    can_train_attr = true;
-                    break;
-                }
-            }
+        if let Ok(mut q) = world.query_one::<&core::Trainer>(e)
+            && let Some(t) = q.get()
+            && t.can_train("attributes")
+        {
+            can_train_attr = true;
+            break;
         }
     }
 
@@ -1997,11 +1991,11 @@ pub fn cmd_train(
         match target_attr {
             "hp" => {
                 let gain = prog_rules.train_hp_gain;
-                if let Ok(mut q) = world.query_one::<&mut core::Health>(entity) {
-                    if let Some(hp) = q.get() {
-                        hp.max = hp.max.saturating_add(gain);
-                        hp.current = hp.current.saturating_add(gain).min(hp.max);
-                    }
+                if let Ok(mut q) = world.query_one::<&mut core::Health>(entity)
+                    && let Some(hp) = q.get()
+                {
+                    hp.max = hp.max.saturating_add(gain);
+                    hp.current = hp.current.saturating_add(gain).min(hp.max);
                 }
                 let _ = world.insert(entity, (train_pts, core::Dirty));
                 conn.send_line(&format!(
@@ -2011,11 +2005,11 @@ pub fn cmd_train(
             }
             "mana" => {
                 let gain = prog_rules.train_mana_gain;
-                if let Ok(mut q) = world.query_one::<&mut core::Mana>(entity) {
-                    if let Some(mana) = q.get() {
-                        mana.max = mana.max.saturating_add(gain);
-                        mana.current = mana.current.saturating_add(gain).min(mana.max);
-                    }
+                if let Ok(mut q) = world.query_one::<&mut core::Mana>(entity)
+                    && let Some(mana) = q.get()
+                {
+                    mana.max = mana.max.saturating_add(gain);
+                    mana.current = mana.current.saturating_add(gain).min(mana.max);
                 }
                 let _ = world.insert(entity, (train_pts, core::Dirty));
                 conn.send_line(&format!(
@@ -2025,11 +2019,11 @@ pub fn cmd_train(
             }
             _ => {
                 let gain = prog_rules.train_stamina_gain;
-                if let Ok(mut q) = world.query_one::<&mut core::Stamina>(entity) {
-                    if let Some(stam) = q.get() {
-                        stam.max = stam.max.saturating_add(gain);
-                        stam.current = stam.current.saturating_add(gain).min(stam.max);
-                    }
+                if let Ok(mut q) = world.query_one::<&mut core::Stamina>(entity)
+                    && let Some(stam) = q.get()
+                {
+                    stam.max = stam.max.saturating_add(gain);
+                    stam.current = stam.current.saturating_add(gain).min(stam.max);
                 }
                 let _ = world.insert(entity, (train_pts, core::Dirty));
                 conn.send_line(&format!(
@@ -2103,13 +2097,12 @@ pub fn cmd_train(
     if target_attr == "constitution" {
         let new_con_mod = (attrs.constitution as i32 - 10) / 2;
         let hp_delta = (new_con_mod - old_con_mod) * i32::from(level);
-        if hp_delta != 0 {
-            if let Ok(mut q) = world.query_one::<&mut core::Health>(entity) {
-                if let Some(hp) = q.get() {
-                    hp.max = (hp.max + hp_delta).max(1);
-                    hp.current = hp.current.min(hp.max);
-                }
-            }
+        if hp_delta != 0
+            && let Ok(mut q) = world.query_one::<&mut core::Health>(entity)
+            && let Some(hp) = q.get()
+        {
+            hp.max = (hp.max + hp_delta).max(1);
+            hp.current = hp.current.min(hp.max);
         }
     } else if matches!(target_attr, "intelligence" | "wisdom") {
         if accumulative {
@@ -2118,10 +2111,10 @@ pub fn cmd_train(
             } else {
                 rules.regen.mana_wis_mult
             };
-            if let Ok(mut q) = world.query_one::<&mut core::Mana>(entity) {
-                if let Some(mana) = q.get() {
-                    mana.max = mana.max.saturating_add(delta);
-                }
+            if let Ok(mut q) = world.query_one::<&mut core::Mana>(entity)
+                && let Some(mana) = q.get()
+            {
+                mana.max = mana.max.saturating_add(delta);
             }
         } else {
             let formula_mana = core::Mana::from_formula(
@@ -2129,11 +2122,11 @@ pub fn cmd_train(
                 u16::from(attrs.intelligence),
                 u16::from(attrs.wisdom),
             );
-            if let Ok(mut q) = world.query_one::<&mut core::Mana>(entity) {
-                if let Some(mana) = q.get() {
-                    mana.max = formula_mana.max;
-                    mana.current = mana.current.min(mana.max);
-                }
+            if let Ok(mut q) = world.query_one::<&mut core::Mana>(entity)
+                && let Some(mana) = q.get()
+            {
+                mana.max = formula_mana.max;
+                mana.current = mana.current.min(mana.max);
             }
         }
     } else if matches!(target_attr, "strength" | "dexterity") {
@@ -2143,10 +2136,10 @@ pub fn cmd_train(
             } else {
                 rules.regen.stamina_dex_mult
             };
-            if let Ok(mut q) = world.query_one::<&mut core::Stamina>(entity) {
-                if let Some(stamina) = q.get() {
-                    stamina.max = stamina.max.saturating_add(delta);
-                }
+            if let Ok(mut q) = world.query_one::<&mut core::Stamina>(entity)
+                && let Some(stamina) = q.get()
+            {
+                stamina.max = stamina.max.saturating_add(delta);
             }
         } else {
             let formula_stam = core::Stamina::from_formula(
@@ -2154,11 +2147,11 @@ pub fn cmd_train(
                 u16::from(attrs.strength),
                 u16::from(attrs.dexterity),
             );
-            if let Ok(mut q) = world.query_one::<&mut core::Stamina>(entity) {
-                if let Some(stamina) = q.get() {
-                    stamina.max = formula_stam.max;
-                    stamina.current = stamina.current.min(stamina.max);
-                }
+            if let Ok(mut q) = world.query_one::<&mut core::Stamina>(entity)
+                && let Some(stamina) = q.get()
+            {
+                stamina.max = formula_stam.max;
+                stamina.current = stamina.current.min(stamina.max);
             }
         }
     }
@@ -2186,20 +2179,20 @@ fn room_has_shrine_for_deity(world: &World, player: core::Entity, deity_id: &str
         return false;
     };
     for &item_entity in &floor_items.0 {
-        if let Ok(mut item_q) = world.query_one::<(&Name, &Item)>(item_entity) {
-            if let Some((name, item)) = item_q.get() {
-                let name_lower = name.0.to_lowercase();
-                if name_lower.contains("shrine") && name_lower.contains(&deity_id.to_lowercase()) {
-                    return true;
-                }
-                if item.template_id.to_lowercase().contains("shrine")
-                    && item
-                        .template_id
-                        .to_lowercase()
-                        .contains(&deity_id.to_lowercase())
-                {
-                    return true;
-                }
+        if let Ok(mut item_q) = world.query_one::<(&Name, &Item)>(item_entity)
+            && let Some((name, item)) = item_q.get()
+        {
+            let name_lower = name.0.to_lowercase();
+            if name_lower.contains("shrine") && name_lower.contains(&deity_id.to_lowercase()) {
+                return true;
+            }
+            if item.template_id.to_lowercase().contains("shrine")
+                && item
+                    .template_id
+                    .to_lowercase()
+                    .contains(&deity_id.to_lowercase())
+            {
+                return true;
             }
         }
     }
@@ -2221,32 +2214,32 @@ pub fn cmd_pray(
         }
     };
 
-    if let Ok(mut q) = world.query_one::<&core::PlayerState>(entity) {
-        if let Some(ps) = q.get() {
-            match ps {
-                core::PlayerState::Resting(
-                    core::RestState::Standing | core::RestState::Sitting | core::RestState::Resting,
-                ) => {}
-                core::PlayerState::Dead | core::PlayerState::Resting(core::RestState::Dead) => {
-                    conn.send_line("You cannot pray while dead.");
-                    return;
-                }
-                core::PlayerState::Resting(core::RestState::Unconscious) => {
-                    conn.send_line("You are unconscious.");
-                    return;
-                }
-                core::PlayerState::Resting(core::RestState::Sleeping) => {
-                    conn.send_line("You cannot pray while asleep.");
-                    return;
-                }
-                core::PlayerState::Stunned { .. } => {
-                    conn.send_line("You are too stunned to focus on prayer.");
-                    return;
-                }
-                core::PlayerState::Casting { .. } => {
-                    conn.send_line("You are busy casting a spell.");
-                    return;
-                }
+    if let Ok(mut q) = world.query_one::<&core::PlayerState>(entity)
+        && let Some(ps) = q.get()
+    {
+        match ps {
+            core::PlayerState::Resting(
+                core::RestState::Standing | core::RestState::Sitting | core::RestState::Resting,
+            ) => {}
+            core::PlayerState::Dead | core::PlayerState::Resting(core::RestState::Dead) => {
+                conn.send_line("You cannot pray while dead.");
+                return;
+            }
+            core::PlayerState::Resting(core::RestState::Unconscious) => {
+                conn.send_line("You are unconscious.");
+                return;
+            }
+            core::PlayerState::Resting(core::RestState::Sleeping) => {
+                conn.send_line("You cannot pray while asleep.");
+                return;
+            }
+            core::PlayerState::Stunned { .. } => {
+                conn.send_line("You are too stunned to focus on prayer.");
+                return;
+            }
+            core::PlayerState::Casting { .. } => {
+                conn.send_line("You are busy casting a spell.");
+                return;
             }
         }
     }
@@ -2448,20 +2441,19 @@ pub fn cmd_sit(
     match core::try_transition_player_state(world, entity, core::PlayerStateTrigger::Sit) {
         Ok(_) => {
             conn.send_line("You sit down.");
-            if let Ok(mut name_q) = world.query_one::<&core::Name>(entity) {
-                if let Some(name) = name_q.get() {
-                    if let Some(room) = get_pos_room(world, entity) {
-                        broadcast_to_room_perceived(
-                            world,
-                            registry,
-                            room,
-                            entity,
-                            false,
-                            &format!("{} sits down.", name.0),
-                            Some("Someone sits down."),
-                        );
-                    }
-                }
+            if let Ok(mut name_q) = world.query_one::<&core::Name>(entity)
+                && let Some(name) = name_q.get()
+                && let Some(room) = get_pos_room(world, entity)
+            {
+                broadcast_to_room_perceived(
+                    world,
+                    registry,
+                    room,
+                    entity,
+                    false,
+                    &format!("{} sits down.", name.0),
+                    Some("Someone sits down."),
+                );
             }
         }
         Err(err) => {
@@ -2494,20 +2486,19 @@ pub fn cmd_rest(
     match core::try_transition_player_state(world, entity, core::PlayerStateTrigger::Rest) {
         Ok(_) => {
             conn.send_line("You lean back and rest.");
-            if let Ok(mut name_q) = world.query_one::<&core::Name>(entity) {
-                if let Some(name) = name_q.get() {
-                    if let Some(room) = get_pos_room(world, entity) {
-                        broadcast_to_room_perceived(
-                            world,
-                            registry,
-                            room,
-                            entity,
-                            false,
-                            &format!("{} rests.", name.0),
-                            Some("Someone rests."),
-                        );
-                    }
-                }
+            if let Ok(mut name_q) = world.query_one::<&core::Name>(entity)
+                && let Some(name) = name_q.get()
+                && let Some(room) = get_pos_room(world, entity)
+            {
+                broadcast_to_room_perceived(
+                    world,
+                    registry,
+                    room,
+                    entity,
+                    false,
+                    &format!("{} rests.", name.0),
+                    Some("Someone rests."),
+                );
             }
         }
         Err(err) => {
@@ -2540,20 +2531,19 @@ pub fn cmd_sleep(
     match core::try_transition_player_state(world, entity, core::PlayerStateTrigger::Sleep) {
         Ok(_) => {
             conn.send_line("You lie down and go to sleep.");
-            if let Ok(mut name_q) = world.query_one::<&core::Name>(entity) {
-                if let Some(name) = name_q.get() {
-                    if let Some(room) = get_pos_room(world, entity) {
-                        broadcast_to_room_perceived(
-                            world,
-                            registry,
-                            room,
-                            entity,
-                            false,
-                            &format!("{} goes to sleep.", name.0),
-                            Some("Someone goes to sleep."),
-                        );
-                    }
-                }
+            if let Ok(mut name_q) = world.query_one::<&core::Name>(entity)
+                && let Some(name) = name_q.get()
+                && let Some(room) = get_pos_room(world, entity)
+            {
+                broadcast_to_room_perceived(
+                    world,
+                    registry,
+                    room,
+                    entity,
+                    false,
+                    &format!("{} goes to sleep.", name.0),
+                    Some("Someone goes to sleep."),
+                );
             }
         }
         Err(err) => {
@@ -2586,20 +2576,19 @@ pub fn cmd_wake(
     match core::try_transition_player_state(world, entity, core::PlayerStateTrigger::Wake) {
         Ok(_) => {
             conn.send_line("You wake up.");
-            if let Ok(mut name_q) = world.query_one::<&core::Name>(entity) {
-                if let Some(name) = name_q.get() {
-                    if let Some(room) = get_pos_room(world, entity) {
-                        broadcast_to_room_perceived(
-                            world,
-                            registry,
-                            room,
-                            entity,
-                            false,
-                            &format!("{} wakes up.", name.0),
-                            Some("Someone wakes up."),
-                        );
-                    }
-                }
+            if let Ok(mut name_q) = world.query_one::<&core::Name>(entity)
+                && let Some(name) = name_q.get()
+                && let Some(room) = get_pos_room(world, entity)
+            {
+                broadcast_to_room_perceived(
+                    world,
+                    registry,
+                    room,
+                    entity,
+                    false,
+                    &format!("{} wakes up.", name.0),
+                    Some("Someone wakes up."),
+                );
             }
         }
         Err(err) => {
@@ -2630,20 +2619,19 @@ pub fn cmd_stand(
     match core::try_transition_player_state(world, entity, core::PlayerStateTrigger::Stand) {
         Ok(_) => {
             conn.send_line("You stand up.");
-            if let Ok(mut name_q) = world.query_one::<&core::Name>(entity) {
-                if let Some(name) = name_q.get() {
-                    if let Some(room) = get_pos_room(world, entity) {
-                        broadcast_to_room_perceived(
-                            world,
-                            registry,
-                            room,
-                            entity,
-                            false,
-                            &format!("{} stands up.", name.0),
-                            Some("Someone stands up."),
-                        );
-                    }
-                }
+            if let Ok(mut name_q) = world.query_one::<&core::Name>(entity)
+                && let Some(name) = name_q.get()
+                && let Some(room) = get_pos_room(world, entity)
+            {
+                broadcast_to_room_perceived(
+                    world,
+                    registry,
+                    room,
+                    entity,
+                    false,
+                    &format!("{} stands up.", name.0),
+                    Some("Someone stands up."),
+                );
             }
         }
         Err(err) => {
@@ -2675,19 +2663,17 @@ pub fn cmd_die(
     };
 
     let mut is_unconscious = false;
-    if let Ok(mut q) = world.query_one::<&core::Health>(entity) {
-        if let Some(hp) = q.get() {
-            if hp.current <= 0 {
-                is_unconscious = true;
-            }
-        }
+    if let Ok(mut q) = world.query_one::<&core::Health>(entity)
+        && let Some(hp) = q.get()
+        && hp.current <= 0
+    {
+        is_unconscious = true;
     }
-    if !is_unconscious {
-        if let Ok(mut q) = world.query_one::<&core::PlayerState>(entity) {
-            if let Some(core::PlayerState::Resting(core::RestState::Unconscious)) = q.get() {
-                is_unconscious = true;
-            }
-        }
+    if !is_unconscious
+        && let Ok(mut q) = world.query_one::<&core::PlayerState>(entity)
+        && let Some(core::PlayerState::Resting(core::RestState::Unconscious)) = q.get()
+    {
+        is_unconscious = true;
     }
 
     if !is_unconscious {
@@ -2752,13 +2738,12 @@ pub fn cmd_reclaim(
 
     let corpse_entity = if let Some(room) = get_pos_room(world, entity) {
         let mut eligible_rooms = vec![room];
-        if core::game_rules().death.reclaim_adjacent_room {
-            if let Ok(mut q) = world.query_one::<&core::RoomExits>(room) {
-                if let Some(exits) = q.get() {
-                    for ex in &exits.0 {
-                        eligible_rooms.push(ex.dest);
-                    }
-                }
+        if core::game_rules().death.reclaim_adjacent_room
+            && let Ok(mut q) = world.query_one::<&core::RoomExits>(room)
+            && let Some(exits) = q.get()
+        {
+            for ex in &exits.0 {
+                eligible_rooms.push(ex.dest);
             }
         }
         let mut found = None;
@@ -2779,12 +2764,11 @@ pub fn cmd_reclaim(
                 }
             }
         }
-        if let Some(c_entity) = to_update {
-            if let Ok(mut q) = world.query_one::<&mut core::Corpse>(c_entity) {
-                if let Some(corpse) = q.get() {
-                    corpse.owner = Some(entity);
-                }
-            }
+        if let Some(c_entity) = to_update
+            && let Ok(mut q) = world.query_one::<&mut core::Corpse>(c_entity)
+            && let Some(corpse) = q.get()
+        {
+            corpse.owner = Some(entity);
         }
         found
     } else {
@@ -2864,21 +2848,20 @@ pub fn cmd_reclaim(
     let mut xp_refunded = 0u64;
     if xp_lost > 0 && death_rules.reclaim_xp_refund_percent > 0.0 {
         let refund = ((xp_lost as f64) * death_rules.reclaim_xp_refund_percent).round() as u64;
-        if refund > 0 {
-            if let Ok(mut q) = world.query_one::<&mut core::Experience>(entity) {
-                if let Some(xp) = q.get() {
-                    xp.0 = xp.0.saturating_add(refund);
-                    xp_refunded = refund;
-                }
-            }
+        if refund > 0
+            && let Ok(mut q) = world.query_one::<&mut core::Experience>(entity)
+            && let Some(xp) = q.get()
+        {
+            xp.0 = xp.0.saturating_add(refund);
+            xp_refunded = refund;
         }
     }
 
-    if let Ok(mut q) = world.query_one::<&mut core::Health>(entity) {
-        if let Some(hp) = q.get() {
-            let pct = death_rules.reclaim_hp_percent;
-            hp.current = ((hp.max as f32 * pct).round() as i32).clamp(1, hp.max);
-        }
+    if let Ok(mut q) = world.query_one::<&mut core::Health>(entity)
+        && let Some(hp) = q.get()
+    {
+        let pct = death_rules.reclaim_hp_percent;
+        hp.current = ((hp.max as f32 * pct).round() as i32).clamp(1, hp.max);
     }
 
     if death_rules.reclaim_grace_secs > 0 {
@@ -2902,18 +2885,17 @@ pub fn cmd_reclaim(
             death_rules.reclaim_grace_secs
         ));
     }
-    if let Ok(mut name_q) = world.query_one::<&core::Name>(entity) {
-        if let Some(name) = name_q.get() {
-            if let Some(room) = get_pos_room(world, entity) {
-                broadcast_to_room_except(
-                    world,
-                    registry,
-                    room,
-                    entity,
-                    &format!("{} returns to life!", name.0),
-                );
-            }
-        }
+    if let Ok(mut name_q) = world.query_one::<&core::Name>(entity)
+        && let Some(name) = name_q.get()
+        && let Some(room) = get_pos_room(world, entity)
+    {
+        broadcast_to_room_except(
+            world,
+            registry,
+            room,
+            entity,
+            &format!("{} returns to life!", name.0),
+        );
     }
 }
 
@@ -2977,12 +2959,12 @@ pub fn cmd_corpse(
     let mut visited = HashSet::new();
     let mut queue: VecDeque<(core::Entity, &'static str, usize)> = VecDeque::new();
     visited.insert(start_room);
-    if let Ok(mut q) = world.query_one::<&core::RoomExits>(start_room) {
-        if let Some(exits) = q.get() {
-            for ex in &exits.0 {
-                if !ex.is_hidden() && visited.insert(ex.dest) {
-                    queue.push_back((ex.dest, ex.direction.long_name(), 1));
-                }
+    if let Ok(mut q) = world.query_one::<&core::RoomExits>(start_room)
+        && let Some(exits) = q.get()
+    {
+        for ex in &exits.0 {
+            if !ex.is_hidden() && visited.insert(ex.dest) {
+                queue.push_back((ex.dest, ex.direction.long_name(), 1));
             }
         }
     }
@@ -2995,12 +2977,12 @@ pub fn cmd_corpse(
         if visited.len() >= 100 {
             break;
         }
-        if let Ok(mut q) = world.query_one::<&core::RoomExits>(curr) {
-            if let Some(exits) = q.get() {
-                for ex in &exits.0 {
-                    if !ex.is_hidden() && visited.insert(ex.dest) {
-                        queue.push_back((ex.dest, first_dir, dist + 1));
-                    }
+        if let Ok(mut q) = world.query_one::<&core::RoomExits>(curr)
+            && let Some(exits) = q.get()
+        {
+            for ex in &exits.0 {
+                if !ex.is_hidden() && visited.insert(ex.dest) {
+                    queue.push_back((ex.dest, first_dir, dist + 1));
                 }
             }
         }
@@ -3080,11 +3062,11 @@ pub fn cmd_revive(
     }
 
     let death_rules = &core::game_rules().death;
-    if let Ok(mut q) = world.query_one::<&mut core::Health>(entity) {
-        if let Some(hp) = q.get() {
-            let pct = death_rules.revive_hp_percent;
-            hp.current = ((hp.max as f32 * pct).round() as i32).clamp(1, hp.max);
-        }
+    if let Ok(mut q) = world.query_one::<&mut core::Health>(entity)
+        && let Some(hp) = q.get()
+    {
+        let pct = death_rules.revive_hp_percent;
+        hp.current = ((hp.max as f32 * pct).round() as i32).clamp(1, hp.max);
     }
 
     if death_rules.revive_sickness_secs > 0 && death_rules.revive_sickness_penalty_percent > 0.0 {
@@ -3121,16 +3103,16 @@ pub fn cmd_revive(
             "The violent recall wears down {degraded} piece(s) of your equipment."
         ));
     }
-    if let Ok(mut name_q) = world.query_one::<&core::Name>(entity) {
-        if let Some(name) = name_q.get() {
-            broadcast_to_room_except(
-                world,
-                registry,
-                room,
-                entity,
-                &format!("{} returns to life!", name.0),
-            );
-        }
+    if let Ok(mut name_q) = world.query_one::<&core::Name>(entity)
+        && let Some(name) = name_q.get()
+    {
+        broadcast_to_room_except(
+            world,
+            registry,
+            room,
+            entity,
+            &format!("{} returns to life!", name.0),
+        );
     }
 }
 
@@ -3148,46 +3130,46 @@ pub fn cmd_toggle(
 
     let arg = args.trim().to_lowercase();
     if arg.is_empty() {
-        if let Ok(mut q) = world.query_one::<&core::Player>(entity) {
-            if let Some(p) = q.get() {
-                conn.send_line("Toggle settings:");
-                conn.send_line(&format!(
-                    "  resurrect: {}",
-                    if p.no_resurrect {
-                        "OFF (blocked)"
-                    } else {
-                        "ON (allowed)"
-                    }
-                ));
-                conn.send_line(&format!(
-                    "  follow:    {}",
-                    if p.no_follow {
-                        "OFF (blocked)"
-                    } else {
-                        "ON (allowed)"
-                    }
-                ));
-                conn.send_line(&format!(
-                    "  portal:    {}",
-                    if p.no_portal {
-                        "OFF (blocked)"
-                    } else {
-                        "ON (allowed)"
-                    }
-                ));
-                return;
-            }
+        if let Ok(mut q) = world.query_one::<&core::Player>(entity)
+            && let Some(p) = q.get()
+        {
+            conn.send_line("Toggle settings:");
+            conn.send_line(&format!(
+                "  resurrect: {}",
+                if p.no_resurrect {
+                    "OFF (blocked)"
+                } else {
+                    "ON (allowed)"
+                }
+            ));
+            conn.send_line(&format!(
+                "  follow:    {}",
+                if p.no_follow {
+                    "OFF (blocked)"
+                } else {
+                    "ON (allowed)"
+                }
+            ));
+            conn.send_line(&format!(
+                "  portal:    {}",
+                if p.no_portal {
+                    "OFF (blocked)"
+                } else {
+                    "ON (allowed)"
+                }
+            ));
+            return;
         }
         conn.send_line("Toggle options: resurrect, follow, portal");
         return;
     }
     if arg == "resurrect" || arg == "res" {
         let mut current_val = false;
-        if let Ok(mut q) = world.query_one::<&mut core::Player>(entity) {
-            if let Some(player) = q.get() {
-                player.no_resurrect = !player.no_resurrect;
-                current_val = player.no_resurrect;
-            }
+        if let Ok(mut q) = world.query_one::<&mut core::Player>(entity)
+            && let Some(player) = q.get()
+        {
+            player.no_resurrect = !player.no_resurrect;
+            current_val = player.no_resurrect;
         }
         let _ = world.insert(entity, (core::Dirty,));
         if current_val {
@@ -3197,11 +3179,11 @@ pub fn cmd_toggle(
         }
     } else if arg == "follow" {
         let mut current_val = false;
-        if let Ok(mut q) = world.query_one::<&mut core::Player>(entity) {
-            if let Some(player) = q.get() {
-                player.no_follow = !player.no_follow;
-                current_val = player.no_follow;
-            }
+        if let Ok(mut q) = world.query_one::<&mut core::Player>(entity)
+            && let Some(player) = q.get()
+        {
+            player.no_follow = !player.no_follow;
+            current_val = player.no_follow;
         }
         let _ = world.insert(entity, (core::Dirty,));
         if current_val {
@@ -3211,11 +3193,11 @@ pub fn cmd_toggle(
         }
     } else if arg == "portal" || arg == "teleport" {
         let mut current_val = false;
-        if let Ok(mut q) = world.query_one::<&mut core::Player>(entity) {
-            if let Some(player) = q.get() {
-                player.no_portal = !player.no_portal;
-                current_val = player.no_portal;
-            }
+        if let Ok(mut q) = world.query_one::<&mut core::Player>(entity)
+            && let Some(player) = q.get()
+        {
+            player.no_portal = !player.no_portal;
+            current_val = player.no_portal;
         }
         let _ = world.insert(entity, (core::Dirty,));
         if current_val {
@@ -3500,13 +3482,12 @@ fn accept_quest_command(
         let occupants = core::util::entities_in_room(world, room);
         let mut giver_present = false;
         for occupant in occupants {
-            if let Ok(mut q_npc) = world.query_one::<&core::Npc>(occupant) {
-                if let Some(npc) = q_npc.get() {
-                    if npc.template_id == *giver_id {
-                        giver_present = true;
-                        break;
-                    }
-                }
+            if let Ok(mut q_npc) = world.query_one::<&core::Npc>(occupant)
+                && let Some(npc) = q_npc.get()
+                && npc.template_id == *giver_id
+            {
+                giver_present = true;
+                break;
             }
         }
         if !giver_present {
@@ -3566,13 +3547,12 @@ fn complete_quest_command(
         let occupants = core::util::entities_in_room(world, room);
         let mut turn_in_present = false;
         for occupant in occupants {
-            if let Ok(mut q_npc) = world.query_one::<&core::Npc>(occupant) {
-                if let Some(npc) = q_npc.get() {
-                    if npc.template_id == *turn_in_id {
-                        turn_in_present = true;
-                        break;
-                    }
-                }
+            if let Ok(mut q_npc) = world.query_one::<&core::Npc>(occupant)
+                && let Some(npc) = q_npc.get()
+                && npc.template_id == *turn_in_id
+            {
+                turn_in_present = true;
+                break;
             }
         }
         if !turn_in_present {
@@ -4014,14 +3994,14 @@ pub fn cmd_prestige(
         return;
     }
 
-    if let Some(ref gate) = class_template.prestige_gate {
-        if let Err(gate_err) = core::satisfies_prestige_gate(world, player, gate, &templates) {
-            conn.send_line(&format!(
-                "Error: You do not satisfy requirements for prestige class '{}': {}",
-                class_template.name, gate_err
-            ));
-            return;
-        }
+    if let Some(ref gate) = class_template.prestige_gate
+        && let Err(gate_err) = core::satisfies_prestige_gate(world, player, gate, &templates)
+    {
+        conn.send_line(&format!(
+            "Error: You do not satisfy requirements for prestige class '{}': {}",
+            class_template.name, gate_err
+        ));
+        return;
     }
 
     let mut mc_info = match oxide_server::resolve_or_seed_multiclass(world, player) {
@@ -4076,94 +4056,94 @@ pub fn cmd_prestige(
 
 fn collect_affect_lines(world: &World, entity: core::Entity) -> (Vec<String>, Vec<String>) {
     let mut temp_lines: Vec<String> = Vec::new();
-    if let Ok(mut q) = world.query_one::<&core::ActiveScriptEffects>(entity) {
-        if let Some(active) = q.get() {
-            for effect in &active.effects {
-                if !effect.visible_in_affects {
-                    continue;
-                }
-                let display = if let Some(ref custom) = effect.affects_display {
-                    if effect.show_remaining_time && effect.remaining_secs > 0 {
-                        format!("  {} ({}s remaining)", custom, effect.remaining_secs)
-                    } else {
-                        format!("  {}", custom)
-                    }
-                } else if effect.show_remaining_time && effect.remaining_secs > 0 {
-                    format!(
-                        "  [{}] {} ({}s remaining)",
-                        effect.display_name, effect.description, effect.remaining_secs
-                    )
-                } else {
-                    format!("  [{}] {}", effect.display_name, effect.description)
-                };
-                temp_lines.push(display);
+    if let Ok(mut q) = world.query_one::<&core::ActiveScriptEffects>(entity)
+        && let Some(active) = q.get()
+    {
+        for effect in &active.effects {
+            if !effect.visible_in_affects {
+                continue;
             }
+            let display = if let Some(ref custom) = effect.affects_display {
+                if effect.show_remaining_time && effect.remaining_secs > 0 {
+                    format!("  {} ({}s remaining)", custom, effect.remaining_secs)
+                } else {
+                    format!("  {}", custom)
+                }
+            } else if effect.show_remaining_time && effect.remaining_secs > 0 {
+                format!(
+                    "  [{}] {} ({}s remaining)",
+                    effect.display_name, effect.description, effect.remaining_secs
+                )
+            } else {
+                format!("  [{}] {}", effect.display_name, effect.description)
+            };
+            temp_lines.push(display);
         }
     }
 
-    if let Ok(mut q) = world.query_one::<&Vec<core::TemporaryEffect>>(entity) {
-        if let Some(effects) = q.get() {
-            for eff in effects {
-                let desc = match &eff.effect {
-                    core::EffectTemplate::Buff { stat, amount, .. } => {
-                        format!("{:+} {}", amount, stat)
-                    }
-                    core::EffectTemplate::Debuff { stat, amount, .. } => {
-                        format!("-{} {}", amount, stat)
-                    }
-                    core::EffectTemplate::Script { id } => format!("script:{id}"),
-                    other => format!("{other:?}"),
-                };
-                if eff.remaining_secs > 0 {
-                    temp_lines.push(format!(
-                        "  [{}] {} ({}s remaining)",
-                        eff.source, desc, eff.remaining_secs
-                    ));
-                } else {
-                    temp_lines.push(format!("  [{}] {}", eff.source, desc));
+    if let Ok(mut q) = world.query_one::<&Vec<core::TemporaryEffect>>(entity)
+        && let Some(effects) = q.get()
+    {
+        for eff in effects {
+            let desc = match &eff.effect {
+                core::EffectTemplate::Buff { stat, amount, .. } => {
+                    format!("{:+} {}", amount, stat)
                 }
+                core::EffectTemplate::Debuff { stat, amount, .. } => {
+                    format!("-{} {}", amount, stat)
+                }
+                core::EffectTemplate::Script { id } => format!("script:{id}"),
+                other => format!("{other:?}"),
+            };
+            if eff.remaining_secs > 0 {
+                temp_lines.push(format!(
+                    "  [{}] {} ({}s remaining)",
+                    eff.source, desc, eff.remaining_secs
+                ));
+            } else {
+                temp_lines.push(format!("  [{}] {}", eff.source, desc));
             }
         }
     }
 
     let mut perm_lines: Vec<String> = Vec::new();
-    if let Ok(mut q) = world.query_one::<&Vec<core::ActiveEffect>>(entity) {
-        if let Some(effects) = q.get() {
-            for eff in effects {
-                let detail = match (&eff.stat, eff.amount, &eff.aura_id) {
-                    (Some(stat), Some(amount), _) => format!("{} ({:+})", stat, amount),
-                    (Some(stat), None, _) => stat.clone(),
-                    (None, _, Some(aura)) => format!("aura: {}", aura),
-                    (None, Some(amount), None) => format!("{:+}", amount),
-                    (None, None, None) => "active".to_string(),
-                };
-                perm_lines.push(format!("  [{}] {}", eff.source, detail));
-            }
+    if let Ok(mut q) = world.query_one::<&Vec<core::ActiveEffect>>(entity)
+        && let Some(effects) = q.get()
+    {
+        for eff in effects {
+            let detail = match (&eff.stat, eff.amount, &eff.aura_id) {
+                (Some(stat), Some(amount), _) => format!("{} ({:+})", stat, amount),
+                (Some(stat), None, _) => stat.clone(),
+                (None, _, Some(aura)) => format!("aura: {}", aura),
+                (None, Some(amount), None) => format!("{:+}", amount),
+                (None, None, None) => "active".to_string(),
+            };
+            perm_lines.push(format!("  [{}] {}", eff.source, detail));
         }
     }
 
     let mut equipment_items = Vec::new();
-    if let Ok(mut q) = world.query_one::<&core::Equipment>(entity) {
-        if let Some(eq) = q.get() {
-            for (_slot, item_entity) in &eq.slots {
-                equipment_items.push(*item_entity);
-            }
+    if let Ok(mut q) = world.query_one::<&core::Equipment>(entity)
+        && let Some(eq) = q.get()
+    {
+        for (_slot, item_entity) in &eq.slots {
+            equipment_items.push(*item_entity);
         }
     }
 
     for item_entity in equipment_items {
-        if let Ok(mut q) = world.query_one::<&core::PermanentItemAffects>(item_entity) {
-            if let Some(perm) = q.get() {
-                let item_name =
-                    core::get_short_desc(world, item_entity).unwrap_or_else(|| "Item".to_string());
-                for affect in &perm.affects {
-                    let display = if let Some(ref custom) = affect.affects_display {
-                        format!("  [{item_name}] {custom}")
-                    } else {
-                        format!("  [{item_name}] {} ({:+})", affect.name, affect.amount)
-                    };
-                    perm_lines.push(display);
-                }
+        if let Ok(mut q) = world.query_one::<&core::PermanentItemAffects>(item_entity)
+            && let Some(perm) = q.get()
+        {
+            let item_name =
+                core::get_short_desc(world, item_entity).unwrap_or_else(|| "Item".to_string());
+            for affect in &perm.affects {
+                let display = if let Some(ref custom) = affect.affects_display {
+                    format!("  [{item_name}] {custom}")
+                } else {
+                    format!("  [{item_name}] {} ({:+})", affect.name, affect.amount)
+                };
+                perm_lines.push(display);
             }
         }
     }
@@ -4242,9 +4222,11 @@ mod tests {
         cmd_practice(&mut world, &mut conn, "practice", "swords", &registry);
 
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("You practice 'swords' to rank 2")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("You practice 'swords' to rank 2"))
+        );
 
         let mut pts = world.query_one::<&core::PracticePoints>(player).unwrap();
         assert_eq!(pts.get().unwrap().0, 4);
@@ -4288,9 +4270,11 @@ mod tests {
         cmd_practice(&mut world, &mut conn, "practice", "swords", &registry);
 
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("You can't practice that here.")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("You can't practice that here."))
+        );
     }
 
     #[test]
@@ -4343,9 +4327,11 @@ mod tests {
         cmd_practice(&mut world, &mut conn, "practice", "swords", &registry);
 
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("cannot practice 'swords' beyond rank 10")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("cannot practice 'swords' beyond rank 10"))
+        );
     }
 
     #[test]
@@ -4369,9 +4355,11 @@ mod tests {
         cmd_practice(&mut world, &mut conn, "practice", "swords", &registry);
 
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("costs 1 point(s), but you only have 0")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("costs 1 point(s), but you only have 0"))
+        );
     }
 
     #[test]
@@ -4450,9 +4438,11 @@ mod tests {
         cmd_train(&mut world, &mut conn, "train", "strength", &registry);
 
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("You can't train that here")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("You can't train that here"))
+        );
     }
 
     #[test]
@@ -4572,15 +4562,19 @@ mod tests {
         cmd_pray(&mut world, &mut conn, "pray", "", &conn_reg);
 
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("You bow your head and pray to Solaris.")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("You bow your head and pray to Solaris."))
+        );
 
         cmd_pray(&mut world, &mut conn, "pray", "", &conn_reg);
         let lines2 = conn.take_lines();
-        assert!(lines2
-            .iter()
-            .any(|l| l.contains("have been answered too recently")));
+        assert!(
+            lines2
+                .iter()
+                .any(|l| l.contains("have been answered too recently"))
+        );
     }
 
     #[test]
@@ -4636,9 +4630,11 @@ mod tests {
 
         cmd_reclaim(&mut world, &mut conn, "reclaim", "", &conn_reg);
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("reclaim your body and return to the land of the living")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("reclaim your body and return to the land of the living"))
+        );
     }
 
     #[test]
@@ -4661,9 +4657,11 @@ mod tests {
 
         cmd_die(&mut world, &mut conn, "die", "", &conn_reg);
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("You choose to submit to death")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("You choose to submit to death"))
+        );
     }
 
     #[test]
@@ -4689,9 +4687,11 @@ mod tests {
 
         cmd_revive(&mut world, &mut conn, "revive", "", &conn_reg);
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("You pray at the altar and are restored to life")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("You pray at the altar and are restored to life"))
+        );
     }
 
     #[test]
@@ -4712,21 +4712,27 @@ mod tests {
 
         cmd_sit(&mut world, &mut conn, "sit", "", &conn_reg);
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("You are a ghost! Ghosts do not sit down.")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("You are a ghost! Ghosts do not sit down."))
+        );
 
         cmd_rest(&mut world, &mut conn, "rest", "", &conn_reg);
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("You are a ghost! Ghosts do not rest.")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("You are a ghost! Ghosts do not rest."))
+        );
 
         cmd_sleep(&mut world, &mut conn, "sleep", "", &conn_reg);
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("You are a ghost! Ghosts do not sleep.")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("You are a ghost! Ghosts do not sleep."))
+        );
     }
 
     #[test]
@@ -4932,9 +4938,11 @@ mod tests {
                 .rank("spell_fireball")
                 >= 1
         );
-        assert!(world
-            .query_one::<&core::Mana>(player)
-            .is_ok_and(|mut q| q.get().is_some()));
+        assert!(
+            world
+                .query_one::<&core::Mana>(player)
+                .is_ok_and(|mut q| q.get().is_some())
+        );
 
         // 4. cmd_reclaim merges inventory and spills conflicting eq slots to inventory
         let kept_inv = world.spawn((core::Item::new("kept"),));
@@ -5004,9 +5012,11 @@ mod tests {
         // Empty affects message
         cmd_affects(&mut world, &mut conn, "affects", "", &conn_reg);
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("You are not affected by anything.")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("You are not affected by anything."))
+        );
 
         // TemporaryEffect + ActiveEffect appear in cmd_affects
         let temps = vec![core::TemporaryEffect {
@@ -5031,9 +5041,11 @@ mod tests {
         assert!(lines.iter().any(|l| l.contains("Giant Strength")
             && l.contains("+4 strength")
             && l.contains("25s")));
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("Elven Keenness") && l.contains("dexterity (+2)")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("Elven Keenness") && l.contains("dexterity (+2)"))
+        );
 
         // cmd_stand while casting reports failure message, not standing up
         world
@@ -5041,9 +5053,11 @@ mod tests {
             .unwrap();
         cmd_stand(&mut world, &mut conn, "stand", "", &conn_reg);
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("You are too busy casting to stand up.")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("You are too busy casting to stand up."))
+        );
 
         // cmd_quest case-insensitive subcommand + Explore room name resolution
         let mut reg = oxide_server::get_templates().unwrap().as_ref().clone();
@@ -5428,19 +5442,25 @@ value = 10
         // Verify strict separation in `skills` vs `spells`
         cmd_skills(&mut world, &mut conn, "skills", "", &conn_reg);
         let sk_lines = conn.take_lines();
-        assert!(sk_lines
-            .iter()
-            .any(|l| l.contains("Recall") && l.contains("50%")));
+        assert!(
+            sk_lines
+                .iter()
+                .any(|l| l.contains("Recall") && l.contains("50%"))
+        );
         assert!(!sk_lines.iter().any(|l| l.contains("Magic Missile")));
 
         cmd_spells(&mut world, &mut conn, "spells", "", &conn_reg);
         let sp_lines = conn.take_lines();
-        assert!(sp_lines
-            .iter()
-            .any(|l| l.contains("Magic Missile") && l.contains("10 mana")));
-        assert!(sp_lines
-            .iter()
-            .any(|l| l.contains("Fireball") && l.contains("n/a")));
+        assert!(
+            sp_lines
+                .iter()
+                .any(|l| l.contains("Magic Missile") && l.contains("10 mana"))
+        );
+        assert!(
+            sp_lines
+                .iter()
+                .any(|l| l.contains("Fireball") && l.contains("n/a"))
+        );
         assert!(!sp_lines.iter().any(|l| l.contains("Recall")));
 
         // Practice caps at 75% in ROM mode with INT-scaled gains
@@ -5469,9 +5489,11 @@ value = 10
             &conn_reg,
         );
         let capped_lines = conn.take_lines();
-        assert!(capped_lines
-            .iter()
-            .any(|l| l.contains("improve it further through use")));
+        assert!(
+            capped_lines
+                .iter()
+                .any(|l| l.contains("improve it further through use"))
+        );
     }
 
     #[test]
@@ -5605,9 +5627,11 @@ value = 10
         // multiclass_enabled = false
         cmd_multi_class(&mut world, &mut conn, "@multi_class", "mage", &conn_reg);
         let mc_lines = conn.take_lines();
-        assert!(mc_lines
-            .iter()
-            .any(|l| l.contains("Multiclassing is disabled")));
+        assert!(
+            mc_lines
+                .iter()
+                .any(|l| l.contains("Multiclassing is disabled"))
+        );
 
         // Restore default rules for subsequent tests
         oxide_server::update_templates(|reg| {

@@ -50,10 +50,10 @@ pub fn register(engine: &mut Engine) {
 
     engine.register_fn("is_on_quest", |player: Entity, quest_id: String| -> bool {
         with_current_world(|w| {
-            if let Ok(mut q) = w.query_one::<&oxide_core::QuestLog>(player) {
-                if let Some(log) = q.get() {
-                    return log.active.contains_key(&quest_id);
-                }
+            if let Ok(mut q) = w.query_one::<&oxide_core::QuestLog>(player)
+                && let Some(log) = q.get()
+            {
+                return log.active.contains_key(&quest_id);
             }
             false
         })
@@ -64,10 +64,10 @@ pub fn register(engine: &mut Engine) {
         "has_completed_quest",
         |player: Entity, quest_id: String| -> bool {
             with_current_world(|w| {
-                if let Ok(mut q) = w.query_one::<&oxide_core::QuestLog>(player) {
-                    if let Some(log) = q.get() {
-                        return log.completed.contains(&quest_id);
-                    }
+                if let Ok(mut q) = w.query_one::<&oxide_core::QuestLog>(player)
+                    && let Some(log) = q.get()
+                {
+                    return log.completed.contains(&quest_id);
                 }
                 false
             })

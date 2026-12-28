@@ -1,5 +1,5 @@
 use oxide_core as core;
-use oxide_core::{get_name, get_pos_room, AccessLevel, Name, World};
+use oxide_core::{AccessLevel, Name, World, get_name, get_pos_room};
 use oxide_server::{Command, CommandHelp, Connection, ConnectionRegistry, Server};
 
 use super::common::*;
@@ -206,11 +206,7 @@ pub fn cmd_say(
             .enumerate()
             .map(|(i, ch)| {
                 if ch.is_ascii_alphabetic() {
-                    if i % 3 == 0 {
-                        'O'
-                    } else {
-                        'o'
-                    }
+                    if i % 3 == 0 { 'O' } else { 'o' }
                 } else {
                     ch
                 }
@@ -292,23 +288,23 @@ pub fn cmd_say(
         targets.push(room);
         targets.extend(occupants.clone());
 
-        if let Ok(mut q) = world.query_one::<&core::FloorItems>(room) {
-            if let Some(floor) = q.get() {
-                targets.extend(floor.0.iter().copied());
-            }
+        if let Ok(mut q) = world.query_one::<&core::FloorItems>(room)
+            && let Some(floor) = q.get()
+        {
+            targets.extend(floor.0.iter().copied());
         }
 
-        if let Ok(mut q) = world.query_one::<&core::Inventory>(entity) {
-            if let Some(inv) = q.get() {
-                targets.extend(inv.0.clone());
-            }
+        if let Ok(mut q) = world.query_one::<&core::Inventory>(entity)
+            && let Some(inv) = q.get()
+        {
+            targets.extend(inv.0.clone());
         }
 
-        if let Ok(mut q) = world.query_one::<&core::Equipment>(entity) {
-            if let Some(eq) = q.get() {
-                for &(_slot, item_eid) in &eq.slots {
-                    targets.push(item_eid);
-                }
+        if let Ok(mut q) = world.query_one::<&core::Equipment>(entity)
+            && let Some(eq) = q.get()
+        {
+            for &(_slot, item_eid) in &eq.slots {
+                targets.push(item_eid);
             }
         }
 
@@ -562,14 +558,14 @@ pub fn cmd_shout(
             {
                 continue;
             }
-            if let Ok(mut q) = world.query_one::<&core::RoomKey>(other_room) {
-                if let Some(sk) = q.get() {
-                    let other_area = sk.0.split_once(':').map(|(a, _)| a).unwrap_or(&sk.0);
-                    if other_area == area_id {
-                        if let Some(tx) = registry.sender(other) {
-                            let _ = tx.send(target_msg_bytes.clone());
-                        }
-                    }
+            if let Ok(mut q) = world.query_one::<&core::RoomKey>(other_room)
+                && let Some(sk) = q.get()
+            {
+                let other_area = sk.0.split_once(':').map(|(a, _)| a).unwrap_or(&sk.0);
+                if other_area == area_id
+                    && let Some(tx) = registry.sender(other)
+                {
+                    let _ = tx.send(target_msg_bytes.clone());
                 }
             }
         }
@@ -877,39 +873,39 @@ pub(super) fn broadcast_to_group(
     let other_parsed = core::format::parse_tags(&other_msg);
     let other_bytes = format!("{}\r\n", other_parsed.render(true, true)).into_bytes();
 
-    if let Ok(mut q) = world.query_one::<&core::Group>(gm.group_id) {
-        if let Some(group) = q.get() {
-            for m in &group.members {
-                let m_ent = match m.entity {
-                    Some(e) => e,
-                    None => continue,
-                };
-                if room_only {
-                    let in_same_room = sender_room
-                        .and_then(|sr| {
-                            world
-                                .query_one::<&core::Position>(m_ent)
-                                .ok()
-                                .and_then(|mut q| q.get().map(|p| p.room == sr))
-                        })
-                        .unwrap_or(false);
-                    if !in_same_room {
-                        continue;
-                    }
-                }
-                // Void-isolated members do not receive group chat from
-                // non-staff senders.
-                if void_blocks_delivery(world, entity, m_ent) {
+    if let Ok(mut q) = world.query_one::<&core::Group>(gm.group_id)
+        && let Some(group) = q.get()
+    {
+        for m in &group.members {
+            let m_ent = match m.entity {
+                Some(e) => e,
+                None => continue,
+            };
+            if room_only {
+                let in_same_room = sender_room
+                    .and_then(|sr| {
+                        world
+                            .query_one::<&core::Position>(m_ent)
+                            .ok()
+                            .and_then(|mut q| q.get().map(|p| p.room == sr))
+                    })
+                    .unwrap_or(false);
+                if !in_same_room {
                     continue;
                 }
-                let bytes = if m_ent == entity {
-                    &sender_bytes
-                } else {
-                    &other_bytes
-                };
-                if let Some(tx) = registry.sender(m_ent) {
-                    let _ = tx.send(bytes.clone());
-                }
+            }
+            // Void-isolated members do not receive group chat from
+            // non-staff senders.
+            if void_blocks_delivery(world, entity, m_ent) {
+                continue;
+            }
+            let bytes = if m_ent == entity {
+                &sender_bytes
+            } else {
+                &other_bytes
+            };
+            if let Some(tx) = registry.sender(m_ent) {
+                let _ = tx.send(bytes.clone());
             }
         }
     }
@@ -1249,9 +1245,11 @@ mod tests {
         cmd_tell(&mut world, &mut conn, "", "Target hello", &registry);
 
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("You cannot do that right now")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("You cannot do that right now"))
+        );
         assert!(player != target);
     }
 
@@ -1303,9 +1301,11 @@ mod tests {
         cmd_ooc(&mut world, &mut conn, "", "is anyone out there?", &registry);
 
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("You cannot do that right now")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("You cannot do that right now"))
+        );
     }
 
     #[test]
@@ -1322,9 +1322,11 @@ mod tests {
         );
 
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("You cannot do that right now")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("You cannot do that right now"))
+        );
     }
 
     #[test]
@@ -1335,9 +1337,11 @@ mod tests {
         cmd_whisper(&mut world, &mut conn, "", "TestPlayer pst", &registry);
 
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("You cannot do that right now")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("You cannot do that right now"))
+        );
     }
 
     #[test]
@@ -1368,9 +1372,11 @@ mod tests {
         cmd_gsay(&mut world, &mut conn, "", "save me", &registry);
 
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("You cannot do that right now")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("You cannot do that right now"))
+        );
     }
 
     #[test]
@@ -1678,15 +1684,19 @@ mod tests {
 
         dispatch.execute(&mut world, &mut conn, "'hello world", &registry);
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("You say") && l.contains("hello world")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("You say") && l.contains("hello world"))
+        );
 
         dispatch.execute(&mut world, &mut conn, "\"greetings", &registry);
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("You say") && l.contains("greetings")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("You say") && l.contains("greetings"))
+        );
 
         dispatch.execute(&mut world, &mut conn, ",smiles warmly", &registry);
         let lines = conn.take_lines();

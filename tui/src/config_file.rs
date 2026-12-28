@@ -83,14 +83,12 @@ const fn default_scrollback() -> usize {
 pub fn load_config() -> SpadeConfig {
     let config_path = dirs::config_dir().map(|p| p.join("spade").join("config.toml"));
 
-    if let Some(path) = config_path {
-        if path.exists() {
-            if let Ok(content) = std::fs::read_to_string(&path) {
-                if let Ok(config) = toml::from_str(&content) {
-                    return config;
-                }
-            }
-        }
+    if let Some(path) = config_path
+        && path.exists()
+        && let Ok(content) = std::fs::read_to_string(&path)
+        && let Ok(config) = toml::from_str(&content)
+    {
+        return config;
     }
 
     SpadeConfig::default()

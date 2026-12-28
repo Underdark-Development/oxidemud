@@ -326,10 +326,10 @@ mod tests {
         );
 
         // Removing the script prunes the room from the tracker.
-        if let Ok(mut q) = world.query_one::<&mut Room>(occupied_room) {
-            if let Some(r) = q.get() {
-                r.script = None;
-            }
+        if let Ok(mut q) = world.query_one::<&mut Room>(occupied_room)
+            && let Some(r) = q.get()
+        {
+            r.script = None;
         }
         assert_eq!(tracker.len(), 2);
         run_room_pulse_with_bridge(

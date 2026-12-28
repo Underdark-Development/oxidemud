@@ -8,8 +8,7 @@ use crate::content;
 use crate::params::LoadedPlayer;
 use crate::store::{CachedSnapshot, SnapshotCache};
 
-const OFFLINE_ERR: &str =
-    "Offline mode: cannot fetch real player data. Provide --url and --key to connect to the MUD server.";
+const OFFLINE_ERR: &str = "Offline mode: cannot fetch real player data. Provide --url and --key to connect to the MUD server.";
 
 /// Render a sorted `label:` block of id → name entries (used by list tools).
 pub(crate) fn entity_list(items: &HashMap<String, impl AsRef<str>>, label: &str) -> String {

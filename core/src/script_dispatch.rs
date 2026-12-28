@@ -9,42 +9,40 @@ pub fn collect_say_scripts(
 ) -> Vec<(String, HashMap<String, String>)> {
     let mut scripts_to_run = Vec::new();
 
-    if let Ok(mut q) = world.query_one::<&Npc>(script_entity) {
-        if let Some(npc) = q.get() {
-            if let Some(ref s) = npc.script {
-                let mut params = HashMap::new();
-                if let Ok(mut q_params) = world.query_one::<&ScriptParams>(script_entity) {
-                    if let Some(p) = q_params.get() {
-                        params = p.0.clone();
-                    }
-                }
-                scripts_to_run.push((s.clone(), params));
-            }
+    if let Ok(mut q) = world.query_one::<&Npc>(script_entity)
+        && let Some(npc) = q.get()
+        && let Some(ref s) = npc.script
+    {
+        let mut params = HashMap::new();
+        if let Ok(mut q_params) = world.query_one::<&ScriptParams>(script_entity)
+            && let Some(p) = q_params.get()
+        {
+            params = p.0.clone();
         }
+        scripts_to_run.push((s.clone(), params));
     }
 
-    if let Ok(mut q) = world.query_one::<&Room>(script_entity) {
-        if let Some(room) = q.get() {
-            if let Some(ref s) = room.script {
-                let mut params = HashMap::new();
-                if let Ok(mut q_params) = world.query_one::<&ScriptParams>(script_entity) {
-                    if let Some(p) = q_params.get() {
-                        params = p.0.clone();
-                    }
-                }
-                scripts_to_run.push((s.clone(), params));
-            }
+    if let Ok(mut q) = world.query_one::<&Room>(script_entity)
+        && let Some(room) = q.get()
+        && let Some(ref s) = room.script
+    {
+        let mut params = HashMap::new();
+        if let Ok(mut q_params) = world.query_one::<&ScriptParams>(script_entity)
+            && let Some(p) = q_params.get()
+        {
+            params = p.0.clone();
         }
+        scripts_to_run.push((s.clone(), params));
     }
 
-    if let Ok(mut q) = world.query_one::<&ItemTriggers>(script_entity) {
-        if let Some(triggers) = q.get() {
-            for trigger in &triggers.0 {
-                if trigger.event == "say" {
-                    if let Some(ref s) = trigger.script {
-                        scripts_to_run.push((s.clone(), trigger.params.clone()));
-                    }
-                }
+    if let Ok(mut q) = world.query_one::<&ItemTriggers>(script_entity)
+        && let Some(triggers) = q.get()
+    {
+        for trigger in &triggers.0 {
+            if trigger.event == "say"
+                && let Some(ref s) = trigger.script
+            {
+                scripts_to_run.push((s.clone(), trigger.params.clone()));
             }
         }
     }

@@ -824,7 +824,7 @@ mod tests {
         assert_eq!(xp.to_next_level(1), 400); // 800 - 400
         let xp = Experience(100);
         assert_eq!(xp.to_next_level(1), 700); // 800 - 100
-                                              // Already past threshold
+        // Already past threshold
         let xp = Experience(900);
         assert_eq!(xp.to_next_level(1), 0); // saturated at 0
     }

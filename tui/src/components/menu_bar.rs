@@ -5,8 +5,8 @@ use ratatui::{
     style::Style,
 };
 
-use super::dropdown::{dropdown_item_style, highlight_dropdown_row, render_dropdown_box};
 use super::CommandAction;
+use super::dropdown::{dropdown_item_style, highlight_dropdown_row, render_dropdown_box};
 use crate::screens::ScreenId;
 use crate::theme;
 
@@ -480,10 +480,10 @@ impl MenuBar {
                     KeyCode::Up => {
                         if let Some(sel) = sub.1.selected {
                             let pos = sub_visible.iter().position(|(i, _)| *i == sel);
-                            if let Some(p) = pos {
-                                if p > 0 {
-                                    sub.1.selected = Some(sub_visible[p - 1].0);
-                                }
+                            if let Some(p) = pos
+                                && p > 0
+                            {
+                                sub.1.selected = Some(sub_visible[p - 1].0);
                             }
                         } else {
                             sub.1.selected = sub_visible.first().map(|(i, _)| *i);
@@ -493,10 +493,10 @@ impl MenuBar {
                     KeyCode::Down => {
                         if let Some(sel) = sub.1.selected {
                             let pos = sub_visible.iter().position(|(i, _)| *i == sel);
-                            if let Some(p) = pos {
-                                if p + 1 < sub_visible.len() {
-                                    sub.1.selected = Some(sub_visible[p + 1].0);
-                                }
+                            if let Some(p) = pos
+                                && p + 1 < sub_visible.len()
+                            {
+                                sub.1.selected = Some(sub_visible[p + 1].0);
                             }
                         } else {
                             sub.1.selected = sub_visible.first().map(|(i, _)| *i);
@@ -510,14 +510,14 @@ impl MenuBar {
                         return None;
                     }
                     KeyCode::Enter | KeyCode::Right => {
-                        if let Some(sel) = sub.1.selected {
-                            if sel < sub_items.len() {
-                                let item = &sub_items[sel];
-                                if let Some(ref action) = item.action {
-                                    let a = action.clone();
-                                    self.close_all();
-                                    return Some(a);
-                                }
+                        if let Some(sel) = sub.1.selected
+                            && sel < sub_items.len()
+                        {
+                            let item = &sub_items[sel];
+                            if let Some(ref action) = item.action {
+                                let a = action.clone();
+                                self.close_all();
+                                return Some(a);
                             }
                         }
                         return None;
@@ -531,10 +531,10 @@ impl MenuBar {
                 KeyCode::Up => {
                     if let Some(sel) = self.selected {
                         let pos = visible.iter().position(|(i, _)| *i == sel);
-                        if let Some(p) = pos {
-                            if p > 0 {
-                                self.selected = Some(visible[p - 1].0);
-                            }
+                        if let Some(p) = pos
+                            && p > 0
+                        {
+                            self.selected = Some(visible[p - 1].0);
                         }
                     } else {
                         self.selected = visible.first().map(|(i, _)| *i);
@@ -544,10 +544,10 @@ impl MenuBar {
                 KeyCode::Down => {
                     if let Some(sel) = self.selected {
                         let pos = visible.iter().position(|(i, _)| *i == sel);
-                        if let Some(p) = pos {
-                            if p + 1 < visible.len() {
-                                self.selected = Some(visible[p + 1].0);
-                            }
+                        if let Some(p) = pos
+                            && p + 1 < visible.len()
+                        {
+                            self.selected = Some(visible[p + 1].0);
                         }
                     } else {
                         self.selected = visible.first().map(|(i, _)| *i);
@@ -555,19 +555,19 @@ impl MenuBar {
                     None
                 }
                 KeyCode::Right => {
-                    if let Some(sel) = self.selected {
-                        if sel < items.len() && items[sel].has_submenu() {
-                            let first_sub =
-                                items[sel].submenu.iter().position(|it| !it.is_separator());
-                            self.open_submenu = Some(Box::new((
-                                sel,
-                                SubmenuState {
-                                    selected: first_sub,
-                                    hovered: None,
-                                },
-                            )));
-                            return None;
-                        }
+                    if let Some(sel) = self.selected
+                        && sel < items.len()
+                        && items[sel].has_submenu()
+                    {
+                        let first_sub = items[sel].submenu.iter().position(|it| !it.is_separator());
+                        self.open_submenu = Some(Box::new((
+                            sel,
+                            SubmenuState {
+                                selected: first_sub,
+                                hovered: None,
+                            },
+                        )));
+                        return None;
                     }
                     if !self.menus.is_empty() {
                         let next_menu = (menu_idx + 1) % self.menus.len();
@@ -601,26 +601,25 @@ impl MenuBar {
                     None
                 }
                 KeyCode::Enter => {
-                    if let Some(sel) = self.selected {
-                        if sel < items.len() {
-                            let item = &items[sel];
-                            if item.has_submenu() {
-                                let first_sub =
-                                    item.submenu.iter().position(|it| !it.is_separator());
-                                self.open_submenu = Some(Box::new((
-                                    sel,
-                                    SubmenuState {
-                                        selected: first_sub,
-                                        hovered: None,
-                                    },
-                                )));
-                                return None;
-                            }
-                            if let Some(ref action) = item.action {
-                                let a = action.clone();
-                                self.close_all();
-                                return Some(a);
-                            }
+                    if let Some(sel) = self.selected
+                        && sel < items.len()
+                    {
+                        let item = &items[sel];
+                        if item.has_submenu() {
+                            let first_sub = item.submenu.iter().position(|it| !it.is_separator());
+                            self.open_submenu = Some(Box::new((
+                                sel,
+                                SubmenuState {
+                                    selected: first_sub,
+                                    hovered: None,
+                                },
+                            )));
+                            return None;
+                        }
+                        if let Some(ref action) = item.action {
+                            let a = action.clone();
+                            self.close_all();
+                            return Some(a);
                         }
                     }
                     None
@@ -754,40 +753,40 @@ impl MenuBar {
                 let item = &menu.items[sub.0];
                 (sub.0, item.has_submenu())
             });
-            if let Some((sub_idx, has_sub)) = submenu_stuff {
-                if has_sub {
-                    let item = &menu.items[sub_idx];
-                    let sub_items: Vec<&MenuItem> = item.submenu.iter().collect();
-                    let sub_rect = self.submenu_rect(full_area, dropdown_rect, sub_idx, &sub_items);
+            if let Some((sub_idx, has_sub)) = submenu_stuff
+                && has_sub
+            {
+                let item = &menu.items[sub_idx];
+                let sub_items: Vec<&MenuItem> = item.submenu.iter().collect();
+                let sub_rect = self.submenu_rect(full_area, dropdown_rect, sub_idx, &sub_items);
 
-                    if x > sub_rect.x
-                        && x < sub_rect.x + sub_rect.width.saturating_sub(1)
-                        && y > sub_rect.y
-                        && y < sub_rect.y + sub_rect.height.saturating_sub(1)
-                    {
-                        in_submenu_interior = true;
-                        let row = (y - sub_rect.y - 1) as usize;
-                        if row < sub_items.len() {
-                            let sub_item = sub_items[row];
-                            if sub_item.is_separator() {
-                                if let Some(ref mut sub) = self.open_submenu {
-                                    sub.1.hovered = None;
-                                }
-                                return None;
-                            }
+                if x > sub_rect.x
+                    && x < sub_rect.x + sub_rect.width.saturating_sub(1)
+                    && y > sub_rect.y
+                    && y < sub_rect.y + sub_rect.height.saturating_sub(1)
+                {
+                    in_submenu_interior = true;
+                    let row = (y - sub_rect.y - 1) as usize;
+                    if row < sub_items.len() {
+                        let sub_item = sub_items[row];
+                        if sub_item.is_separator() {
                             if let Some(ref mut sub) = self.open_submenu {
-                                sub.1.hovered = Some(row);
-                            }
-
-                            if matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left)) {
-                                if let Some(ref action) = sub_item.action {
-                                    let a = action.clone();
-                                    self.close_all();
-                                    return Some(a);
-                                }
+                                sub.1.hovered = None;
                             }
                             return None;
                         }
+                        if let Some(ref mut sub) = self.open_submenu {
+                            sub.1.hovered = Some(row);
+                        }
+
+                        if matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left))
+                            && let Some(ref action) = sub_item.action
+                        {
+                            let a = action.clone();
+                            self.close_all();
+                            return Some(a);
+                        }
+                        return None;
                     }
                 }
             }
@@ -795,10 +794,8 @@ impl MenuBar {
             if !in_dropdown_interior {
                 self.hovered = None;
             }
-            if !in_submenu_interior {
-                if let Some(ref mut sub) = self.open_submenu {
-                    sub.1.hovered = None;
-                }
+            if !in_submenu_interior && let Some(ref mut sub) = self.open_submenu {
+                sub.1.hovered = None;
             }
 
             if matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left)) {

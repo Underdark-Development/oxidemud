@@ -134,10 +134,10 @@ impl CommandDispatch {
     ) {
         if let Some(entity) = conn.entity() {
             let eff_ent = oxide_core::resolve_original_entity(world, entity);
-            if let Ok(mut q) = world.query_one::<&AccessLevel>(eff_ent) {
-                if let Some(&level) = q.get() {
-                    conn.set_access_level(level);
-                }
+            if let Ok(mut q) = world.query_one::<&AccessLevel>(eff_ent)
+                && let Some(&level) = q.get()
+            {
+                conn.set_access_level(level);
             }
         }
 
@@ -165,33 +165,28 @@ impl CommandDispatch {
 
         let mut is_unconscious = false;
         if let Some(entity) = conn.entity() {
-            if let Ok(mut q) = world.query_one::<&oxide_core::Health>(entity) {
-                if let Some(hp) = q.get() {
-                    if hp.current <= 0 {
-                        is_unconscious = true;
-                    }
-                }
+            if let Ok(mut q) = world.query_one::<&oxide_core::Health>(entity)
+                && let Some(hp) = q.get()
+                && hp.current <= 0
+            {
+                is_unconscious = true;
             }
-            if !is_unconscious {
-                if let Ok(mut q) = world.query_one::<&oxide_core::PlayerState>(entity) {
-                    if let Some(oxide_core::PlayerState::Resting(
-                        oxide_core::RestState::Unconscious,
-                    )) = q.get()
-                    {
-                        is_unconscious = true;
-                    }
-                }
+            if !is_unconscious
+                && let Ok(mut q) = world.query_one::<&oxide_core::PlayerState>(entity)
+                && let Some(oxide_core::PlayerState::Resting(oxide_core::RestState::Unconscious)) =
+                    q.get()
+            {
+                is_unconscious = true;
             }
         }
 
         // Entity commands take precedence over player aliases so room/item
         // script interactions cannot be shadowed (gated when unconscious).
-        if !is_unconscious {
-            if let Some(entity) = conn.entity() {
-                if check_entity_command(world, entity, name, args) {
-                    return;
-                }
-            }
+        if !is_unconscious
+            && let Some(entity) = conn.entity()
+            && check_entity_command(world, entity, name, args)
+        {
+            return;
         }
 
         // Resolve player-defined aliases before consciousness checks so the
@@ -231,20 +226,19 @@ impl CommandDispatch {
 
         let dynamic_skill =
             oxide_core::with_dynamic_skills(|reg| reg.find_direct_command(&name).cloned());
-        if let Some(skill) = dynamic_skill {
-            if let Some(entity) = conn.entity() {
-                match check_command_restrictions(world, entity, None, false, &skill.restrictions) {
-                    Ok(()) => {
-                        if let Some(bridge) = oxide_core::get_scripting_bridge() {
-                            let _ =
-                                bridge.execute_script_skill(&skill.script, entity, &args, world);
-                            return;
-                        }
-                    }
-                    Err(msg) => {
-                        conn.send_line(&msg);
+        if let Some(skill) = dynamic_skill
+            && let Some(entity) = conn.entity()
+        {
+            match check_command_restrictions(world, entity, None, false, &skill.restrictions) {
+                Ok(()) => {
+                    if let Some(bridge) = oxide_core::get_scripting_bridge() {
+                        let _ = bridge.execute_script_skill(&skill.script, entity, &args, world);
                         return;
                     }
+                }
+                Err(msg) => {
+                    conn.send_line(&msg);
+                    return;
                 }
             }
         }
@@ -271,29 +265,26 @@ impl CommandDispatch {
                             .map(|ls| ls.skills.keys().cloned().collect::<Vec<_>>())
                     })
                     .unwrap_or_default();
-                if !learned_ids.is_empty() {
-                    if let Ok(skill_id) = templates.resolve_skill(&name, Some(&learned_ids)) {
-                        if let Some(skill) = templates.get_skill(&skill_id) {
-                            if skill.is_spell {
-                                conn.send_line("You must use 'cast' to cast that spell.");
-                                return;
-                            }
-                            if skill.is_passive() {
-                                conn.send_line(
-                                    "That is a passive skill and triggers automatically.",
-                                );
-                                return;
-                            }
-                            if let Some(use_cmd) = self.find("use") {
-                                let forwarded = if args.is_empty() {
-                                    skill.id.clone()
-                                } else {
-                                    format!("{} {}", skill.id, args)
-                                };
-                                (use_cmd.handler)(world, conn, "use", &forwarded, registry);
-                                return;
-                            }
-                        }
+                if !learned_ids.is_empty()
+                    && let Ok(skill_id) = templates.resolve_skill(&name, Some(&learned_ids))
+                    && let Some(skill) = templates.get_skill(&skill_id)
+                {
+                    if skill.is_spell {
+                        conn.send_line("You must use 'cast' to cast that spell.");
+                        return;
+                    }
+                    if skill.is_passive() {
+                        conn.send_line("That is a passive skill and triggers automatically.");
+                        return;
+                    }
+                    if let Some(use_cmd) = self.find("use") {
+                        let forwarded = if args.is_empty() {
+                            skill.id.clone()
+                        } else {
+                            format!("{} {}", skill.id, args)
+                        };
+                        (use_cmd.handler)(world, conn, "use", &forwarded, registry);
+                        return;
                     }
                 }
             }
@@ -487,22 +478,22 @@ pub fn check_command_restrictions(
         }
     }
 
-    if let Some(ref pred_script) = restr.script_predicate {
-        if let Some(bridge) = oxide_core::get_scripting_bridge() {
-            match bridge.evaluate_script_predicate(pred_script, actor, target_entity, world) {
-                Ok(true) => {}
-                Ok(false) => {
-                    return Err(restr
-                        .rejection_message
-                        .clone()
-                        .unwrap_or_else(|| "You cannot use that ability right now.".to_string()));
-                }
-                Err(_) => {
-                    return Err(restr
-                        .rejection_message
-                        .clone()
-                        .unwrap_or_else(|| "You cannot use that ability right now.".to_string()));
-                }
+    if let Some(ref pred_script) = restr.script_predicate
+        && let Some(bridge) = oxide_core::get_scripting_bridge()
+    {
+        match bridge.evaluate_script_predicate(pred_script, actor, target_entity, world) {
+            Ok(true) => {}
+            Ok(false) => {
+                return Err(restr
+                    .rejection_message
+                    .clone()
+                    .unwrap_or_else(|| "You cannot use that ability right now.".to_string()));
+            }
+            Err(_) => {
+                return Err(restr
+                    .rejection_message
+                    .clone()
+                    .unwrap_or_else(|| "You cannot use that ability right now.".to_string()));
             }
         }
     }
@@ -580,19 +571,19 @@ fn check_entity_command(
     // 3. Inventory / Equipment items on actor
     let mut actor_items: Vec<(oxide_core::Entity, bool)> = Vec::new();
 
-    if let Ok(mut q) = world.query_one::<&oxide_core::Equipment>(actor) {
-        if let Some(eq) = q.get() {
-            for (_, e) in &eq.slots {
-                actor_items.push((*e, true));
-            }
+    if let Ok(mut q) = world.query_one::<&oxide_core::Equipment>(actor)
+        && let Some(eq) = q.get()
+    {
+        for (_, e) in &eq.slots {
+            actor_items.push((*e, true));
         }
     }
-    if let Ok(mut q) = world.query_one::<&oxide_core::Inventory>(actor) {
-        if let Some(inv) = q.get() {
-            for item in &inv.0 {
-                if !actor_items.iter().any(|(e, _)| e == item) {
-                    actor_items.push((*item, false));
-                }
+    if let Ok(mut q) = world.query_one::<&oxide_core::Inventory>(actor)
+        && let Some(inv) = q.get()
+    {
+        for item in &inv.0 {
+            if !actor_items.iter().any(|(e, _)| e == item) {
+                actor_items.push((*item, false));
             }
         }
     }
@@ -1236,19 +1227,25 @@ mod tests {
         });
 
         assert!(dispatch.find("quit").is_some());
-        assert!(dispatch
-            .find_accessible("quit", AccessLevel::Player)
-            .is_some());
+        assert!(
+            dispatch
+                .find_accessible("quit", AccessLevel::Player)
+                .is_some()
+        );
         assert!(dispatch.find("q").is_none());
         assert!(dispatch.find("qu").is_none());
         assert!(dispatch.find("qui").is_none());
         assert!(dispatch.find_accessible("q", AccessLevel::Player).is_none());
-        assert!(dispatch
-            .find_accessible("qu", AccessLevel::Player)
-            .is_none());
-        assert!(dispatch
-            .find_accessible("qui", AccessLevel::Player)
-            .is_none());
+        assert!(
+            dispatch
+                .find_accessible("qu", AccessLevel::Player)
+                .is_none()
+        );
+        assert!(
+            dispatch
+                .find_accessible("qui", AccessLevel::Player)
+                .is_none()
+        );
     }
 
     #[test]

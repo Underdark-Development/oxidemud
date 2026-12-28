@@ -19,8 +19,8 @@ use crate::connection::{Connection, TelnetConnection};
 use crate::game_loop::spawn_game_loop;
 use crate::login::LoginFlow;
 use crate::registry::ConnectionRegistry;
-use crate::telnet::codec::TelnetReader;
 use crate::telnet::INITIAL_NEGOTIATION;
+use crate::telnet::codec::TelnetReader;
 use oxide_core::templates::TemplateRegistry;
 use oxide_core::{
     DbId, Entity, Equipment, Experience, Inventory, Level, Name, Player, Position, RoomKey, World,
@@ -201,10 +201,10 @@ pub fn spawn_hot_reload_processor(
                 if let Some(path_str) = path.to_str() {
                     if path_str.contains("/scripts/") {
                         has_scripts_change = true;
-                        if let Ok(rel) = path.strip_prefix(watcher_content_path.join("scripts")) {
-                            if let Some(rel_str) = rel.to_str() {
-                                scripts_changed_files.insert(rel_str.to_string());
-                            }
+                        if let Ok(rel) = path.strip_prefix(watcher_content_path.join("scripts"))
+                            && let Some(rel_str) = rel.to_str()
+                        {
+                            scripts_changed_files.insert(rel_str.to_string());
                         }
                     } else if path.file_name().is_some_and(|name| name == "motd.txt") {
                         motd_changed_path = Some(path);
@@ -222,14 +222,14 @@ pub fn spawn_hot_reload_processor(
                 process_path(path);
             }
 
-            if has_scripts_change {
-                if let Some(bridge) = oxide_core::scripting::get_scripting_bridge() {
-                    for rel_file in scripts_changed_files {
-                        if let Err(e) = bridge.reload_script(&rel_file) {
-                            tracing::error!("Failed to reload script {}: {}", rel_file, e);
-                        } else {
-                            tracing::info!("Script hot-reloaded successfully: {}", rel_file);
-                        }
+            if has_scripts_change
+                && let Some(bridge) = oxide_core::scripting::get_scripting_bridge()
+            {
+                for rel_file in scripts_changed_files {
+                    if let Err(e) = bridge.reload_script(&rel_file) {
+                        tracing::error!("Failed to reload script {}: {}", rel_file, e);
+                    } else {
+                        tracing::info!("Script hot-reloaded successfully: {}", rel_file);
                     }
                 }
             }
@@ -405,10 +405,10 @@ impl Server {
         let api_config = crate::config::get().api.clone();
         let api_shutdown_rx = shutdown.clone();
         tokio::spawn(async move {
-            if api_config.enabled {
-                if let Err(e) = crate::api::start_api_server(api_config, api_shutdown_rx).await {
-                    tracing::error!("REST API server error: {e}");
-                }
+            if api_config.enabled
+                && let Err(e) = crate::api::start_api_server(api_config, api_shutdown_rx).await
+            {
+                tracing::error!("REST API server error: {e}");
             }
         });
 
@@ -638,12 +638,11 @@ impl Server {
         // Cleanly save and despawn any remaining linkdead combat entities on shutdown.
         let linkdead_entities: Vec<Entity> = {
             let w = world.lock().await;
-            let ents = w
-                .query::<&oxide_core::Linkdead>()
+
+            w.query::<&oxide_core::Linkdead>()
                 .iter()
                 .map(|(ent, _)| ent)
-                .collect();
-            ents
+                .collect()
         };
         if !linkdead_entities.is_empty() {
             let mut w = world.lock().await;
@@ -762,11 +761,9 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
         let mut last_was_prompt = false;
         while let Some(mut bytes) = output_rx.recv().await {
             if bytes.starts_with(b"\x00\xFFPROMPT\x00") {
-                if last_was_prompt {
-                    if let Err(e) = writer_half.write_all(b"\r\n").await {
-                        tracing::debug!("Connection ({conn_id}) write error: {e}");
-                        break;
-                    }
+                if last_was_prompt && let Err(e) = writer_half.write_all(b"\r\n").await {
+                    tracing::debug!("Connection ({conn_id}) write error: {e}");
+                    break;
                 }
                 let prompt = bytes.split_off(9);
                 if let Err(e) = writer_half.write_all(&prompt).await {
@@ -962,10 +959,10 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
                                         world_lock = Some(world.lock().await);
                                     }
                                     if let Some(ref mut w) = world_lock {
-                                        if let Ok(mut q) = w.query_one::<&mut Player>(entity) {
-                                            if let Some(player) = q.get() {
-                                                player.screen_width = width;
-                                            }
+                                        if let Ok(mut q) = w.query_one::<&mut Player>(entity)
+                                            && let Some(player) = q.get()
+                                        {
+                                            player.screen_width = width;
                                         }
                                         let _ = w.insert(entity, (oxide_core::Dirty,));
                                     }
@@ -1074,16 +1071,13 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
                                 active_editor = Some(session);
                             }
                             crate::EditorStep::Cancel => {
-                                if !conn.is_in_preview() && !conn.is_disconnected() {
-                                    if let Some(entity) = conn.entity() {
-                                        let world_lock = world.lock().await;
-                                        let reg = registry.lock().await;
-                                        crate::prompt::send_player_prompt(
-                                            &world_lock,
-                                            entity,
-                                            &reg,
-                                        );
-                                    }
+                                if !conn.is_in_preview()
+                                    && !conn.is_disconnected()
+                                    && let Some(entity) = conn.entity()
+                                {
+                                    let world_lock = world.lock().await;
+                                    let reg = registry.lock().await;
+                                    crate::prompt::send_player_prompt(&world_lock, entity, &reg);
                                 }
                             }
                             crate::EditorStep::Save {
@@ -1103,16 +1097,13 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
                                     Ok(msg) => conn.send_line(&msg),
                                     Err(e) => conn.send_line(&format!("Error: {e}")),
                                 }
-                                if !conn.is_in_preview() && !conn.is_disconnected() {
-                                    if let Some(entity) = conn.entity() {
-                                        let world_lock = world.lock().await;
-                                        let reg = registry.lock().await;
-                                        crate::prompt::send_player_prompt(
-                                            &world_lock,
-                                            entity,
-                                            &reg,
-                                        );
-                                    }
+                                if !conn.is_in_preview()
+                                    && !conn.is_disconnected()
+                                    && let Some(entity) = conn.entity()
+                                {
+                                    let world_lock = world.lock().await;
+                                    let reg = registry.lock().await;
+                                    crate::prompt::send_player_prompt(&world_lock, entity, &reg);
                                 }
                             }
                         }
@@ -1134,10 +1125,10 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
                     } else {
                         let mut world_lock = world.lock().await;
                         let mut reg = registry.lock().await;
-                        if let Some(ent) = conn.entity() {
-                            if let Some(orig) = reg.take_rebind(ent) {
-                                conn.set_entity(orig);
-                            }
+                        if let Some(ent) = conn.entity()
+                            && let Some(orig) = reg.take_rebind(ent)
+                        {
+                            conn.set_entity(orig);
                         }
                         commands.execute(&mut world_lock, &mut conn, &rewritten, &reg);
                         crate::flush_pending_messages(&world_lock, &reg);
@@ -1266,12 +1257,13 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
                         continue;
                     }
 
-                    if !conn.is_in_preview() && !conn.is_disconnected() {
-                        if let Some(entity) = conn.entity() {
-                            let world_lock = world.lock().await;
-                            let reg = registry.lock().await;
-                            crate::prompt::send_player_prompt(&world_lock, entity, &reg);
-                        }
+                    if !conn.is_in_preview()
+                        && !conn.is_disconnected()
+                        && let Some(entity) = conn.entity()
+                    {
+                        let world_lock = world.lock().await;
+                        let reg = registry.lock().await;
+                        crate::prompt::send_player_prompt(&world_lock, entity, &reg);
                     }
                 } else {
                     let db_clone = db.clone();
@@ -1313,20 +1305,20 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
                             );
 
                             if !naws_received {
-                                if let Ok(mut q) = w.query_one::<&Player>(entity) {
-                                    if let Some(player) = q.get() {
-                                        conn.set_screen_width(player.screen_width);
-                                    }
+                                if let Ok(mut q) = w.query_one::<&Player>(entity)
+                                    && let Some(player) = q.get()
+                                {
+                                    conn.set_screen_width(player.screen_width);
                                 }
-                            } else if let Ok(mut q) = w.query_one::<&mut Player>(entity) {
-                                if let Some(player) = q.get() {
-                                    player.screen_width = conn.screen_width();
-                                }
+                            } else if let Ok(mut q) = w.query_one::<&mut Player>(entity)
+                                && let Some(player) = q.get()
+                            {
+                                player.screen_width = conn.screen_width();
                             }
-                            if let Ok(mut q) = w.query_one::<&oxide_core::AccessLevel>(entity) {
-                                if let Some(&level) = q.get() {
-                                    conn.set_access_level(level);
-                                }
+                            if let Ok(mut q) = w.query_one::<&oxide_core::AccessLevel>(entity)
+                                && let Some(&level) = q.get()
+                            {
+                                conn.set_access_level(level);
                             }
                             if let Some(tx) = conn.output_sender() {
                                 reg.register(entity, tx);
@@ -1587,7 +1579,7 @@ pub(crate) async fn despawn_saved_player_entity(
     reg.unregister(entity);
 
     if let Some(room) = room {
-        use oxide_core::format::{conventions, RichText, Segment};
+        use oxide_core::format::{RichText, Segment, conventions};
         let mut msg = RichText::new();
         msg.push(conventions::player_name_segment(name.as_str()));
         msg.push(Segment::new(departure_suffix));
@@ -1609,32 +1601,29 @@ pub(crate) async fn despawn_saved_player_entity(
                 "Connection ({reason_tag}) disconnect: failed to save player progress: {e}"
             );
         }
-        if let (Some(db_id), Some(room_ent)) = (db_id_opt, room) {
-            if let Some(room_key) = w
+        if let (Some(db_id), Some(room_ent)) = (db_id_opt, room)
+            && let Some(room_key) = w
                 .query_one::<&RoomKey>(room_ent)
                 .ok()
                 .and_then(|mut q| q.get().map(|sk| sk.0.clone()))
+        {
+            if let Err(e) =
+                oxide_data::update_character_current_room_key(db_guard.conn(), db_id.0, &room_key)
             {
-                if let Err(e) = oxide_data::update_character_current_room_key(
-                    db_guard.conn(),
-                    db_id.0,
-                    &room_key,
-                ) {
-                    tracing::error!(
-                        reason_tag,
-                        db_id = db_id.0,
-                        error = %e,
-                        "Failed to update character current_room_key on disconnect"
-                    );
-                }
-                if let Err(e) = oxide_data::update_character_last_seen(db_guard.conn(), db_id.0) {
-                    tracing::error!(
-                        reason_tag,
-                        db_id = db_id.0,
-                        error = %e,
-                        "Failed to update character last_seen on disconnect"
-                    );
-                }
+                tracing::error!(
+                    reason_tag,
+                    db_id = db_id.0,
+                    error = %e,
+                    "Failed to update character current_room_key on disconnect"
+                );
+            }
+            if let Err(e) = oxide_data::update_character_last_seen(db_guard.conn(), db_id.0) {
+                tracing::error!(
+                    reason_tag,
+                    db_id = db_id.0,
+                    error = %e,
+                    "Failed to update character last_seen on disconnect"
+                );
             }
         }
     }
@@ -1644,23 +1633,23 @@ pub(crate) async fn despawn_saved_player_entity(
     let mut visited_items = std::collections::HashSet::new();
     let mut frontier: Vec<(Entity, usize)> = Vec::new();
 
-    if let Ok(mut q) = w.query_one::<&Inventory>(entity) {
-        if let Some(inv) = q.get() {
-            for &item in &inv.0 {
-                if visited_items.insert(item) {
-                    items_to_despawn.push(item);
-                    frontier.push((item, 0));
-                }
+    if let Ok(mut q) = w.query_one::<&Inventory>(entity)
+        && let Some(inv) = q.get()
+    {
+        for &item in &inv.0 {
+            if visited_items.insert(item) {
+                items_to_despawn.push(item);
+                frontier.push((item, 0));
             }
         }
     }
-    if let Ok(mut q) = w.query_one::<&Equipment>(entity) {
-        if let Some(eq) = q.get() {
-            for &(_, item) in &eq.slots {
-                if visited_items.insert(item) {
-                    items_to_despawn.push(item);
-                    frontier.push((item, 0));
-                }
+    if let Ok(mut q) = w.query_one::<&Equipment>(entity)
+        && let Some(eq) = q.get()
+    {
+        for &(_, item) in &eq.slots {
+            if visited_items.insert(item) {
+                items_to_despawn.push(item);
+                frontier.push((item, 0));
             }
         }
     }
@@ -1668,13 +1657,13 @@ pub(crate) async fn despawn_saved_player_entity(
         if depth >= 8 {
             continue;
         }
-        if let Ok(mut q) = w.query_one::<&oxide_core::ItemContainer>(cont_ent) {
-            if let Some(cont) = q.get() {
-                for &child in &cont.contents {
-                    if visited_items.insert(child) {
-                        items_to_despawn.push(child);
-                        frontier.push((child, depth + 1));
-                    }
+        if let Ok(mut q) = w.query_one::<&oxide_core::ItemContainer>(cont_ent)
+            && let Some(cont) = q.get()
+        {
+            for &child in &cont.contents {
+                if visited_items.insert(child) {
+                    items_to_despawn.push(child);
+                    frontier.push((child, depth + 1));
                 }
             }
         }
@@ -1753,41 +1742,39 @@ async fn teardown_playing_entity(
             .ok()
             .and_then(|mut q| q.get().cloned())
             .is_some_and(|cs| cs.is_in_combat());
-        if in_combat {
-            if let Some(db_id) = db_id_opt {
-                let account_id = w
-                    .query_one::<&Player>(entity)
-                    .ok()
-                    .and_then(|mut q| q.get().map(|p| p.account_id))
-                    .unwrap_or(0);
-                let name = oxide_core::get_name(&w, entity)
-                    .map(|n| n.0)
-                    .unwrap_or_else(|| "Someone".to_string());
-                let room = oxide_core::get_pos_room(&w, entity);
-                reg.unregister(entity);
-                let _ = w.insert(
+        if in_combat && let Some(db_id) = db_id_opt {
+            let account_id = w
+                .query_one::<&Player>(entity)
+                .ok()
+                .and_then(|mut q| q.get().map(|p| p.account_id))
+                .unwrap_or(0);
+            let name = oxide_core::get_name(&w, entity)
+                .map(|n| n.0)
+                .unwrap_or_else(|| "Someone".to_string());
+            let room = oxide_core::get_pos_room(&w, entity);
+            reg.unregister(entity);
+            let _ = w.insert(
+                entity,
+                (oxide_core::Linkdead {
+                    db_id: db_id.0,
+                    account_id,
+                    disconnected_at: Instant::now(),
+                    combat_ended_at: None,
+                },),
+            );
+            if let Some(room) = room {
+                reg.broadcast_to_room_perceived(
+                    &w,
+                    room,
                     entity,
-                    (oxide_core::Linkdead {
-                        db_id: db_id.0,
-                        account_id,
-                        disconnected_at: Instant::now(),
-                        combat_ended_at: None,
-                    },),
+                    false,
+                    &format!("{name} has lost their link.\r\n"),
+                    Some("Someone has lost their link.\r\n"),
                 );
-                if let Some(room) = room {
-                    reg.broadcast_to_room_perceived(
-                        &w,
-                        room,
-                        entity,
-                        false,
-                        &format!("{name} has lost their link.\r\n"),
-                        Some("Someone has lost their link.\r\n"),
-                    );
-                }
-                tracing::info!("Player '{name}' ({conn_id}) went linkdead in combat");
-                conn.clear_entity();
-                return;
             }
+            tracing::info!("Player '{name}' ({conn_id}) went linkdead in combat");
+            conn.clear_entity();
+            return;
         }
     }
 
@@ -2106,84 +2093,84 @@ pub fn award_xp(world: &mut World, entity: Entity) -> Vec<String> {
         };
 
         // Update components
-        if let Ok(mut q) = world.query_one::<&mut oxide_core::Health>(entity) {
-            if let Some(health) = q.get() {
-                health.max += hp_gain;
-                if rules.progression.full_heal_on_level_up {
-                    health.current = health.max;
-                }
+        if let Ok(mut q) = world.query_one::<&mut oxide_core::Health>(entity)
+            && let Some(health) = q.get()
+        {
+            health.max += hp_gain;
+            if rules.progression.full_heal_on_level_up {
+                health.current = health.max;
             }
         }
 
-        if let Ok(mut q) = world.query_one::<&mut oxide_core::Level>(entity) {
-            if let Some(level) = q.get() {
-                level.0 = new_level;
-            }
+        if let Ok(mut q) = world.query_one::<&mut oxide_core::Level>(entity)
+            && let Some(level) = q.get()
+        {
+            level.0 = new_level;
         }
 
-        if let Ok(mut q) = world.query_one::<&mut oxide_core::Experience>(entity) {
-            if let Some(xp) = q.get() {
-                xp.0 = excess;
-            }
+        if let Ok(mut q) = world.query_one::<&mut oxide_core::Experience>(entity)
+            && let Some(xp) = q.get()
+        {
+            xp.0 = excess;
         }
 
         let mut mana_gain_msg = 0u16;
-        if let Ok(mut q) = world.query_one::<&mut oxide_core::Mana>(entity) {
-            if let Some(mana) = q.get() {
-                if accumulative {
-                    let g = roll_level_resource_gain(
-                        class_tpl.as_ref().and_then(|c| c.mana_gain_min),
-                        class_tpl.as_ref().and_then(|c| c.mana_gain_max),
-                        rules.regen.mana_per_level,
-                        int_mod.max(wis_mod).max(0),
-                        0,
-                    );
-                    mana.max = mana.max.saturating_add(g);
-                    mana_gain_msg = g;
-                    if rules.progression.full_heal_on_level_up {
-                        mana.current = mana.max;
-                    } else {
-                        mana.current = mana.current.min(mana.max);
-                    }
+        if let Ok(mut q) = world.query_one::<&mut oxide_core::Mana>(entity)
+            && let Some(mana) = q.get()
+        {
+            if accumulative {
+                let g = roll_level_resource_gain(
+                    class_tpl.as_ref().and_then(|c| c.mana_gain_min),
+                    class_tpl.as_ref().and_then(|c| c.mana_gain_max),
+                    rules.regen.mana_per_level,
+                    int_mod.max(wis_mod).max(0),
+                    0,
+                );
+                mana.max = mana.max.saturating_add(g);
+                mana_gain_msg = g;
+                if rules.progression.full_heal_on_level_up {
+                    mana.current = mana.max;
                 } else {
-                    let formula_mana = oxide_core::Mana::from_formula(
-                        new_level as u16,
-                        attrs.intelligence as u16,
-                        attrs.wisdom as u16,
-                    );
-                    mana.max = formula_mana.max;
                     mana.current = mana.current.min(mana.max);
                 }
+            } else {
+                let formula_mana = oxide_core::Mana::from_formula(
+                    new_level as u16,
+                    attrs.intelligence as u16,
+                    attrs.wisdom as u16,
+                );
+                mana.max = formula_mana.max;
+                mana.current = mana.current.min(mana.max);
             }
         }
 
         let mut stam_gain_msg = 0u16;
-        if let Ok(mut q) = world.query_one::<&mut oxide_core::Stamina>(entity) {
-            if let Some(stamina) = q.get() {
-                if accumulative {
-                    let g = roll_level_resource_gain(
-                        class_tpl.as_ref().and_then(|c| c.stamina_gain_min),
-                        class_tpl.as_ref().and_then(|c| c.stamina_gain_max),
-                        rules.regen.stamina_per_level,
-                        str_mod.max(dex_mod).max(0),
-                        1,
-                    );
-                    stamina.max = stamina.max.saturating_add(g);
-                    stam_gain_msg = g;
-                    if rules.progression.full_heal_on_level_up {
-                        stamina.current = stamina.max;
-                    } else {
-                        stamina.current = stamina.current.min(stamina.max);
-                    }
+        if let Ok(mut q) = world.query_one::<&mut oxide_core::Stamina>(entity)
+            && let Some(stamina) = q.get()
+        {
+            if accumulative {
+                let g = roll_level_resource_gain(
+                    class_tpl.as_ref().and_then(|c| c.stamina_gain_min),
+                    class_tpl.as_ref().and_then(|c| c.stamina_gain_max),
+                    rules.regen.stamina_per_level,
+                    str_mod.max(dex_mod).max(0),
+                    1,
+                );
+                stamina.max = stamina.max.saturating_add(g);
+                stam_gain_msg = g;
+                if rules.progression.full_heal_on_level_up {
+                    stamina.current = stamina.max;
                 } else {
-                    let formula_stamina = oxide_core::Stamina::from_formula(
-                        new_level as u16,
-                        attrs.strength as u16,
-                        attrs.dexterity as u16,
-                    );
-                    stamina.max = formula_stamina.max;
                     stamina.current = stamina.current.min(stamina.max);
                 }
+            } else {
+                let formula_stamina = oxide_core::Stamina::from_formula(
+                    new_level as u16,
+                    attrs.strength as u16,
+                    attrs.dexterity as u16,
+                );
+                stamina.max = formula_stamina.max;
+                stamina.current = stamina.current.min(stamina.max);
             }
         }
 
@@ -2230,10 +2217,10 @@ pub fn award_xp(world: &mut World, entity: Entity) -> Vec<String> {
         // Grant practice points on level-up: (base + WIS_mod + INT_mod).max(min)
         let practice_gain = (rules.progression.practice_points_base + wis_mod + int_mod)
             .max(rules.progression.practice_points_min as i32) as u32;
-        if let Ok(mut q) = world.query_one::<&mut oxide_core::PracticePoints>(entity) {
-            if let Some(pp) = q.get() {
-                pp.0 = pp.0.saturating_add(practice_gain);
-            }
+        if let Ok(mut q) = world.query_one::<&mut oxide_core::PracticePoints>(entity)
+            && let Some(pp) = q.get()
+        {
+            pp.0 = pp.0.saturating_add(practice_gain);
         }
 
         let train_gain = if rules.progression.separate_train_pool {
@@ -2243,11 +2230,11 @@ pub fn award_xp(world: &mut World, entity: Entity) -> Vec<String> {
         };
         if train_gain > 0 {
             let mut updated_tp = false;
-            if let Ok(mut q) = world.query_one::<&mut oxide_core::TrainPoints>(entity) {
-                if let Some(tp) = q.get() {
-                    tp.0 = tp.0.saturating_add(train_gain);
-                    updated_tp = true;
-                }
+            if let Ok(mut q) = world.query_one::<&mut oxide_core::TrainPoints>(entity)
+                && let Some(tp) = q.get()
+            {
+                tp.0 = tp.0.saturating_add(train_gain);
+                updated_tp = true;
             }
             if !updated_tp {
                 let _ = world.insert(entity, (oxide_core::TrainPoints(train_gain),));
@@ -2255,55 +2242,50 @@ pub fn award_xp(world: &mut World, entity: Entity) -> Vec<String> {
         }
 
         // Persist to DB
-        if let Some(conn_db) = conn_db {
-            if let Ok(mut q) = world.query_one::<&oxide_core::DbId>(entity) {
-                if let Some(db_id) = q.get() {
-                    if let Err(e) =
-                        oxide_data::save_level_component(conn_db, db_id.0, new_level as i64)
-                    {
-                        tracing::error!(
-                            db_id = db_id.0,
-                            new_level,
-                            error = %e,
-                            "Failed to persist level-up level component"
-                        );
-                    }
-                    if let Err(e) =
-                        oxide_data::save_experience_component(conn_db, db_id.0, excess as i64)
-                    {
-                        tracing::error!(
-                            db_id = db_id.0,
-                            excess,
-                            error = %e,
-                            "Failed to persist level-up experience component"
-                        );
-                    }
-                    if let Ok(mut mq) = world.query_one::<&oxide_core::Mana>(entity) {
-                        if let Some(mana) = mq.get() {
-                            let _ = oxide_data::save_mana_component(
-                                conn_db,
-                                db_id.0,
-                                mana.current as i32,
-                                Some(mana.max as i32),
-                            );
-                        }
-                    }
-                    if let Ok(mut sq) = world.query_one::<&oxide_core::Stamina>(entity) {
-                        if let Some(stam) = sq.get() {
-                            let _ = oxide_data::save_stamina_component(
-                                conn_db,
-                                db_id.0,
-                                stam.current as i32,
-                                Some(stam.max as i32),
-                            );
-                        }
-                    }
-                    if let Ok(mut tq) = world.query_one::<&oxide_core::TrainPoints>(entity) {
-                        if let Some(tp) = tq.get() {
-                            let _ = oxide_data::save_train_points(conn_db, db_id.0, tp.0 as i64);
-                        }
-                    }
-                }
+        if let Some(conn_db) = conn_db
+            && let Ok(mut q) = world.query_one::<&oxide_core::DbId>(entity)
+            && let Some(db_id) = q.get()
+        {
+            if let Err(e) = oxide_data::save_level_component(conn_db, db_id.0, new_level as i64) {
+                tracing::error!(
+                    db_id = db_id.0,
+                    new_level,
+                    error = %e,
+                    "Failed to persist level-up level component"
+                );
+            }
+            if let Err(e) = oxide_data::save_experience_component(conn_db, db_id.0, excess as i64) {
+                tracing::error!(
+                    db_id = db_id.0,
+                    excess,
+                    error = %e,
+                    "Failed to persist level-up experience component"
+                );
+            }
+            if let Ok(mut mq) = world.query_one::<&oxide_core::Mana>(entity)
+                && let Some(mana) = mq.get()
+            {
+                let _ = oxide_data::save_mana_component(
+                    conn_db,
+                    db_id.0,
+                    mana.current as i32,
+                    Some(mana.max as i32),
+                );
+            }
+            if let Ok(mut sq) = world.query_one::<&oxide_core::Stamina>(entity)
+                && let Some(stam) = sq.get()
+            {
+                let _ = oxide_data::save_stamina_component(
+                    conn_db,
+                    db_id.0,
+                    stam.current as i32,
+                    Some(stam.max as i32),
+                );
+            }
+            if let Ok(mut tq) = world.query_one::<&oxide_core::TrainPoints>(entity)
+                && let Some(tp) = tq.get()
+            {
+                let _ = oxide_data::save_train_points(conn_db, db_id.0, tp.0 as i64);
             }
         }
 
@@ -2329,12 +2311,11 @@ pub fn award_xp(world: &mut World, entity: Entity) -> Vec<String> {
     }
 
     if !messages.is_empty() {
-        if rules.progression.full_heal_on_level_up {
-            if let Ok(mut q) = world.query_one::<&mut oxide_core::Health>(entity) {
-                if let Some(health) = q.get() {
-                    health.current = health.max; // Ensure full heal
-                }
-            }
+        if rules.progression.full_heal_on_level_up
+            && let Ok(mut q) = world.query_one::<&mut oxide_core::Health>(entity)
+            && let Some(health) = q.get()
+        {
+            health.current = health.max; // Ensure full heal
         }
 
         // Re-apply passives on level-up
@@ -2376,12 +2357,11 @@ fn get_hit_die(world: &World, entity: Entity) -> i32 {
         .ok()
         .and_then(|mut q| q.get().map(|c| c.0.clone()));
 
-    if let Some(c_id) = class_id {
-        if let Some(t) = get_templates() {
-            if let Some(class_template) = t.get_class(&c_id) {
-                return class_template.hit_die as i32;
-            }
-        }
+    if let Some(c_id) = class_id
+        && let Some(t) = get_templates()
+        && let Some(class_template) = t.get_class(&c_id)
+    {
+        return class_template.hit_die as i32;
     }
     8
 }
@@ -2394,13 +2374,13 @@ fn get_hit_die(world: &World, entity: Entity) -> i32 {
 pub fn load_motd(path: Option<&Path>) {
     let lock = MOTD.get_or_init(|| std::sync::RwLock::new(None));
     if let Ok(mut writer) = lock.write() {
-        if let Some(path) = path {
-            if let Ok(text) = fs::read_to_string(path) {
-                let trimmed = text.trim().to_string();
-                if !trimmed.is_empty() {
-                    *writer = Some(trimmed);
-                    return;
-                }
+        if let Some(path) = path
+            && let Ok(text) = fs::read_to_string(path)
+        {
+            let trimmed = text.trim().to_string();
+            if !trimmed.is_empty() {
+                *writer = Some(trimmed);
+                return;
             }
         }
         *writer = None;
@@ -2422,13 +2402,13 @@ pub fn get_motd() -> Option<String> {
 pub fn load_banner(path: Option<&Path>) {
     let lock = BANNER.get_or_init(|| std::sync::RwLock::new(None));
     if let Ok(mut writer) = lock.write() {
-        if let Some(path) = path {
-            if let Ok(text) = fs::read_to_string(path) {
-                let trimmed = text.trim_end().to_string();
-                if !trimmed.is_empty() {
-                    *writer = Some(trimmed);
-                    return;
-                }
+        if let Some(path) = path
+            && let Ok(text) = fs::read_to_string(path)
+        {
+            let trimmed = text.trim_end().to_string();
+            if !trimmed.is_empty() {
+                *writer = Some(trimmed);
+                return;
             }
         }
         *writer = None;
@@ -2572,26 +2552,23 @@ pub fn reconcile_hot_safe_world(world: &mut World, new_reg: &TemplateRegistry) -
             let f_bits = room_flag_bits(&room_tpl.flags);
             if let Some(&ent) = live_room_map.get(&key) {
                 let mut changed = false;
-                if let Ok(mut q) = world.query_one::<&mut oxide_core::Room>(ent) {
-                    if let Some(r) = q.get() {
-                        if r.name != room_tpl.name
-                            || r.description != room_tpl.description
-                            || r.script != room_tpl.script
-                        {
-                            r.name = room_tpl.name.clone();
-                            r.description = room_tpl.description.clone();
-                            r.script = room_tpl.script.clone();
-                            changed = true;
-                        }
-                    }
+                if let Ok(mut q) = world.query_one::<&mut oxide_core::Room>(ent)
+                    && let Some(r) = q.get()
+                    && (r.name != room_tpl.name
+                        || r.description != room_tpl.description
+                        || r.script != room_tpl.script)
+                {
+                    r.name = room_tpl.name.clone();
+                    r.description = room_tpl.description.clone();
+                    r.script = room_tpl.script.clone();
+                    changed = true;
                 }
-                if let Ok(mut q) = world.query_one::<&mut oxide_core::RoomFlags>(ent) {
-                    if let Some(rf) = q.get() {
-                        if rf.0 != f_bits {
-                            rf.0 = f_bits;
-                            changed = true;
-                        }
-                    }
+                if let Ok(mut q) = world.query_one::<&mut oxide_core::RoomFlags>(ent)
+                    && let Some(rf) = q.get()
+                    && rf.0 != f_bits
+                {
+                    rf.0 = f_bits;
+                    changed = true;
                 }
                 let _ = world.insert(
                     ent,
@@ -2749,12 +2726,11 @@ pub fn resolve_or_seed_multiclass(
     world: &World,
     player: Entity,
 ) -> Option<oxide_core::MultiClassInfo> {
-    if let Ok(mut q) = world.query_one::<&oxide_core::MultiClassInfo>(player) {
-        if let Some(mc) = q.get() {
-            if !mc.classes.is_empty() {
-                return Some(mc.clone());
-            }
-        }
+    if let Ok(mut q) = world.query_one::<&oxide_core::MultiClassInfo>(player)
+        && let Some(mc) = q.get()
+        && !mc.classes.is_empty()
+    {
+        return Some(mc.clone());
     }
 
     let class_id = world
@@ -2814,19 +2790,19 @@ pub fn apply_class_progression(
     let con_mod = (attrs.constitution as i32 - 10) / 2;
     let hp_gain = (class_template.hit_die as i32 + con_mod).max(1);
 
-    if let Ok(mut q) = world.query_one::<&mut oxide_core::Health>(player) {
-        if let Some(health) = q.get() {
-            health.max += hp_gain;
-            if rules.progression.full_heal_on_level_up {
-                health.current = health.max;
-            }
+    if let Ok(mut q) = world.query_one::<&mut oxide_core::Health>(player)
+        && let Some(health) = q.get()
+    {
+        health.max += hp_gain;
+        if rules.progression.full_heal_on_level_up {
+            health.current = health.max;
         }
     }
 
-    if let Ok(mut q) = world.query_one::<&mut Level>(player) {
-        if let Some(level) = q.get() {
-            level.0 = next_level;
-        }
+    if let Ok(mut q) = world.query_one::<&mut Level>(player)
+        && let Some(level) = q.get()
+    {
+        level.0 = next_level;
     }
 
     let formula_mana = oxide_core::Mana::from_formula(
@@ -2835,12 +2811,12 @@ pub fn apply_class_progression(
         attrs.wisdom as u16,
     );
     let mut updated_mana = false;
-    if let Ok(mut q) = world.query_one::<&mut oxide_core::Mana>(player) {
-        if let Some(mana) = q.get() {
-            mana.max = formula_mana.max;
-            mana.current = mana.max;
-            updated_mana = true;
-        }
+    if let Ok(mut q) = world.query_one::<&mut oxide_core::Mana>(player)
+        && let Some(mana) = q.get()
+    {
+        mana.max = formula_mana.max;
+        mana.current = mana.max;
+        updated_mana = true;
     }
     if !updated_mana {
         let _ = world.insert(player, (formula_mana,));
@@ -2852,12 +2828,12 @@ pub fn apply_class_progression(
         attrs.dexterity as u16,
     );
     let mut updated_stamina = false;
-    if let Ok(mut q) = world.query_one::<&mut oxide_core::Stamina>(player) {
-        if let Some(stamina) = q.get() {
-            stamina.max = formula_stamina.max;
-            stamina.current = stamina.max;
-            updated_stamina = true;
-        }
+    if let Ok(mut q) = world.query_one::<&mut oxide_core::Stamina>(player)
+        && let Some(stamina) = q.get()
+    {
+        stamina.max = formula_stamina.max;
+        stamina.current = stamina.max;
+        updated_stamina = true;
     }
     if !updated_stamina {
         let _ = world.insert(player, (formula_stamina,));
@@ -2868,11 +2844,11 @@ pub fn apply_class_progression(
     let practice_gain = (rules.progression.practice_points_base + wis_mod + int_mod)
         .max(rules.progression.practice_points_min as i32) as u32;
     let mut updated_pp = false;
-    if let Ok(mut q) = world.query_one::<&mut oxide_core::PracticePoints>(player) {
-        if let Some(pp) = q.get() {
-            pp.0 = pp.0.saturating_add(practice_gain);
-            updated_pp = true;
-        }
+    if let Ok(mut q) = world.query_one::<&mut oxide_core::PracticePoints>(player)
+        && let Some(pp) = q.get()
+    {
+        pp.0 = pp.0.saturating_add(practice_gain);
+        updated_pp = true;
     }
     if !updated_pp {
         let _ = world.insert(player, (oxide_core::PracticePoints(practice_gain),));
@@ -2880,11 +2856,11 @@ pub fn apply_class_progression(
     if rules.progression.separate_train_pool && rules.progression.train_points_per_level > 0 {
         let train_gain = rules.progression.train_points_per_level;
         let mut updated_tp = false;
-        if let Ok(mut q) = world.query_one::<&mut oxide_core::TrainPoints>(player) {
-            if let Some(tp) = q.get() {
-                tp.0 = tp.0.saturating_add(train_gain);
-                updated_tp = true;
-            }
+        if let Ok(mut q) = world.query_one::<&mut oxide_core::TrainPoints>(player)
+            && let Some(tp) = q.get()
+        {
+            tp.0 = tp.0.saturating_add(train_gain);
+            updated_tp = true;
         }
         if !updated_tp {
             let _ = world.insert(player, (oxide_core::TrainPoints(train_gain),));
@@ -2937,28 +2913,22 @@ pub fn apply_class_progression(
 
     let db = DB.get().and_then(|d| d.try_lock().ok());
     let conn_db = db.as_ref().map(|g| g.conn());
-    if let Some(conn_db) = conn_db {
-        if let Ok(mut q) = world.query_one::<&DbId>(player) {
-            if let Some(db_id) = q.get() {
-                let _ = oxide_data::save_level_component(conn_db, db_id.0, next_level as i64);
-            }
-        }
+    if let Some(conn_db) = conn_db
+        && let Ok(mut q) = world.query_one::<&DbId>(player)
+        && let Some(db_id) = q.get()
+    {
+        let _ = oxide_data::save_level_component(conn_db, db_id.0, next_level as i64);
     }
 
-    if let Ok(mut q) = world.query_one::<&mut Experience>(player) {
-        if let Some(xp_comp) = q.get() {
-            xp_comp.0 = xp.saturating_sub(threshold);
-            if let Some(conn_db) = conn_db {
-                if let Ok(mut q_db) = world.query_one::<&DbId>(player) {
-                    if let Some(db_id) = q_db.get() {
-                        let _ = oxide_data::save_experience_component(
-                            conn_db,
-                            db_id.0,
-                            xp_comp.0 as i64,
-                        );
-                    }
-                }
-            }
+    if let Ok(mut q) = world.query_one::<&mut Experience>(player)
+        && let Some(xp_comp) = q.get()
+    {
+        xp_comp.0 = xp.saturating_sub(threshold);
+        if let Some(conn_db) = conn_db
+            && let Ok(mut q_db) = world.query_one::<&DbId>(player)
+            && let Some(db_id) = q_db.get()
+        {
+            let _ = oxide_data::save_experience_component(conn_db, db_id.0, xp_comp.0 as i64);
         }
     }
 

@@ -366,12 +366,11 @@ impl LiveDashboardScreen {
             return;
         }
         if desc.starts_with("Character Sheet for ") {
-            if let Some(ref current_p) = self.character_inspector.player {
-                if let Some(name) = val.get("name").and_then(|v| v.as_str()) {
-                    if !name.eq_ignore_ascii_case(&current_p.name) {
-                        return;
-                    }
-                }
+            if let Some(ref current_p) = self.character_inspector.player
+                && let Some(name) = val.get("name").and_then(|v| v.as_str())
+                && !name.eq_ignore_ascii_case(&current_p.name)
+            {
+                return;
             }
             self.character_inspector.xp = val.get("experience").and_then(|v| v.as_u64());
             self.character_inspector.alignment = val
@@ -407,12 +406,11 @@ impl LiveDashboardScreen {
             return;
         }
         if desc.starts_with("Character Stats for") || val.get("health").is_some() {
-            if let Some(ref current_p) = self.character_inspector.player {
-                if let Some(target) = val.get("target").and_then(|t| t.as_str()) {
-                    if !target.eq_ignore_ascii_case(&current_p.name) {
-                        return;
-                    }
-                }
+            if let Some(ref current_p) = self.character_inspector.player
+                && let Some(target) = val.get("target").and_then(|t| t.as_str())
+                && !target.eq_ignore_ascii_case(&current_p.name)
+            {
+                return;
             }
 
             self.character_inspector.loading = false;
@@ -451,16 +449,15 @@ impl LiveDashboardScreen {
                 || desc.starts_with("Advance ")
                 || desc.starts_with("Teleport ")
                 || desc.starts_with("Force command on "))
+            && let Some(ref p) = self.character_inspector.player
         {
-            if let Some(ref p) = self.character_inspector.player {
-                let name = p.name.clone();
-                self.character_inspector.loading = true;
-                self.action = ScreenAction::RpcCall {
-                    method: "imm.stat".into(),
-                    params: serde_json::json!({ "target_name": name }),
-                    description: format!("Character Stats for {name}"),
-                };
-            }
+            let name = p.name.clone();
+            self.character_inspector.loading = true;
+            self.action = ScreenAction::RpcCall {
+                method: "imm.stat".into(),
+                params: serde_json::json!({ "target_name": name }),
+                description: format!("Character Stats for {name}"),
+            };
         }
     }
 
@@ -603,16 +600,14 @@ impl LiveDashboardScreen {
         }
 
         // Keep open Character Inspector synced with live player state.
-        if self.character_inspector.is_open {
-            if let Some(ref current_p) = self.character_inspector.player {
-                if let Some(live_p) = telemetry
-                    .players
-                    .iter()
-                    .find(|p| p.name.eq_ignore_ascii_case(&current_p.name))
-                {
-                    self.character_inspector.player = Some(live_p.clone());
-                }
-            }
+        if self.character_inspector.is_open
+            && let Some(ref current_p) = self.character_inspector.player
+            && let Some(live_p) = telemetry
+                .players
+                .iter()
+                .find(|p| p.name.eq_ignore_ascii_case(&current_p.name))
+        {
+            self.character_inspector.player = Some(live_p.clone());
         }
 
         self.telemetry = Some(telemetry);
@@ -665,11 +660,7 @@ impl LiveDashboardScreen {
                         .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())),
                     _ => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
                 };
-                if asc {
-                    cmp
-                } else {
-                    cmp.reverse()
-                }
+                if asc { cmp } else { cmp.reverse() }
             });
 
             if let Some(name) = selected_name {
@@ -700,19 +691,17 @@ impl LiveDashboardScreen {
         let mut tls = self.connect_dialog.tls;
         let mut url = None;
 
-        if host.starts_with("ws://")
+        if (host.starts_with("ws://")
             || host.starts_with("wss://")
             || host.starts_with("http://")
-            || host.starts_with("https://")
-        {
-            if let Some((parsed_host, parsed_port, parsed_tls)) =
+            || host.starts_with("https://"))
+            && let Some((parsed_host, parsed_port, parsed_tls)) =
                 crate::network::parse_host_port_from_url(&host)
-            {
-                url = Some(host.clone());
-                host = parsed_host;
-                port = parsed_port;
-                tls = parsed_tls;
-            }
+        {
+            url = Some(host.clone());
+            host = parsed_host;
+            port = parsed_port;
+            tls = parsed_tls;
         }
 
         let api_key = if self.connect_dialog.api_key.trim().is_empty() {

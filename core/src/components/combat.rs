@@ -2,8 +2,8 @@ use std::collections::HashMap;
 use std::str::FromStr;
 use std::time::Duration;
 
-use crate::dice::DiceRoll;
 use crate::Entity;
+use crate::dice::DiceRoll;
 
 #[derive(Debug, Clone)]
 pub struct Health {

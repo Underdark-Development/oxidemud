@@ -27,11 +27,11 @@ pub fn register(engine: &mut Engine) {
         |entity: Entity, skill_id: String, secs: i64| {
             let clamped = clamp_secs(secs);
             with_current_world(|w| {
-                if let Ok(mut q) = w.query_one::<&mut oxide_core::SkillCooldowns>(entity) {
-                    if let Some(cd) = q.get() {
-                        cd.set_cooldown(skill_id, clamped);
-                        return;
-                    }
+                if let Ok(mut q) = w.query_one::<&mut oxide_core::SkillCooldowns>(entity)
+                    && let Some(cd) = q.get()
+                {
+                    cd.set_cooldown(skill_id, clamped);
+                    return;
                 }
                 let mut cd = oxide_core::SkillCooldowns::default();
                 cd.set_cooldown(skill_id, clamped);
@@ -94,11 +94,11 @@ pub fn register(engine: &mut Engine) {
                     expire_conditions,
                     params: HashMap::new(),
                 };
-                if let Ok(mut q) = w.query_one::<&mut oxide_core::ActiveScriptEffects>(target) {
-                    if let Some(active) = q.get() {
-                        push_bounded_effect(active, effect);
-                        return;
-                    }
+                if let Ok(mut q) = w.query_one::<&mut oxide_core::ActiveScriptEffects>(target)
+                    && let Some(active) = q.get()
+                {
+                    push_bounded_effect(active, effect);
+                    return;
                 }
                 let mut active = oxide_core::ActiveScriptEffects::default();
                 active.effects.push(effect);
@@ -133,11 +133,11 @@ pub fn register(engine: &mut Engine) {
                     expire_conditions,
                     params: HashMap::new(),
                 };
-                if let Ok(mut q) = w.query_one::<&mut oxide_core::ActiveScriptEffects>(target) {
-                    if let Some(active) = q.get() {
-                        push_bounded_effect(active, effect);
-                        return;
-                    }
+                if let Ok(mut q) = w.query_one::<&mut oxide_core::ActiveScriptEffects>(target)
+                    && let Some(active) = q.get()
+                {
+                    push_bounded_effect(active, effect);
+                    return;
                 }
                 let mut active = oxide_core::ActiveScriptEffects::default();
                 active.effects.push(effect);
@@ -162,13 +162,12 @@ pub fn register(engine: &mut Engine) {
          params: rhai::Map| {
             with_current_world(|w| {
                 let mut expire_conditions = Vec::new();
-                if let Some(cond_val) = params.get("expire_conditions") {
-                    if let Ok(arr) = cond_val.clone().into_array() {
-                        for v in arr {
-                            if let Ok(s) = v.into_string() {
-                                expire_conditions
-                                    .push(oxide_core::EffectExpireCondition::parse(&s));
-                            }
+                if let Some(cond_val) = params.get("expire_conditions")
+                    && let Ok(arr) = cond_val.clone().into_array()
+                {
+                    for v in arr {
+                        if let Ok(s) = v.into_string() {
+                            expire_conditions.push(oxide_core::EffectExpireCondition::parse(&s));
                         }
                     }
                 }
@@ -223,11 +222,11 @@ pub fn register(engine: &mut Engine) {
                     expire_conditions,
                     params: parsed_params,
                 };
-                if let Ok(mut q) = w.query_one::<&mut oxide_core::ActiveScriptEffects>(target) {
-                    if let Some(active) = q.get() {
-                        push_bounded_effect(active, effect);
-                        return;
-                    }
+                if let Ok(mut q) = w.query_one::<&mut oxide_core::ActiveScriptEffects>(target)
+                    && let Some(active) = q.get()
+                {
+                    push_bounded_effect(active, effect);
+                    return;
                 }
                 let mut active = oxide_core::ActiveScriptEffects::default();
                 active.effects.push(effect);
@@ -240,12 +239,12 @@ pub fn register(engine: &mut Engine) {
         "remove_script_effect",
         |target: Entity, id: String| -> bool {
             with_current_world(|w| {
-                if let Ok(mut q) = w.query_one::<&mut oxide_core::ActiveScriptEffects>(target) {
-                    if let Some(active) = q.get() {
-                        let len_before = active.effects.len();
-                        active.effects.retain(|e| e.id != id);
-                        return active.effects.len() < len_before;
-                    }
+                if let Ok(mut q) = w.query_one::<&mut oxide_core::ActiveScriptEffects>(target)
+                    && let Some(active) = q.get()
+                {
+                    let len_before = active.effects.len();
+                    active.effects.retain(|e| e.id != id);
+                    return active.effects.len() < len_before;
                 }
                 false
             })
@@ -255,10 +254,10 @@ pub fn register(engine: &mut Engine) {
 
     engine.register_fn("has_script_effect", |target: Entity, id: String| -> bool {
         with_current_world(|w| {
-            if let Ok(mut q) = w.query_one::<&oxide_core::ActiveScriptEffects>(target) {
-                if let Some(active) = q.get() {
-                    return active.effects.iter().any(|e| e.id == id);
-                }
+            if let Ok(mut q) = w.query_one::<&oxide_core::ActiveScriptEffects>(target)
+                && let Some(active) = q.get()
+            {
+                return active.effects.iter().any(|e| e.id == id);
             }
             false
         })

@@ -164,10 +164,10 @@ impl<T> Tree<T> {
             return None;
         }
         for i in (0..idx).rev() {
-            if let Some((d, _)) = flat.get(i) {
-                if *d < *depth {
-                    return Some(i);
-                }
+            if let Some((d, _)) = flat.get(i)
+                && *d < *depth
+            {
+                return Some(i);
             }
         }
         None

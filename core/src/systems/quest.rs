@@ -1,9 +1,9 @@
 use crate::{
+    Dirty, Entity, World,
     components::{
         Experience, Inventory, Item, Level, ObjectiveProgress, QuestLog, QuestProgress, Wallet,
     },
     templates::{QuestObjective, TemplateRegistry},
-    Dirty, Entity, World,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -112,16 +112,16 @@ fn reconcile_gather_objectives_inner(
 
 fn count_inventory_items(world: &World, player: Entity) -> HashMap<String, u32> {
     let mut item_counts: HashMap<String, u32> = HashMap::new();
-    if let Ok(mut q_inv) = world.query_one::<&Inventory>(player) {
-        if let Some(inv) = q_inv.get() {
-            for item_entity in &inv.0 {
-                if let Ok(mut q_item) = world.query_one::<&Item>(*item_entity) {
-                    if let Some(item_comp) = q_item.get() {
-                        *item_counts
-                            .entry(item_comp.template_id.clone())
-                            .or_insert(0) += 1;
-                    }
-                }
+    if let Ok(mut q_inv) = world.query_one::<&Inventory>(player)
+        && let Some(inv) = q_inv.get()
+    {
+        for item_entity in &inv.0 {
+            if let Ok(mut q_item) = world.query_one::<&Item>(*item_entity)
+                && let Some(item_comp) = q_item.get()
+            {
+                *item_counts
+                    .entry(item_comp.template_id.clone())
+                    .or_insert(0) += 1;
             }
         }
     }
@@ -160,29 +160,29 @@ pub fn handle_kill_event(
                 continue;
             }
 
-            if let QuestObjective::Kill { mob, count } = objective {
-                if mob == mob_template_id {
-                    obj_progress.current = (obj_progress.current + 1).min(*count);
-                    dirty = true;
-                    quest_updated = true;
+            if let QuestObjective::Kill { mob, count } = objective
+                && mob == mob_template_id
+            {
+                obj_progress.current = (obj_progress.current + 1).min(*count);
+                dirty = true;
+                quest_updated = true;
 
-                    let mob_name = templates
-                        .mobs
-                        .get(mob)
-                        .map(|m| m.name.as_str())
-                        .unwrap_or(mob);
+                let mob_name = templates
+                    .mobs
+                    .get(mob)
+                    .map(|m| m.name.as_str())
+                    .unwrap_or(mob);
+                messages.push(format!(
+                    "Quest '{}' progress: Kill {} {}/{}",
+                    quest_def.name, mob_name, obj_progress.current, count
+                ));
+
+                if obj_progress.current >= *count {
+                    obj_progress.completed = true;
                     messages.push(format!(
-                        "Quest '{}' progress: Kill {} {}/{}",
-                        quest_def.name, mob_name, obj_progress.current, count
+                        "Objective 'Kill {}' completed for quest '{}'!",
+                        mob_name, quest_def.name
                     ));
-
-                    if obj_progress.current >= *count {
-                        obj_progress.completed = true;
-                        messages.push(format!(
-                            "Objective 'Kill {}' completed for quest '{}'!",
-                            mob_name, quest_def.name
-                        ));
-                    }
                 }
             }
         }
@@ -247,17 +247,17 @@ pub fn handle_explore_event(
                 continue;
             }
 
-            if let QuestObjective::Explore { room } = objective {
-                if room == room_key {
-                    obj_progress.current = 1;
-                    obj_progress.completed = true;
-                    messages.push(format!(
-                        "Objective 'Explore {}' completed for quest '{}'!",
-                        room, quest_def.name
-                    ));
-                    quest_updated = true;
-                    dirty = true;
-                }
+            if let QuestObjective::Explore { room } = objective
+                && room == room_key
+            {
+                obj_progress.current = 1;
+                obj_progress.completed = true;
+                messages.push(format!(
+                    "Objective 'Explore {}' completed for quest '{}'!",
+                    room, quest_def.name
+                ));
+                quest_updated = true;
+                dirty = true;
             }
         }
 
@@ -432,15 +432,14 @@ pub fn accept_quest(
     }
 
     // Check level gate
-    if let Ok(mut q_level) = world.query_one::<&Level>(player) {
-        if let Some(level) = q_level.get() {
-            if level.0 < quest_def.level_requirement {
-                return Err(format!(
-                    "You are not high enough level to start this quest (requires level {}).",
-                    quest_def.level_requirement
-                ));
-            }
-        }
+    if let Ok(mut q_level) = world.query_one::<&Level>(player)
+        && let Some(level) = q_level.get()
+        && level.0 < quest_def.level_requirement
+    {
+        return Err(format!(
+            "You are not high enough level to start this quest (requires level {}).",
+            quest_def.level_requirement
+        ));
     }
 
     // Check prerequisites
@@ -491,10 +490,11 @@ pub fn accept_quest(
         })
         .unwrap_or(false);
 
-    if auto_done && quest_def.auto_complete {
-        if let Ok(complete_msgs) = complete_quest(world, player, quest_id, templates) {
-            messages.extend(complete_msgs);
-        }
+    if auto_done
+        && quest_def.auto_complete
+        && let Ok(complete_msgs) = complete_quest(world, player, quest_id, templates)
+    {
+        messages.extend(complete_msgs);
     }
 
     if let Some(scripts) = &quest_def.scripts {
@@ -597,22 +597,21 @@ pub fn complete_quest(
             .unwrap_or(1.0);
         final_xp = ((final_xp as f32) * penalty_mult).round() as u64;
 
-        if let Ok(mut q_xp) = world.query_one::<&mut Experience>(player) {
-            if let Some(xp) = q_xp.get() {
-                xp.0 = xp.0.saturating_add(final_xp);
-                messages.push(format!("You gain {} experience.", final_xp));
-            }
+        if let Ok(mut q_xp) = world.query_one::<&mut Experience>(player)
+            && let Some(xp) = q_xp.get()
+        {
+            xp.0 = xp.0.saturating_add(final_xp);
+            messages.push(format!("You gain {} experience.", final_xp));
         }
     }
 
     // 2. Pay out Gold
-    if quest_def.rewards.gold > 0 {
-        if let Ok(mut q_wallet) = world.query_one::<&mut Wallet>(player) {
-            if let Some(wallet) = q_wallet.get() {
-                wallet.gold = wallet.gold.saturating_add(quest_def.rewards.gold);
-                messages.push(format!("You gain {} gold.", quest_def.rewards.gold));
-            }
-        }
+    if quest_def.rewards.gold > 0
+        && let Ok(mut q_wallet) = world.query_one::<&mut Wallet>(player)
+        && let Some(wallet) = q_wallet.get()
+    {
+        wallet.gold = wallet.gold.saturating_add(quest_def.rewards.gold);
+        messages.push(format!("You gain {} gold.", quest_def.rewards.gold));
     }
 
     // 3. Pay out Item rewards
@@ -620,11 +619,11 @@ pub fn complete_quest(
         for _ in 0..item_reward.count {
             if let Some(item_tpl) = templates.items.get(&item_reward.item_template_id) {
                 let item_entity = item_tpl.spawn(world);
-                if let Ok(mut q_inv) = world.query_one::<&mut Inventory>(player) {
-                    if let Some(inv) = q_inv.get() {
-                        inv.0.push(item_entity);
-                        messages.push(format!("You receive reward item: {}.", item_tpl.name));
-                    }
+                if let Ok(mut q_inv) = world.query_one::<&mut Inventory>(player)
+                    && let Some(inv) = q_inv.get()
+                {
+                    inv.0.push(item_entity);
+                    messages.push(format!("You receive reward item: {}.", item_tpl.name));
                 }
             }
         }
@@ -732,10 +731,10 @@ fn process_quest_updates(
 ) {
     for (quest_id, auto_complete) in updated_quests {
         // Run scripting hook
-        if let Some(quest_def) = templates.quests.get(&quest_id) {
-            if let Some(scripts) = &quest_def.scripts {
-                run_quest_script(world, player, &quest_id, scripts.on_update.as_ref());
-            }
+        if let Some(quest_def) = templates.quests.get(&quest_id)
+            && let Some(scripts) = &quest_def.scripts
+        {
+            run_quest_script(world, player, &quest_id, scripts.on_update.as_ref());
         }
 
         // Auto complete if appropriate
@@ -755,10 +754,10 @@ fn process_quest_updates(
                 }
             };
 
-            if should_auto_complete {
-                if let Ok(complete_msgs) = complete_quest(world, player, &quest_id, templates) {
-                    messages.extend(complete_msgs);
-                }
+            if should_auto_complete
+                && let Ok(complete_msgs) = complete_quest(world, player, &quest_id, templates)
+            {
+                messages.extend(complete_msgs);
             }
         }
     }
@@ -770,22 +769,22 @@ fn run_quest_script(
     quest_id: &str,
     script_path: Option<&String>,
 ) {
-    if let Some(path) = script_path {
-        if let Some(bridge) = crate::scripting::get_scripting_bridge() {
-            let _ = bridge.execute_quest_hook(path, player, quest_id, world);
-        }
+    if let Some(path) = script_path
+        && let Some(bridge) = crate::scripting::get_scripting_bridge()
+    {
+        let _ = bridge.execute_quest_hook(path, player, quest_id, world);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Name;
     use crate::components::{Experience, Level, Wallet};
     use crate::templates::{
         ItemTemplate, MobTemplate, QuestDef, QuestObjective, QuestRewardFaction, QuestRewardItem,
         QuestRewards,
     };
-    use crate::Name;
 
     fn make_templates() -> TemplateRegistry {
         let mut t = TemplateRegistry::new();
@@ -1033,18 +1032,20 @@ mod tests {
 
         // 1st kill
         let msgs = handle_kill_event(&mut world, player, "wolf", &templates);
-        assert!(msgs
-            .iter()
-            .any(|m| m.contains("Quest 'Wolf Hunt' progress: Kill Wolf 1/3")));
+        assert!(
+            msgs.iter()
+                .any(|m| m.contains("Quest 'Wolf Hunt' progress: Kill Wolf 1/3"))
+        );
 
         // 2nd kill
         handle_kill_event(&mut world, player, "wolf", &templates);
 
         // 3rd kill - should complete objective
         let msgs = handle_kill_event(&mut world, player, "wolf", &templates);
-        assert!(msgs
-            .iter()
-            .any(|m| m.contains("Objective 'Kill Wolf' completed")));
+        assert!(
+            msgs.iter()
+                .any(|m| m.contains("Objective 'Kill Wolf' completed"))
+        );
     }
 
     #[test]
@@ -1078,16 +1079,17 @@ mod tests {
         assert!(msgs.iter().any(|m| m.contains("Gather Wolf Pelt 1/2")));
 
         // Pick up 2nd pelt -> reconcile to 2/2 and complete gather objective
-        if let Ok(mut q_inv) = world.query_one::<&mut Inventory>(player) {
-            if let Some(inv) = q_inv.get() {
-                inv.0.push(pelt2);
-            }
+        if let Ok(mut q_inv) = world.query_one::<&mut Inventory>(player)
+            && let Some(inv) = q_inv.get()
+        {
+            inv.0.push(pelt2);
         }
         let msgs = reconcile_gather_objectives(&mut world, player, &templates);
         assert!(msgs.iter().any(|m| m.contains("Gather Wolf Pelt 2/2")));
-        assert!(msgs
-            .iter()
-            .any(|m| m.contains("Objective 'Gather Wolf Pelt' completed")));
+        assert!(
+            msgs.iter()
+                .any(|m| m.contains("Objective 'Gather Wolf Pelt' completed"))
+        );
     }
 
     #[test]
@@ -1124,14 +1126,16 @@ mod tests {
 
         // Turn in quest
         let msgs = complete_quest(&mut world, player, "wolf_hunt", &templates).unwrap();
-        assert!(msgs
-            .iter()
-            .any(|m| m.contains("completed the quest: Wolf Hunt")));
+        assert!(
+            msgs.iter()
+                .any(|m| m.contains("completed the quest: Wolf Hunt"))
+        );
         assert!(msgs.iter().any(|m| m.contains("gain 100 experience")));
         assert!(msgs.iter().any(|m| m.contains("gain 50 gold")));
-        assert!(msgs
-            .iter()
-            .any(|m| m.contains("receive reward item: Iron Ring")));
+        assert!(
+            msgs.iter()
+                .any(|m| m.contains("receive reward item: Iron Ring"))
+        );
 
         // Verify items were consumed from inventory
         let mut q_inv = world.query_one::<&Inventory>(player).unwrap();
@@ -1187,12 +1191,14 @@ mod tests {
 
         // Turn in quest
         let msgs = complete_quest(&mut world, player, "faction_quest", &templates).unwrap();
-        assert!(msgs
-            .iter()
-            .any(|m| m.contains("completed the quest: Faction Quest")));
-        assert!(msgs
-            .iter()
-            .any(|m| m.contains("standing with Town Guard has increased by 15")));
+        assert!(
+            msgs.iter()
+                .any(|m| m.contains("completed the quest: Faction Quest"))
+        );
+        assert!(
+            msgs.iter()
+                .any(|m| m.contains("standing with Town Guard has increased by 15"))
+        );
 
         // Verify faction standing increased to 25 (10 + 15)
         let mut q_standings = world
@@ -1248,9 +1254,10 @@ mod tests {
 
         // Kill the wolf target - should trigger progress and immediately auto-complete the quest
         let msgs = handle_kill_event(&mut world, player, "wolf", &templates);
-        assert!(msgs
-            .iter()
-            .any(|m| m.contains("completed the quest: Auto Complete Quest")));
+        assert!(
+            msgs.iter()
+                .any(|m| m.contains("completed the quest: Auto Complete Quest"))
+        );
         assert!(msgs.iter().any(|m| m.contains("gain 50 experience")));
 
         // Verify quest completed in quest log
@@ -1345,16 +1352,19 @@ mod tests {
             .0
             .push(bag_pelt);
         let msgs = reconcile_gather_objectives(&mut world, player, &templates);
-        assert!(msgs
-            .iter()
-            .any(|m| m.contains("completed the quest: Auto Gather Quest")));
-        assert!(world
-            .query_one::<&Inventory>(player)
-            .unwrap()
-            .get()
-            .unwrap()
-            .0
-            .is_empty());
+        assert!(
+            msgs.iter()
+                .any(|m| m.contains("completed the quest: Auto Gather Quest"))
+        );
+        assert!(
+            world
+                .query_one::<&Inventory>(player)
+                .unwrap()
+                .get()
+                .unwrap()
+                .0
+                .is_empty()
+        );
 
         // Deliver quest consumes delivered item on talk_event and allows turn-in afterward
         let parcel = world.spawn((Item::new("wolf_pelt"), Name::new("Wolf Pelt")));
@@ -1368,13 +1378,15 @@ mod tests {
         accept_quest(&mut world, player, "deliver_quest", &templates).unwrap();
         let talk_msgs = handle_talk_event(&mut world, player, "quest_giver", &templates);
         assert!(talk_msgs.iter().any(|m| m.contains("Deliver")));
-        assert!(world
-            .query_one::<&Inventory>(player)
-            .unwrap()
-            .get()
-            .unwrap()
-            .0
-            .is_empty());
+        assert!(
+            world
+                .query_one::<&Inventory>(player)
+                .unwrap()
+                .get()
+                .unwrap()
+                .0
+                .is_empty()
+        );
         assert!(complete_quest(&mut world, player, "deliver_quest", &templates).is_ok());
     }
 }

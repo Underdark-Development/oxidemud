@@ -1,7 +1,7 @@
-use crate::components::Name;
-use crate::systems::loot::{spawn_loot_item, ItemSpawn};
-use crate::templates::TemplateRegistry;
 use crate::Weapon;
+use crate::components::Name;
+use crate::systems::loot::{ItemSpawn, spawn_loot_item};
+use crate::templates::TemplateRegistry;
 use crate::{Entity, Inventory, Item, LearnedSkills, RoomTags, World};
 
 /// Check if all requirements for crafting a recipe are met.
@@ -102,12 +102,11 @@ pub fn can_craft_recipe(
 fn count_material(world: &World, inventory: &Inventory, template_id: &str) -> usize {
     let mut count = 0;
     for &item_entity in &inventory.0 {
-        if let Ok(mut q) = world.query_one::<&Item>(item_entity) {
-            if let Some(item) = q.get() {
-                if item.template_id == template_id {
-                    count += 1;
-                }
-            }
+        if let Ok(mut q) = world.query_one::<&Item>(item_entity)
+            && let Some(item) = q.get()
+            && item.template_id == template_id
+        {
+            count += 1;
         }
     }
     count
@@ -236,25 +235,25 @@ pub fn craft_recipe(
         };
         if let Some(item_entity) = spawn_loot_item(world, &spawn, templates) {
             if is_upgraded {
-                if let Ok(mut q_name) = world.query_one::<&mut Name>(item_entity) {
-                    if let Some(n) = q_name.get() {
-                        let prefix = match quality_tier {
-                            "masterwork" => "Masterwork ",
-                            "fine" => "Fine ",
-                            _ => "",
-                        };
-                        n.0 = format!("{}{}", prefix, n.0);
-                    }
+                if let Ok(mut q_name) = world.query_one::<&mut Name>(item_entity)
+                    && let Some(n) = q_name.get()
+                {
+                    let prefix = match quality_tier {
+                        "masterwork" => "Masterwork ",
+                        "fine" => "Fine ",
+                        _ => "",
+                    };
+                    n.0 = format!("{}{}", prefix, n.0);
                 }
-                if let Ok(mut q_wpn) = world.query_one::<&mut Weapon>(item_entity) {
-                    if let Some(wpn) = q_wpn.get() {
-                        let bonus = match quality_tier {
-                            "masterwork" => 2,
-                            "fine" => 1,
-                            _ => 0,
-                        };
-                        wpn.damage_dice.bonus += bonus;
-                    }
+                if let Ok(mut q_wpn) = world.query_one::<&mut Weapon>(item_entity)
+                    && let Some(wpn) = q_wpn.get()
+                {
+                    let bonus = match quality_tier {
+                        "masterwork" => 2,
+                        "fine" => 1,
+                        _ => 0,
+                    };
+                    wpn.damage_dice.bonus += bonus;
                 }
             }
             spawned_entities.push(item_entity);
@@ -295,13 +294,12 @@ fn consume_material(
         if consumed >= quantity {
             break;
         }
-        if let Ok(mut q) = world.query_one::<&Item>(item_entity) {
-            if let Some(item) = q.get() {
-                if item.template_id == template_id {
-                    to_remove.push(item_entity);
-                    consumed += 1;
-                }
-            }
+        if let Ok(mut q) = world.query_one::<&Item>(item_entity)
+            && let Some(item) = q.get()
+            && item.template_id == template_id
+        {
+            to_remove.push(item_entity);
+            consumed += 1;
         }
     }
 

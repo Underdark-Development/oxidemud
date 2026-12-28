@@ -7,10 +7,10 @@ use oxide_core::{
     Race, RecallRoom, Stamina, Wallet, World,
 };
 
+use super::super::super::super::LoginFlow;
 use super::super::super::super::state::{
     CharacterCreateSubstate, CharacterSelectSubstate, LoginState,
 };
-use super::super::super::super::LoginFlow;
 use super::super::helpers::*;
 use super::*;
 
@@ -440,10 +440,10 @@ async fn finalize_character(
             starting_gold.platinum as i64,
         )?;
         oxide_data::save_skills(conn_db, entity_id, &skills.skills)?;
-        if !learned_groups.is_empty() {
-            if let Ok(json) = serde_json::to_string(&learned_groups) {
-                oxide_data::save_learned_groups_component(conn_db, entity_id, &json)?;
-            }
+        if !learned_groups.is_empty()
+            && let Ok(json) = serde_json::to_string(&learned_groups)
+        {
+            oxide_data::save_learned_groups_component(conn_db, entity_id, &json)?;
         }
         oxide_data::save_appearance_component(conn_db, entity_id, &appearance)?;
         oxide_data::save_age_component(conn_db, entity_id, age)?;
@@ -781,10 +781,10 @@ pub async fn load_character(
         })
         .unwrap_or_else(|| {
             let c_id = &char_row.class;
-            if let Some(t) = crate::get_templates() {
-                if let Some(class_template) = t.get_class(c_id) {
-                    return class_template.calculate_combat_stats(level.0);
-                }
+            if let Some(t) = crate::get_templates()
+                && let Some(class_template) = t.get_class(c_id)
+            {
+                return class_template.calculate_combat_stats(level.0);
             }
             CombatStats::default()
         });
@@ -933,22 +933,20 @@ pub async fn load_character(
     let mut equipment = oxide_core::Equipment::new();
     if let Some(ref templates) = crate::get_templates() {
         for (slot_str, item_db_id) in eq_rows {
-            if let Ok(slot) = std::str::FromStr::from_str(&slot_str) {
-                if let Ok(Some(template_id)) = oxide_data::load_item_component(conn_db, item_db_id)
-                {
-                    if let Some(item_tmpl) = templates.get_item(&template_id) {
-                        let item_entity = spawn_loaded_item(
-                            world, &db_guard, item_db_id, item_tmpl, templates, 0,
-                        );
-                        equipment.equip(slot, item_entity);
-                    } else {
-                        tracing::warn!(
-                            entity_id,
-                            item_db_id,
-                            template_id = %template_id,
-                            "Missing item template while loading character equipment; item skipped"
-                        );
-                    }
+            if let Ok(slot) = std::str::FromStr::from_str(&slot_str)
+                && let Ok(Some(template_id)) = oxide_data::load_item_component(conn_db, item_db_id)
+            {
+                if let Some(item_tmpl) = templates.get_item(&template_id) {
+                    let item_entity =
+                        spawn_loaded_item(world, &db_guard, item_db_id, item_tmpl, templates, 0);
+                    equipment.equip(slot, item_entity);
+                } else {
+                    tracing::warn!(
+                        entity_id,
+                        item_db_id,
+                        template_id = %template_id,
+                        "Missing item template while loading character equipment; item skipped"
+                    );
                 }
             }
         }
@@ -1027,22 +1025,22 @@ pub async fn load_character(
                 .or_else(|| Some(oxide_core::VOID_ROOM_KEY.to_string()))
         });
 
-    if let Some(ref healed_key) = valid_spawn_key {
-        if char_row.spawn_key.as_ref() != Some(healed_key) {
-            tracing::info!(
+    if let Some(ref healed_key) = valid_spawn_key
+        && char_row.spawn_key.as_ref() != Some(healed_key)
+    {
+        tracing::info!(
+            entity_id,
+            old_spawn_key = ?char_row.spawn_key,
+            new_spawn_key = healed_key,
+            "Healing corrupted/missing character spawn_key in database"
+        );
+        if let Err(e) = oxide_data::update_character_spawn_key(conn_db, entity_id, healed_key) {
+            tracing::warn!(
                 entity_id,
-                old_spawn_key = ?char_row.spawn_key,
                 new_spawn_key = healed_key,
-                "Healing corrupted/missing character spawn_key in database"
+                error = %e,
+                "Failed to persist healed character spawn_key"
             );
-            if let Err(e) = oxide_data::update_character_spawn_key(conn_db, entity_id, healed_key) {
-                tracing::warn!(
-                    entity_id,
-                    new_spawn_key = healed_key,
-                    error = %e,
-                    "Failed to persist healed character spawn_key"
-                );
-            }
         }
     }
 
@@ -1203,72 +1201,68 @@ fn spawn_loaded_item(
 
     if let Ok(Some((dice_str, dtype_str, speed, range_str))) =
         oxide_data::load_weapon_component(conn, item_db_id)
-    {
-        if let (Ok(damage_dice), Ok(damage_type)) = (
+        && let (Ok(damage_dice), Ok(damage_type)) = (
             dice_str.parse::<oxide_core::dice::DiceRoll>(),
             dtype_str.parse::<oxide_core::DamageType>(),
-        ) {
-            let hands = world
-                .query_one::<&oxide_core::Weapon>(item_entity)
-                .ok()
-                .and_then(|mut q| q.get().map(|w| w.hands))
-                .unwrap_or(oxide_core::WeaponHands::OneHand);
-            let _ = world.insert(
-                item_entity,
-                (oxide_core::Weapon {
-                    damage_dice,
-                    damage_type,
-                    speed: speed as f32,
-                    range: oxide_core::WeaponRange::from_str_lossy(&range_str),
-                    hands,
-                },),
-            );
-        }
+        )
+    {
+        let hands = world
+            .query_one::<&oxide_core::Weapon>(item_entity)
+            .ok()
+            .and_then(|mut q| q.get().map(|w| w.hands))
+            .unwrap_or(oxide_core::WeaponHands::OneHand);
+        let _ = world.insert(
+            item_entity,
+            (oxide_core::Weapon {
+                damage_dice,
+                damage_type,
+                speed: speed as f32,
+                range: oxide_core::WeaponRange::from_str_lossy(&range_str),
+                hands,
+            },),
+        );
     }
 
     if let Ok(Some(inst)) = oxide_data::load_item_instance_component(conn, item_db_id) {
         if let Some(custom_name) = inst.custom_name {
             let _ = world.insert(item_entity, (oxide_core::Name::new(custom_name),));
         }
-        if let Some(json) = inst.affix_names_json {
-            if let Ok(affix_names) = serde_json::from_str::<oxide_core::AffixNames>(&json) {
-                let _ = world.insert(item_entity, (affix_names,));
+        if let Some(json) = inst.affix_names_json
+            && let Ok(affix_names) = serde_json::from_str::<oxide_core::AffixNames>(&json)
+        {
+            let _ = world.insert(item_entity, (affix_names,));
+        }
+        if let Some(json) = inst.affix_mods_json
+            && let Ok(affix_mods) = serde_json::from_str::<oxide_core::AffixModifiers>(&json)
+        {
+            let _ = world.insert(item_entity, (affix_mods,));
+        }
+        if let Some(charges) = inst.consumable_charges
+            && let Ok(mut q) = world.query_one::<&mut oxide_core::Consumable>(item_entity)
+            && let Some(c) = q.get()
+        {
+            c.charges = charges;
+        }
+        if (inst.drink_charges.is_some() || inst.drink_liquid_type.is_some())
+            && let Ok(mut q) = world.query_one::<&mut oxide_core::DrinkContainer>(item_entity)
+            && let Some(dc) = q.get()
+        {
+            if let Some(charges) = inst.drink_charges {
+                dc.charges = charges;
+            }
+            if let Some(liquid) = inst.drink_liquid_type {
+                dc.liquid_type = liquid;
             }
         }
-        if let Some(json) = inst.affix_mods_json {
-            if let Ok(affix_mods) = serde_json::from_str::<oxide_core::AffixModifiers>(&json) {
-                let _ = world.insert(item_entity, (affix_mods,));
+        if (inst.container_is_closed.is_some() || inst.container_is_locked.is_some())
+            && let Ok(mut q) = world.query_one::<&mut oxide_core::ItemContainer>(item_entity)
+            && let Some(cont) = q.get()
+        {
+            if let Some(closed) = inst.container_is_closed {
+                cont.is_closed = closed;
             }
-        }
-        if let Some(charges) = inst.consumable_charges {
-            if let Ok(mut q) = world.query_one::<&mut oxide_core::Consumable>(item_entity) {
-                if let Some(c) = q.get() {
-                    c.charges = charges;
-                }
-            }
-        }
-        if inst.drink_charges.is_some() || inst.drink_liquid_type.is_some() {
-            if let Ok(mut q) = world.query_one::<&mut oxide_core::DrinkContainer>(item_entity) {
-                if let Some(dc) = q.get() {
-                    if let Some(charges) = inst.drink_charges {
-                        dc.charges = charges;
-                    }
-                    if let Some(liquid) = inst.drink_liquid_type {
-                        dc.liquid_type = liquid;
-                    }
-                }
-            }
-        }
-        if inst.container_is_closed.is_some() || inst.container_is_locked.is_some() {
-            if let Ok(mut q) = world.query_one::<&mut oxide_core::ItemContainer>(item_entity) {
-                if let Some(cont) = q.get() {
-                    if let Some(closed) = inst.container_is_closed {
-                        cont.is_closed = closed;
-                    }
-                    if let Some(locked) = inst.container_is_locked {
-                        cont.is_locked = locked;
-                    }
-                }
+            if let Some(locked) = inst.container_is_locked {
+                cont.is_locked = locked;
             }
         }
     }
@@ -1276,28 +1270,29 @@ fn spawn_loaded_item(
     let has_container = world
         .query_one::<&oxide_core::ItemContainer>(item_entity)
         .is_ok_and(|mut q| q.get().is_some());
-    if has_container && depth < MAX_CONTAINER_LOAD_DEPTH {
-        if let Ok(children) = oxide_data::load_container_items(conn, item_db_id) {
-            let mut loaded_children = Vec::new();
-            for (child_db_id, _) in children {
-                if let Ok(Some(child_tpl_id)) = oxide_data::load_item_component(conn, child_db_id) {
-                    if let Some(child_tmpl) = templates.get_item(&child_tpl_id) {
-                        loaded_children.push(spawn_loaded_item(
-                            world,
-                            db,
-                            child_db_id,
-                            child_tmpl,
-                            templates,
-                            depth + 1,
-                        ));
-                    }
-                }
+    if has_container
+        && depth < MAX_CONTAINER_LOAD_DEPTH
+        && let Ok(children) = oxide_data::load_container_items(conn, item_db_id)
+    {
+        let mut loaded_children = Vec::new();
+        for (child_db_id, _) in children {
+            if let Ok(Some(child_tpl_id)) = oxide_data::load_item_component(conn, child_db_id)
+                && let Some(child_tmpl) = templates.get_item(&child_tpl_id)
+            {
+                loaded_children.push(spawn_loaded_item(
+                    world,
+                    db,
+                    child_db_id,
+                    child_tmpl,
+                    templates,
+                    depth + 1,
+                ));
             }
-            if let Ok(mut q) = world.query_one::<&mut oxide_core::ItemContainer>(item_entity) {
-                if let Some(cont) = q.get() {
-                    cont.contents = loaded_children;
-                }
-            }
+        }
+        if let Ok(mut q) = world.query_one::<&mut oxide_core::ItemContainer>(item_entity)
+            && let Some(cont) = q.get()
+        {
+            cont.contents = loaded_children;
         }
     }
 

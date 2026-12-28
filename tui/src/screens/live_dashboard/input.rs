@@ -62,11 +62,7 @@ pub(super) fn prev_word_boundary(s: &str, cursor: usize) -> usize {
             i -= 1;
         }
     }
-    if i < chars.len() {
-        chars[i].0
-    } else {
-        0
-    }
+    if i < chars.len() { chars[i].0 } else { 0 }
 }
 
 pub(super) fn next_word_boundary(s: &str, cursor: usize) -> usize {
@@ -93,11 +89,7 @@ pub(super) fn next_word_boundary(s: &str, cursor: usize) -> usize {
             i += 1;
         }
     }
-    if i < chars.len() {
-        chars[i].0
-    } else {
-        s.len()
-    }
+    if i < chars.len() { chars[i].0 } else { s.len() }
 }
 
 pub(super) fn handle_text_field_key(
@@ -230,16 +222,15 @@ pub(super) fn handle_text_field_key(
     }
 
     // Character insertion
-    if let KeyCode::Char(c) = key.code {
-        if !m.contains(KeyModifiers::CONTROL)
-            && !m.contains(KeyModifiers::SUPER)
-            && !m.contains(KeyModifiers::ALT)
-            && (!is_digits_only || c.is_ascii_digit())
-        {
-            text.insert(*cursor, c);
-            *cursor += c.len_utf8();
-            return true;
-        }
+    if let KeyCode::Char(c) = key.code
+        && !m.contains(KeyModifiers::CONTROL)
+        && !m.contains(KeyModifiers::SUPER)
+        && !m.contains(KeyModifiers::ALT)
+        && (!is_digits_only || c.is_ascii_digit())
+    {
+        text.insert(*cursor, c);
+        *cursor += c.len_utf8();
+        return true;
     }
 
     false
@@ -1334,15 +1325,17 @@ impl LiveDashboardScreen {
                         == inner_y + rect.height.saturating_sub(2).saturating_sub(2).min(12)
                     {
                         let rects = dialog_button_rects(rect, row, &CONNECT_BUTTONS);
-                        if let Some(connect) = rects.first() {
-                            if col >= connect.x && col < connect.x + connect.width {
-                                self.submit_reconnect();
-                            }
+                        if let Some(connect) = rects.first()
+                            && col >= connect.x
+                            && col < connect.x + connect.width
+                        {
+                            self.submit_reconnect();
                         }
-                        if let Some(cancel) = rects.last() {
-                            if col >= cancel.x && col < cancel.x + cancel.width {
-                                self.connect_dialog.is_open = false;
-                            }
+                        if let Some(cancel) = rects.last()
+                            && col >= cancel.x
+                            && col < cancel.x + cancel.width
+                        {
+                            self.connect_dialog.is_open = false;
                         }
                     }
                 }
@@ -1359,15 +1352,17 @@ impl LiveDashboardScreen {
                         self.close_kick_dialog();
                     } else if row == r.y + 1 + r.height.saturating_sub(2) - 1 {
                         let rects = dialog_button_rects(r, row, &KICK_BUTTONS);
-                        if let Some(rect) = rects.first() {
-                            if col >= rect.x && col < rect.x + rect.width {
-                                self.submit_kick();
-                            }
+                        if let Some(rect) = rects.first()
+                            && col >= rect.x
+                            && col < rect.x + rect.width
+                        {
+                            self.submit_kick();
                         }
-                        if let Some(rect) = rects.last() {
-                            if col >= rect.x && col < rect.x + rect.width {
-                                self.close_kick_dialog();
-                            }
+                        if let Some(rect) = rects.last()
+                            && col >= rect.x
+                            && col < rect.x + rect.width
+                        {
+                            self.close_kick_dialog();
                         }
                     }
                 }
@@ -1387,17 +1382,19 @@ impl LiveDashboardScreen {
                     self.gecho_cursor = 0;
                 } else if row == r.y + 1 + r.height.saturating_sub(2) - 1 {
                     let rects = dialog_button_rects(r, row, &GECHO_BUTTONS);
-                    if let Some(rect) = rects.first() {
-                        if col >= rect.x && col < rect.x + rect.width {
-                            self.submit_gecho();
-                        }
+                    if let Some(rect) = rects.first()
+                        && col >= rect.x
+                        && col < rect.x + rect.width
+                    {
+                        self.submit_gecho();
                     }
-                    if let Some(rect) = rects.last() {
-                        if col >= rect.x && col < rect.x + rect.width {
-                            self.gecho_dialog_open = false;
-                            self.gecho_input.clear();
-                            self.gecho_cursor = 0;
-                        }
+                    if let Some(rect) = rects.last()
+                        && col >= rect.x
+                        && col < rect.x + rect.width
+                    {
+                        self.gecho_dialog_open = false;
+                        self.gecho_input.clear();
+                        self.gecho_cursor = 0;
                     }
                 }
             }
@@ -1414,17 +1411,19 @@ impl LiveDashboardScreen {
                     self.shutdown_cursor = 0;
                 } else if row == r.y + 1 + r.height.saturating_sub(2) - 1 {
                     let rects = dialog_button_rects(r, row, &SHUTDOWN_BUTTONS);
-                    if let Some(rect) = rects.first() {
-                        if col >= rect.x && col < rect.x + rect.width {
-                            self.submit_shutdown();
-                        }
+                    if let Some(rect) = rects.first()
+                        && col >= rect.x
+                        && col < rect.x + rect.width
+                    {
+                        self.submit_shutdown();
                     }
-                    if let Some(rect) = rects.last() {
-                        if col >= rect.x && col < rect.x + rect.width {
-                            self.shutdown_dialog_open = false;
-                            self.shutdown_delay_input.clear();
-                            self.shutdown_cursor = 0;
-                        }
+                    if let Some(rect) = rects.last()
+                        && col >= rect.x
+                        && col < rect.x + rect.width
+                    {
+                        self.shutdown_dialog_open = false;
+                        self.shutdown_delay_input.clear();
+                        self.shutdown_cursor = 0;
                     }
                 }
             }
@@ -1440,23 +1439,25 @@ impl LiveDashboardScreen {
                         self.character_inspector.advance_dialog_open = false;
                     } else if row == r.y + 1 + r.height.saturating_sub(2) - 1 {
                         let rects = dialog_button_rects(r, row, &ADVANCE_BUTTONS);
-                        if let Some(rect) = rects.first() {
-                            if col >= rect.x && col < rect.x + rect.width {
-                                match self.character_inspector.advance_input.trim().parse::<u8>() {
-                                    Ok(lvl) if lvl >= 1 => self.submit_advance(lvl),
-                                    _ => {
-                                        self.log_stream.toast = Some((
-                                            "Enter a valid level (1-255)".to_string(),
-                                            Instant::now(),
-                                        ));
-                                    }
+                        if let Some(rect) = rects.first()
+                            && col >= rect.x
+                            && col < rect.x + rect.width
+                        {
+                            match self.character_inspector.advance_input.trim().parse::<u8>() {
+                                Ok(lvl) if lvl >= 1 => self.submit_advance(lvl),
+                                _ => {
+                                    self.log_stream.toast = Some((
+                                        "Enter a valid level (1-255)".to_string(),
+                                        Instant::now(),
+                                    ));
                                 }
                             }
                         }
-                        if let Some(rect) = rects.last() {
-                            if col >= rect.x && col < rect.x + rect.width {
-                                self.character_inspector.advance_dialog_open = false;
-                            }
+                        if let Some(rect) = rects.last()
+                            && col >= rect.x
+                            && col < rect.x + rect.width
+                        {
+                            self.character_inspector.advance_dialog_open = false;
                         }
                     }
                 }
@@ -1473,17 +1474,18 @@ impl LiveDashboardScreen {
                         self.character_inspector.force_cmd_dialog_open = false;
                     } else if row == r.y + 1 + r.height.saturating_sub(2) - 1 {
                         let rects = dialog_button_rects(r, row, &FORCE_CMD_BUTTONS);
-                        if let Some(rect) = rects.first() {
-                            if col >= rect.x && col < rect.x + rect.width {
-                                let cmd =
-                                    self.character_inspector.force_cmd_input.trim().to_string();
-                                self.submit_force_command(&cmd);
-                            }
+                        if let Some(rect) = rects.first()
+                            && col >= rect.x
+                            && col < rect.x + rect.width
+                        {
+                            let cmd = self.character_inspector.force_cmd_input.trim().to_string();
+                            self.submit_force_command(&cmd);
                         }
-                        if let Some(rect) = rects.last() {
-                            if col >= rect.x && col < rect.x + rect.width {
-                                self.character_inspector.force_cmd_dialog_open = false;
-                            }
+                        if let Some(rect) = rects.last()
+                            && col >= rect.x
+                            && col < rect.x + rect.width
+                        {
+                            self.character_inspector.force_cmd_dialog_open = false;
                         }
                     }
                 }
@@ -1501,17 +1503,19 @@ impl LiveDashboardScreen {
                         self.teleport_target = None;
                     } else if row == r.y + 1 + r.height.saturating_sub(2) - 1 {
                         let rects = dialog_button_rects(r, row, &TELEPORT_BUTTONS);
-                        if let Some(rect) = rects.first() {
-                            if col >= rect.x && col < rect.x + rect.width {
-                                let target_room = self.teleport_input.clone();
-                                self.submit_teleport(&target_room);
-                            }
+                        if let Some(rect) = rects.first()
+                            && col >= rect.x
+                            && col < rect.x + rect.width
+                        {
+                            let target_room = self.teleport_input.clone();
+                            self.submit_teleport(&target_room);
                         }
-                        if let Some(rect) = rects.last() {
-                            if col >= rect.x && col < rect.x + rect.width {
-                                self.teleport_dialog_open = false;
-                                self.teleport_target = None;
-                            }
+                        if let Some(rect) = rects.last()
+                            && col >= rect.x
+                            && col < rect.x + rect.width
+                        {
+                            self.teleport_dialog_open = false;
+                            self.teleport_target = None;
                         }
                     }
                 }
@@ -1528,15 +1532,17 @@ impl LiveDashboardScreen {
                         self.cancel_shutdown_dialog_open = false;
                     } else if row == r.y + 1 + r.height.saturating_sub(2).saturating_sub(1) {
                         let rects = dialog_button_rects(r, row, &CANCEL_SHUTDOWN_BUTTONS);
-                        if let Some(confirm) = rects.first() {
-                            if col >= confirm.x && col < confirm.x + confirm.width {
-                                self.submit_cancel_shutdown();
-                            }
+                        if let Some(confirm) = rects.first()
+                            && col >= confirm.x
+                            && col < confirm.x + confirm.width
+                        {
+                            self.submit_cancel_shutdown();
                         }
-                        if let Some(cancel) = rects.last() {
-                            if col >= cancel.x && col < cancel.x + cancel.width {
-                                self.cancel_shutdown_dialog_open = false;
-                            }
+                        if let Some(cancel) = rects.last()
+                            && col >= cancel.x
+                            && col < cancel.x + cancel.width
+                        {
+                            self.cancel_shutdown_dialog_open = false;
                         }
                     }
                 }
@@ -1561,15 +1567,17 @@ impl LiveDashboardScreen {
                                 !self.staging_state.commit_auto_restart;
                         } else if row == btn_row {
                             let rects = dialog_button_rects(r, row, &STAGING_COMMIT_BUTTONS);
-                            if let Some(confirm) = rects.first() {
-                                if col >= confirm.x && col < confirm.x + confirm.width {
-                                    self.submit_staging_commit();
-                                }
+                            if let Some(confirm) = rects.first()
+                                && col >= confirm.x
+                                && col < confirm.x + confirm.width
+                            {
+                                self.submit_staging_commit();
                             }
-                            if let Some(cancel) = rects.last() {
-                                if col >= cancel.x && col < cancel.x + cancel.width {
-                                    self.staging_state.commit_dialog_open = false;
-                                }
+                            if let Some(cancel) = rects.last()
+                                && col >= cancel.x
+                                && col < cancel.x + cancel.width
+                            {
+                                self.staging_state.commit_dialog_open = false;
                             }
                         }
                     }
@@ -1587,15 +1595,17 @@ impl LiveDashboardScreen {
                         self.staging_state.discard_dialog_open = false;
                     } else if row == r.y + 1 + r.height.saturating_sub(2).saturating_sub(1) {
                         let rects = dialog_button_rects(r, row, &STAGING_DISCARD_BUTTONS);
-                        if let Some(confirm) = rects.first() {
-                            if col >= confirm.x && col < confirm.x + confirm.width {
-                                self.submit_staging_discard();
-                            }
+                        if let Some(confirm) = rects.first()
+                            && col >= confirm.x
+                            && col < confirm.x + confirm.width
+                        {
+                            self.submit_staging_discard();
                         }
-                        if let Some(cancel) = rects.last() {
-                            if col >= cancel.x && col < cancel.x + cancel.width {
-                                self.staging_state.discard_dialog_open = false;
-                            }
+                        if let Some(cancel) = rects.last()
+                            && col >= cancel.x
+                            && col < cancel.x + cancel.width
+                        {
+                            self.staging_state.discard_dialog_open = false;
                         }
                     }
                 }

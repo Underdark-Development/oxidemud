@@ -9,12 +9,12 @@ use crate::systems::prayer::{apply_prayer_effect, check_deity_eligibility};
 use crate::systems::set_bonus::evaluate_set_bonuses;
 use crate::templates::TemplateRegistry;
 use crate::{
-    apply_skill_effect, can_use_skill, deduct_resource_cost, spawn_room_mob, ActiveEffect, AiState,
-    Alignment, Armor, Attributes, Class, Corpse, Direction, Energy, Equipment, EquipmentSlot, Exit,
-    FactionStanding, Formation, Group, GroupMemberInfo, Health, Inventory, Item, LearnedRecipes,
-    LearnedSkills, Level, LootMode, Mana, MultiClassInfo, Name, Player, PlayerState, Position, Psi,
-    QuestLog, Race, RestState, Room, RoomAllowRevive, RoomExits, RoomKey, RoomTags, SetTracker,
-    SkillCooldowns, Stamina, Weapon, World,
+    ActiveEffect, AiState, Alignment, Armor, Attributes, Class, Corpse, Direction, Energy,
+    Equipment, EquipmentSlot, Exit, FactionStanding, Formation, Group, GroupMemberInfo, Health,
+    Inventory, Item, LearnedRecipes, LearnedSkills, Level, LootMode, Mana, MultiClassInfo, Name,
+    Player, PlayerState, Position, Psi, QuestLog, Race, RestState, Room, RoomAllowRevive,
+    RoomExits, RoomKey, RoomTags, SetTracker, SkillCooldowns, Stamina, Weapon, World,
+    apply_skill_effect, can_use_skill, deduct_resource_cost, spawn_room_mob,
 };
 
 const MAX_SIM_ITERATIONS: u32 = 10_000;
@@ -273,18 +273,18 @@ pub fn simulate_combat(
         } else {
             return Err(format!("Item template '{}' is not a weapon", wep_id));
         }
-    } else if let Ok(mut q_eq) = world.query_one::<&Equipment>(attacker) {
-        if let Some(wep_ent) = q_eq.get().and_then(|eq| {
+    } else if let Ok(mut q_eq) = world.query_one::<&Equipment>(attacker)
+        && let Some(wep_ent) = q_eq.get().and_then(|eq| {
             eq.slots
                 .iter()
                 .find(|(s, _)| *s == EquipmentSlot::Weapon)
                 .map(|(_, e)| *e)
-        }) {
-            attacker_weapon_speed = world
-                .query_one::<&Weapon>(wep_ent)
-                .ok()
-                .and_then(|mut q| q.get().map(|w| w.speed));
-        }
+        })
+    {
+        attacker_weapon_speed = world
+            .query_one::<&Weapon>(wep_ent)
+            .ok()
+            .and_then(|mut q| q.get().map(|w| w.speed));
     }
 
     // 2. Defender Setup (use MobTemplate::spawn so equipped ArmorDef gear applies)
@@ -729,46 +729,46 @@ pub fn simulate_gear_loadout(
     ));
 
     out.push_str("\n**Active Set Bonuses**:\n");
-    if let Ok(mut q) = world.query_one::<&SetTracker>(char_entity) {
-        if let Some(tracker) = q.get() {
-            if tracker.0.is_empty() {
-                out.push_str("None\n");
-            } else {
-                for (set_id, count) in &tracker.0 {
-                    let set_name = registry
-                        .sets
-                        .get(set_id)
-                        .map(|s| s.name.as_str())
-                        .unwrap_or(set_id.as_str());
-                    out.push_str(&format!(
-                        "*   **{}**: {} piece(s) equipped\n",
-                        set_name, count
-                    ));
-                }
+    if let Ok(mut q) = world.query_one::<&SetTracker>(char_entity)
+        && let Some(tracker) = q.get()
+    {
+        if tracker.0.is_empty() {
+            out.push_str("None\n");
+        } else {
+            for (set_id, count) in &tracker.0 {
+                let set_name = registry
+                    .sets
+                    .get(set_id)
+                    .map(|s| s.name.as_str())
+                    .unwrap_or(set_id.as_str());
+                out.push_str(&format!(
+                    "*   **{}**: {} piece(s) equipped\n",
+                    set_name, count
+                ));
             }
         }
     }
 
     out.push_str("\n**Active Triggers**:\n");
     let mut has_triggers = false;
-    if let Ok(mut eq) = world.query_one::<&Equipment>(char_entity) {
-        if let Some(eq_val) = eq.get() {
-            for (_slot, item_entity) in &eq_val.slots {
-                if let Ok(mut t_q) = world.query_one::<&crate::ItemTriggers>(*item_entity) {
-                    if let Some(triggers) = t_q.get() {
-                        for trig in &triggers.0 {
-                            has_triggers = true;
-                            let item_name = world
-                                .query_one::<&crate::Name>(*item_entity)
-                                .ok()
-                                .and_then(|mut q| q.get().map(|n| n.to_string()))
-                                .unwrap_or_else(|| "Item".to_string());
-                            out.push_str(&format!(
-                                "*   `{}`: on `{}`: {}% chance to cast `{}` on `{}`\n",
-                                item_name, trig.event, trig.chance, trig.cast, trig.target
-                            ));
-                        }
-                    }
+    if let Ok(mut eq) = world.query_one::<&Equipment>(char_entity)
+        && let Some(eq_val) = eq.get()
+    {
+        for (_slot, item_entity) in &eq_val.slots {
+            if let Ok(mut t_q) = world.query_one::<&crate::ItemTriggers>(*item_entity)
+                && let Some(triggers) = t_q.get()
+            {
+                for trig in &triggers.0 {
+                    has_triggers = true;
+                    let item_name = world
+                        .query_one::<&crate::Name>(*item_entity)
+                        .ok()
+                        .and_then(|mut q| q.get().map(|n| n.to_string()))
+                        .unwrap_or_else(|| "Item".to_string());
+                    out.push_str(&format!(
+                        "*   `{}`: on `{}`: {}% chance to cast `{}` on `{}`\n",
+                        item_name, trig.event, trig.chance, trig.cast, trig.target
+                    ));
                 }
             }
         }
@@ -1446,10 +1446,8 @@ pub fn simulate_crafting(
 
     let mut world = World::new();
     let room = world.spawn(());
-    if has_station {
-        if let Some(ref req_station) = recipe.station {
-            let _ = world.insert(room, (RoomTags::new(vec![req_station.clone()]),));
-        }
+    if has_station && let Some(ref req_station) = recipe.station {
+        let _ = world.insert(room, (RoomTags::new(vec![req_station.clone()]),));
     }
 
     let mut learned_recipes = LearnedRecipes::new();
@@ -1938,20 +1936,19 @@ pub fn simulate_prestige_eligibility(
             req_quest
         ));
     }
-    if let Some(ref req_faction) = gate.requires_faction {
-        if let Some((fac_id, req_str)) = req_faction.split_once(':') {
-            if let Ok(req_val) = req_str.parse::<i32>() {
-                let current_val = faction_standings.get(fac_id).copied().unwrap_or(0);
-                let met = current_val >= req_val;
-                out.push_str(&format!(
-                    "*   [{}] Standing with faction `{}` >= {} (Current: {})\n",
-                    if met { "x" } else { " " },
-                    fac_id,
-                    req_val,
-                    current_val
-                ));
-            }
-        }
+    if let Some(ref req_faction) = gate.requires_faction
+        && let Some((fac_id, req_str)) = req_faction.split_once(':')
+        && let Ok(req_val) = req_str.parse::<i32>()
+    {
+        let current_val = faction_standings.get(fac_id).copied().unwrap_or(0);
+        let met = current_val >= req_val;
+        out.push_str(&format!(
+            "*   [{}] Standing with faction `{}` >= {} (Current: {})\n",
+            if met { "x" } else { " " },
+            fac_id,
+            req_val,
+            current_val
+        ));
     }
 
     match gate_result {
@@ -3131,19 +3128,21 @@ mod tests {
         assert!(
             simulate_loot(&registry, "goblin", MAX_DETAILED_LOOT_ITERATIONS + 1, true).is_err()
         );
-        assert!(simulate_combat(
-            &registry,
-            &SimulateCombatParams {
-                attacker_template: None,
-                attacker_weapon: None,
-                attacker_level: None,
-                defender_template: None,
-                defender_level: None,
-                defender_ac_override: None,
-                rounds: MAX_SIM_ROUNDS + 1,
-            }
-        )
-        .is_err());
+        assert!(
+            simulate_combat(
+                &registry,
+                &SimulateCombatParams {
+                    attacker_template: None,
+                    attacker_weapon: None,
+                    attacker_level: None,
+                    defender_template: None,
+                    defender_level: None,
+                    defender_ac_override: None,
+                    rounds: MAX_SIM_ROUNDS + 1,
+                }
+            )
+            .is_err()
+        );
         assert!(simulate_ai_wander(&registry, "goblin", "a:b", MAX_SIM_TICKS + 1).is_err());
         let too_many_items = vec!["sword".to_string(); MAX_SIM_EQUIPPED_ITEMS + 1];
         assert!(simulate_gear_loadout(&registry, "human", "warrior", 1, &too_many_items).is_err());

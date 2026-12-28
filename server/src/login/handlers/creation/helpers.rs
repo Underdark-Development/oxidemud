@@ -1,6 +1,6 @@
 use oxide_core::templates::{
-    compute_character_attr_offsets, compute_character_attributes, AppearanceBounds, ClassTemplate,
-    DeityPolicy, RaceTemplate, TemplateRegistry,
+    AppearanceBounds, ClassTemplate, DeityPolicy, RaceTemplate, TemplateRegistry,
+    compute_character_attr_offsets, compute_character_attributes,
 };
 use oxide_core::{LearnedSkills, Wallet};
 
@@ -314,13 +314,13 @@ pub fn describe_race_aptitudes(race: &RaceTemplate) -> Option<String> {
     let strengths: Vec<&str> = vals
         .iter()
         .enumerate()
-        .filter(|(_, &v)| v > 0)
+        .filter(|&(_, &v)| v > 0)
         .map(|(i, _)| STAT_NAMES[i])
         .collect();
     let weaknesses: Vec<&str> = vals
         .iter()
         .enumerate()
-        .filter(|(_, &v)| v < 0)
+        .filter(|&(_, &v)| v < 0)
         .map(|(i, _)| STAT_NAMES[i])
         .collect();
     if strengths.is_empty() && weaknesses.is_empty() {
@@ -348,7 +348,7 @@ pub fn favored_attributes_for_class(class: &ClassTemplate) -> Vec<&'static str> 
     ];
     mods.iter()
         .enumerate()
-        .filter(|(_, &m)| m > 0)
+        .filter(|&(_, &m)| m > 0)
         .map(|(i, _)| STAT_NAMES[i])
         .collect()
 }
@@ -423,10 +423,11 @@ pub fn match_option_index_or_name<'a>(
     input_lower: &str,
     options: &'a [String],
 ) -> Option<&'a String> {
-    if let Ok(idx) = input_lower.parse::<usize>() {
-        if idx > 0 && idx <= options.len() {
-            return Some(&options[idx - 1]);
-        }
+    if let Ok(idx) = input_lower.parse::<usize>()
+        && idx > 0
+        && idx <= options.len()
+    {
+        return Some(&options[idx - 1]);
     }
     options.iter().find(|o| o.to_lowercase() == input_lower)
 }

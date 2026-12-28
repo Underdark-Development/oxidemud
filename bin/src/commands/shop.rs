@@ -2,7 +2,7 @@ use std::time::Instant;
 
 use oxide_core as core;
 use oxide_core::templates::{ItemTemplate, ShopInventoryEntry, ShopTemplate, TemplateRegistry};
-use oxide_core::{get_pos_room, AccessLevel, World};
+use oxide_core::{AccessLevel, World, get_pos_room};
 use oxide_server::{Command, CommandHelp, Connection, ConnectionRegistry, Server};
 
 /// Format a copper amount into gp/sp/cp denominations.
@@ -195,19 +195,18 @@ fn complete_purchase(
         return false;
     }
 
-    if let Ok(mut q) = world.query_one::<&mut core::ShopStock>(keeper) {
-        if let Some(stock) = q.get() {
-            if let Some(count) = stock.0.get_mut(item_id) {
-                *count = count.saturating_sub(1);
-            }
-        }
+    if let Ok(mut q) = world.query_one::<&mut core::ShopStock>(keeper)
+        && let Some(stock) = q.get()
+        && let Some(count) = stock.0.get_mut(item_id)
+    {
+        *count = count.saturating_sub(1);
     }
 
     let item_ent = item_tmpl.spawn(world);
-    if let Ok(mut q) = world.query_one::<&mut core::Inventory>(entity) {
-        if let Some(inv) = q.get() {
-            inv.0.push(item_ent);
-        }
+    if let Ok(mut q) = world.query_one::<&mut core::Inventory>(entity)
+        && let Some(inv) = q.get()
+    {
+        inv.0.push(item_ent);
     }
 
     let _ = world.insert(entity, (wallet, core::Dirty));
@@ -704,10 +703,10 @@ fn cmd_sell(
         false,
     );
 
-    if let Ok(mut q) = world.query_one::<&mut core::Inventory>(entity) {
-        if let Some(inv) = q.get() {
-            inv.0.retain(|e| *e != item_ent);
-        }
+    if let Ok(mut q) = world.query_one::<&mut core::Inventory>(entity)
+        && let Some(inv) = q.get()
+    {
+        inv.0.retain(|e| *e != item_ent);
     }
     let _ = world.despawn(item_ent);
 
@@ -984,10 +983,10 @@ mod tests {
             player,
             (core::Wallet::new(0, 0, 5, 0), core::Inventory::new()),
         );
-        if let Ok(mut q) = world.query_one::<&mut core::ShopStock>(keeper) {
-            if let Some(stock) = q.get() {
-                stock.0.insert("healing_salve".to_string(), 0);
-            }
+        if let Ok(mut q) = world.query_one::<&mut core::ShopStock>(keeper)
+            && let Some(stock) = q.get()
+        {
+            stock.0.insert("healing_salve".to_string(), 0);
         }
 
         cmd_buy(&mut world, &mut conn, "buy", "salve", &registry);
@@ -1033,10 +1032,10 @@ mod tests {
             core::Item::new("healing_salve"),
             core::Name::new("Healing Salve"),
         ));
-        if let Ok(mut q) = world.query_one::<&mut core::Inventory>(player) {
-            if let Some(inv) = q.get() {
-                inv.0.push(item);
-            }
+        if let Ok(mut q) = world.query_one::<&mut core::Inventory>(player)
+            && let Some(inv) = q.get()
+        {
+            inv.0.push(item);
         }
 
         cmd_sell(&mut world, &mut conn, "sell", "salve", &registry);
@@ -1066,10 +1065,10 @@ mod tests {
         );
 
         let item = world.spawn((core::Item::new("torch"), core::Name::new("Torch")));
-        if let Ok(mut q) = world.query_one::<&mut core::Inventory>(player) {
-            if let Some(inv) = q.get() {
-                inv.0.push(item);
-            }
+        if let Ok(mut q) = world.query_one::<&mut core::Inventory>(player)
+            && let Some(inv) = q.get()
+        {
+            inv.0.push(item);
         }
 
         cmd_sell(&mut world, &mut conn, "sell", "torch", &registry);
@@ -1098,10 +1097,10 @@ mod tests {
             core::Item::new("healing_salve"),
             core::Name::new("Healing Salve"),
         ));
-        if let Ok(mut q) = world.query_one::<&mut core::Inventory>(player) {
-            if let Some(inv) = q.get() {
-                inv.0.push(item);
-            }
+        if let Ok(mut q) = world.query_one::<&mut core::Inventory>(player)
+            && let Some(inv) = q.get()
+        {
+            inv.0.push(item);
         }
 
         cmd_value(&mut world, &mut conn, "value", "salve", &registry);

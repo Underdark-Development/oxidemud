@@ -50,12 +50,11 @@ pub fn spawn_corpse_loot(
     let spawns = crate::systems::loot::roll_loot(&mob_tmpl.loot, mob_level, templates);
     for spawn in spawns {
         for _ in 0..spawn.count.max(1) {
-            if let Some(item) = crate::systems::loot::spawn_loot_item(world, &spawn, templates) {
-                if let Ok(mut q) = world.query_one::<&mut Inventory>(corpse) {
-                    if let Some(inv) = q.get() {
-                        inv.0.push(item);
-                    }
-                }
+            if let Some(item) = crate::systems::loot::spawn_loot_item(world, &spawn, templates)
+                && let Ok(mut q) = world.query_one::<&mut Inventory>(corpse)
+                && let Some(inv) = q.get()
+            {
+                inv.0.push(item);
             }
         }
     }
@@ -209,12 +208,11 @@ fn is_dual_wielding(world: &World, entity: Entity) -> bool {
 fn get_weapon_data(world: &World, entity: Entity, slot: EquipmentSlot) -> Option<(Entity, Weapon)> {
     let mut eq = world.query_one::<&Equipment>(entity).ok()?;
     let weapon_entity = *eq.get()?.equipped(&slot)?;
-    if let Ok(mut dq) = world.query_one::<&crate::components::Durability>(weapon_entity) {
-        if let Some(dur) = dq.get() {
-            if dur.is_broken() {
-                return None;
-            }
-        }
+    if let Ok(mut dq) = world.query_one::<&crate::components::Durability>(weapon_entity)
+        && let Some(dur) = dq.get()
+        && dur.is_broken()
+    {
+        return None;
     }
     let weapon = world
         .query_one::<&Weapon>(weapon_entity)
@@ -246,12 +244,11 @@ pub fn degrade_combat_durability(
     weapon_slot: EquipmentSlot,
 ) {
     let mut attacker_degraded = false;
-    if let Some((weapon_ent, _)) = get_weapon_data(world, attacker, weapon_slot) {
-        if let Ok(mut q) = world.query_one::<&mut crate::components::Durability>(weapon_ent) {
-            if let Some(dur) = q.get() {
-                attacker_degraded = apply_durability_wear(dur);
-            }
-        }
+    if let Some((weapon_ent, _)) = get_weapon_data(world, attacker, weapon_slot)
+        && let Ok(mut q) = world.query_one::<&mut crate::components::Durability>(weapon_ent)
+        && let Some(dur) = q.get()
+    {
+        attacker_degraded = apply_durability_wear(dur);
     }
     if attacker_degraded
         && world
@@ -262,27 +259,25 @@ pub fn degrade_combat_durability(
     }
 
     let mut target_degraded = false;
-    if let Ok(mut eq_q) = world.query_one::<&Equipment>(target) {
-        if let Some(eq) = eq_q.get() {
-            for slot in &[
-                EquipmentSlot::Torso,
-                EquipmentSlot::Head,
-                EquipmentSlot::Shield,
-                EquipmentSlot::Legs,
-            ] {
-                if let Some(&armor_ent) = eq.equipped(slot) {
-                    if let Ok(mut dur_q) =
-                        world.query_one::<&mut crate::components::Durability>(armor_ent)
-                    {
-                        if let Some(dur) = dur_q.get() {
-                            if dur.is_broken() {
-                                continue;
-                            }
-                            target_degraded = apply_durability_wear(dur);
-                            break;
-                        }
-                    }
+    if let Ok(mut eq_q) = world.query_one::<&Equipment>(target)
+        && let Some(eq) = eq_q.get()
+    {
+        for slot in &[
+            EquipmentSlot::Torso,
+            EquipmentSlot::Head,
+            EquipmentSlot::Shield,
+            EquipmentSlot::Legs,
+        ] {
+            if let Some(&armor_ent) = eq.equipped(slot)
+                && let Ok(mut dur_q) =
+                    world.query_one::<&mut crate::components::Durability>(armor_ent)
+                && let Some(dur) = dur_q.get()
+            {
+                if dur.is_broken() {
+                    continue;
                 }
+                target_degraded = apply_durability_wear(dur);
+                break;
             }
         }
     }
@@ -332,24 +327,23 @@ pub fn calculate_ac(world: &World, entity: Entity) -> i32 {
 
     // Sum armor from non-broken equipped armor pieces (excluding Weapon/Shield)
     let mut equipped_armor = 0;
-    if let Ok(mut eq_q) = world.query_one::<&Equipment>(entity) {
-        if let Some(eq) = eq_q.get() {
-            for (slot, item_ent) in &eq.slots {
-                if matches!(slot, EquipmentSlot::Weapon | EquipmentSlot::Shield) {
-                    continue;
-                }
-                let broken = world
-                    .query_one::<&crate::components::Durability>(*item_ent)
-                    .ok()
-                    .and_then(|mut q| q.get().map(|d| d.is_broken()))
-                    .unwrap_or(false);
-                if !broken {
-                    if let Ok(mut aq) = world.query_one::<&Armor>(*item_ent) {
-                        if let Some(item_armor) = aq.get() {
-                            equipped_armor += item_armor.total();
-                        }
-                    }
-                }
+    if let Ok(mut eq_q) = world.query_one::<&Equipment>(entity)
+        && let Some(eq) = eq_q.get()
+    {
+        for (slot, item_ent) in &eq.slots {
+            if matches!(slot, EquipmentSlot::Weapon | EquipmentSlot::Shield) {
+                continue;
+            }
+            let broken = world
+                .query_one::<&crate::components::Durability>(*item_ent)
+                .ok()
+                .and_then(|mut q| q.get().map(|d| d.is_broken()))
+                .unwrap_or(false);
+            if !broken
+                && let Ok(mut aq) = world.query_one::<&Armor>(*item_ent)
+                && let Some(item_armor) = aq.get()
+            {
+                equipped_armor += item_armor.total();
             }
         }
     }
@@ -370,11 +364,7 @@ pub fn calculate_ac(world: &World, entity: Entity) -> i32 {
 /// Calculate to-hit penalty for dual-wielding.
 /// Main hand: -2, offhand: -4.
 fn dual_wield_penalty(is_offhand: bool) -> i32 {
-    if is_offhand {
-        -4
-    } else {
-        -2
-    }
+    if is_offhand { -4 } else { -2 }
 }
 
 /// Calculate damage for an attack from `attacker` against `target`.
@@ -433,13 +423,12 @@ pub fn calculate_damage(
         (base.max(1), unarmed.damage_type)
     };
 
-    if let Some(bridge) = crate::scripting::get_scripting_bridge() {
-        if let Ok((dmg, dtype)) =
+    if let Some(bridge) = crate::scripting::get_scripting_bridge()
+        && let Ok((dmg, dtype)) =
             bridge.execute_combat_damage_hook(attacker, target, final_dmg, final_type, world)
-        {
-            final_dmg = dmg;
-            final_type = dtype;
-        }
+    {
+        final_dmg = dmg;
+        final_type = dtype;
     }
 
     let mut dmg_modifier = crate::systems::skill_use::get_stat_bonus(world, attacker, &["damage"])
@@ -451,20 +440,18 @@ pub fn calculate_damage(
         .ok()
         .and_then(|mut q| q.get().map(|p| p.room));
 
-    if let Some(room) = room_opt {
-        if let Ok(mut q_ws) = world.query_one::<&crate::WeatherState>(room) {
-            if let Some(ws) = q_ws.get() {
-                let weather_dmg_mod = ws.effects.get_damage_modifier(final_type.as_str());
-                dmg_modifier += weather_dmg_mod;
+    if let Some(room) = room_opt
+        && let Ok(mut q_ws) = world.query_one::<&crate::WeatherState>(room)
+        && let Some(ws) = q_ws.get()
+    {
+        let weather_dmg_mod = ws.effects.get_damage_modifier(final_type.as_str());
+        dmg_modifier += weather_dmg_mod;
 
-                if let Some((_, ref wep)) = weapon_damage {
-                    if wep.is_ranged() {
-                        if let Some(val) = ws.effects.ranged_attack {
-                            dmg_modifier += val;
-                        }
-                    }
-                }
-            }
+        if let Some((_, ref wep)) = weapon_damage
+            && wep.is_ranged()
+            && let Some(val) = ws.effects.ranged_attack
+        {
+            dmg_modifier += val;
         }
     }
 
@@ -496,22 +483,22 @@ pub fn calculate_hit(
         override_hit: None,
     };
 
-    if let Some(bridge) = crate::scripting::get_scripting_bridge() {
-        if let Ok(ctx) = bridge.execute_combat_hit_hook(attacker, target, is_offhand, world) {
-            hit_ctx = ctx;
-        }
+    if let Some(bridge) = crate::scripting::get_scripting_bridge()
+        && let Ok(ctx) = bridge.execute_combat_hit_hook(attacker, target, is_offhand, world)
+    {
+        hit_ctx = ctx;
     }
 
     if hit_ctx.is_aborted {
-        if let Some(ref msg) = hit_ctx.abort_reason {
-            if let Some(msg_bridge) = crate::scripting::get_message_bridge() {
-                let room = world
-                    .query_one::<&Position>(target)
-                    .ok()
-                    .and_then(|mut q| q.get().map(|p| p.room));
-                if let Some(r) = room {
-                    msg_bridge.echo_to_room(r, msg);
-                }
+        if let Some(ref msg) = hit_ctx.abort_reason
+            && let Some(msg_bridge) = crate::scripting::get_message_bridge()
+        {
+            let room = world
+                .query_one::<&Position>(target)
+                .ok()
+                .and_then(|mut q| q.get().map(|p| p.room));
+            if let Some(r) = room {
+                msg_bridge.echo_to_room(r, msg);
             }
         }
         return HitResult::Aborted;
@@ -576,26 +563,25 @@ pub fn calculate_hit(
         .ok()
         .and_then(|mut q| q.get().map(|p| p.room));
 
-    if let Some(room) = room_opt {
-        if let Ok(mut q_ws) = world.query_one::<&crate::WeatherState>(room) {
-            if let Some(ws) = q_ws.get() {
-                let slot = if is_offhand {
-                    EquipmentSlot::Shield
-                } else {
-                    EquipmentSlot::Weapon
-                };
-                let is_ranged_wep = get_weapon_data(world, attacker, slot)
-                    .map(|(_, w)| w.is_ranged())
-                    .unwrap_or(false);
+    if let Some(room) = room_opt
+        && let Ok(mut q_ws) = world.query_one::<&crate::WeatherState>(room)
+        && let Some(ws) = q_ws.get()
+    {
+        let slot = if is_offhand {
+            EquipmentSlot::Shield
+        } else {
+            EquipmentSlot::Weapon
+        };
+        let is_ranged_wep = get_weapon_data(world, attacker, slot)
+            .map(|(_, w)| w.is_ranged())
+            .unwrap_or(false);
 
-                if is_ranged_wep {
-                    if let Some(val) = ws.effects.ranged_accuracy {
-                        atk_modifier += val;
-                    }
-                    if let Some(pct) = ws.effects.ranged_accuracy_pct {
-                        atk_modifier += (roll * pct) / 100;
-                    }
-                }
+        if is_ranged_wep {
+            if let Some(val) = ws.effects.ranged_accuracy {
+                atk_modifier += val;
+            }
+            if let Some(pct) = ws.effects.ranged_accuracy_pct {
+                atk_modifier += (roll * pct) / 100;
             }
         }
     }
@@ -625,20 +611,20 @@ pub fn expire_effects_by_condition(
     condition: crate::EffectExpireCondition,
 ) {
     let mut expired_msgs = Vec::new();
-    if let Ok(mut q) = world.query_one::<&mut crate::ActiveScriptEffects>(entity) {
-        if let Some(active) = q.get() {
-            let mut remaining = Vec::new();
-            for effect in active.effects.drain(..) {
-                if effect.expire_conditions.contains(&condition) {
-                    if let Some(msg) = effect.expire_message {
-                        expired_msgs.push(msg);
-                    }
-                } else {
-                    remaining.push(effect);
+    if let Ok(mut q) = world.query_one::<&mut crate::ActiveScriptEffects>(entity)
+        && let Some(active) = q.get()
+    {
+        let mut remaining = Vec::new();
+        for effect in active.effects.drain(..) {
+            if effect.expire_conditions.contains(&condition) {
+                if let Some(msg) = effect.expire_message {
+                    expired_msgs.push(msg);
                 }
+            } else {
+                remaining.push(effect);
             }
-            active.effects = remaining;
         }
+        active.effects = remaining;
     }
 
     if let Some(bridge) = crate::scripting::get_message_bridge() {
@@ -703,23 +689,23 @@ fn apply_weapon_elemental_affix_damage(
     let mut corpse = None;
 
     for m in &mods.0 {
-        if let (Some(ref el), Some(ref dice_str)) = (&m.element, &m.dice) {
-            if let (Ok(dt), Ok(dice)) = (el.parse::<DamageType>(), dice_str.parse::<DiceRoll>()) {
-                let roll = dice.roll();
-                let (d, k, u, xp, c) =
-                    apply_damage_with_triggers(world, attacker, target, roll, dt, false);
-                total_dmg += d;
-                if u {
-                    unconscious = true;
+        if let (Some(el), Some(dice_str)) = (&m.element, &m.dice)
+            && let (Ok(dt), Ok(dice)) = (el.parse::<DamageType>(), dice_str.parse::<DiceRoll>())
+        {
+            let roll = dice.roll();
+            let (d, k, u, xp, c) =
+                apply_damage_with_triggers(world, attacker, target, roll, dt, false);
+            total_dmg += d;
+            if u {
+                unconscious = true;
+            }
+            if k {
+                killed = true;
+                xp_gained = xp_gained.saturating_add(xp);
+                if corpse.is_none() {
+                    corpse = c;
                 }
-                if k {
-                    killed = true;
-                    xp_gained = xp_gained.saturating_add(xp);
-                    if corpse.is_none() {
-                        corpse = c;
-                    }
-                    break;
-                }
+                break;
             }
         }
     }
@@ -923,23 +909,23 @@ pub fn run_combat_pulse(world: &mut World) -> Vec<CombatOutcome> {
         // Verify attacker is active and stand them up if sitting/resting
         let mut attacker_active = true;
         let mut attacker_should_stand = false;
-        if let Ok(mut q_state) = world.query_one::<&PlayerState>(attacker) {
-            if let Some(state) = q_state.get() {
-                match state {
-                    PlayerState::Dead
-                    | PlayerState::Stunned { .. }
-                    | PlayerState::Casting { .. }
-                    | PlayerState::Resting(crate::RestState::Sleeping)
-                    | PlayerState::Resting(crate::RestState::Unconscious)
-                    | PlayerState::Resting(crate::RestState::Dead) => {
-                        attacker_active = false;
-                    }
-                    PlayerState::Resting(crate::RestState::Sitting)
-                    | PlayerState::Resting(crate::RestState::Resting) => {
-                        attacker_should_stand = true;
-                    }
-                    PlayerState::Resting(crate::RestState::Standing) => {}
+        if let Ok(mut q_state) = world.query_one::<&PlayerState>(attacker)
+            && let Some(state) = q_state.get()
+        {
+            match state {
+                PlayerState::Dead
+                | PlayerState::Stunned { .. }
+                | PlayerState::Casting { .. }
+                | PlayerState::Resting(crate::RestState::Sleeping)
+                | PlayerState::Resting(crate::RestState::Unconscious)
+                | PlayerState::Resting(crate::RestState::Dead) => {
+                    attacker_active = false;
                 }
+                PlayerState::Resting(crate::RestState::Sitting)
+                | PlayerState::Resting(crate::RestState::Resting) => {
+                    attacker_should_stand = true;
+                }
+                PlayerState::Resting(crate::RestState::Standing) => {}
             }
         }
         if !attacker_active {
@@ -999,15 +985,14 @@ pub fn run_combat_pulse(world: &mut World) -> Vec<CombatOutcome> {
 
                 // Auto stand up the target if they are sitting/resting
                 let mut target_should_stand = false;
-                if let Ok(mut q_state) = world.query_one::<&PlayerState>(target) {
-                    if let Some(PlayerState::Resting(
+                if let Ok(mut q_state) = world.query_one::<&PlayerState>(target)
+                    && let Some(PlayerState::Resting(
                         crate::RestState::Sitting
                         | crate::RestState::Resting
                         | crate::RestState::Sleeping,
                     )) = q_state.get()
-                    {
-                        target_should_stand = true;
-                    }
+                {
+                    target_should_stand = true;
                 }
                 if target_should_stand {
                     let _ = crate::systems::player_state::try_transition_player_state(
@@ -1442,43 +1427,40 @@ pub(crate) fn apply_damage_with_triggers(
             .ok()
             .and_then(|mut q| q.get().map(|p| p.room));
 
-        if let Some(room) = attacker_room {
-            if let Ok(mut q_gm) = world.query_one::<&crate::GroupMember>(attacker) {
-                if let Some(gm) = q_gm.get() {
-                    let group_entity = gm.group_id;
-                    if let Ok(mut q_group) = world.query_one::<&crate::Group>(group_entity) {
-                        if let Some(group) = q_group.get() {
-                            for member_info in &group.members {
-                                if let Some(m_ent) = member_info.entity {
-                                    let m_room = world
-                                        .query_one::<&Position>(m_ent)
-                                        .ok()
-                                        .and_then(|mut q| q.get().map(|p| p.room));
-                                    let m_conscious = world
-                                        .query_one::<&Health>(m_ent)
-                                        .ok()
-                                        .and_then(|mut q| q.get().map(|h| h.is_conscious()))
-                                        .unwrap_or(false);
-                                    let m_dead_state = world
-                                        .query_one::<&PlayerState>(m_ent)
-                                        .ok()
-                                        .and_then(|mut q| {
-                                            q.get().map(|ps| {
-                                                matches!(
-                                                    ps,
-                                                    PlayerState::Dead
-                                                        | PlayerState::Resting(
-                                                            crate::RestState::Dead
-                                                        )
-                                                )
-                                            })
-                                        })
-                                        .unwrap_or(false);
-                                    if m_room == Some(room) && m_conscious && !m_dead_state {
-                                        group_members_in_room.push(m_ent);
-                                    }
-                                }
-                            }
+        if let Some(room) = attacker_room
+            && let Ok(mut q_gm) = world.query_one::<&crate::GroupMember>(attacker)
+            && let Some(gm) = q_gm.get()
+        {
+            let group_entity = gm.group_id;
+            if let Ok(mut q_group) = world.query_one::<&crate::Group>(group_entity)
+                && let Some(group) = q_group.get()
+            {
+                for member_info in &group.members {
+                    if let Some(m_ent) = member_info.entity {
+                        let m_room = world
+                            .query_one::<&Position>(m_ent)
+                            .ok()
+                            .and_then(|mut q| q.get().map(|p| p.room));
+                        let m_conscious = world
+                            .query_one::<&Health>(m_ent)
+                            .ok()
+                            .and_then(|mut q| q.get().map(|h| h.is_conscious()))
+                            .unwrap_or(false);
+                        let m_dead_state = world
+                            .query_one::<&PlayerState>(m_ent)
+                            .ok()
+                            .and_then(|mut q| {
+                                q.get().map(|ps| {
+                                    matches!(
+                                        ps,
+                                        PlayerState::Dead
+                                            | PlayerState::Resting(crate::RestState::Dead)
+                                    )
+                                })
+                            })
+                            .unwrap_or(false);
+                        if m_room == Some(room) && m_conscious && !m_dead_state {
+                            group_members_in_room.push(m_ent);
                         }
                     }
                 }
@@ -1518,11 +1500,11 @@ pub(crate) fn apply_damage_with_triggers(
                 let member_xp = ((scaled_share as f32) * penalty_mult).round() as u64;
 
                 let mut xp_updated = false;
-                if let Ok(mut q) = world.query_one::<&mut crate::Experience>(member) {
-                    if let Some(xp) = q.get() {
-                        xp.0 = xp.0.saturating_add(member_xp);
-                        xp_updated = true;
-                    }
+                if let Ok(mut q) = world.query_one::<&mut crate::Experience>(member)
+                    && let Some(xp) = q.get()
+                {
+                    xp.0 = xp.0.saturating_add(member_xp);
+                    xp_updated = true;
                 }
                 if xp_updated {
                     let _ = world.insert(member, (crate::Dirty,));
@@ -1555,11 +1537,11 @@ pub(crate) fn apply_damage_with_triggers(
             xp_gained = ((scaled_xp as f32) * penalty_mult).round() as u64;
 
             let mut xp_updated = false;
-            if let Ok(mut q) = world.query_one::<&mut crate::Experience>(attacker) {
-                if let Some(xp) = q.get() {
-                    xp.0 = xp.0.saturating_add(xp_gained);
-                    xp_updated = true;
-                }
+            if let Ok(mut q) = world.query_one::<&mut crate::Experience>(attacker)
+                && let Some(xp) = q.get()
+            {
+                xp.0 = xp.0.saturating_add(xp_gained);
+                xp_updated = true;
             }
             if xp_updated {
                 let _ = world.insert(attacker, (crate::Dirty,));
@@ -1711,20 +1693,18 @@ pub fn handle_death(world: &mut World, victim: Entity) -> Option<Entity> {
 
     if is_player {
         clear_reclaim_grace(world, victim);
-        if rules.death.drop_inventory_on_death {
-            if let Ok(mut q) = world.query_one::<&mut Inventory>(victim) {
-                if let Some(inv) = q.get() {
-                    inv.0.clear();
-                }
-            }
+        if rules.death.drop_inventory_on_death
+            && let Ok(mut q) = world.query_one::<&mut Inventory>(victim)
+            && let Some(inv) = q.get()
+        {
+            inv.0.clear();
         }
 
-        if rules.death.drop_equipment_on_death {
-            if let Ok(mut q) = world.query_one::<&mut Equipment>(victim) {
-                if let Some(eq) = q.get() {
-                    eq.slots.clear();
-                }
-            }
+        if rules.death.drop_equipment_on_death
+            && let Ok(mut q) = world.query_one::<&mut Equipment>(victim)
+            && let Some(eq) = q.get()
+        {
+            eq.slots.clear();
         }
 
         let level = world
@@ -1735,62 +1715,60 @@ pub fn handle_death(world: &mut World, victim: Entity) -> Option<Entity> {
             .0;
 
         let mut death_xp_lost = 0u64;
-        if let Ok(mut q) = world.query_one::<&mut crate::Experience>(victim) {
-            if let Some(xp) = q.get() {
-                let current_xp = xp.0;
-                let max_back = rules.death.xp_loss_max_levels_back;
-                let min_level = level.saturating_sub(max_back).max(1);
-                let cp = world
-                    .query_one::<&crate::LearnedGroups>(victim)
-                    .ok()
-                    .and_then(|mut q| q.get().map(|lg| lg.creation_points))
-                    .filter(|&c| c > 0)
-                    .unwrap_or(rules.progression.base_creation_points);
-                let base_xp_current =
-                    crate::Experience::for_level_for_character(level, cp, 1.0, &rules);
-                let base_xp_min =
-                    crate::Experience::for_level_for_character(min_level, cp, 1.0, &rules);
-                let max_loss = base_xp_current.saturating_sub(base_xp_min);
+        if let Ok(mut q) = world.query_one::<&mut crate::Experience>(victim)
+            && let Some(xp) = q.get()
+        {
+            let current_xp = xp.0;
+            let max_back = rules.death.xp_loss_max_levels_back;
+            let min_level = level.saturating_sub(max_back).max(1);
+            let cp = world
+                .query_one::<&crate::LearnedGroups>(victim)
+                .ok()
+                .and_then(|mut q| q.get().map(|lg| lg.creation_points))
+                .filter(|&c| c > 0)
+                .unwrap_or(rules.progression.base_creation_points);
+            let base_xp_current =
+                crate::Experience::for_level_for_character(level, cp, 1.0, &rules);
+            let base_xp_min =
+                crate::Experience::for_level_for_character(min_level, cp, 1.0, &rules);
+            let max_loss = base_xp_current.saturating_sub(base_xp_min);
 
-                let loss = ((current_xp as f64) * rules.death.xp_loss_percent).round() as u64;
-                let final_loss = loss.min(max_loss);
-                death_xp_lost = final_loss;
+            let loss = ((current_xp as f64) * rules.death.xp_loss_percent).round() as u64;
+            let final_loss = loss.min(max_loss);
+            death_xp_lost = final_loss;
 
-                xp.0 = current_xp.saturating_sub(final_loss);
-            }
+            xp.0 = current_xp.saturating_sub(final_loss);
         }
 
-        if death_xp_lost > 0 {
-            if let Some(corpse_ent) = corpse {
-                if let Ok(mut q) = world.query_one::<&mut Corpse>(corpse_ent) {
-                    if let Some(c) = q.get() {
-                        c.death_xp_lost = death_xp_lost;
-                    }
-                }
-            }
+        if death_xp_lost > 0
+            && let Some(corpse_ent) = corpse
+            && let Ok(mut q) = world.query_one::<&mut Corpse>(corpse_ent)
+            && let Some(c) = q.get()
+        {
+            c.death_xp_lost = death_xp_lost;
         }
 
         if rules.death.death_mode == "temple_respawn" {
-            if let Ok(mut q) = world.query_one::<&mut Health>(victim) {
-                if let Some(hp) = q.get() {
-                    hp.current = ((hp.max as f32 * rules.death.temple_respawn_hp_percent).round()
-                        as i32)
-                        .clamp(1, hp.max);
-                }
+            if let Ok(mut q) = world.query_one::<&mut Health>(victim)
+                && let Some(hp) = q.get()
+            {
+                hp.current = ((hp.max as f32 * rules.death.temple_respawn_hp_percent).round()
+                    as i32)
+                    .clamp(1, hp.max);
             }
-            if let Ok(mut q) = world.query_one::<&mut crate::Mana>(victim) {
-                if let Some(mana) = q.get() {
-                    mana.current = ((mana.max as f32 * rules.death.temple_respawn_mana_percent)
-                        .round() as u16)
-                        .min(mana.max);
-                }
+            if let Ok(mut q) = world.query_one::<&mut crate::Mana>(victim)
+                && let Some(mana) = q.get()
+            {
+                mana.current = ((mana.max as f32 * rules.death.temple_respawn_mana_percent).round()
+                    as u16)
+                    .min(mana.max);
             }
-            if let Ok(mut q) = world.query_one::<&mut crate::Stamina>(victim) {
-                if let Some(stam) = q.get() {
-                    stam.current = ((stam.max as f32 * rules.death.temple_respawn_stamina_percent)
-                        .round() as u16)
-                        .min(stam.max);
-                }
+            if let Ok(mut q) = world.query_one::<&mut crate::Stamina>(victim)
+                && let Some(stam) = q.get()
+            {
+                stam.current = ((stam.max as f32 * rules.death.temple_respawn_stamina_percent)
+                    .round() as u16)
+                    .min(stam.max);
             }
             let _ = crate::systems::player_state::try_transition_player_state(
                 world,
@@ -1798,10 +1776,10 @@ pub fn handle_death(world: &mut World, victim: Entity) -> Option<Entity> {
                 crate::systems::player_state::PlayerStateTrigger::Stand,
             );
         } else {
-            if let Ok(mut q) = world.query_one::<&mut Health>(victim) {
-                if let Some(hp) = q.get() {
-                    hp.current = 1;
-                }
+            if let Ok(mut q) = world.query_one::<&mut Health>(victim)
+                && let Some(hp) = q.get()
+            {
+                hp.current = 1;
             }
 
             let _ = crate::systems::player_state::try_transition_player_state(
@@ -2026,10 +2004,10 @@ pub fn apply_reclaim_grace(world: &mut World, entity: Entity, secs: u64) {
 }
 
 pub fn clear_reclaim_grace(world: &mut World, entity: Entity) {
-    if let Ok(mut q) = world.query_one::<&mut crate::ActiveScriptEffects>(entity) {
-        if let Some(effects) = q.get() {
-            effects.remove(EFFECT_RECLAIM_GRACE);
-        }
+    if let Ok(mut q) = world.query_one::<&mut crate::ActiveScriptEffects>(entity)
+        && let Some(effects) = q.get()
+    {
+        effects.remove(EFFECT_RECLAIM_GRACE);
     }
 }
 
@@ -2106,14 +2084,13 @@ pub fn apply_equipment_durability_loss_percent(
         .unwrap_or_default();
     let mut degraded = 0usize;
     for item in items {
-        if let Ok(mut q) = world.query_one::<&mut crate::components::Durability>(item) {
-            if let Some(dur) = q.get() {
-                if dur.current > 0 {
-                    let loss = ((dur.max as f64) * pct).ceil().max(1.0) as u16;
-                    dur.current = dur.current.saturating_sub(loss);
-                    degraded += 1;
-                }
-            }
+        if let Ok(mut q) = world.query_one::<&mut crate::components::Durability>(item)
+            && let Some(dur) = q.get()
+            && dur.current > 0
+        {
+            let loss = ((dur.max as f64) * pct).ceil().max(1.0) as u16;
+            dur.current = dur.current.saturating_sub(loss);
+            degraded += 1;
         }
     }
     if degraded > 0 {
@@ -2165,13 +2142,12 @@ pub fn revive_player_ghost(
             .unwrap_or(0);
         if xp_lost > 0 && opts.xp_refund_percent > 0.0 {
             let refund = ((xp_lost as f64) * opts.xp_refund_percent.clamp(0.0, 1.0)).round() as u64;
-            if refund > 0 {
-                if let Ok(mut q) = world.query_one::<&mut crate::Experience>(ghost) {
-                    if let Some(xp) = q.get() {
-                        xp.0 = xp.0.saturating_add(refund);
-                        outcome.xp_refunded = refund;
-                    }
-                }
+            if refund > 0
+                && let Ok(mut q) = world.query_one::<&mut crate::Experience>(ghost)
+                && let Some(xp) = q.get()
+            {
+                xp.0 = xp.0.saturating_add(refund);
+                outcome.xp_refunded = refund;
             }
         }
         let _ = world.despawn(corpse_ent);
@@ -2182,10 +2158,10 @@ pub fn revive_player_ghost(
         let _ = world.insert(ghost, (Position::new(room),));
     }
 
-    if let Ok(mut q) = world.query_one::<&mut Health>(ghost) {
-        if let Some(hp) = q.get() {
-            hp.current = ((hp.max as f32 * opts.hp_percent).round() as i32).clamp(1, hp.max);
-        }
+    if let Ok(mut q) = world.query_one::<&mut Health>(ghost)
+        && let Some(hp) = q.get()
+    {
+        hp.current = ((hp.max as f32 * opts.hp_percent).round() as i32).clamp(1, hp.max);
     }
 
     if opts.apply_sickness {
@@ -2238,10 +2214,10 @@ pub fn grant_xp(world: &mut World, attacker: Entity, victim: Entity) {
         .unwrap_or(1.0);
     xp_gain = ((xp_gain as f32) * penalty_mult).round() as u64;
 
-    if let Ok(mut q) = world.query_one::<&mut crate::Experience>(attacker) {
-        if let Some(xp) = q.get() {
-            xp.0 = xp.0.saturating_add(xp_gain);
-        }
+    if let Ok(mut q) = world.query_one::<&mut crate::Experience>(attacker)
+        && let Some(xp) = q.get()
+    {
+        xp.0 = xp.0.saturating_add(xp_gain);
     }
 }
 
@@ -2649,11 +2625,13 @@ mod tests {
             .unwrap();
         assert!(matches!(state, PlayerState::Dead));
 
-        assert!(world
-            .query_one::<&LastMessenger>(player)
-            .unwrap()
-            .get()
-            .is_none());
+        assert!(
+            world
+                .query_one::<&LastMessenger>(player)
+                .unwrap()
+                .get()
+                .is_none()
+        );
     }
 
     #[test]
@@ -3031,7 +3009,12 @@ mod tests {
             9
         );
         assert_eq!(
-            world.query_one::<&crate::components::Durability>(head_armor).unwrap().get().unwrap().current,
+            world
+                .query_one::<&crate::components::Durability>(head_armor)
+                .unwrap()
+                .get()
+                .unwrap()
+                .current,
             8,
             "broken Torso must not block Head armor degradation, and decay_rate=2.0 must apply 2 wear"
         );
@@ -3208,10 +3191,12 @@ mod tests {
                 .unwrap(),
             PlayerState::Resting(crate::RestState::Standing)
         );
-        assert!(world
-            .query_one::<&crate::PendingCast>(target)
-            .unwrap()
-            .get()
-            .is_none());
+        assert!(
+            world
+                .query_one::<&crate::PendingCast>(target)
+                .unwrap()
+                .get()
+                .is_none()
+        );
     }
 }

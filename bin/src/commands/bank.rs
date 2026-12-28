@@ -1,5 +1,5 @@
 use oxide_core as core;
-use oxide_core::{get_pos_room, AccessLevel, World};
+use oxide_core::{AccessLevel, World, get_pos_room};
 use oxide_server::{Command, CommandHelp, Connection, ConnectionRegistry, Server};
 
 enum Amount {
@@ -419,10 +419,12 @@ mod tests {
         assert!(lines.iter().any(|l| l.contains("100 gold")));
         assert_eq!(wallet_gold(&world, player), 0);
         assert_eq!(bank_gold(&world, player), 100);
-        assert!(world
-            .query_one::<&core::Dirty>(player)
-            .ok()
-            .is_some_and(|mut q| q.get().is_some()));
+        assert!(
+            world
+                .query_one::<&core::Dirty>(player)
+                .ok()
+                .is_some_and(|mut q| q.get().is_some())
+        );
     }
 
     #[test]

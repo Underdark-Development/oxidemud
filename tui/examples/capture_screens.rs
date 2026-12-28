@@ -8,11 +8,11 @@ use oxide_core::templates::{
     RoomTemplate, SpawnEntry,
 };
 use ratatui::{
+    Terminal,
     backend::TestBackend,
     buffer::Buffer,
     crossterm::event::{KeyCode, KeyEvent, KeyModifiers},
     style::{Color, Modifier},
-    Terminal,
 };
 
 use spade::app::{App, Mode};
@@ -22,8 +22,8 @@ use spade::network::{
     ConnectionStatus, ContentEntityCounts, LiveEntityCounts, OnlinePlayerInfo, SpadeNetworkClient,
     SpadeTelemetry,
 };
-use spade::screens::live_dashboard::LiveDashboardScreen;
 use spade::screens::ScreenId;
+use spade::screens::live_dashboard::LiveDashboardScreen;
 
 const COLS: u16 = 148;
 const ROWS: u16 = 40;

@@ -139,11 +139,11 @@ impl ValidationPanelScreen {
 
     fn run_validation(&mut self) {
         if !self.is_online {
-            if let Some(ref cp) = self.content_path {
-                if cp.exists() {
-                    let report = oxide_core::content::load_registry_report(cp);
-                    self.load_errors = report.errors;
-                }
+            if let Some(ref cp) = self.content_path
+                && cp.exists()
+            {
+                let report = oxide_core::content::load_registry_report(cp);
+                self.load_errors = report.errors;
             }
         } else {
             self.load_errors.clear();
@@ -278,11 +278,7 @@ impl ValidationPanelScreen {
         let sort_asc = self.sort_ascending;
         row_data.sort_by(|a, b| {
             let cmp = a[sort_col].to_lowercase().cmp(&b[sort_col].to_lowercase());
-            if sort_asc {
-                cmp
-            } else {
-                cmp.reverse()
-            }
+            if sort_asc { cmp } else { cmp.reverse() }
         });
 
         for row in row_data {
@@ -312,13 +308,13 @@ impl ValidationPanelScreen {
         if self.error_count == 0 && self.warning_count == 0 {
             return;
         }
-        if let Some(idx) = self.table.selected {
-            if idx < self.table.rows.len() {
-                let row = &self.table.rows[idx];
-                let category = row[0].clone();
-                let target_id = row[1].clone();
-                self.pending_action = ScreenAction::Inspect(category, target_id);
-            }
+        if let Some(idx) = self.table.selected
+            && idx < self.table.rows.len()
+        {
+            let row = &self.table.rows[idx];
+            let category = row[0].clone();
+            let target_id = row[1].clone();
+            self.pending_action = ScreenAction::Inspect(category, target_id);
         }
     }
 

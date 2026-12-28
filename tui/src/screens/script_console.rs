@@ -10,7 +10,7 @@ use ratatui::{
 };
 
 use crate::components::{CommandAction, HintBar};
-use crate::screens::{has_action_modifier, Screen, ScreenAction};
+use crate::screens::{Screen, ScreenAction, has_action_modifier};
 use crate::theme;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
@@ -637,13 +637,12 @@ impl Screen for ScriptConsoleScreen {
                 && cx < (editor_inner.x + editor_inner.width) as i32
                 && cy >= editor_inner.y as i32
                 && cy < (editor_inner.y + editor_inner.height) as i32
+                && let Some(cell) = buf.cell_mut((cx as u16, cy as u16))
             {
-                if let Some(cell) = buf.cell_mut((cx as u16, cy as u16)) {
-                    if cell.symbol() == " " || cell.symbol().is_empty() {
-                        cell.set_char(' ');
-                    }
-                    cell.set_style(Style::default().add_modifier(Modifier::REVERSED));
+                if cell.symbol() == " " || cell.symbol().is_empty() {
+                    cell.set_char(' ');
                 }
+                cell.set_style(Style::default().add_modifier(Modifier::REVERSED));
             }
         }
 
@@ -928,11 +927,10 @@ fn set_char_safe(buf: &mut Buffer, area: Rect, x: i32, y: i32, ch: char, style: 
         && x < (area.x + area.width) as i32
         && y >= area.y as i32
         && y < (area.y + area.height) as i32
+        && let Some(cell) = buf.cell_mut((x as u16, y as u16))
     {
-        if let Some(cell) = buf.cell_mut((x as u16, y as u16)) {
-            cell.set_char(ch);
-            cell.set_style(style);
-        }
+        cell.set_char(ch);
+        cell.set_style(style);
     }
 }
 

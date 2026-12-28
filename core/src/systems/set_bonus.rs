@@ -67,10 +67,10 @@ pub fn evaluate_set_bonuses(
                 .query_one::<&SetMembership>(*item_entity)
                 .ok()
                 .and_then(|mut q| q.get().cloned());
-            if let Some(m) = membership {
-                if m.set_id == *set_id {
-                    *piece_counts.entry(m.piece_type).or_insert(0) += 1;
-                }
+            if let Some(m) = membership
+                && m.set_id == *set_id
+            {
+                *piece_counts.entry(m.piece_type).or_insert(0) += 1;
             }
         }
 

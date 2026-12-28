@@ -69,30 +69,30 @@ pub fn get_short_desc(world: &World, entity: Entity) -> Option<String> {
 
     let base = base_sd?;
 
-    if let Ok(mut q) = world.query_one::<&crate::ActiveScriptEffects>(entity) {
-        if let Some(active) = q.get() {
-            for effect in &active.effects {
-                if let Some(ref override_desc) = effect.short_desc_override {
-                    return Some(override_desc.clone());
-                }
+    if let Ok(mut q) = world.query_one::<&crate::ActiveScriptEffects>(entity)
+        && let Some(active) = q.get()
+    {
+        for effect in &active.effects {
+            if let Some(ref override_desc) = effect.short_desc_override {
+                return Some(override_desc.clone());
             }
-            let mut result = base.clone();
-            for effect in &active.effects {
-                if let Some(ref prefix) = effect.name_prefix {
-                    if result.to_lowercase().starts_with("a ") {
-                        result = format!("{}{}", prefix, &result[2..]);
-                    } else if result.to_lowercase().starts_with("an ") {
-                        result = format!("{}{}", prefix, &result[3..]);
-                    } else {
-                        result = format!("{}{}", prefix, result);
-                    }
-                }
-                if let Some(ref suffix) = effect.name_suffix {
-                    result.push_str(suffix);
-                }
-            }
-            return Some(result);
         }
+        let mut result = base.clone();
+        for effect in &active.effects {
+            if let Some(ref prefix) = effect.name_prefix {
+                if result.to_lowercase().starts_with("a ") {
+                    result = format!("{}{}", prefix, &result[2..]);
+                } else if result.to_lowercase().starts_with("an ") {
+                    result = format!("{}{}", prefix, &result[3..]);
+                } else {
+                    result = format!("{}{}", prefix, result);
+                }
+            }
+            if let Some(ref suffix) = effect.name_suffix {
+                result.push_str(suffix);
+            }
+        }
+        return Some(result);
     }
 
     Some(base)
@@ -205,12 +205,12 @@ pub fn is_void_isolated(world: &World, entity: Entity) -> bool {
 
 pub fn get_exits(world: &World, room: Entity) -> Vec<&'static str> {
     let mut exits = Vec::new();
-    if let Ok(mut q) = world.query_one::<&crate::RoomExits>(room) {
-        if let Some(room_exits) = q.get() {
-            for exit in &room_exits.0 {
-                if !exit.is_hidden() {
-                    exits.push(exit.direction.short_name());
-                }
+    if let Ok(mut q) = world.query_one::<&crate::RoomExits>(room)
+        && let Some(room_exits) = q.get()
+    {
+        for exit in &room_exits.0 {
+            if !exit.is_hidden() {
+                exits.push(exit.direction.short_name());
             }
         }
     }
@@ -277,45 +277,45 @@ pub fn collect_rooms_by_scope(
             continue;
         }
 
-        if let Ok(mut q) = world.query_one::<&crate::RoomExits>(room) {
-            if let Some(exits) = q.get() {
-                for exit in &exits.0 {
-                    // Doors block sound propagation
-                    if exit.flags & EXIT_IS_DOOR != 0 {
-                        continue;
-                    }
+        if let Ok(mut q) = world.query_one::<&crate::RoomExits>(room)
+            && let Some(exits) = q.get()
+        {
+            for exit in &exits.0 {
+                // Doors block sound propagation
+                if exit.flags & EXIT_IS_DOOR != 0 {
+                    continue;
+                }
 
-                    let dest = exit.dest;
-                    if visited.contains(&dest) {
-                        continue;
-                    }
+                let dest = exit.dest;
+                if visited.contains(&dest) {
+                    continue;
+                }
 
-                    // Silent rooms are barriers — sound doesn't enter
-                    let dest_silent = match world.query_one::<&crate::RoomFlags>(dest) {
-                        Ok(mut q) => q.get().copied().unwrap_or_default().is_silent(),
+                // Silent rooms are barriers — sound doesn't enter
+                let dest_silent = match world.query_one::<&crate::RoomFlags>(dest) {
+                    Ok(mut q) => q.get().copied().unwrap_or_default().is_silent(),
+                    _ => false,
+                };
+                if dest_silent {
+                    continue;
+                }
+
+                // Area scope: check dest is in same area
+                if let Some(ref prefix) = area_prefix {
+                    let dest_in_area = match world.query_one::<&crate::RoomKey>(dest) {
+                        Ok(mut q) => q
+                            .get()
+                            .map(|rk| rk.0.starts_with(prefix.as_str()))
+                            .unwrap_or(false),
                         _ => false,
                     };
-                    if dest_silent {
+                    if !dest_in_area {
                         continue;
                     }
-
-                    // Area scope: check dest is in same area
-                    if let Some(ref prefix) = area_prefix {
-                        let dest_in_area = match world.query_one::<&crate::RoomKey>(dest) {
-                            Ok(mut q) => q
-                                .get()
-                                .map(|rk| rk.0.starts_with(prefix.as_str()))
-                                .unwrap_or(false),
-                            _ => false,
-                        };
-                        if !dest_in_area {
-                            continue;
-                        }
-                    }
-
-                    visited.insert(dest);
-                    queue.push_back((dest, depth + 1));
                 }
+
+                visited.insert(dest);
+                queue.push_back((dest, depth + 1));
             }
         }
     }

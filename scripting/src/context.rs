@@ -222,10 +222,10 @@ impl Drop for RestoreWorldGuard {
     fn drop(&mut self) {
         if let Some(world) = self.0.take() {
             CURRENT_SCRIPT_CONTEXT.with(|c| {
-                if let Some(frame) = c.borrow_mut().last_mut() {
-                    if frame.world.is_none() {
-                        frame.world = Some(world);
-                    }
+                if let Some(frame) = c.borrow_mut().last_mut()
+                    && frame.world.is_none()
+                {
+                    frame.world = Some(world);
                 }
             });
         }

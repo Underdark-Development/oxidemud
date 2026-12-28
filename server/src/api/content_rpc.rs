@@ -166,7 +166,7 @@ pub(super) async fn content_commit_method(
                     ERR_INVALID_PARAMS,
                     "invalid params: 'delay_mins' must be a non-negative integer",
                     None,
-                ))
+                ));
             }
         },
     };
@@ -361,15 +361,17 @@ pub(super) async fn content_list_method(
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
 
-    if let Some(ref cat) = category {
-        if cat.chars().count() > 64 || cat.contains('/') || cat.contains('\\') || cat.contains("..")
-        {
-            return Err(rpc_error(
-                ERR_INVALID_PARAMS,
-                "category must be an alphanumeric identifier without slashes or traversal",
-                None,
-            ));
-        }
+    if let Some(ref cat) = category
+        && (cat.chars().count() > 64
+            || cat.contains('/')
+            || cat.contains('\\')
+            || cat.contains(".."))
+    {
+        return Err(rpc_error(
+            ERR_INVALID_PARAMS,
+            "category must be an alphanumeric identifier without slashes or traversal",
+            None,
+        ));
     }
 
     let content_dir = crate::get_content_path().ok_or_else(|| {

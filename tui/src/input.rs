@@ -12,17 +12,17 @@ pub fn handle_key(app: &mut App, key: KeyEvent) {
             app.quit_dialog = None;
             return;
         }
-        if let Some(ref mut dialog) = app.quit_dialog {
-            if let Some(btn) = dialog.handle_key(key) {
-                if btn == 0 {
-                    app.quit_dialog = None;
-                } else if btn == 1 {
-                    app.quit_dialog = None;
-                    app.save_all_and_quit();
-                } else if btn == 2 {
-                    app.quit_dialog = None;
-                    app.should_quit = true;
-                }
+        if let Some(ref mut dialog) = app.quit_dialog
+            && let Some(btn) = dialog.handle_key(key)
+        {
+            if btn == 0 {
+                app.quit_dialog = None;
+            } else if btn == 1 {
+                app.quit_dialog = None;
+                app.save_all_and_quit();
+            } else if btn == 2 {
+                app.quit_dialog = None;
+                app.should_quit = true;
             }
         }
         return;
@@ -34,10 +34,10 @@ pub fn handle_key(app: &mut App, key: KeyEvent) {
             app.notification_dialog = None;
             return;
         }
-        if let Some(ref mut dialog) = app.notification_dialog {
-            if dialog.handle_key(key).is_some() {
-                app.notification_dialog = None;
-            }
+        if let Some(ref mut dialog) = app.notification_dialog
+            && dialog.handle_key(key).is_some()
+        {
+            app.notification_dialog = None;
         }
         return;
     }
@@ -104,11 +104,11 @@ pub fn handle_key(app: &mut App, key: KeyEvent) {
     }
 
     // F1..F6: screen switching always allowed in non-modal Navigate and Edit
-    if let KeyCode::F(n) = key.code {
-        if let Some(id) = ScreenId::from_fkey(n) {
-            app.switch_screen(id);
-            return;
-        }
+    if let KeyCode::F(n) = key.code
+        && let Some(id) = ScreenId::from_fkey(n)
+    {
+        app.switch_screen(id);
+        return;
     }
 
     // Global: Ctrl+D to quit (allowed while editing non-modal text areas)
@@ -317,24 +317,26 @@ mod tests {
                 KeyModifiers::CONTROL | KeyModifiers::SHIFT,
             ),
         );
-        assert!(app
-            .status_message
-            .as_ref()
-            .map(|(msg, _)| msg.as_str())
-            .unwrap_or_default()
-            .contains("No unsaved entities"));
+        assert!(
+            app.status_message
+                .as_ref()
+                .map(|(msg, _)| msg.as_str())
+                .unwrap_or_default()
+                .contains("No unsaved entities")
+        );
 
         // Capital S with Ctrl also triggers SaveAllEntities
         handle_key(
             &mut app,
             KeyEvent::new(KeyCode::Char('S'), KeyModifiers::CONTROL),
         );
-        assert!(app
-            .status_message
-            .as_ref()
-            .map(|(msg, _)| msg.as_str())
-            .unwrap_or_default()
-            .contains("No unsaved entities"));
+        assert!(
+            app.status_message
+                .as_ref()
+                .map(|(msg, _)| msg.as_str())
+                .unwrap_or_default()
+                .contains("No unsaved entities")
+        );
     }
 
     #[test]
@@ -344,22 +346,24 @@ mod tests {
 
         handle_key(&mut app, ctrl(KeyCode::Char('m')));
         assert!(!app.prefs.mouse);
-        assert!(app
-            .status_message
-            .as_ref()
-            .map(|(msg, _)| msg.as_str())
-            .unwrap_or_default()
-            .contains("Mouse input: off"));
+        assert!(
+            app.status_message
+                .as_ref()
+                .map(|(msg, _)| msg.as_str())
+                .unwrap_or_default()
+                .contains("Mouse input: off")
+        );
 
         // Capital M with Ctrl also toggles.
         handle_key(&mut app, ctrl(KeyCode::Char('M')));
         assert!(app.prefs.mouse);
-        assert!(app
-            .status_message
-            .as_ref()
-            .map(|(msg, _)| msg.as_str())
-            .unwrap_or_default()
-            .contains("Mouse input: on"));
+        assert!(
+            app.status_message
+                .as_ref()
+                .map(|(msg, _)| msg.as_str())
+                .unwrap_or_default()
+                .contains("Mouse input: on")
+        );
     }
 
     #[test]

@@ -61,11 +61,7 @@ impl ScreenId {
 
     pub fn fkey(self) -> Option<u8> {
         let n = self as usize as u8 + 1;
-        if n <= 5 {
-            Some(n)
-        } else {
-            None
-        }
+        if n <= 5 { Some(n) } else { None }
     }
 
     pub fn from_fkey(n: u8) -> Option<Self> {
@@ -118,10 +114,10 @@ impl ScreenId {
 
         // 1. Direct index or F-key: "1".."6" or "f1".."f6"
         let fkey_candidate = q.strip_prefix('f').unwrap_or(&q);
-        if let Ok(n) = fkey_candidate.parse::<u8>() {
-            if let Some(id) = Self::from_fkey(n) {
-                return Some(id);
-            }
+        if let Ok(n) = fkey_candidate.parse::<u8>()
+            && let Some(id) = Self::from_fkey(n)
+        {
+            return Some(id);
         }
 
         let screens: [(Self, &[&str]); 6] = [

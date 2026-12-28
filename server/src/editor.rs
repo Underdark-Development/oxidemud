@@ -282,24 +282,22 @@ pub fn apply_editor_target(
             room_entity,
             room_key,
         } => {
-            if let Ok(mut q) = world.query_one::<&mut oxide_core::Room>(room_entity) {
-                if let Some(room) = q.get() {
-                    room.description = text.clone();
-                }
+            if let Ok(mut q) = world.query_one::<&mut oxide_core::Room>(room_entity)
+                && let Some(room) = q.get()
+            {
+                room.description = text.clone();
             }
-            if let (Some(key_str), Some(reg)) = (room_key, templates) {
-                if let Some((area_id, room_id)) = key_str.split_once(':') {
-                    if let Some(area) = reg.areas.get_mut(area_id) {
-                        if let Some(room) = area.rooms.get_mut(room_id) {
-                            room.description = text;
-                            stage_toml(
-                                conn,
-                                &format!("{}/rooms/{room_id}.toml", area_rel_dir(area_id)),
-                                room,
-                            )?;
-                        }
-                    }
-                }
+            if let (Some(key_str), Some(reg)) = (room_key, templates)
+                && let Some((area_id, room_id)) = key_str.split_once(':')
+                && let Some(area) = reg.areas.get_mut(area_id)
+                && let Some(room) = area.rooms.get_mut(room_id)
+            {
+                room.description = text;
+                stage_toml(
+                    conn,
+                    &format!("{}/rooms/{room_id}.toml", area_rel_dir(area_id)),
+                    room,
+                )?;
             }
             Ok("Room description updated.".to_string())
         }
@@ -348,52 +346,46 @@ pub fn apply_editor_target(
             keyword,
             is_room_desc,
         } => {
-            if let Ok(mut q) = world.query_one::<&mut oxide_core::RoomPortals>(room_entity) {
-                if let Some(portals) = q.get() {
-                    if let Some(p) = portals
-                        .0
-                        .iter_mut()
-                        .find(|p| p.keyword.eq_ignore_ascii_case(&keyword))
-                    {
-                        if is_room_desc {
-                            p.room_desc = if text.trim().is_empty() {
-                                None
-                            } else {
-                                Some(text.clone())
-                            };
-                        } else {
-                            p.description = text.clone();
-                        }
-                    }
+            if let Ok(mut q) = world.query_one::<&mut oxide_core::RoomPortals>(room_entity)
+                && let Some(portals) = q.get()
+                && let Some(p) = portals
+                    .0
+                    .iter_mut()
+                    .find(|p| p.keyword.eq_ignore_ascii_case(&keyword))
+            {
+                if is_room_desc {
+                    p.room_desc = if text.trim().is_empty() {
+                        None
+                    } else {
+                        Some(text.clone())
+                    };
+                } else {
+                    p.description = text.clone();
                 }
             }
-            if let (Some(key_str), Some(reg)) = (room_key, templates) {
-                if let Some((area_id, room_id)) = key_str.split_once(':') {
-                    if let Some(area) = reg.areas.get_mut(area_id) {
-                        if let Some(room) = area.rooms.get_mut(room_id) {
-                            if let Some(p) = room
-                                .portals
-                                .iter_mut()
-                                .find(|p| p.keyword.eq_ignore_ascii_case(&keyword))
-                            {
-                                if is_room_desc {
-                                    p.room_desc = if text.trim().is_empty() {
-                                        None
-                                    } else {
-                                        Some(text)
-                                    };
-                                } else {
-                                    p.description = text;
-                                }
-                                stage_toml(
-                                    conn,
-                                    &format!("{}/rooms/{room_id}.toml", area_rel_dir(area_id)),
-                                    room,
-                                )?;
-                            }
-                        }
-                    }
+            if let (Some(key_str), Some(reg)) = (room_key, templates)
+                && let Some((area_id, room_id)) = key_str.split_once(':')
+                && let Some(area) = reg.areas.get_mut(area_id)
+                && let Some(room) = area.rooms.get_mut(room_id)
+                && let Some(p) = room
+                    .portals
+                    .iter_mut()
+                    .find(|p| p.keyword.eq_ignore_ascii_case(&keyword))
+            {
+                if is_room_desc {
+                    p.room_desc = if text.trim().is_empty() {
+                        None
+                    } else {
+                        Some(text)
+                    };
+                } else {
+                    p.description = text;
                 }
+                stage_toml(
+                    conn,
+                    &format!("{}/rooms/{room_id}.toml", area_rel_dir(area_id)),
+                    room,
+                )?;
             }
             let field = if is_room_desc {
                 "room description"

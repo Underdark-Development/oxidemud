@@ -222,16 +222,16 @@ pub fn cancel_scheduled_shutdown(reason: &str) -> bool {
                 SCHEDULE_EPOCH.fetch_add(1, Ordering::SeqCst);
                 SCHEDULED_SHUTDOWN_ACTIVE.store(false, Ordering::SeqCst);
             }
-            if let Some(ref inner) = h {
-                if inner.is_finished() {
-                    guard.kind = None;
-                    guard.deadline = None;
-                    guard.reason = None;
-                    SHUTDOWN_KIND.store(0, Ordering::SeqCst);
-                    SCHEDULE_EPOCH.fetch_add(1, Ordering::SeqCst);
-                    SCHEDULED_SHUTDOWN_ACTIVE.store(false, Ordering::SeqCst);
-                    return false;
-                }
+            if let Some(ref inner) = h
+                && inner.is_finished()
+            {
+                guard.kind = None;
+                guard.deadline = None;
+                guard.reason = None;
+                SHUTDOWN_KIND.store(0, Ordering::SeqCst);
+                SCHEDULE_EPOCH.fetch_add(1, Ordering::SeqCst);
+                SCHEDULED_SHUTDOWN_ACTIVE.store(false, Ordering::SeqCst);
+                return false;
             }
             guard.kind = None;
             guard.deadline = None;
@@ -499,9 +499,11 @@ mod tests {
     fn multi_hour_delay_uses_hour_wording() {
         let marks = countdown_marks(Duration::from_secs(10800), CountdownKind::Shutdown);
         assert_eq!(messages(&marks)[0], "Server will shut down in 3 hours...");
-        assert!(marks
-            .iter()
-            .any(|(_, m)| m == "Server will shut down in 1 hour..."));
+        assert!(
+            marks
+                .iter()
+                .any(|(_, m)| m == "Server will shut down in 1 hour...")
+        );
     }
 
     #[test]

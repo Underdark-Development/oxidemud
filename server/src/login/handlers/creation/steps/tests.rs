@@ -1,7 +1,7 @@
 use super::super::helpers::*;
 use super::*;
-use crate::login::state::{CharacterCreateSubstate, CharacterSelectSubstate, LoginState};
 use crate::login::LoginFlow;
+use crate::login::state::{CharacterCreateSubstate, CharacterSelectSubstate, LoginState};
 use oxide_core::templates::{
     ClassAttributeMods, ClassTemplate, DeityPolicy, DeityTemplate, TemplateRegistry, WalletAmount,
 };
@@ -818,18 +818,24 @@ async fn test_finalize_character_attaches_all_expected_components() {
     .await;
 
     let player = flow.entity.expect("character should be spawned");
-    assert!(world
-        .query_one::<&oxide_core::PracticePoints>(player)
-        .is_ok());
+    assert!(
+        world
+            .query_one::<&oxide_core::PracticePoints>(player)
+            .is_ok()
+    );
     assert!(world.query_one::<&oxide_core::CombatStats>(player).is_ok());
     assert!(world.query_one::<&oxide_core::BankAccount>(player).is_ok());
     assert!(world.query_one::<&oxide_core::QuestLog>(player).is_ok());
-    assert!(world
-        .query_one::<&oxide_core::FactionStanding>(player)
-        .is_ok());
-    assert!(world
-        .query_one::<&oxide_core::LearnedRecipes>(player)
-        .is_ok());
+    assert!(
+        world
+            .query_one::<&oxide_core::FactionStanding>(player)
+            .is_ok()
+    );
+    assert!(
+        world
+            .query_one::<&oxide_core::LearnedRecipes>(player)
+            .is_ok()
+    );
 }
 
 #[test]
@@ -1008,17 +1014,21 @@ fn test_description_editor_commands_and_single_banner() {
     ));
 
     let first_prompt = crate::login::prompt::show_description_prompt(&flow);
-    assert!(first_prompt
-        .iter()
-        .any(|l| l.contains("Character Description")));
+    assert!(
+        first_prompt
+            .iter()
+            .any(|l| l.contains("Character Description"))
+    );
 
     let _ = handle_description_state(&mut flow, "Tall and quiet.", None);
     let _ = handle_description_state(&mut flow, "Wears a dark cloak.", None);
 
     let second_prompt = crate::login::prompt::show_description_prompt(&flow);
-    assert!(!second_prompt
-        .iter()
-        .any(|l| l.contains("Character Description")));
+    assert!(
+        !second_prompt
+            .iter()
+            .any(|l| l.contains("Character Description"))
+    );
     assert!(second_prompt.iter().any(|l| l.contains("3>")));
 
     let list_out = handle_description_state(&mut flow, "/l", None);
@@ -1181,14 +1191,18 @@ async fn test_rom_skill_groups_default_and_customize_creation() {
     ));
 
     let drop_base = handle_skill_group_customize_state(&mut flow, "drop basics", Some(&registry));
-    assert!(drop_base
-        .iter()
-        .any(|l| l.contains("cannot drop base class group")));
+    assert!(
+        drop_base
+            .iter()
+            .any(|l| l.contains("cannot drop base class group"))
+    );
 
     let over_cp = handle_skill_group_customize_state(&mut flow, "add pricey", Some(&registry));
-    assert!(over_cp
-        .iter()
-        .any(|l| l.contains("Not enough Creation Points")));
+    assert!(
+        over_cp
+            .iter()
+            .any(|l| l.contains("Not enough Creation Points"))
+    );
 
     let add_ok = handle_skill_group_customize_state(&mut flow, "add combat", Some(&registry));
     assert!(add_ok.iter().any(|l| l.contains("Added group 'combat'")));

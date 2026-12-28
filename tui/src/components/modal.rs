@@ -16,8 +16,8 @@ use ratatui::{
     widgets::{Block, BorderType, Borders, Clear, Widget},
 };
 
-use crate::components::button::is_safe_button_label;
 use crate::components::Button;
+use crate::components::button::is_safe_button_label;
 use crate::theme::{self, ButtonState, DialogTone};
 
 /// Apply consistent dimming across the full backdrop behind an overlay/modal.

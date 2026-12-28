@@ -72,84 +72,82 @@ pub fn apply_prayer_effect(
     let mut messages = Vec::new();
 
     if deity_id == "solaris" {
-        if let Ok(mut q) = world.query_one::<&mut Health>(entity) {
-            if let Some(h) = q.get() {
-                let restore = h.max / 4;
-                h.current = (h.current + restore).min(h.max);
-                messages.push("Your wounds are knit by Solaris' light.".to_string());
-            }
+        if let Ok(mut q) = world.query_one::<&mut Health>(entity)
+            && let Some(h) = q.get()
+        {
+            let restore = h.max / 4;
+            h.current = (h.current + restore).min(h.max);
+            messages.push("Your wounds are knit by Solaris' light.".to_string());
         }
-        if let Ok(mut q) = world.query_one::<&mut Stamina>(entity) {
-            if let Some(s) = q.get() {
-                let restore = s.max / 2;
-                s.current = (s.current + restore).min(s.max);
-                messages.push("You feel a surge of solar stamina.".to_string());
-            }
+        if let Ok(mut q) = world.query_one::<&mut Stamina>(entity)
+            && let Some(s) = q.get()
+        {
+            let restore = s.max / 2;
+            s.current = (s.current + restore).min(s.max);
+            messages.push("You feel a surge of solar stamina.".to_string());
         }
     } else if deity_id == "luna" {
-        if let Ok(mut q) = world.query_one::<&mut Mana>(entity) {
-            if let Some(m) = q.get() {
-                let restore = m.max / 3;
-                m.current = (m.current + restore).min(m.max);
-                messages.push("Moonlight replenishes your magical energy.".to_string());
-            }
+        if let Ok(mut q) = world.query_one::<&mut Mana>(entity)
+            && let Some(m) = q.get()
+        {
+            let restore = m.max / 3;
+            m.current = (m.current + restore).min(m.max);
+            messages.push("Moonlight replenishes your magical energy.".to_string());
         }
     } else if deity_id == "astra" {
-        if let Ok(mut q) = world.query_one::<&mut Mana>(entity) {
-            if let Some(m) = q.get() {
-                let restore = m.max / 4;
-                m.current = (m.current + restore).min(m.max);
-                messages.push("Starlight clears your mind and replenishes your mana.".to_string());
-            }
+        if let Ok(mut q) = world.query_one::<&mut Mana>(entity)
+            && let Some(m) = q.get()
+        {
+            let restore = m.max / 4;
+            m.current = (m.current + restore).min(m.max);
+            messages.push("Starlight clears your mind and replenishes your mana.".to_string());
         }
-        if let Ok(mut q) = world.query_one::<&mut Stamina>(entity) {
-            if let Some(s) = q.get() {
-                let restore = s.max / 4;
-                s.current = (s.current + restore).min(s.max);
-                messages.push("Starlight fills your limbs with light energy.".to_string());
-            }
+        if let Ok(mut q) = world.query_one::<&mut Stamina>(entity)
+            && let Some(s) = q.get()
+        {
+            let restore = s.max / 4;
+            s.current = (s.current + restore).min(s.max);
+            messages.push("Starlight fills your limbs with light energy.".to_string());
         }
     } else if deity_id == "kronos" {
-        if let Ok(mut q) = world.query_one::<&mut Stamina>(entity) {
-            if let Some(s) = q.get() {
-                let restore = s.max / 2;
-                s.current = (s.current + restore).min(s.max);
-                messages.push(
-                    "You feel a moment of stillness, and your stamina is restored.".to_string(),
-                );
-            }
+        if let Ok(mut q) = world.query_one::<&mut Stamina>(entity)
+            && let Some(s) = q.get()
+        {
+            let restore = s.max / 2;
+            s.current = (s.current + restore).min(s.max);
+            messages
+                .push("You feel a moment of stillness, and your stamina is restored.".to_string());
         }
     } else if deity_id == "vulgath" {
-        if let Ok(mut q) = world.query_one::<&mut Health>(entity) {
-            if let Some(h) = q.get() {
-                let restore = h.max / 6;
-                h.current = (h.current + restore).min(h.max);
-                messages.push("Sinuous shadows envelope you, drawing away pain.".to_string());
-            }
+        if let Ok(mut q) = world.query_one::<&mut Health>(entity)
+            && let Some(h) = q.get()
+        {
+            let restore = h.max / 6;
+            h.current = (h.current + restore).min(h.max);
+            messages.push("Sinuous shadows envelope you, drawing away pain.".to_string());
         }
-        if let Ok(mut q) = world.query_one::<&mut Mana>(entity) {
-            if let Some(m) = q.get() {
-                let restore = m.max / 6;
-                m.current = (m.current + restore).min(m.max);
-                messages.push(
-                    "Sinuous shadows seep into your mind, replenishing your mana.".to_string(),
-                );
-            }
+        if let Ok(mut q) = world.query_one::<&mut Mana>(entity)
+            && let Some(m) = q.get()
+        {
+            let restore = m.max / 6;
+            m.current = (m.current + restore).min(m.max);
+            messages
+                .push("Sinuous shadows seep into your mind, replenishing your mana.".to_string());
         }
     } else if deity_id == "karrgath" {
-        if let Ok(mut q) = world.query_one::<&mut Health>(entity) {
-            if let Some(h) = q.get() {
-                let restore = h.max / 8;
-                h.current = (h.current + restore).min(h.max);
-                messages.push("A surge of iron fury knit your minor wounds.".to_string());
-            }
+        if let Ok(mut q) = world.query_one::<&mut Health>(entity)
+            && let Some(h) = q.get()
+        {
+            let restore = h.max / 8;
+            h.current = (h.current + restore).min(h.max);
+            messages.push("A surge of iron fury knit your minor wounds.".to_string());
         }
-        if let Ok(mut q) = world.query_one::<&mut Stamina>(entity) {
-            if let Some(s) = q.get() {
-                let restore = s.max / 3;
-                s.current = (s.current + restore).min(s.max);
-                messages.push("A surge of war-fury restores your stamina.".to_string());
-            }
+        if let Ok(mut q) = world.query_one::<&mut Stamina>(entity)
+            && let Some(s) = q.get()
+        {
+            let restore = s.max / 3;
+            s.current = (s.current + restore).min(s.max);
+            messages.push("A surge of war-fury restores your stamina.".to_string());
         }
     }
 

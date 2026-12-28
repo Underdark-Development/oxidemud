@@ -89,46 +89,37 @@ pub struct ServerMessageBridge;
 
 impl oxide_core::MessageOutputBridge for ServerMessageBridge {
     fn send_to_entity(&self, entity: Entity, message: &str) {
-        if let Some(registry_lock) = get_registry() {
-            if let Ok(reg) = registry_lock.try_lock() {
-                if let Some(tx) = reg.sender(entity) {
-                    let _ = tx.send(normalize_crlf(message).into_bytes());
-                }
-                return;
+        if let Some(registry_lock) = get_registry()
+            && let Ok(reg) = registry_lock.try_lock()
+        {
+            if let Some(tx) = reg.sender(entity) {
+                let _ = tx.send(normalize_crlf(message).into_bytes());
             }
+            return;
         }
         push_pending_message(PendingScriptMessage::Entity(entity, message.to_string()));
     }
 
     fn echo_to_room(&self, room: Entity, message: &str) {
-        if let Some(registry_lock) = get_registry() {
-            if let Ok(reg) = registry_lock.try_lock() {
-                if let Some(world_lock) = get_world() {
-                    if let Ok(world) = world_lock.try_lock() {
-                        reg.broadcast_to_room(&world, room, &normalize_crlf(message), None);
-                        return;
-                    }
-                }
-            }
+        if let Some(registry_lock) = get_registry()
+            && let Ok(reg) = registry_lock.try_lock()
+            && let Some(world_lock) = get_world()
+            && let Ok(world) = world_lock.try_lock()
+        {
+            reg.broadcast_to_room(&world, room, &normalize_crlf(message), None);
+            return;
         }
         push_pending_message(PendingScriptMessage::Room(room, message.to_string()));
     }
 
     fn echo_to_room_except(&self, room: Entity, message: &str, exclude: &[Entity]) {
-        if let Some(registry_lock) = get_registry() {
-            if let Ok(reg) = registry_lock.try_lock() {
-                if let Some(world_lock) = get_world() {
-                    if let Ok(world) = world_lock.try_lock() {
-                        reg.broadcast_to_room_except(
-                            &world,
-                            room,
-                            &normalize_crlf(message),
-                            exclude,
-                        );
-                        return;
-                    }
-                }
-            }
+        if let Some(registry_lock) = get_registry()
+            && let Ok(reg) = registry_lock.try_lock()
+            && let Some(world_lock) = get_world()
+            && let Ok(world) = world_lock.try_lock()
+        {
+            reg.broadcast_to_room_except(&world, room, &normalize_crlf(message), exclude);
+            return;
         }
         push_pending_message(PendingScriptMessage::RoomExcept(
             room,

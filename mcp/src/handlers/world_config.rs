@@ -401,7 +401,7 @@ pub async fn get_reserved_names(ctx: &HandlerContext<'_>) -> String {
     let raw = match read_config_toml(ctx, "reserved_names.toml").await {
         Ok(Some(s)) => s,
         Ok(None) => {
-            return "No reserved_names.toml file found (using built-in defaults only).".to_string()
+            return "No reserved_names.toml file found (using built-in defaults only).".to_string();
         }
         Err(e) => return format!("Error: {e}"),
     };

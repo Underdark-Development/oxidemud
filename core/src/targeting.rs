@@ -86,46 +86,46 @@ fn matches_flag(value: &str, flag: &str) -> bool {
 
 /// Returns true if `entity` carries an active, temporary, or script effect matching `flag`.
 pub fn entity_has_effect_flag(world: &World, entity: Entity, flag: &str) -> bool {
-    if let Ok(mut q) = world.query_one::<&Vec<ActiveEffect>>(entity) {
-        if let Some(effects) = q.get() {
-            for eff in effects {
-                if matches_flag(&eff.source, flag)
-                    || eff.stat.as_deref().is_some_and(|s| matches_flag(s, flag))
-                    || eff
-                        .aura_id
-                        .as_deref()
-                        .is_some_and(|a| matches_flag(a, flag))
+    if let Ok(mut q) = world.query_one::<&Vec<ActiveEffect>>(entity)
+        && let Some(effects) = q.get()
+    {
+        for eff in effects {
+            if matches_flag(&eff.source, flag)
+                || eff.stat.as_deref().is_some_and(|s| matches_flag(s, flag))
+                || eff
+                    .aura_id
+                    .as_deref()
+                    .is_some_and(|a| matches_flag(a, flag))
+            {
+                return true;
+            }
+        }
+    }
+
+    if let Ok(mut q) = world.query_one::<&Vec<TemporaryEffect>>(entity)
+        && let Some(effects) = q.get()
+    {
+        for eff in effects {
+            if matches_flag(&eff.source, flag) {
+                return true;
+            }
+            match &eff.effect {
+                EffectTemplate::Buff { stat, .. } | EffectTemplate::Debuff { stat, .. }
+                    if matches_flag(stat, flag) =>
                 {
                     return true;
                 }
+                _ => {}
             }
         }
     }
 
-    if let Ok(mut q) = world.query_one::<&Vec<TemporaryEffect>>(entity) {
-        if let Some(effects) = q.get() {
-            for eff in effects {
-                if matches_flag(&eff.source, flag) {
-                    return true;
-                }
-                match &eff.effect {
-                    EffectTemplate::Buff { stat, .. } | EffectTemplate::Debuff { stat, .. }
-                        if matches_flag(stat, flag) =>
-                    {
-                        return true;
-                    }
-                    _ => {}
-                }
-            }
-        }
-    }
-
-    if let Ok(mut q) = world.query_one::<&ActiveScriptEffects>(entity) {
-        if let Some(active) = q.get() {
-            for eff in &active.effects {
-                if matches_flag(&eff.id, flag) || matches_flag(&eff.display_name, flag) {
-                    return true;
-                }
+    if let Ok(mut q) = world.query_one::<&ActiveScriptEffects>(entity)
+        && let Some(active) = q.get()
+    {
+        for eff in &active.effects {
+            if matches_flag(&eff.id, flag) || matches_flag(&eff.display_name, flag) {
+                return true;
             }
         }
     }
@@ -372,15 +372,13 @@ pub fn check_targetable(
             {
                 return Err(TargetDenyReason::ImmortalProtected);
             }
-            if !is_imm_plus {
-                if let Some(room) = get_pos_room(world, target) {
-                    if world
-                        .query_one::<&RoomFlags>(room)
-                        .is_ok_and(|mut q| q.get().is_some_and(|f| f.is_safe()))
-                    {
-                        return Err(TargetDenyReason::RoomSafe);
-                    }
-                }
+            if !is_imm_plus
+                && let Some(room) = get_pos_room(world, target)
+                && world
+                    .query_one::<&RoomFlags>(room)
+                    .is_ok_and(|mut q| q.get().is_some_and(|f| f.is_safe()))
+            {
+                return Err(TargetDenyReason::RoomSafe);
             }
         }
         TargetAction::Observe
@@ -395,43 +393,43 @@ pub fn check_targetable(
 
 fn strip_effect_flag(world: &mut World, entity: Entity, flag: &str) -> bool {
     let mut removed = false;
-    if let Ok(mut q) = world.query_one::<&mut Vec<ActiveEffect>>(entity) {
-        if let Some(effects) = q.get() {
-            let before = effects.len();
-            effects.retain(|eff| {
-                !(matches_flag(&eff.source, flag)
-                    || eff.stat.as_deref().is_some_and(|s| matches_flag(s, flag))
-                    || eff
-                        .aura_id
-                        .as_deref()
-                        .is_some_and(|a| matches_flag(a, flag)))
-            });
-            removed |= effects.len() != before;
-        }
+    if let Ok(mut q) = world.query_one::<&mut Vec<ActiveEffect>>(entity)
+        && let Some(effects) = q.get()
+    {
+        let before = effects.len();
+        effects.retain(|eff| {
+            !(matches_flag(&eff.source, flag)
+                || eff.stat.as_deref().is_some_and(|s| matches_flag(s, flag))
+                || eff
+                    .aura_id
+                    .as_deref()
+                    .is_some_and(|a| matches_flag(a, flag)))
+        });
+        removed |= effects.len() != before;
     }
-    if let Ok(mut q) = world.query_one::<&mut Vec<TemporaryEffect>>(entity) {
-        if let Some(effects) = q.get() {
-            let before = effects.len();
-            effects.retain(|eff| {
-                let matches_stat = match &eff.effect {
-                    EffectTemplate::Buff { stat, .. } | EffectTemplate::Debuff { stat, .. } => {
-                        matches_flag(stat, flag)
-                    }
-                    _ => false,
-                };
-                !(matches_flag(&eff.source, flag) || matches_stat)
-            });
-            removed |= effects.len() != before;
-        }
+    if let Ok(mut q) = world.query_one::<&mut Vec<TemporaryEffect>>(entity)
+        && let Some(effects) = q.get()
+    {
+        let before = effects.len();
+        effects.retain(|eff| {
+            let matches_stat = match &eff.effect {
+                EffectTemplate::Buff { stat, .. } | EffectTemplate::Debuff { stat, .. } => {
+                    matches_flag(stat, flag)
+                }
+                _ => false,
+            };
+            !(matches_flag(&eff.source, flag) || matches_stat)
+        });
+        removed |= effects.len() != before;
     }
-    if let Ok(mut q) = world.query_one::<&mut ActiveScriptEffects>(entity) {
-        if let Some(active) = q.get() {
-            let before = active.effects.len();
-            active.effects.retain(|eff| {
-                !(matches_flag(&eff.id, flag) || matches_flag(&eff.display_name, flag))
-            });
-            removed |= active.effects.len() != before;
-        }
+    if let Ok(mut q) = world.query_one::<&mut ActiveScriptEffects>(entity)
+        && let Some(active) = q.get()
+    {
+        let before = active.effects.len();
+        active
+            .effects
+            .retain(|eff| !(matches_flag(&eff.id, flag) || matches_flag(&eff.display_name, flag)));
+        removed |= active.effects.len() != before;
     }
     removed
 }
@@ -451,7 +449,7 @@ pub fn break_stealth_on_combat(world: &mut World, entity: Entity) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::components::{Name, Position, Room, RoomFlags, Switched, ROOM_SAFE};
+    use crate::components::{Name, Position, ROOM_SAFE, Room, RoomFlags, Switched};
     use std::time::Instant;
 
     fn effect(flag: &str) -> Vec<TemporaryEffect> {
@@ -593,15 +591,17 @@ mod tests {
             ),
             Err(TargetDenyReason::NotVisible)
         );
-        assert!(check_targetable(
-            &world,
-            Some(actor),
-            AccessLevel::Player,
-            false,
-            target,
-            TargetAction::Communicate
-        )
-        .is_ok());
+        assert!(
+            check_targetable(
+                &world,
+                Some(actor),
+                AccessLevel::Player,
+                false,
+                target,
+                TargetAction::Communicate
+            )
+            .is_ok()
+        );
 
         // Clear blind; toggles and ROOM_SAFE block mortals, bypassed by Immortal+.
         let _ = world.remove_one::<Vec<TemporaryEffect>>(actor);
@@ -638,15 +638,17 @@ mod tests {
             ),
             Err(TargetDenyReason::RoomSafe)
         );
-        assert!(check_targetable(
-            &world,
-            Some(actor),
-            AccessLevel::Immortal,
-            false,
-            target,
-            TargetAction::Hostile
-        )
-        .is_ok());
+        assert!(
+            check_targetable(
+                &world,
+                Some(actor),
+                AccessLevel::Immortal,
+                false,
+                target,
+                TargetAction::Hostile
+            )
+            .is_ok()
+        );
 
         // StaffAction resolves through Switched original entity to prevent privilege escalation.
         let admin = world.spawn((Name::new("Admin"), AccessLevel::Admin));

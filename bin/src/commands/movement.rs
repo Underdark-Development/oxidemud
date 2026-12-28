@@ -1,9 +1,9 @@
 use oxide_core as core;
 use oxide_core::format::preview::{item_look_template, mob_look_template};
 use oxide_core::{
-    get_entity_name, get_exits, get_name, get_pos_room, get_room_desc, get_room_name,
-    get_short_desc, is_void_room, AccessLevel, Description, Direction, FloorItems, Inventory, Item,
-    Name, Npc, Position, RoomExits, World,
+    AccessLevel, Description, Direction, FloorItems, Inventory, Item, Name, Npc, Position,
+    RoomExits, World, get_entity_name, get_exits, get_name, get_pos_room, get_room_desc,
+    get_room_name, get_short_desc, is_void_room,
 };
 use oxide_server::{Command, CommandHelp, Connection, ConnectionRegistry, Server};
 
@@ -273,11 +273,11 @@ pub fn cmd_look(
     let args = args.trim();
 
     // Direction look: "look north" / "look n"
-    if !args.is_empty() {
-        if let Some(dir) = Direction::try_from(args) {
-            look_at_direction(world, conn, entity, room, dir);
-            return;
-        }
+    if !args.is_empty()
+        && let Some(dir) = Direction::try_from(args)
+    {
+        look_at_direction(world, conn, entity, room, dir);
+        return;
     }
 
     // Target look: "look <name>" / "look at <name>"
@@ -320,24 +320,23 @@ pub fn cmd_look(
         .and_then(|mut q| q.get().cloned())
         .unwrap_or_default();
 
-    if let Some(templates) = oxide_server::get_templates() {
-        if let Some(ref weather_config) = templates.weather {
-            let mut weather_descs = Vec::new();
-            if let Some(ref base_id) = weather_state.base {
-                if !base_id.eq_ignore_ascii_case("clear") {
-                    if let Some(def) = weather_config.conditions.get(base_id) {
-                        weather_descs.push(def.description.clone());
-                    }
-                }
-            }
-            if let Some(ref mod_id) = weather_state.modifier {
-                if let Some(def) = weather_config.conditions.get(mod_id) {
-                    weather_descs.push(def.description.clone());
-                }
-            }
-            if !weather_descs.is_empty() {
-                send_formatted(conn, &core::format::parse_tags(&weather_descs.join(" ")));
-            }
+    if let Some(templates) = oxide_server::get_templates()
+        && let Some(ref weather_config) = templates.weather
+    {
+        let mut weather_descs = Vec::new();
+        if let Some(ref base_id) = weather_state.base
+            && !base_id.eq_ignore_ascii_case("clear")
+            && let Some(def) = weather_config.conditions.get(base_id)
+        {
+            weather_descs.push(def.description.clone());
+        }
+        if let Some(ref mod_id) = weather_state.modifier
+            && let Some(def) = weather_config.conditions.get(mod_id)
+        {
+            weather_descs.push(def.description.clone());
+        }
+        if !weather_descs.is_empty() {
+            send_formatted(conn, &core::format::parse_tags(&weather_descs.join(" ")));
         }
     }
 
@@ -345,14 +344,14 @@ pub fn cmd_look(
     let see_hidden = super::common::has_holy_light(world, entity, conn.access_level());
     if see_hidden {
         let mut exit_labels = Vec::new();
-        if let Ok(mut q) = world.query_one::<&RoomExits>(room) {
-            if let Some(exits) = q.get() {
-                for exit in &exits.0 {
-                    if exit.is_hidden() {
-                        exit_labels.push(format!("{} [Hidden]", exit.direction.long_name()));
-                    } else {
-                        exit_labels.push(exit.direction.long_name().to_string());
-                    }
+        if let Ok(mut q) = world.query_one::<&RoomExits>(room)
+            && let Some(exits) = q.get()
+        {
+            for exit in &exits.0 {
+                if exit.is_hidden() {
+                    exit_labels.push(format!("{} [Hidden]", exit.direction.long_name()));
+                } else {
+                    exit_labels.push(exit.direction.long_name().to_string());
                 }
             }
         }
@@ -363,56 +362,53 @@ pub fn cmd_look(
     }
 
     // Portals (immersive room descriptions instead of a "Portals:" list)
-    if let Ok(mut q) = world.query_one::<&core::RoomPortals>(room) {
-        if let Some(portals) = q.get() {
-            for p in &portals.0 {
-                if p.is_hidden() && !see_hidden {
-                    continue;
-                }
-                let line = p
-                    .room_desc
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .or_else(|| {
-                        let d = p.description.trim();
-                        (!d.is_empty()).then_some(d)
-                    })
-                    .map(str::to_string)
-                    .unwrap_or_else(|| format!("A {} is here.", p.keyword));
-                if p.is_hidden() {
-                    send_formatted(
-                        conn,
-                        &core::format::parse_tags(&format!(
-                            "{line} [Hidden Portal: {}]",
-                            p.keyword
-                        )),
-                    );
-                } else {
-                    send_formatted(conn, &core::format::parse_tags(&line));
-                }
+    if let Ok(mut q) = world.query_one::<&core::RoomPortals>(room)
+        && let Some(portals) = q.get()
+    {
+        for p in &portals.0 {
+            if p.is_hidden() && !see_hidden {
+                continue;
+            }
+            let line = p
+                .room_desc
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .or_else(|| {
+                    let d = p.description.trim();
+                    (!d.is_empty()).then_some(d)
+                })
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("A {} is here.", p.keyword));
+            if p.is_hidden() {
+                send_formatted(
+                    conn,
+                    &core::format::parse_tags(&format!("{line} [Hidden Portal: {}]", p.keyword)),
+                );
+            } else {
+                send_formatted(conn, &core::format::parse_tags(&line));
             }
         }
     }
 
     // Floor items (skip unlisted/scenery items unless observer has HolyLight)
-    if let Ok(mut q) = world.query_one::<&FloorItems>(room) {
-        if let Some(floor) = q.get() {
-            for &item in &floor.0 {
-                let is_unlisted = world
-                    .query_one::<&core::components::ItemFlags>(item)
-                    .ok()
-                    .and_then(|mut q| q.get().map(|f| f.is_unlisted()))
-                    .unwrap_or(false);
-                if is_unlisted && !see_hidden {
-                    continue;
-                }
-                if let Some(name) = get_name(world, item) {
-                    if is_unlisted {
-                        conn.send_line(&format!("{} lies here. [Unlisted]", name.0));
-                    } else {
-                        conn.send_line(&format!("{} lies here.", name.0));
-                    }
+    if let Ok(mut q) = world.query_one::<&FloorItems>(room)
+        && let Some(floor) = q.get()
+    {
+        for &item in &floor.0 {
+            let is_unlisted = world
+                .query_one::<&core::components::ItemFlags>(item)
+                .ok()
+                .and_then(|mut q| q.get().map(|f| f.is_unlisted()))
+                .unwrap_or(false);
+            if is_unlisted && !see_hidden {
+                continue;
+            }
+            if let Some(name) = get_name(world, item) {
+                if is_unlisted {
+                    conn.send_line(&format!("{} lies here. [Unlisted]", name.0));
+                } else {
+                    conn.send_line(&format!("{} lies here.", name.0));
                 }
             }
         }
@@ -602,12 +598,12 @@ fn find_target_in_room(
         }
     }
 
-    if let Ok(mut q) = world.query_one::<&FloorItems>(room) {
-        if let Some(floor) = q.get() {
-            for &item in &floor.0 {
-                if let Some(name) = get_entity_name(world, item) {
-                    candidates.push((name, (TargetKind::Item, item)));
-                }
+    if let Ok(mut q) = world.query_one::<&FloorItems>(room)
+        && let Some(floor) = q.get()
+    {
+        for &item in &floor.0 {
+            if let Some(name) = get_entity_name(world, item) {
+                candidates.push((name, (TargetKind::Item, item)));
             }
         }
     }
@@ -619,12 +615,12 @@ fn find_target_in_room(
         }
     }
 
-    if let Ok(mut q) = world.query_one::<&Inventory>(player_entity) {
-        if let Some(inv) = q.get() {
-            for &item in &inv.0 {
-                if let Some(name) = get_entity_name(world, item) {
-                    candidates.push((name, (TargetKind::Item, item)));
-                }
+    if let Ok(mut q) = world.query_one::<&Inventory>(player_entity)
+        && let Some(inv) = q.get()
+    {
+        for &item in &inv.0 {
+            if let Some(name) = get_entity_name(world, item) {
+                candidates.push((name, (TargetKind::Item, item)));
             }
         }
     }
@@ -637,23 +633,23 @@ fn find_target_in_room(
 }
 
 fn send_look_auras(world: &World, conn: &mut dyn Connection, target: core::Entity) {
-    if let Ok(mut q) = world.query_one::<&core::ActiveScriptEffects>(target) {
-        if let Some(active) = q.get() {
-            for effect in &active.effects {
-                if !effect.visible_on_look {
-                    continue;
-                }
-                if let Some(ref aura) = effect.look_aura {
-                    if !aura.is_empty() {
-                        conn.send_line(&format!("Active Aura: {}", aura));
-                        continue;
-                    }
-                }
-                conn.send_line(&format!(
-                    "Active Effect: [{}] {}",
-                    effect.display_name, effect.description
-                ));
+    if let Ok(mut q) = world.query_one::<&core::ActiveScriptEffects>(target)
+        && let Some(active) = q.get()
+    {
+        for effect in &active.effects {
+            if !effect.visible_on_look {
+                continue;
             }
+            if let Some(ref aura) = effect.look_aura
+                && !aura.is_empty()
+            {
+                conn.send_line(&format!("Active Aura: {}", aura));
+                continue;
+            }
+            conn.send_line(&format!(
+                "Active Effect: [{}] {}",
+                effect.display_name, effect.description
+            ));
         }
     }
 }
@@ -746,15 +742,13 @@ fn look_at_target(
     match kind {
         TargetKind::Mob => {
             let mut printed = false;
-            if let Some(templates) = oxide_server::get_templates() {
-                if let Ok(mut q) = world.query_one::<&Npc>(target) {
-                    if let Some(npc) = q.get() {
-                        if let Some(mob_tpl) = templates.mobs.get(&npc.template_id) {
-                            send_formatted(conn, &mob_look_template(mob_tpl));
-                            printed = true;
-                        }
-                    }
-                }
+            if let Some(templates) = oxide_server::get_templates()
+                && let Ok(mut q) = world.query_one::<&Npc>(target)
+                && let Some(npc) = q.get()
+                && let Some(mob_tpl) = templates.mobs.get(&npc.template_id)
+            {
+                send_formatted(conn, &mob_look_template(mob_tpl));
+                printed = true;
             }
             if !printed {
                 if let Some(sd) = get_short_desc(world, target) {
@@ -817,15 +811,13 @@ fn look_at_target(
         }
         TargetKind::Item => {
             let mut printed = false;
-            if let Some(templates) = oxide_server::get_templates() {
-                if let Ok(mut q) = world.query_one::<&Item>(target) {
-                    if let Some(item_comp) = q.get() {
-                        if let Some(item_tpl) = templates.items.get(&item_comp.template_id) {
-                            send_formatted(conn, &item_look_template(item_tpl));
-                            printed = true;
-                        }
-                    }
-                }
+            if let Some(templates) = oxide_server::get_templates()
+                && let Ok(mut q) = world.query_one::<&Item>(target)
+                && let Some(item_comp) = q.get()
+                && let Some(item_tpl) = templates.items.get(&item_comp.template_id)
+            {
+                send_formatted(conn, &item_look_template(item_tpl));
+                printed = true;
             }
             if !printed {
                 if let Some(name) = get_name(world, target) {
@@ -848,32 +840,32 @@ fn look_at_direction(
     dir: Direction,
 ) {
     let see_hidden = super::common::has_holy_light(world, player_entity, conn.access_level());
-    if let Ok(mut q) = world.query_one::<&RoomExits>(room) {
-        if let Some(exits) = q.get() {
-            for exit in &exits.0 {
-                if exit.direction == dir {
-                    if exit.is_hidden() && !see_hidden {
-                        continue;
-                    }
-                    let hidden_tag = if exit.is_hidden() { " [Hidden]" } else { "" };
-                    if exit.is_closed() {
-                        conn.send_line(&format!("The door is closed.{hidden_tag}"));
-                        return;
-                    }
-                    if let Some(name) = get_room_name_for_entity(world, exit.dest) {
-                        conn.send_line(&format!(
-                            "Looking {}, you see: {}{hidden_tag}",
-                            dir.long_name(),
-                            name
-                        ));
-                    } else {
-                        conn.send_line(&format!(
-                            "Looking {}, you see nothing special.{hidden_tag}",
-                            dir.long_name()
-                        ));
-                    }
+    if let Ok(mut q) = world.query_one::<&RoomExits>(room)
+        && let Some(exits) = q.get()
+    {
+        for exit in &exits.0 {
+            if exit.direction == dir {
+                if exit.is_hidden() && !see_hidden {
+                    continue;
+                }
+                let hidden_tag = if exit.is_hidden() { " [Hidden]" } else { "" };
+                if exit.is_closed() {
+                    conn.send_line(&format!("The door is closed.{hidden_tag}"));
                     return;
                 }
+                if let Some(name) = get_room_name_for_entity(world, exit.dest) {
+                    conn.send_line(&format!(
+                        "Looking {}, you see: {}{hidden_tag}",
+                        dir.long_name(),
+                        name
+                    ));
+                } else {
+                    conn.send_line(&format!(
+                        "Looking {}, you see nothing special.{hidden_tag}",
+                        dir.long_name()
+                    ));
+                }
+                return;
             }
         }
     }
@@ -1021,32 +1013,32 @@ fn entity_move_block_reason(world: &World, entity: core::Entity) -> Option<&'sta
         return Some("No way! You are fighting for your life!");
     }
 
-    if let Ok(mut q) = world.query_one::<&core::PlayerState>(entity) {
-        if let Some(state) = q.get() {
-            match state {
-                core::PlayerState::Dead => {}
-                core::PlayerState::Resting(rest) => match rest {
-                    core::RestState::Standing => {}
-                    core::RestState::Sitting => {
-                        return Some("You cannot move while sitting down.");
-                    }
-                    core::RestState::Resting => {
-                        return Some("You cannot move while resting.");
-                    }
-                    core::RestState::Sleeping => {
-                        return Some("You cannot move while sleeping.");
-                    }
-                    core::RestState::Unconscious => {
-                        return Some("You cannot move while unconscious.");
-                    }
-                    core::RestState::Dead => {}
-                },
-                core::PlayerState::Stunned { .. } => {
-                    return Some("You are stunned and cannot move.");
+    if let Ok(mut q) = world.query_one::<&core::PlayerState>(entity)
+        && let Some(state) = q.get()
+    {
+        match state {
+            core::PlayerState::Dead => {}
+            core::PlayerState::Resting(rest) => match rest {
+                core::RestState::Standing => {}
+                core::RestState::Sitting => {
+                    return Some("You cannot move while sitting down.");
                 }
-                core::PlayerState::Casting { .. } => {
-                    return Some("You are casting and cannot move.");
+                core::RestState::Resting => {
+                    return Some("You cannot move while resting.");
                 }
+                core::RestState::Sleeping => {
+                    return Some("You cannot move while sleeping.");
+                }
+                core::RestState::Unconscious => {
+                    return Some("You cannot move while unconscious.");
+                }
+                core::RestState::Dead => {}
+            },
+            core::PlayerState::Stunned { .. } => {
+                return Some("You are stunned and cannot move.");
+            }
+            core::PlayerState::Casting { .. } => {
+                return Some("You are casting and cannot move.");
             }
         }
     }
@@ -1072,16 +1064,15 @@ fn reconcile_explore_quests_and_xp(
         .query_one::<&core::RoomKey>(dest)
         .ok()
         .and_then(|mut q| q.get().map(|k| k.0.clone()))
+        && let Some(templates) = oxide_server::get_templates()
     {
-        if let Some(templates) = oxide_server::get_templates() {
-            let msgs = core::handle_explore_event(world, entity, &room_key, &templates);
-            if !msgs.is_empty() {
-                for msg in msgs {
-                    conn.send_line(&msg);
-                }
-                for msg in oxide_server::award_xp(world, entity) {
-                    conn.send_line(&msg);
-                }
+        let msgs = core::handle_explore_event(world, entity, &room_key, &templates);
+        if !msgs.is_empty() {
+            for msg in msgs {
+                conn.send_line(&msg);
+            }
+            for msg in oxide_server::award_xp(world, entity) {
+                conn.send_line(&msg);
             }
         }
     }
@@ -1133,32 +1124,31 @@ pub fn move_player(
     let is_staff = core::util::effective_access_level(world, entity) >= core::AccessLevel::Immortal;
     let rules = core::game_rules();
 
-    if let Ok(mut q) = world.query_one::<&RoomExits>(room) {
-        if let Some(exits) = q.get() {
-            if let Some(exit) = exits.0.iter().find(|e| e.direction == direction) {
-                let is_closed = exit.is_closed();
-                let is_locked = exit.is_locked();
-                if is_closed || is_locked {
-                    let ghost_pass = is_ghost
-                        && match rules.death.ghost_pass_doors.as_str() {
-                            "all" => true,
-                            "closed" => !is_locked,
-                            _ => false,
-                        };
-                    if ghost_pass {
-                        if is_closed {
-                            conn.send_line("You drift effortlessly through the closed door.");
-                        } else {
-                            conn.send_line("You drift effortlessly through the locked door.");
-                        }
-                    } else if is_closed {
-                        conn.send_line("That exit is closed.");
-                        return;
-                    } else {
-                        conn.send_line("That exit is locked.");
-                        return;
-                    }
+    if let Ok(mut q) = world.query_one::<&RoomExits>(room)
+        && let Some(exits) = q.get()
+        && let Some(exit) = exits.0.iter().find(|e| e.direction == direction)
+    {
+        let is_closed = exit.is_closed();
+        let is_locked = exit.is_locked();
+        if is_closed || is_locked {
+            let ghost_pass = is_ghost
+                && match rules.death.ghost_pass_doors.as_str() {
+                    "all" => true,
+                    "closed" => !is_locked,
+                    _ => false,
+                };
+            if ghost_pass {
+                if is_closed {
+                    conn.send_line("You drift effortlessly through the closed door.");
+                } else {
+                    conn.send_line("You drift effortlessly through the locked door.");
                 }
+            } else if is_closed {
+                conn.send_line("That exit is closed.");
+                return;
+            } else {
+                conn.send_line("That exit is locked.");
+                return;
             }
         }
     }
@@ -1534,40 +1524,36 @@ fn update_exit_flags(
     set_mask: core::ExitFlags,
     clear_mask: core::ExitFlags,
 ) {
-    if let Ok(mut q) = world.query_one::<&mut RoomExits>(from_room) {
-        if let Some(exits) = q.get() {
-            if let Some(exit) = exits.0.iter_mut().find(|e| e.direction == dir) {
-                exit.flags |= set_mask;
-                exit.flags &= !clear_mask;
-            }
-        }
+    if let Ok(mut q) = world.query_one::<&mut RoomExits>(from_room)
+        && let Some(exits) = q.get()
+        && let Some(exit) = exits.0.iter_mut().find(|e| e.direction == dir)
+    {
+        exit.flags |= set_mask;
+        exit.flags &= !clear_mask;
     }
     let rev_dir = dir.opposite();
-    if let Ok(mut q) = world.query_one::<&mut RoomExits>(to_room) {
-        if let Some(exits) = q.get() {
-            if let Some(exit) = exits
-                .0
-                .iter_mut()
-                .find(|e| e.direction == rev_dir && e.dest == from_room)
-            {
-                exit.flags |= set_mask;
-                exit.flags &= !clear_mask;
-            }
-        }
+    if let Ok(mut q) = world.query_one::<&mut RoomExits>(to_room)
+        && let Some(exits) = q.get()
+        && let Some(exit) = exits
+            .0
+            .iter_mut()
+            .find(|e| e.direction == rev_dir && e.dest == from_room)
+    {
+        exit.flags |= set_mask;
+        exit.flags &= !clear_mask;
     }
 }
 
 fn has_key(world: &World, player: core::Entity, key_id: &str) -> bool {
-    if let Ok(mut q) = world.query_one::<&Inventory>(player) {
-        if let Some(inv) = q.get() {
-            for &item_entity in &inv.0 {
-                if let Ok(mut item_q) = world.query_one::<&Item>(item_entity) {
-                    if let Some(item) = item_q.get() {
-                        if item.template_id == key_id {
-                            return true;
-                        }
-                    }
-                }
+    if let Ok(mut q) = world.query_one::<&Inventory>(player)
+        && let Some(inv) = q.get()
+    {
+        for &item_entity in &inv.0 {
+            if let Ok(mut item_q) = world.query_one::<&Item>(item_entity)
+                && let Some(item) = item_q.get()
+                && item.template_id == key_id
+            {
+                return true;
             }
         }
     }
@@ -1586,15 +1572,15 @@ fn find_container_item(
     }
 
     let mut candidates = Vec::new();
-    if let Ok(mut q) = world.query_one::<&Inventory>(player) {
-        if let Some(inv) = q.get() {
-            candidates.extend(inv.0.iter().copied());
-        }
+    if let Ok(mut q) = world.query_one::<&Inventory>(player)
+        && let Some(inv) = q.get()
+    {
+        candidates.extend(inv.0.iter().copied());
     }
-    if let Ok(mut q) = world.query_one::<&FloorItems>(room) {
-        if let Some(floor) = q.get() {
-            candidates.extend(floor.0.iter().copied());
-        }
+    if let Ok(mut q) = world.query_one::<&FloorItems>(room)
+        && let Some(floor) = q.get()
+    {
+        candidates.extend(floor.0.iter().copied());
     }
 
     let mut named = Vec::new();
@@ -1602,10 +1588,8 @@ fn find_container_item(
         let is_container = world
             .query_one::<&core::ItemContainer>(ent)
             .is_ok_and(|mut q| q.get().is_some());
-        if is_container {
-            if let Some(name) = get_entity_name(world, ent) {
-                named.push((ent, name));
-            }
+        if is_container && let Some(name) = get_entity_name(world, ent) {
+            named.push((ent, name));
         }
     }
 
@@ -1671,10 +1655,10 @@ pub fn cmd_open(
                         conn.send_line("It is locked.");
                         return;
                     }
-                    if let Ok(mut q) = world.query_one::<&mut core::ItemContainer>(item_ent) {
-                        if let Some(c) = q.get() {
-                            c.is_closed = false;
-                        }
+                    if let Ok(mut q) = world.query_one::<&mut core::ItemContainer>(item_ent)
+                        && let Some(c) = q.get()
+                    {
+                        c.is_closed = false;
                     }
                     let _ = world.insert(entity, (core::Dirty,));
                     conn.send_line(&format!("You open {item_name}."));
@@ -1696,12 +1680,11 @@ pub fn cmd_open(
     };
 
     let mut exit_found = None;
-    if let Ok(mut q) = world.query_one::<&RoomExits>(room) {
-        if let Some(exits) = q.get() {
-            if let Some(exit) = exits.0.iter().find(|e| e.direction == direction) {
-                exit_found = Some(exit.clone());
-            }
-        }
+    if let Ok(mut q) = world.query_one::<&RoomExits>(room)
+        && let Some(exits) = q.get()
+        && let Some(exit) = exits.0.iter().find(|e| e.direction == direction)
+    {
+        exit_found = Some(exit.clone());
     }
 
     let exit = match exit_found {
@@ -1730,17 +1713,17 @@ pub fn cmd_open(
     update_exit_flags(world, room, direction, exit.dest, 0, core::EXIT_IS_CLOSED);
 
     conn.send_line("You open the door.");
-    if let Ok(mut name_q) = world.query_one::<&Name>(entity) {
-        if let Some(name) = name_q.get() {
-            broadcast_to_room_except(
-                world,
-                registry,
-                room,
-                entity,
-                &format!("{} opens the door {}.", name.0, direction.long_name()),
-            );
-            broadcast_to_room_except(world, registry, exit.dest, entity, "The door opens.");
-        }
+    if let Ok(mut name_q) = world.query_one::<&Name>(entity)
+        && let Some(name) = name_q.get()
+    {
+        broadcast_to_room_except(
+            world,
+            registry,
+            room,
+            entity,
+            &format!("{} opens the door {}.", name.0, direction.long_name()),
+        );
+        broadcast_to_room_except(world, registry, exit.dest, entity, "The door opens.");
     }
 }
 
@@ -1786,10 +1769,10 @@ pub fn cmd_close(
                     conn.send_line("It is already closed.");
                     return;
                 }
-                if let Ok(mut q) = world.query_one::<&mut core::ItemContainer>(item_ent) {
-                    if let Some(c) = q.get() {
-                        c.is_closed = true;
-                    }
+                if let Ok(mut q) = world.query_one::<&mut core::ItemContainer>(item_ent)
+                    && let Some(c) = q.get()
+                {
+                    c.is_closed = true;
                 }
                 let _ = world.insert(entity, (core::Dirty,));
                 conn.send_line(&format!("You close {item_name}."));
@@ -1810,12 +1793,11 @@ pub fn cmd_close(
     };
 
     let mut exit_found = None;
-    if let Ok(mut q) = world.query_one::<&RoomExits>(room) {
-        if let Some(exits) = q.get() {
-            if let Some(exit) = exits.0.iter().find(|e| e.direction == direction) {
-                exit_found = Some(exit.clone());
-            }
-        }
+    if let Ok(mut q) = world.query_one::<&RoomExits>(room)
+        && let Some(exits) = q.get()
+        && let Some(exit) = exits.0.iter().find(|e| e.direction == direction)
+    {
+        exit_found = Some(exit.clone());
     }
 
     let exit = match exit_found {
@@ -1839,17 +1821,17 @@ pub fn cmd_close(
     update_exit_flags(world, room, direction, exit.dest, core::EXIT_IS_CLOSED, 0);
 
     conn.send_line("You close the door.");
-    if let Ok(mut name_q) = world.query_one::<&Name>(entity) {
-        if let Some(name) = name_q.get() {
-            broadcast_to_room_except(
-                world,
-                registry,
-                room,
-                entity,
-                &format!("{} closes the door {}.", name.0, direction.long_name()),
-            );
-            broadcast_to_room_except(world, registry, exit.dest, entity, "The door closes.");
-        }
+    if let Ok(mut name_q) = world.query_one::<&Name>(entity)
+        && let Some(name) = name_q.get()
+    {
+        broadcast_to_room_except(
+            world,
+            registry,
+            room,
+            entity,
+            &format!("{} closes the door {}.", name.0, direction.long_name()),
+        );
+        broadcast_to_room_except(world, registry, exit.dest, entity, "The door closes.");
     }
 }
 
@@ -1910,10 +1892,10 @@ pub fn cmd_lock(
                         conn.send_line("You do not have the key.");
                         return;
                     }
-                    if let Ok(mut q) = world.query_one::<&mut core::ItemContainer>(item_ent) {
-                        if let Some(c) = q.get() {
-                            c.is_locked = true;
-                        }
+                    if let Ok(mut q) = world.query_one::<&mut core::ItemContainer>(item_ent)
+                        && let Some(c) = q.get()
+                    {
+                        c.is_locked = true;
                     }
                     let _ = world.insert(entity, (core::Dirty,));
                     conn.send_line(&format!("You lock {item_name}."));
@@ -1935,12 +1917,11 @@ pub fn cmd_lock(
     };
 
     let mut exit_found = None;
-    if let Ok(mut q) = world.query_one::<&RoomExits>(room) {
-        if let Some(exits) = q.get() {
-            if let Some(exit) = exits.0.iter().find(|e| e.direction == direction) {
-                exit_found = Some(exit.clone());
-            }
-        }
+    if let Ok(mut q) = world.query_one::<&RoomExits>(room)
+        && let Some(exits) = q.get()
+        && let Some(exit) = exits.0.iter().find(|e| e.direction == direction)
+    {
+        exit_found = Some(exit.clone());
     }
 
     let exit = match exit_found {
@@ -1982,23 +1963,23 @@ pub fn cmd_lock(
     update_exit_flags(world, room, direction, exit.dest, core::EXIT_IS_LOCKED, 0);
 
     conn.send_line("You lock the door.");
-    if let Ok(mut name_q) = world.query_one::<&Name>(entity) {
-        if let Some(name) = name_q.get() {
-            broadcast_to_room_except(
-                world,
-                registry,
-                room,
-                entity,
-                &format!("{} locks the door {}.", name.0, direction.long_name()),
-            );
-            broadcast_to_room_except(
-                world,
-                registry,
-                exit.dest,
-                entity,
-                "You hear a click as the door is locked from the other side.",
-            );
-        }
+    if let Ok(mut name_q) = world.query_one::<&Name>(entity)
+        && let Some(name) = name_q.get()
+    {
+        broadcast_to_room_except(
+            world,
+            registry,
+            room,
+            entity,
+            &format!("{} locks the door {}.", name.0, direction.long_name()),
+        );
+        broadcast_to_room_except(
+            world,
+            registry,
+            exit.dest,
+            entity,
+            "You hear a click as the door is locked from the other side.",
+        );
     }
 }
 
@@ -2052,10 +2033,10 @@ pub fn cmd_unlock(
                         conn.send_line("You do not have the key.");
                         return;
                     }
-                    if let Ok(mut q) = world.query_one::<&mut core::ItemContainer>(item_ent) {
-                        if let Some(c) = q.get() {
-                            c.is_locked = false;
-                        }
+                    if let Ok(mut q) = world.query_one::<&mut core::ItemContainer>(item_ent)
+                        && let Some(c) = q.get()
+                    {
+                        c.is_locked = false;
                     }
                     let _ = world.insert(entity, (core::Dirty,));
                     conn.send_line(&format!("You unlock {item_name}."));
@@ -2077,12 +2058,11 @@ pub fn cmd_unlock(
     };
 
     let mut exit_found = None;
-    if let Ok(mut q) = world.query_one::<&RoomExits>(room) {
-        if let Some(exits) = q.get() {
-            if let Some(exit) = exits.0.iter().find(|e| e.direction == direction) {
-                exit_found = Some(exit.clone());
-            }
-        }
+    if let Ok(mut q) = world.query_one::<&RoomExits>(room)
+        && let Some(exits) = q.get()
+        && let Some(exit) = exits.0.iter().find(|e| e.direction == direction)
+    {
+        exit_found = Some(exit.clone());
     }
 
     let exit = match exit_found {
@@ -2119,23 +2099,23 @@ pub fn cmd_unlock(
     update_exit_flags(world, room, direction, exit.dest, 0, core::EXIT_IS_LOCKED);
 
     conn.send_line("You unlock the door.");
-    if let Ok(mut name_q) = world.query_one::<&Name>(entity) {
-        if let Some(name) = name_q.get() {
-            broadcast_to_room_except(
-                world,
-                registry,
-                room,
-                entity,
-                &format!("{} unlocks the door {}.", name.0, direction.long_name()),
-            );
-            broadcast_to_room_except(
-                world,
-                registry,
-                exit.dest,
-                entity,
-                "You hear a click as the door is unlocked from the other side.",
-            );
-        }
+    if let Ok(mut name_q) = world.query_one::<&Name>(entity)
+        && let Some(name) = name_q.get()
+    {
+        broadcast_to_room_except(
+            world,
+            registry,
+            room,
+            entity,
+            &format!("{} unlocks the door {}.", name.0, direction.long_name()),
+        );
+        broadcast_to_room_except(
+            world,
+            registry,
+            exit.dest,
+            entity,
+            "You hear a click as the door is unlocked from the other side.",
+        );
     }
 }
 
@@ -2184,27 +2164,26 @@ pub fn cmd_follow(
         if !is_player {
             continue;
         }
-        if let Ok(mut q_name) = world.query_one::<&Name>(other) {
-            if let Some(name) = q_name.get() {
-                if name.as_str().eq_ignore_ascii_case(target_name) {
-                    match super::common::is_targetable_by(
-                        world,
-                        entity,
-                        conn.access_level(),
-                        other,
-                        core::TargetAction::Follow,
-                    ) {
-                        Ok(()) => {
-                            found_target = Some(other);
-                            break;
-                        }
-                        Err(core::TargetDenyReason::NoFollow) => {
-                            conn.send_line("They do not wish to be followed.");
-                            return;
-                        }
-                        Err(_) => continue,
-                    }
+        if let Ok(mut q_name) = world.query_one::<&Name>(other)
+            && let Some(name) = q_name.get()
+            && name.as_str().eq_ignore_ascii_case(target_name)
+        {
+            match super::common::is_targetable_by(
+                world,
+                entity,
+                conn.access_level(),
+                other,
+                core::TargetAction::Follow,
+            ) {
+                Ok(()) => {
+                    found_target = Some(other);
+                    break;
                 }
+                Err(core::TargetDenyReason::NoFollow) => {
+                    conn.send_line("They do not wish to be followed.");
+                    return;
+                }
+                Err(_) => continue,
             }
         }
     }
@@ -2241,10 +2220,10 @@ pub fn cmd_follow(
 
     let room_msg = format!("{} starts following {}.\r\n", my_name_str, target_name_str);
     for other in core::entities_in_room(world, room) {
-        if other != entity {
-            if let Some(tx) = registry.sender(other) {
-                let _ = tx.send(room_msg.clone().into_bytes());
-            }
+        if other != entity
+            && let Some(tx) = registry.sender(other)
+        {
+            let _ = tx.send(room_msg.clone().into_bytes());
         }
     }
 }
@@ -2294,10 +2273,10 @@ pub fn cmd_unfollow(
         if let Some(room) = my_room {
             let room_msg = format!("{} stops following {}.\r\n", my_name_str, target_name_str);
             for other in core::entities_in_room(world, room) {
-                if other != entity {
-                    if let Some(tx) = registry.sender(other) {
-                        let _ = tx.send(room_msg.clone().into_bytes());
-                    }
+                if other != entity
+                    && let Some(tx) = registry.sender(other)
+                {
+                    let _ = tx.send(room_msg.clone().into_bytes());
                 }
             }
         }
@@ -2321,38 +2300,37 @@ pub fn cmd_recall(
         }
     };
 
-    if let Ok(mut q) = world.query_one::<&core::PlayerState>(entity) {
-        if let Some(state) = q.get() {
-            match state {
-                core::PlayerState::Dead => {
+    if let Ok(mut q) = world.query_one::<&core::PlayerState>(entity)
+        && let Some(state) = q.get()
+    {
+        match state {
+            core::PlayerState::Dead => {
+                conn.send_line("You are a ghost! You cannot recall.");
+                return;
+            }
+            core::PlayerState::Resting(rest) => match rest {
+                core::RestState::Standing | core::RestState::Sitting | core::RestState::Resting => {
+                }
+                core::RestState::Sleeping => {
+                    conn.send_line("You cannot recall while sleeping.");
+                    return;
+                }
+                core::RestState::Unconscious => {
+                    conn.send_line("You cannot recall while unconscious.");
+                    return;
+                }
+                core::RestState::Dead => {
                     conn.send_line("You are a ghost! You cannot recall.");
                     return;
                 }
-                core::PlayerState::Resting(rest) => match rest {
-                    core::RestState::Standing
-                    | core::RestState::Sitting
-                    | core::RestState::Resting => {}
-                    core::RestState::Sleeping => {
-                        conn.send_line("You cannot recall while sleeping.");
-                        return;
-                    }
-                    core::RestState::Unconscious => {
-                        conn.send_line("You cannot recall while unconscious.");
-                        return;
-                    }
-                    core::RestState::Dead => {
-                        conn.send_line("You are a ghost! You cannot recall.");
-                        return;
-                    }
-                },
-                core::PlayerState::Stunned { .. } => {
-                    conn.send_line("You are stunned and cannot recall.");
-                    return;
-                }
-                core::PlayerState::Casting { .. } => {
-                    conn.send_line("You cannot recall while casting.");
-                    return;
-                }
+            },
+            core::PlayerState::Stunned { .. } => {
+                conn.send_line("You are stunned and cannot recall.");
+                return;
+            }
+            core::PlayerState::Casting { .. } => {
+                conn.send_line("You cannot recall while casting.");
+                return;
             }
         }
     }
@@ -2443,11 +2421,11 @@ pub fn cmd_recall(
             ));
         }
         if !succeeded {
-            if let Ok(mut q_stam) = world.query_one::<&mut core::Stamina>(entity) {
-                if let Some(stam) = q_stam.get() {
-                    let fail_cost = (stam.current as f32 * (stamina_pct * 0.5)).round() as u16;
-                    stam.current = stam.current.saturating_sub(fail_cost);
-                }
+            if let Ok(mut q_stam) = world.query_one::<&mut core::Stamina>(entity)
+                && let Some(stam) = q_stam.get()
+            {
+                let fail_cost = (stam.current as f32 * (stamina_pct * 0.5)).round() as u16;
+                stam.current = stam.current.saturating_sub(fail_cost);
             }
             let _ = world.insert(entity, (core::Dirty,));
             conn.send_line("You failed to recall!");
@@ -2456,11 +2434,11 @@ pub fn cmd_recall(
     }
 
     // Stamina cost on recall
-    if let Ok(mut q_stam) = world.query_one::<&mut core::Stamina>(entity) {
-        if let Some(stam) = q_stam.get() {
-            let cost = (stam.current as f32 * stamina_pct).round() as u16;
-            stam.current = stam.current.saturating_sub(cost);
-        }
+    if let Ok(mut q_stam) = world.query_one::<&mut core::Stamina>(entity)
+        && let Some(stam) = q_stam.get()
+    {
+        let cost = (stam.current as f32 * stamina_pct).round() as u16;
+        stam.current = stam.current.saturating_sub(cost);
     }
 
     // Disengage from combat if engaged or fleeing
@@ -2603,9 +2581,11 @@ mod tests {
         let lines = conn.take_lines();
         assert!(lines.iter().any(|l| l.contains("Room A")));
         assert!(lines.iter().any(|l| l.contains("This is room A.")));
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("[Exits:") && l.contains("e") && l.contains("]")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("[Exits:") && l.contains("e") && l.contains("]"))
+        );
     }
 
     #[test]
@@ -2617,9 +2597,11 @@ mod tests {
 
         let lines = conn.take_lines();
         assert!(lines.iter().any(|l| l.contains("The Void")));
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("floating in an endless, featureless void")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("floating in an endless, featureless void"))
+        );
     }
 
     #[test]
@@ -2687,9 +2669,11 @@ mod tests {
         assert_eq!(player_room, void_room);
 
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("You cannot do that right now")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("You cannot do that right now"))
+        );
     }
 
     #[test]
@@ -2888,10 +2872,10 @@ mod tests {
         assert!(lines.join("|").contains("do not have the key"));
 
         let key_item = world.spawn((Item::new("gold_key"),));
-        if let Ok(mut q) = world.query_one::<&mut Inventory>(player) {
-            if let Some(inv) = q.get() {
-                inv.0.push(key_item);
-            }
+        if let Ok(mut q) = world.query_one::<&mut Inventory>(player)
+            && let Some(inv) = q.get()
+        {
+            inv.0.push(key_item);
         }
 
         cmd_unlock(&mut world, &mut conn, "unlock", "east", &registry);
@@ -2982,9 +2966,11 @@ mod tests {
         assert_eq!(player_room, room_a);
 
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("No way! You are fighting for your life!")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("No way! You are fighting for your life!"))
+        );
     }
 
     #[test]
@@ -3050,9 +3036,11 @@ mod tests {
         // 1. Cannot bind in non-safe room
         cmd_bind(&mut world, &mut conn, "bind", "", &registry);
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("You can only bind your recall point in a safe area.")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("You can only bind your recall point in a safe area."))
+        );
 
         // Set safe flag on room_a, but no RoomKey yet
         world
@@ -3076,9 +3064,11 @@ mod tests {
             .unwrap();
         cmd_bind(&mut world, &mut conn, "bind", "", &registry);
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("Forces here prevent establishing a recall point.")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("Forces here prevent establishing a recall point."))
+        );
 
         // Restore room_a to safe only
         world
@@ -3089,9 +3079,11 @@ mod tests {
         world.insert(player, (core::PlayerState::Dead,)).unwrap();
         cmd_bind(&mut world, &mut conn, "bind", "", &registry);
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("You are a ghost! You cannot bind your recall point.")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("You are a ghost! You cannot bind your recall point."))
+        );
         world
             .insert(
                 player,
@@ -3103,17 +3095,21 @@ mod tests {
         world.insert(player, (Position::new(void_room),)).unwrap();
         cmd_bind(&mut world, &mut conn, "bind", "", &registry);
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("You cannot bind your recall point to the Void.")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("You cannot bind your recall point to the Void."))
+        );
 
         // 5. Successful bind in safe room_a
         world.insert(player, (Position::new(room_a),)).unwrap();
         cmd_bind(&mut world, &mut conn, "bind", "", &registry);
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("Your recall point has been bound to this location.")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("Your recall point has been bound to this location."))
+        );
 
         let recall_room = world
             .query_one::<&core::RecallRoom>(player)
@@ -3133,9 +3129,11 @@ mod tests {
         // 1. No recall point bound
         cmd_recall(&mut world, &mut conn, "recall", "", &registry);
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("You have no recall point bound.")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("You have no recall point bound."))
+        );
 
         // Bind recall to room_a
         world.insert(player, (core::RecallRoom(room_a),)).unwrap();
@@ -3144,9 +3142,11 @@ mod tests {
         world.insert(player, (Position::new(room_a),)).unwrap();
         cmd_recall(&mut world, &mut conn, "recall", "", &registry);
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("You are already at your recall point.")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("You are already at your recall point."))
+        );
 
         // Put player in room_b
         world.insert(player, (Position::new(room_b),)).unwrap();
@@ -3155,9 +3155,11 @@ mod tests {
         world.insert(player, (core::PlayerState::Dead,)).unwrap();
         cmd_recall(&mut world, &mut conn, "recall", "", &registry);
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("You are a ghost! You cannot recall.")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("You are a ghost! You cannot recall."))
+        );
         world
             .insert(
                 player,
@@ -3174,9 +3176,11 @@ mod tests {
             .unwrap();
         cmd_recall(&mut world, &mut conn, "recall", "", &registry);
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("You cannot recall while sleeping.")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("You cannot recall while sleeping."))
+        );
         world
             .insert(
                 player,
@@ -3188,9 +3192,11 @@ mod tests {
         world.insert(player, (Position::new(void_room),)).unwrap();
         cmd_recall(&mut world, &mut conn, "recall", "", &registry);
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("The Void absorbs all attempts to recall.")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("The Void absorbs all attempts to recall."))
+        );
 
         // 6. Cannot recall from room with no_recall flag
         world.insert(player, (Position::new(room_b),)).unwrap();
@@ -3199,9 +3205,11 @@ mod tests {
             .unwrap();
         cmd_recall(&mut world, &mut conn, "recall", "", &registry);
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("You cannot recall from this location.")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("You cannot recall from this location."))
+        );
 
         // Clear no_recall flag on room_b
         world.insert(room_b, (core::RoomFlags(0),)).unwrap();
@@ -3212,9 +3220,11 @@ mod tests {
         world.insert(player, (recall_skills,)).unwrap();
         cmd_recall(&mut world, &mut conn, "recall", "", &registry);
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("You pray for recall and disappear!")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("You pray for recall and disappear!"))
+        );
         assert!(lines.iter().any(|l| l.contains("Room A"))); // auto-look
 
         assert_eq!(get_pos_room(&world, player), Some(room_a));
@@ -3258,9 +3268,11 @@ mod tests {
         .unwrap();
 
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("You pray for recall and disappear!")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("You pray for recall and disappear!"))
+        );
 
         assert_eq!(get_pos_room(&world, player), Some(room_a));
 
@@ -3305,9 +3317,11 @@ mod tests {
 
         dispatch.execute(&mut world, &mut conn, "/", &registry);
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("You pray for recall and disappear!")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("You pray for recall and disappear!"))
+        );
         assert_eq!(get_pos_room(&world, player), Some(room_a));
     }
 
@@ -3336,11 +3350,13 @@ mod tests {
 
         cmd_move(&mut world, &mut conn, "east", "", &registry);
         assert_eq!(get_pos_room(&world, player), Some(room_b));
-        assert!(world
-            .query_one::<&core::PendingHaggle>(player)
-            .ok()
-            .and_then(|mut q| q.get().cloned())
-            .is_none());
+        assert!(
+            world
+                .query_one::<&core::PendingHaggle>(player)
+                .ok()
+                .and_then(|mut q| q.get().cloned())
+                .is_none()
+        );
 
         let mut recall_skills = core::LearnedSkills::new();
         recall_skills.set_rank("recall", 100);
@@ -3364,11 +3380,13 @@ mod tests {
             .unwrap();
         cmd_recall(&mut world, &mut conn, "recall", "", &registry);
         assert_eq!(get_pos_room(&world, player), Some(room_a));
-        assert!(world
-            .query_one::<&core::PendingHaggle>(player)
-            .ok()
-            .and_then(|mut q| q.get().cloned())
-            .is_none());
+        assert!(
+            world
+                .query_one::<&core::PendingHaggle>(player)
+                .ok()
+                .and_then(|mut q| q.get().cloned())
+                .is_none()
+        );
     }
 
     #[test]
@@ -3405,12 +3423,12 @@ mod tests {
         assert!(conn.take_lines().iter().any(|l| l.contains("exhausted")));
 
         // Ghost phases through closed unlocked door (default ghost_pass_doors = "closed")
-        if let Ok(mut q) = world.query_one::<&mut core::RoomExits>(room_a) {
-            if let Some(exits) = q.get() {
-                for ex in &mut exits.0 {
-                    if ex.direction == Direction::East {
-                        ex.flags = core::EXIT_IS_DOOR | core::EXIT_IS_CLOSED;
-                    }
+        if let Ok(mut q) = world.query_one::<&mut core::RoomExits>(room_a)
+            && let Some(exits) = q.get()
+        {
+            for ex in &mut exits.0 {
+                if ex.direction == Direction::East {
+                    ex.flags = core::EXIT_IS_DOOR | core::EXIT_IS_CLOSED;
                 }
             }
         }
@@ -3567,23 +3585,29 @@ mod tests {
 
         cmd_look(&mut world, &mut obs_conn, "look", "north", &registry);
         let lines = obs_conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("Nothing special in that direction.")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("Nothing special in that direction."))
+        );
 
         cmd_look(&mut world, &mut obs_conn, "look", "VisibleHero", &registry);
         let lines = obs_conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("Appearance:") && l.contains("5'6\"")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("Appearance:") && l.contains("5'6\""))
+        );
         assert!(lines.iter().any(|l| l.contains("A golden halo shimmers")));
 
         world.insert(observer, (core::PlayerState::Dead,)).unwrap();
         cmd_look(&mut world, &mut obs_conn, "look", "", &registry);
         let lines = obs_conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("The ghost of SpookyGhost floats here.")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("The ghost of SpookyGhost floats here."))
+        );
 
         world
             .insert(
@@ -3603,15 +3627,19 @@ mod tests {
         world.insert(observer, (core::HolyLight,)).unwrap();
         cmd_look(&mut world, &mut obs_conn, "look", "", &registry);
         let lines = obs_conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("SneakyAdmin") && l.contains("[Wizin]")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("SneakyAdmin") && l.contains("[Wizin]"))
+        );
 
         cmd_look(&mut world, &mut obs_conn, "look", "north", &registry);
         let lines = obs_conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("Room B") && l.contains("[Hidden]")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("Room B") && l.contains("[Hidden]"))
+        );
 
         world
             .insert(
@@ -3635,9 +3663,11 @@ mod tests {
             .unwrap();
         cmd_recall(&mut world, &mut obs_conn, "recall", "", &registry);
         let lines = obs_conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("You cannot recall while casting.")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("You cannot recall while casting."))
+        );
 
         let mut obs_recall = core::LearnedSkills::new();
         obs_recall.set_rank("recall", 100);

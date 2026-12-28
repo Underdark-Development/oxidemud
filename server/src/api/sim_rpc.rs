@@ -10,10 +10,10 @@ use oxide_core::templates::TemplateRegistry;
 use oxide_ws_rpc::RpcErrorBody;
 
 use super::ws_rpc::{
-    rpc_error, rpc_status_error, ERR_CONTENT_NOT_CONFIGURED, ERR_INTERNAL, ERR_INVALID_PARAMS,
-    ERR_METHOD_NOT_FOUND, ERR_SIM_BUSY, ERR_SIM_TIMEOUT,
+    ERR_CONTENT_NOT_CONFIGURED, ERR_INTERNAL, ERR_INVALID_PARAMS, ERR_METHOD_NOT_FOUND,
+    ERR_SIM_BUSY, ERR_SIM_TIMEOUT, rpc_error, rpc_status_error,
 };
-use super::{staging, AuthedUser};
+use super::{AuthedUser, staging};
 
 /// Maximum number of simulations allowed to execute concurrently on the server.
 pub(super) const MAX_CONCURRENT_SIMS: usize = 2;
@@ -160,10 +160,11 @@ pub(super) fn load_cached_merged_registry(
     let cache = REGISTRY_CACHE.get_or_init(|| Mutex::new(None));
     {
         let guard = cache.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((cached_dir, cached_rev, registry)) = guard.as_ref() {
-            if *cached_rev == rev && cached_dir == content_dir {
-                return Ok(Arc::clone(registry));
-            }
+        if let Some((cached_dir, cached_rev, registry)) = guard.as_ref()
+            && *cached_rev == rev
+            && cached_dir == content_dir
+        {
+            return Ok(Arc::clone(registry));
         }
     }
 
@@ -389,10 +390,10 @@ pub(super) async fn sim_dispatch(
                     player_level = pl.level;
                     dexterity = pl.attributes.dexterity;
                     intelligence = pl.attributes.intelligence;
-                    if let Some(recipe) = registry.recipes.get(&p.recipe_id) {
-                        if let Some(ref req) = recipe.skill_requirement {
-                            skill_rank = pl.skills.get(&req.id).copied().unwrap_or(0);
-                        }
+                    if let Some(recipe) = registry.recipes.get(&p.recipe_id)
+                        && let Some(ref req) = recipe.skill_requirement
+                    {
+                        skill_rank = pl.skills.get(&req.id).copied().unwrap_or(0);
                     }
                     loaded_msg = format_loaded_actor(pl);
                 }

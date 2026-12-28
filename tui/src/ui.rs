@@ -1,9 +1,9 @@
 use crate::app::App;
 use crate::theme;
 use ratatui::{
+    Frame,
     layout::{Constraint, Layout, Rect},
     style::Style,
-    Frame,
 };
 use unicode_width::UnicodeWidthStr;
 
@@ -200,27 +200,27 @@ fn render_status_bar(app: &App, buf: &mut ratatui::buffer::Buffer, status_area: 
     }
 
     // Status line 1: reserved for messages (status updates, error alerts)
-    if status_area.height >= 2 {
-        if let Some(msg) = status_msg {
-            let fg = if msg.starts_with('✓') {
-                theme::POSITIVE
-            } else if msg.starts_with("⚠️")
-                || msg.contains("ERROR")
-                || msg.contains("failed")
-                || msg.contains("Error")
-            {
-                theme::DANGER
-            } else {
-                theme::WARNING
-            };
-            let max_msg_w = status_area.width.saturating_sub(2) as usize;
-            let trimmed: String = msg.chars().take(max_msg_w).collect();
-            buf.set_string(
-                status_area.x,
-                status_area.y + 1,
-                format!(" {trimmed}"),
-                Style::default().fg(fg).bg(theme::PANEL),
-            );
-        }
+    if status_area.height >= 2
+        && let Some(msg) = status_msg
+    {
+        let fg = if msg.starts_with('✓') {
+            theme::POSITIVE
+        } else if msg.starts_with("⚠️")
+            || msg.contains("ERROR")
+            || msg.contains("failed")
+            || msg.contains("Error")
+        {
+            theme::DANGER
+        } else {
+            theme::WARNING
+        };
+        let max_msg_w = status_area.width.saturating_sub(2) as usize;
+        let trimmed: String = msg.chars().take(max_msg_w).collect();
+        buf.set_string(
+            status_area.x,
+            status_area.y + 1,
+            format!(" {trimmed}"),
+            Style::default().fg(fg).bg(theme::PANEL),
+        );
     }
 }

@@ -3,7 +3,7 @@ use ratatui::{
     layout::Rect,
 };
 
-use super::super::{has_action_modifier, ScreenAction};
+use super::super::{ScreenAction, has_action_modifier};
 use super::*;
 use crate::components::{BadgeKind, CommandAction, Dialog, DropdownAction, TextInput};
 
@@ -148,26 +148,25 @@ impl EntityInspectorScreen {
 
         match key.code {
             KeyCode::Up if key.modifiers.contains(KeyModifiers::ALT) => {
-                if let Some(row) = self.table.selected {
-                    if let Some((prefix, idx)) = self.get_array_info_at_row(row) {
-                        if idx > 0 && self.swap_array_entries(&prefix, idx, idx - 1).is_ok() {
-                            self.recompute_dirty();
-                            self.load_table();
-                            self.table.selected = Some(row.saturating_sub(1));
-                        }
-                    }
+                if let Some(row) = self.table.selected
+                    && let Some((prefix, idx)) = self.get_array_info_at_row(row)
+                    && idx > 0
+                    && self.swap_array_entries(&prefix, idx, idx - 1).is_ok()
+                {
+                    self.recompute_dirty();
+                    self.load_table();
+                    self.table.selected = Some(row.saturating_sub(1));
                 }
             }
             KeyCode::Down if key.modifiers.contains(KeyModifiers::ALT) => {
-                if let Some(row) = self.table.selected {
-                    if let Some((prefix, idx)) = self.get_array_info_at_row(row) {
-                        let total = self.get_array_len(&prefix);
-                        if idx + 1 < total && self.swap_array_entries(&prefix, idx, idx + 1).is_ok()
-                        {
-                            self.recompute_dirty();
-                            self.load_table();
-                            self.table.selected = Some(row + 1);
-                        }
+                if let Some(row) = self.table.selected
+                    && let Some((prefix, idx)) = self.get_array_info_at_row(row)
+                {
+                    let total = self.get_array_len(&prefix);
+                    if idx + 1 < total && self.swap_array_entries(&prefix, idx, idx + 1).is_ok() {
+                        self.recompute_dirty();
+                        self.load_table();
+                        self.table.selected = Some(row + 1);
                     }
                 }
             }
@@ -295,34 +294,33 @@ impl EntityInspectorScreen {
             KeyCode::Char('+') | KeyCode::Char('=') | KeyCode::Char('a')
                 if !has_action_modifier(&key) =>
             {
-                if let Some(row) = self.table.selected {
-                    if let Some((prefix, _)) = self.get_array_info_at_row(row) {
-                        self.add_and_open_record_modal(&prefix);
-                    }
+                if let Some(row) = self.table.selected
+                    && let Some((prefix, _)) = self.get_array_info_at_row(row)
+                {
+                    self.add_and_open_record_modal(&prefix);
                 }
             }
             KeyCode::Char('-') | KeyCode::Delete if !has_action_modifier(&key) => {
-                if let Some(row) = self.table.selected {
-                    if let Some((prefix, idx)) = self.get_array_info_at_row(row) {
-                        if matches!(
-                            self.row_metadata.get(row),
-                            Some(dynamic_form::RowMeta::ObjectArrayItem { .. })
-                        ) {
-                            match self.remove_array_entry(&prefix, idx) {
-                                Ok(_) => {
-                                    self.recompute_dirty();
-                                    self.load_table();
-                                    if let Some(ref mut sel) = self.table.selected {
-                                        if *sel >= self.table.rows.len() {
-                                            self.table.selected =
-                                                self.table.rows.len().checked_sub(1).or(Some(0));
-                                        }
-                                    }
-                                }
-                                Err(e) => {
-                                    tracing::error!("failed to remove array entry: {e}");
-                                }
+                if let Some(row) = self.table.selected
+                    && let Some((prefix, idx)) = self.get_array_info_at_row(row)
+                    && matches!(
+                        self.row_metadata.get(row),
+                        Some(dynamic_form::RowMeta::ObjectArrayItem { .. })
+                    )
+                {
+                    match self.remove_array_entry(&prefix, idx) {
+                        Ok(_) => {
+                            self.recompute_dirty();
+                            self.load_table();
+                            if let Some(ref mut sel) = self.table.selected
+                                && *sel >= self.table.rows.len()
+                            {
+                                self.table.selected =
+                                    self.table.rows.len().checked_sub(1).or(Some(0));
                             }
+                        }
+                        Err(e) => {
+                            tracing::error!("failed to remove array entry: {e}");
                         }
                     }
                 }
@@ -630,13 +628,11 @@ impl EntityInspectorScreen {
                     .modifiers
                     .intersects(KeyModifiers::CONTROL | KeyModifiers::SUPER) => {}
             _ => {
-                if let EditMode::Inline { row, input, .. } = &mut self.edit_mode {
-                    if input.handle_key(key) {
-                        if let Some(cell) = self.table.rows.get_mut(*row).and_then(|r| r.get_mut(1))
-                        {
-                            *cell = input.text.clone();
-                        }
-                    }
+                if let EditMode::Inline { row, input, .. } = &mut self.edit_mode
+                    && input.handle_key(key)
+                    && let Some(cell) = self.table.rows.get_mut(*row).and_then(|r| r.get_mut(1))
+                {
+                    *cell = input.text.clone();
                 }
             }
         }
@@ -686,13 +682,12 @@ impl EntityInspectorScreen {
                     selected,
                     ..
                 } = &mut self.edit_mode
+                    && let Some(opt) = options.get(*selection)
                 {
-                    if let Some(opt) = options.get(*selection) {
-                        if selected.contains(opt) {
-                            selected.remove(opt);
-                        } else {
-                            selected.insert(opt.clone());
-                        }
+                    if selected.contains(opt) {
+                        selected.remove(opt);
+                    } else {
+                        selected.insert(opt.clone());
                     }
                 }
             }
@@ -714,14 +709,12 @@ impl EntityInspectorScreen {
                 if let EditMode::MultiSelect {
                     selection, options, ..
                 } = &mut self.edit_mode
-                {
-                    if let Some(pos) = options
+                    && let Some(pos) = options
                         .iter()
                         .position(|o| o.starts_with(c))
                         .filter(|&p| p != *selection)
-                    {
-                        *selection = pos;
-                    }
+                {
+                    *selection = pos;
                 }
             }
             _ => {}
@@ -905,15 +898,14 @@ impl EntityInspectorScreen {
             Some(false) => {
                 if let EditMode::RecordModal(state) =
                     std::mem::replace(&mut self.edit_mode, EditMode::Idle)
+                    && state.is_new_entry
                 {
-                    if state.is_new_entry {
-                        let _ = self.remove_array_entry(&state.array_path, state.record_index);
-                        self.dirty = state.prev_dirty;
-                        if !self.dirty {
-                            self.recompute_dirty();
-                        }
-                        self.load_table();
+                    let _ = self.remove_array_entry(&state.array_path, state.record_index);
+                    self.dirty = state.prev_dirty;
+                    if !self.dirty {
+                        self.recompute_dirty();
                     }
+                    self.load_table();
                 }
             }
             None => {}
@@ -1001,27 +993,25 @@ impl EntityInspectorScreen {
             }
             blur_filter = self.filter_active;
 
-            if let Some(rect) = self.show_empty_chip_rect {
-                if mouse.column >= rect.x
-                    && mouse.column < rect.x + rect.width
-                    && mouse.row == rect.y
-                {
-                    self.commit_inline_and_blur_filter();
-                    self.show_empty_fields = !self.show_empty_fields;
-                    self.load_table();
-                    return;
-                }
+            if let Some(rect) = self.show_empty_chip_rect
+                && mouse.column >= rect.x
+                && mouse.column < rect.x + rect.width
+                && mouse.row == rect.y
+            {
+                self.commit_inline_and_blur_filter();
+                self.show_empty_fields = !self.show_empty_fields;
+                self.load_table();
+                return;
             }
-            if let Some(rect) = self.mode_tabs_rect {
-                if let Some(tab_idx) = self.mode_tabs.hit_test(rect, mouse.column, mouse.row) {
-                    if let Some(&target_mode) = self.mode_tabs.data.get(tab_idx) {
-                        self.commit_inline_and_blur_filter();
-                        if self.view_mode != target_mode {
-                            self.toggle_view_mode();
-                        }
-                        return;
-                    }
+            if let Some(rect) = self.mode_tabs_rect
+                && let Some(tab_idx) = self.mode_tabs.hit_test(rect, mouse.column, mouse.row)
+                && let Some(&target_mode) = self.mode_tabs.data.get(tab_idx)
+            {
+                self.commit_inline_and_blur_filter();
+                if self.view_mode != target_mode {
+                    self.toggle_view_mode();
                 }
+                return;
             }
         }
 

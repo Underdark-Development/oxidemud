@@ -1,7 +1,7 @@
 use axum::{
     extract::{
-        ws::{Message as AxumWsMessage, WebSocket, WebSocketUpgrade},
         Extension,
+        ws::{Message as AxumWsMessage, WebSocket, WebSocketUpgrade},
     },
     http::StatusCode,
     response::Response,
@@ -96,11 +96,10 @@ async fn dispatch_loop(mut socket: WebSocket, user: AuthedUser) {
                                             None,
                                         ),
                                     );
-                                    if let Ok(out) = serde_json::to_string(&busy) {
-                                        if socket.send(AxumWsMessage::Text(out.into())).await.is_err() {
+                                    if let Ok(out) = serde_json::to_string(&busy)
+                                        && socket.send(AxumWsMessage::Text(out.into())).await.is_err() {
                                             break;
                                         }
-                                    }
                                     continue;
                                 };
                                 let tx = resp_tx.clone();
@@ -119,11 +118,10 @@ async fn dispatch_loop(mut socket: WebSocket, user: AuthedUser) {
                                     "Malformed JSON-RPC frame received"
                                 );
                                 let response = build_parse_error_response();
-                                if let Ok(out) = serde_json::to_string(&response) {
-                                    if socket.send(AxumWsMessage::Text(out.into())).await.is_err() {
+                                if let Ok(out) = serde_json::to_string(&response)
+                                    && socket.send(AxumWsMessage::Text(out.into())).await.is_err() {
                                         break;
                                     }
-                                }
                             }
                         }
                     }
@@ -271,10 +269,9 @@ pub(super) async fn handle_request(req: &RpcRequest, user: &AuthedUser) -> RpcRe
                         | "purge_room"
                         | "shutdown"
                         | "cancel_shutdown"
-                ) {
-                    if let Err(e) = require_confirm(&params) {
-                        return rpc_response_error(req.id, e);
-                    }
+                ) && let Err(e) = require_confirm(&params)
+                {
+                    return rpc_response_error(req.id, e);
                 }
                 imm_dispatch(op, params, user).await
             } else if let Some(op) = req.method.strip_prefix("simulate.") {

@@ -30,20 +30,20 @@ pub fn get_stance_modifiers(world: &World, entity: Entity) -> StanceModifiers {
     };
     let lower = stance_id.to_lowercase();
 
-    if let Some(templates) = crate::templates::get_global_templates() {
-        if let Some(def) = templates.stances.get(&lower).or_else(|| {
+    if let Some(templates) = crate::templates::get_global_templates()
+        && let Some(def) = templates.stances.get(&lower).or_else(|| {
             templates
                 .stances
                 .iter()
                 .find(|(k, _)| k.eq_ignore_ascii_case(&stance_id))
                 .map(|(_, v)| v)
-        }) {
-            return StanceModifiers {
-                ac_delta: def.ac_bonus as i32 - def.ac_penalty.abs() as i32,
-                attack_delta: -(def.attack_penalty.abs() as i32),
-                damage_delta: def.damage_bonus as i32,
-            };
-        }
+        })
+    {
+        return StanceModifiers {
+            ac_delta: def.ac_bonus as i32 - def.ac_penalty.abs() as i32,
+            attack_delta: -(def.attack_penalty.abs() as i32),
+            damage_delta: def.damage_bonus as i32,
+        };
     }
 
     match lower.as_str() {

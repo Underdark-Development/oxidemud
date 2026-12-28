@@ -176,10 +176,10 @@ pub async fn simulate_crafting(
                 player_level = player.level;
                 dexterity = player.attributes.dexterity;
                 intelligence = player.attributes.intelligence;
-                if let Some(recipe) = registry.recipes.get(&p.recipe_id) {
-                    if let Some(ref req) = recipe.skill_requirement {
-                        skill_rank = player.skills.get(&req.id).copied().unwrap_or(0);
-                    }
+                if let Some(recipe) = registry.recipes.get(&p.recipe_id)
+                    && let Some(ref req) = recipe.skill_requirement
+                {
+                    skill_rank = player.skills.get(&req.id).copied().unwrap_or(0);
                 }
                 loaded_msg = format!(
                     "*   **Simulation Actor**: Loaded from Database (`{}` - Level {} {})\n\n",

@@ -1,4 +1,4 @@
-use super::dialogs::{render_dialog_buttons, CONNECT_BUTTONS, KICK_BUTTONS};
+use super::dialogs::{CONNECT_BUTTONS, KICK_BUTTONS, render_dialog_buttons};
 use super::*;
 use crate::network::{ContentEntityCounts, LiveEntityCounts, OnlinePlayerInfo};
 use crate::theme;
@@ -1697,10 +1697,12 @@ fn test_player_action_menu_contextual_items_studio_bridge_and_teleport() {
     };
 
     let healthy_menu = LiveDashboardScreen::build_player_action_menu(&base, 10, 10);
-    assert!(!healthy_menu
-        .items
-        .iter()
-        .any(|(_, id)| id == "heal" || id == "revive"));
+    assert!(
+        !healthy_menu
+            .items
+            .iter()
+            .any(|(_, id)| id == "heal" || id == "revive")
+    );
 
     let mut wounded = base.clone();
     wounded.hp_current = 40;

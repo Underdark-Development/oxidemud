@@ -1,7 +1,7 @@
 use axum::{
+    Json,
     extract::{Extension, Path},
     http::StatusCode,
-    Json,
 };
 use tracing;
 
@@ -117,7 +117,7 @@ pub(super) fn load_player_data_from_db(
             return Err((
                 StatusCode::NOT_FOUND,
                 format!("Character '{}' not found", name),
-            ))
+            ));
         }
         Err(e) => {
             tracing::error!(character = %name, error = %e, "Database error loading character state");
@@ -402,11 +402,11 @@ pub(super) async fn imm_put_item_core(
 
     // Add to player's inventory
     let mut added = false;
-    if let Ok(mut q) = world.query_one::<&mut oxide_core::Inventory>(player_entity) {
-        if let Some(inv) = q.get() {
-            inv.0.push(item_entity);
-            added = true;
-        }
+    if let Ok(mut q) = world.query_one::<&mut oxide_core::Inventory>(player_entity)
+        && let Some(inv) = q.get()
+    {
+        inv.0.push(item_entity);
+        added = true;
     }
 
     if !added {
@@ -485,11 +485,11 @@ pub(super) async fn imm_teleport_core(
 
     // Perform teleportation
     let mut current_pos = None;
-    if let Ok(mut q) = world.query_one::<&mut oxide_core::Position>(player_entity) {
-        if let Some(pos) = q.get() {
-            current_pos = Some(pos.room);
-            pos.room = target_room;
-        }
+    if let Ok(mut q) = world.query_one::<&mut oxide_core::Position>(player_entity)
+        && let Some(pos) = q.get()
+    {
+        current_pos = Some(pos.room);
+        pos.room = target_room;
     }
 
     let current_room = current_pos.ok_or((
@@ -498,10 +498,10 @@ pub(super) async fn imm_teleport_core(
     ))?;
 
     // Disengage combat on both the teleported player and any attacker targeting them.
-    if let Ok(mut q) = world.query_one::<&mut oxide_core::CombatState>(player_entity) {
-        if let Some(cs) = q.get() {
-            *cs = oxide_core::CombatState::NotInCombat;
-        }
+    if let Ok(mut q) = world.query_one::<&mut oxide_core::CombatState>(player_entity)
+        && let Some(cs) = q.get()
+    {
+        *cs = oxide_core::CombatState::NotInCombat;
     }
     for (_, cs) in world.query::<&mut oxide_core::CombatState>().iter() {
         if cs.target() == Some(player_entity) {
@@ -710,86 +710,79 @@ pub(super) async fn imm_set_stat_core(
 
     let mut updated = Vec::new();
 
-    if params.strength.is_some()
+    if (params.strength.is_some()
         || params.dexterity.is_some()
         || params.intelligence.is_some()
         || params.wisdom.is_some()
         || params.constitution.is_some()
-        || params.charisma.is_some()
+        || params.charisma.is_some())
+        && let Ok(mut q) = world.query_one::<&mut oxide_core::Attributes>(entity)
+        && let Some(attrs) = q.get()
     {
-        if let Ok(mut q) = world.query_one::<&mut oxide_core::Attributes>(entity) {
-            if let Some(attrs) = q.get() {
-                if let Some(val) = params.strength {
-                    attrs.strength = val;
-                    updated.push(format!("strength: {}", val));
-                }
-                if let Some(val) = params.dexterity {
-                    attrs.dexterity = val;
-                    updated.push(format!("dexterity: {}", val));
-                }
-                if let Some(val) = params.intelligence {
-                    attrs.intelligence = val;
-                    updated.push(format!("intelligence: {}", val));
-                }
-                if let Some(val) = params.wisdom {
-                    attrs.wisdom = val;
-                    updated.push(format!("wisdom: {}", val));
-                }
-                if let Some(val) = params.constitution {
-                    attrs.constitution = val;
-                    updated.push(format!("constitution: {}", val));
-                }
-                if let Some(val) = params.charisma {
-                    attrs.charisma = val;
-                    updated.push(format!("charisma: {}", val));
-                }
-            }
+        if let Some(val) = params.strength {
+            attrs.strength = val;
+            updated.push(format!("strength: {}", val));
+        }
+        if let Some(val) = params.dexterity {
+            attrs.dexterity = val;
+            updated.push(format!("dexterity: {}", val));
+        }
+        if let Some(val) = params.intelligence {
+            attrs.intelligence = val;
+            updated.push(format!("intelligence: {}", val));
+        }
+        if let Some(val) = params.wisdom {
+            attrs.wisdom = val;
+            updated.push(format!("wisdom: {}", val));
+        }
+        if let Some(val) = params.constitution {
+            attrs.constitution = val;
+            updated.push(format!("constitution: {}", val));
+        }
+        if let Some(val) = params.charisma {
+            attrs.charisma = val;
+            updated.push(format!("charisma: {}", val));
         }
     }
 
-    if let Some(hp) = params.hp {
-        if let Ok(mut q) = world.query_one::<&mut oxide_core::Health>(entity) {
-            if let Some(h) = q.get() {
-                h.current = hp;
-                updated.push(format!("hp: {}", hp));
-            }
-        }
+    if let Some(hp) = params.hp
+        && let Ok(mut q) = world.query_one::<&mut oxide_core::Health>(entity)
+        && let Some(h) = q.get()
+    {
+        h.current = hp;
+        updated.push(format!("hp: {}", hp));
     }
 
-    if let Some(mana) = params.mana {
-        if let Ok(mut q) = world.query_one::<&mut oxide_core::Mana>(entity) {
-            if let Some(m) = q.get() {
-                m.current = mana;
-                updated.push(format!("mana: {}", mana));
-            }
-        }
+    if let Some(mana) = params.mana
+        && let Ok(mut q) = world.query_one::<&mut oxide_core::Mana>(entity)
+        && let Some(m) = q.get()
+    {
+        m.current = mana;
+        updated.push(format!("mana: {}", mana));
     }
 
-    if let Some(stamina) = params.stamina {
-        if let Ok(mut q) = world.query_one::<&mut oxide_core::Stamina>(entity) {
-            if let Some(s) = q.get() {
-                s.current = stamina;
-                updated.push(format!("stamina: {}", stamina));
-            }
-        }
+    if let Some(stamina) = params.stamina
+        && let Ok(mut q) = world.query_one::<&mut oxide_core::Stamina>(entity)
+        && let Some(s) = q.get()
+    {
+        s.current = stamina;
+        updated.push(format!("stamina: {}", stamina));
     }
 
-    if let Some(lvl) = params.level {
-        if let Ok(mut q) = world.query_one::<&mut oxide_core::Level>(entity) {
-            if let Some(l) = q.get() {
-                l.0 = lvl;
-                updated.push(format!("level: {}", lvl));
-            }
-        }
+    if let Some(lvl) = params.level
+        && let Ok(mut q) = world.query_one::<&mut oxide_core::Level>(entity)
+        && let Some(l) = q.get()
+    {
+        l.0 = lvl;
+        updated.push(format!("level: {}", lvl));
     }
 
-    if let Some(xp) = params.xp {
-        if let Ok(mut q) = world.query_one::<&mut oxide_core::Experience>(entity) {
-            if let Some(x) = q.get() {
-                x.0 = xp;
-                updated.push(format!("xp: {}", xp));
-            }
-        }
+    if let Some(xp) = params.xp
+        && let Ok(mut q) = world.query_one::<&mut oxide_core::Experience>(entity)
+        && let Some(x) = q.get()
+    {
+        x.0 = xp;
+        updated.push(format!("xp: {}", xp));
     }
 
     let _ = world.insert(entity, (oxide_core::Dirty,));
@@ -907,11 +900,11 @@ pub(super) async fn imm_load_item_core(
         ))?;
 
     let mut added_to_floor = false;
-    if let Ok(mut q) = world.query_one::<&mut oxide_core::FloorItems>(target_room) {
-        if let Some(floor) = q.get() {
-            floor.0.push(item_entity);
-            added_to_floor = true;
-        }
+    if let Ok(mut q) = world.query_one::<&mut oxide_core::FloorItems>(target_room)
+        && let Some(floor) = q.get()
+    {
+        floor.0.push(item_entity);
+        added_to_floor = true;
     }
     if !added_to_floor {
         let _ = world.insert(target_room, (oxide_core::FloorItems(vec![item_entity]),));
@@ -1000,10 +993,10 @@ pub(super) async fn imm_advance_core(
         .and_then(|mut q| q.get().map(|l| l.0))
         .unwrap_or(1);
 
-    if let Ok(mut q) = world.query_one::<&mut oxide_core::Level>(entity) {
-        if let Some(lvl) = q.get() {
-            lvl.0 = params.target_level;
-        }
+    if let Ok(mut q) = world.query_one::<&mut oxide_core::Level>(entity)
+        && let Some(lvl) = q.get()
+    {
+        lvl.0 = params.target_level;
     }
 
     let attrs = world
@@ -1017,14 +1010,14 @@ pub(super) async fn imm_advance_core(
         attrs.intelligence as u16,
         attrs.wisdom as u16,
     );
-    if let Ok(mut q) = world.query_one::<&mut oxide_core::Mana>(entity) {
-        if let Some(mana) = q.get() {
-            mana.max = formula_mana.max;
-            if params.target_level >= old_level {
-                mana.current = mana.max;
-            } else {
-                mana.current = mana.current.min(mana.max);
-            }
+    if let Ok(mut q) = world.query_one::<&mut oxide_core::Mana>(entity)
+        && let Some(mana) = q.get()
+    {
+        mana.max = formula_mana.max;
+        if params.target_level >= old_level {
+            mana.current = mana.max;
+        } else {
+            mana.current = mana.current.min(mana.max);
         }
     }
 
@@ -1033,14 +1026,14 @@ pub(super) async fn imm_advance_core(
         attrs.strength as u16,
         attrs.dexterity as u16,
     );
-    if let Ok(mut q) = world.query_one::<&mut oxide_core::Stamina>(entity) {
-        if let Some(stamina) = q.get() {
-            stamina.max = formula_stamina.max;
-            if params.target_level >= old_level {
-                stamina.current = stamina.max;
-            } else {
-                stamina.current = stamina.current.min(stamina.max);
-            }
+    if let Ok(mut q) = world.query_one::<&mut oxide_core::Stamina>(entity)
+        && let Some(stamina) = q.get()
+    {
+        stamina.max = formula_stamina.max;
+        if params.target_level >= old_level {
+            stamina.current = stamina.max;
+        } else {
+            stamina.current = stamina.current.min(stamina.max);
         }
     }
 
@@ -1058,14 +1051,14 @@ pub(super) async fn imm_advance_core(
         let con_mod = (attrs.constitution as i32 - 10) / 2;
         let hp_per_level = (hit_die + con_mod).max(1);
         let delta = params.target_level as i32 - old_level as i32;
-        if let Ok(mut q) = world.query_one::<&mut oxide_core::Health>(entity) {
-            if let Some(h) = q.get() {
-                h.max = (h.max + delta * hp_per_level).max(1);
-                if delta >= 0 {
-                    h.current = h.max;
-                } else {
-                    h.current = h.current.min(h.max);
-                }
+        if let Ok(mut q) = world.query_one::<&mut oxide_core::Health>(entity)
+            && let Some(h) = q.get()
+        {
+            h.max = (h.max + delta * hp_per_level).max(1);
+            if delta >= 0 {
+                h.current = h.max;
+            } else {
+                h.current = h.current.min(h.max);
             }
         }
 
@@ -1207,20 +1200,20 @@ pub(super) async fn imm_heal_core(
         format!("Target '{}' not found", params.target_name),
     ))?;
 
-    if let Ok(mut q) = world.query_one::<&mut oxide_core::Health>(entity) {
-        if let Some(h) = q.get() {
-            h.current = h.max;
-        }
+    if let Ok(mut q) = world.query_one::<&mut oxide_core::Health>(entity)
+        && let Some(h) = q.get()
+    {
+        h.current = h.max;
     }
-    if let Ok(mut q) = world.query_one::<&mut oxide_core::Mana>(entity) {
-        if let Some(m) = q.get() {
-            m.current = m.max;
-        }
+    if let Ok(mut q) = world.query_one::<&mut oxide_core::Mana>(entity)
+        && let Some(m) = q.get()
+    {
+        m.current = m.max;
     }
-    if let Ok(mut q) = world.query_one::<&mut oxide_core::Stamina>(entity) {
-        if let Some(s) = q.get() {
-            s.current = s.max;
-        }
+    if let Ok(mut q) = world.query_one::<&mut oxide_core::Stamina>(entity)
+        && let Some(s) = q.get()
+    {
+        s.current = s.max;
     }
     let _ = world.insert(entity, (oxide_core::Dirty,));
 
@@ -1274,11 +1267,11 @@ pub(super) async fn imm_damage_core(
     }
 
     let mut new_hp = 0;
-    if let Ok(mut q) = world.query_one::<&mut oxide_core::Health>(entity) {
-        if let Some(h) = q.get() {
-            h.current = (h.current - params.amount).max(0);
-            new_hp = h.current;
-        }
+    if let Ok(mut q) = world.query_one::<&mut oxide_core::Health>(entity)
+        && let Some(h) = q.get()
+    {
+        h.current = (h.current - params.amount).max(0);
+        new_hp = h.current;
     }
     let _ = world.insert(entity, (oxide_core::Dirty,));
 
@@ -1347,16 +1340,16 @@ pub(super) async fn imm_kill_core(
             q.get()
                 .map(|(npc, lvl)| (npc.template_id.clone(), lvl.map_or(1, |l| l.0)))
         });
-    if let Ok(mut q) = world.query_one::<&mut oxide_core::Health>(entity) {
-        if let Some(h) = q.get() {
-            h.current = 0;
-        }
+    if let Ok(mut q) = world.query_one::<&mut oxide_core::Health>(entity)
+        && let Some(h) = q.get()
+    {
+        h.current = 0;
     }
     let corpse = oxide_core::systems::combat::handle_death(&mut world, entity);
-    if let (Some(corpse_ent), Some((mob_id, mob_level))) = (corpse, mob_info) {
-        if let Some(templates) = crate::get_templates() {
-            oxide_core::spawn_corpse_loot(&mut world, corpse_ent, &mob_id, mob_level, &templates);
-        }
+    if let (Some(corpse_ent), Some((mob_id, mob_level))) = (corpse, mob_info)
+        && let Some(templates) = crate::get_templates()
+    {
+        oxide_core::spawn_corpse_loot(&mut world, corpse_ent, &mob_id, mob_level, &templates);
     }
     if let Some(orig) = switched_orig {
         let _ = world.remove_one::<oxide_core::Switched>(entity);
@@ -1406,22 +1399,21 @@ pub(super) async fn imm_revive_core(
         format!("Target '{}' not found", params.target_name),
     ))?;
 
-    if let Ok(mut q) = world.query_one::<&mut oxide_core::Health>(entity) {
-        if let Some(h) = q.get() {
-            h.current = h.max.max(1);
-        }
+    if let Ok(mut q) = world.query_one::<&mut oxide_core::Health>(entity)
+        && let Some(h) = q.get()
+    {
+        h.current = h.max.max(1);
     }
-    if let Ok(mut q) = world.query_one::<&mut oxide_core::PlayerState>(entity) {
-        if let Some(state) = q.get() {
-            if matches!(
-                *state,
-                oxide_core::PlayerState::Dead
-                    | oxide_core::PlayerState::Resting(oxide_core::RestState::Dead)
-                    | oxide_core::PlayerState::Resting(oxide_core::RestState::Unconscious)
-            ) {
-                *state = oxide_core::PlayerState::Resting(oxide_core::RestState::Standing);
-            }
-        }
+    if let Ok(mut q) = world.query_one::<&mut oxide_core::PlayerState>(entity)
+        && let Some(state) = q.get()
+        && matches!(
+            *state,
+            oxide_core::PlayerState::Dead
+                | oxide_core::PlayerState::Resting(oxide_core::RestState::Dead)
+                | oxide_core::PlayerState::Resting(oxide_core::RestState::Unconscious)
+        )
+    {
+        *state = oxide_core::PlayerState::Resting(oxide_core::RestState::Standing);
     }
     let _ = world.insert(entity, (oxide_core::Dirty,));
 
@@ -1474,11 +1466,11 @@ pub(super) async fn imm_set_alignment_core(
     let align = oxide_core::Alignment(params.alignment.clone());
     let mut updated_existing = false;
     {
-        if let Ok(mut q) = world.query_one::<&mut oxide_core::Alignment>(entity) {
-            if let Some(a) = q.get() {
-                *a = align.clone();
-                updated_existing = true;
-            }
+        if let Ok(mut q) = world.query_one::<&mut oxide_core::Alignment>(entity)
+            && let Some(a) = q.get()
+        {
+            *a = align.clone();
+            updated_existing = true;
         }
     }
     if !updated_existing {
@@ -1524,11 +1516,11 @@ pub(super) async fn imm_set_faction_core(
 
     let mut updated_existing = false;
     {
-        if let Ok(mut q) = world.query_one::<&mut oxide_core::FactionStanding>(entity) {
-            if let Some(standings) = q.get() {
-                standings.set_standing(&params.faction_id, params.standing);
-                updated_existing = true;
-            }
+        if let Ok(mut q) = world.query_one::<&mut oxide_core::FactionStanding>(entity)
+            && let Some(standings) = q.get()
+        {
+            standings.set_standing(&params.faction_id, params.standing);
+            updated_existing = true;
         }
     }
     if !updated_existing {

@@ -146,15 +146,15 @@ fn resolve_connect_config_with(
 
     let resolved_path = content_path.unwrap_or_else(|| PathBuf::from("content"));
 
-    if let Some(ref k) = cli_key {
-        if is_placeholder_or_empty_key(k) {
-            return Err("explicit --key is empty or uses the placeholder value".to_string());
-        }
+    if let Some(ref k) = cli_key
+        && is_placeholder_or_empty_key(k)
+    {
+        return Err("explicit --key is empty or uses the placeholder value".to_string());
     }
-    if let Some(ref k) = env_api_key {
-        if is_placeholder_or_empty_key(k) {
-            return Err("OXIDE_API_KEY is empty or uses the placeholder value".to_string());
-        }
+    if let Some(ref k) = env_api_key
+        && is_placeholder_or_empty_key(k)
+    {
+        return Err("OXIDE_API_KEY is empty or uses the placeholder value".to_string());
     }
 
     let valid_file_cfg = file_cfg.and_then(|cfg| {
@@ -302,11 +302,7 @@ fn run_migrate_content(args: &[String]) -> i32 {
         report.errors.len()
     );
 
-    if report.errors.is_empty() {
-        0
-    } else {
-        1
-    }
+    if report.errors.is_empty() { 0 } else { 1 }
 }
 
 #[cfg(test)]

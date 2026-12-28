@@ -56,10 +56,10 @@ fn with_ip_state<R>(ip: IpAddr, f: impl FnOnce(&mut IpWindowState) -> R) -> R {
                     .back()
                     .is_some_and(|&t| now.duration_since(t) < Duration::from_secs(300))
         });
-        if map.len() >= MAX_TRACKED_IPS {
-            if let Some(first) = map.keys().next().copied() {
-                map.remove(&first);
-            }
+        if map.len() >= MAX_TRACKED_IPS
+            && let Some(first) = map.keys().next().copied()
+        {
+            map.remove(&first);
         }
     }
     let state = map.entry(ip).or_default();
@@ -68,11 +68,7 @@ fn with_ip_state<R>(ip: IpAddr, f: impl FnOnce(&mut IpWindowState) -> R) -> R {
 
 /// Active connection limit for a peer IP (more generous on loopback for dev/tests).
 pub fn max_active_conns_for_ip(ip: IpAddr) -> usize {
-    if ip.is_loopback() {
-        64
-    } else {
-        16
-    }
+    if ip.is_loopback() { 64 } else { 16 }
 }
 
 /// Check and record a new TCP connection attempt from `ip`.

@@ -248,9 +248,11 @@ item_type = "weapon"
     screen.commit_saved_entity("items", "sword");
     assert_eq!(screen.registry.items["sword"].name, "Flaming Sword");
     assert_eq!(screen.working_registry.items["sword"].name, "Flaming Sword");
-    assert!(!screen
-        .unsaved
-        .contains(&("items".to_string(), "sword".to_string())));
+    assert!(
+        !screen
+            .unsaved
+            .contains(&("items".to_string(), "sword".to_string()))
+    );
     assert!(!screen.detail.as_ref().unwrap().dirty);
 }
 
@@ -557,10 +559,12 @@ fn test_room_save_path_resolution_with_empty_room_area() {
         crate::screens::ScreenAction::RpcCall { method, params, .. } => {
             assert_eq!(method, "content.write");
             assert_eq!(params["path"], "areas/vale/rooms/temple.toml");
-            assert!(params["content"]
-                .as_str()
-                .unwrap()
-                .contains("Temple of Light"));
+            assert!(
+                params["content"]
+                    .as_str()
+                    .unwrap()
+                    .contains("Temple of Light")
+            );
         }
         other => panic!("Expected RpcCall, got {other:?}"),
     }
@@ -645,9 +649,11 @@ fn test_room_apply_changes_with_empty_room_area() {
     }
 
     // Verify room is still present in working_registry under vale
-    assert!(screen.working_registry.areas["vale"]
-        .rooms
-        .contains_key("temple"));
+    assert!(
+        screen.working_registry.areas["vale"]
+            .rooms
+            .contains_key("temple")
+    );
     assert_eq!(
         screen.working_registry.areas["vale"].rooms["temple"].name,
         "Temple of Light"
@@ -773,10 +779,12 @@ fn test_room_save_cleans_content_prefix_from_file_map() {
         crate::screens::ScreenAction::RpcCall { method, params, .. } => {
             assert_eq!(method, "content.write");
             assert_eq!(params["path"], "areas/vale/rooms/temple.toml");
-            assert!(params["content"]
-                .as_str()
-                .unwrap()
-                .contains("Temple of Light"));
+            assert!(
+                params["content"]
+                    .as_str()
+                    .unwrap()
+                    .contains("Temple of Light")
+            );
         }
         other => panic!("Expected RpcCall, got {other:?}"),
     }
@@ -816,9 +824,11 @@ item_type = "weapon"
         }
     }
     screen.sync_detail_changes();
-    assert!(screen
-        .unsaved
-        .contains(&("items".to_string(), "sword".to_string())));
+    assert!(
+        screen
+            .unsaved
+            .contains(&("items".to_string(), "sword".to_string()))
+    );
 
     // 2. Add a draft
     let draft_toml = r#"
@@ -859,9 +869,11 @@ item_type = "weapon"
 
     // Verify: local unsaved edit on sword was PRESERVED
     assert_eq!(screen.working_registry.items["sword"].name, "Flaming Sword");
-    assert!(screen
-        .unsaved
-        .contains(&("items".to_string(), "sword".to_string())));
+    assert!(
+        screen
+            .unsaved
+            .contains(&("items".to_string(), "sword".to_string()))
+    );
     assert!(screen.detail.as_ref().unwrap().dirty);
     assert_eq!(
         screen.detail.as_ref().unwrap().registry.items["sword"].name,
@@ -869,9 +881,11 @@ item_type = "weapon"
     );
 
     // Verify: draft was PRESERVED
-    assert!(screen
-        .draft_data
-        .contains_key(&("items".to_string(), "healing_potion".to_string())));
+    assert!(
+        screen
+            .draft_data
+            .contains_key(&("items".to_string(), "healing_potion".to_string()))
+    );
     assert!(screen.working_registry.items.contains_key("healing_potion"));
 }
 
@@ -911,9 +925,11 @@ item_type = "weapon"
         .expect("revert should succeed");
     assert!(reverted);
     assert_eq!(screen.working_registry.items["sword"].name, "Bronze Sword");
-    assert!(!screen
-        .unsaved
-        .contains(&("items".to_string(), "sword".to_string())));
+    assert!(
+        !screen
+            .unsaved
+            .contains(&("items".to_string(), "sword".to_string()))
+    );
     assert!(!screen.detail.as_ref().unwrap().dirty);
 
     // Revert again when clean returns Ok(false)
@@ -936,9 +952,11 @@ fn test_insert_and_remove_draft_mark_dirty() {
         "id = \"longsword\"\nname = \"Longsword\"\n".to_string(),
     );
     assert!(screen.take_drafts_dirty());
-    assert!(screen
-        .draft_data
-        .contains_key(&("items".to_string(), "longsword".to_string())));
+    assert!(
+        screen
+            .draft_data
+            .contains_key(&("items".to_string(), "longsword".to_string()))
+    );
 
     // Restoring drafts must NOT flag dirty (already persisted)
     screen.restore_drafts(screen.drafts_map());
@@ -947,9 +965,11 @@ fn test_insert_and_remove_draft_mark_dirty() {
 
     screen.remove_draft("items", "longsword");
     assert!(screen.take_drafts_dirty());
-    assert!(!screen
-        .draft_data
-        .contains_key(&("items".to_string(), "longsword".to_string())));
+    assert!(
+        !screen
+            .draft_data
+            .contains_key(&("items".to_string(), "longsword".to_string()))
+    );
 }
 
 #[test]
@@ -971,9 +991,11 @@ item_type = "consumable"
     )]);
     screen.restore_drafts(drafts);
 
-    assert!(screen
-        .draft_data
-        .contains_key(&("items".to_string(), "healing_potion".to_string())));
+    assert!(
+        screen
+            .draft_data
+            .contains_key(&("items".to_string(), "healing_potion".to_string()))
+    );
     assert!(screen.registry.items.contains_key("healing_potion"));
     assert!(screen.working_registry.items.contains_key("healing_potion"));
     assert_eq!(
@@ -1021,9 +1043,11 @@ item_type = "consumable"
     );
     fresh.restore_drafts(reloaded);
     assert!(fresh.working_registry.items.contains_key("health_potion"));
-    assert!(fresh
-        .draft_data
-        .contains_key(&("items".to_string(), "health_potion".to_string())));
+    assert!(
+        fresh
+            .draft_data
+            .contains_key(&("items".to_string(), "health_potion".to_string()))
+    );
     let _ = std::fs::remove_file(&path);
 }
 
@@ -1057,9 +1081,11 @@ item_type = "weapon"
         detail.apply_changes(&mut screen.working_registry);
     }
     screen.sync_detail_changes();
-    assert!(screen
-        .unsaved
-        .contains(&("items".to_string(), "sword".to_string())));
+    assert!(
+        screen
+            .unsaved
+            .contains(&("items".to_string(), "sword".to_string()))
+    );
 
     // Add a draft
     screen.insert_draft(
@@ -1078,12 +1104,16 @@ item_type = "consumable"
     screen.reload_from_disk();
 
     assert_eq!(screen.working_registry.items["sword"].name, "Flaming Sword");
-    assert!(screen
-        .unsaved
-        .contains(&("items".to_string(), "sword".to_string())));
-    assert!(screen
-        .draft_data
-        .contains_key(&("items".to_string(), "healing_potion".to_string())));
+    assert!(
+        screen
+            .unsaved
+            .contains(&("items".to_string(), "sword".to_string()))
+    );
+    assert!(
+        screen
+            .draft_data
+            .contains_key(&("items".to_string(), "healing_potion".to_string()))
+    );
     assert!(screen.working_registry.items.contains_key("healing_potion"));
 
     let _ = std::fs::remove_dir_all(&temp_dir);
@@ -1168,9 +1198,11 @@ item_type = "weapon"
         .find(|(id, _)| *id != "sword")
         .map(|(id, _)| id.clone())
         .expect("a new item draft should exist");
-    assert!(screen
-        .draft_data
-        .contains_key(&("items".to_string(), new_item)));
+    assert!(
+        screen
+            .draft_data
+            .contains_key(&("items".to_string(), new_item))
+    );
 
     // bare n must do nothing even with a selection
     screen.show_help = false;
@@ -1215,9 +1247,11 @@ fn test_net_zero_revert_across_entity_switch_clears_unsaved() {
     screen.handle_key(KeyEvent::new(KeyCode::Char('!'), KeyModifiers::NONE));
     screen.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     assert_eq!(screen.unsaved_count(), 1);
-    assert!(screen
-        .unsaved
-        .contains(&("items".to_string(), "sword".to_string())));
+    assert!(
+        screen
+            .unsaved
+            .contains(&("items".to_string(), "sword".to_string()))
+    );
 
     // 2. Switch to shield, then back to sword
     screen.open_detail("items".into(), "shield".into());
@@ -1241,9 +1275,11 @@ fn test_net_zero_revert_across_entity_switch_clears_unsaved() {
 
     assert!(!screen.detail.as_ref().unwrap().dirty);
     assert_eq!(screen.unsaved_count(), 0);
-    assert!(!screen
-        .unsaved
-        .contains(&("items".to_string(), "sword".to_string())));
+    assert!(
+        !screen
+            .unsaved
+            .contains(&("items".to_string(), "sword".to_string()))
+    );
 }
 
 #[test]

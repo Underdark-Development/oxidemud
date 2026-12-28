@@ -34,11 +34,11 @@ pub fn register(engine: &mut Engine) {
     engine.register_fn("set_hp", |entity: Entity, hp: i64| {
         with_current_world(|w| {
             let mut updated = false;
-            if let Ok(mut q) = w.query_one::<&mut oxide_core::Health>(entity) {
-                if let Some(h) = q.get() {
-                    h.current = hp.clamp(0, h.max as i64) as i32;
-                    updated = true;
-                }
+            if let Ok(mut q) = w.query_one::<&mut oxide_core::Health>(entity)
+                && let Some(h) = q.get()
+            {
+                h.current = hp.clamp(0, h.max as i64) as i32;
+                updated = true;
             }
             if updated {
                 let _ = w.insert(entity, (oxide_core::Dirty,));
@@ -69,18 +69,17 @@ pub fn register(engine: &mut Engine) {
         "get_skill_rank",
         |entity: Entity, skill_id: String| -> i64 {
             with_current_world(|w| {
-                if let Ok(mut q) = w.query_one::<&oxide_core::LearnedSkills>(entity) {
-                    if let Some(skills) = q.get() {
-                        if let Some(&rank) = skills.skills.get(&skill_id) {
-                            return rank as i64;
-                        }
-                    }
+                if let Ok(mut q) = w.query_one::<&oxide_core::LearnedSkills>(entity)
+                    && let Some(skills) = q.get()
+                    && let Some(&rank) = skills.skills.get(&skill_id)
+                {
+                    return rank as i64;
                 }
                 // Only active inside the isolated script test runner (`run_tests_on_engine`).
-                if let Some(default_rank) = get_test_var("__test_default_skill_rank") {
-                    if let Some(rank) = default_rank.try_cast::<i64>() {
-                        return rank;
-                    }
+                if let Some(default_rank) = get_test_var("__test_default_skill_rank")
+                    && let Some(rank) = default_rank.try_cast::<i64>()
+                {
+                    return rank;
                 }
                 0
             })
@@ -93,11 +92,11 @@ pub fn register(engine: &mut Engine) {
             with_current_world(|w| {
                 let new_rank = rank.clamp(0, 1000) as u16;
                 let mut updated = false;
-                if let Ok(mut q) = w.query_one::<&mut oxide_core::LearnedSkills>(entity) {
-                    if let Some(skills) = q.get() {
-                        skills.set_rank(&skill_id, new_rank);
-                        updated = true;
-                    }
+                if let Ok(mut q) = w.query_one::<&mut oxide_core::LearnedSkills>(entity)
+                    && let Some(skills) = q.get()
+                {
+                    skills.set_rank(&skill_id, new_rank);
+                    updated = true;
                 }
                 if updated {
                     let _ = w.insert(entity, (oxide_core::Dirty,));
@@ -122,11 +121,11 @@ pub fn register(engine: &mut Engine) {
     engine.register_fn("set_mana", |entity: Entity, mana: i64| {
         with_current_world(|w| {
             let mut updated = false;
-            if let Ok(mut q) = w.query_one::<&mut oxide_core::Mana>(entity) {
-                if let Some(m) = q.get() {
-                    m.current = mana.clamp(0, m.max as i64) as u16;
-                    updated = true;
-                }
+            if let Ok(mut q) = w.query_one::<&mut oxide_core::Mana>(entity)
+                && let Some(m) = q.get()
+            {
+                m.current = mana.clamp(0, m.max as i64) as u16;
+                updated = true;
             }
             if updated {
                 let _ = w.insert(entity, (oxide_core::Dirty,));
@@ -156,11 +155,11 @@ pub fn register(engine: &mut Engine) {
     engine.register_fn("set_stamina", |entity: Entity, stamina: i64| {
         with_current_world(|w| {
             let mut updated = false;
-            if let Ok(mut q) = w.query_one::<&mut oxide_core::Stamina>(entity) {
-                if let Some(s) = q.get() {
-                    s.current = stamina.clamp(0, s.max as i64) as u16;
-                    updated = true;
-                }
+            if let Ok(mut q) = w.query_one::<&mut oxide_core::Stamina>(entity)
+                && let Some(s) = q.get()
+            {
+                s.current = stamina.clamp(0, s.max as i64) as u16;
+                updated = true;
             }
             if updated {
                 let _ = w.insert(entity, (oxide_core::Dirty,));
@@ -179,18 +178,18 @@ pub fn register(engine: &mut Engine) {
     });
     engine.register_fn("get_attr", |entity: Entity, attr_name: String| -> i64 {
         with_current_world(|w| {
-            if let Ok(mut q) = w.query_one::<&oxide_core::Attributes>(entity) {
-                if let Some(attrs) = q.get() {
-                    return match attr_name.to_lowercase().as_str() {
-                        "str" | "strength" => attrs.strength as i64,
-                        "dex" | "dexterity" => attrs.dexterity as i64,
-                        "con" | "constitution" => attrs.constitution as i64,
-                        "int" | "intelligence" => attrs.intelligence as i64,
-                        "wis" | "wisdom" => attrs.wisdom as i64,
-                        "cha" | "charisma" => attrs.charisma as i64,
-                        _ => 10,
-                    };
-                }
+            if let Ok(mut q) = w.query_one::<&oxide_core::Attributes>(entity)
+                && let Some(attrs) = q.get()
+            {
+                return match attr_name.to_lowercase().as_str() {
+                    "str" | "strength" => attrs.strength as i64,
+                    "dex" | "dexterity" => attrs.dexterity as i64,
+                    "con" | "constitution" => attrs.constitution as i64,
+                    "int" | "intelligence" => attrs.intelligence as i64,
+                    "wis" | "wisdom" => attrs.wisdom as i64,
+                    "cha" | "charisma" => attrs.charisma as i64,
+                    _ => 10,
+                };
             }
             10
         })
@@ -200,19 +199,19 @@ pub fn register(engine: &mut Engine) {
         with_current_world(|w| {
             let uval = val.clamp(3, 50) as u8;
             let mut updated = false;
-            if let Ok(mut q) = w.query_one::<&mut oxide_core::Attributes>(entity) {
-                if let Some(attrs) = q.get() {
-                    match attr_name.to_lowercase().as_str() {
-                        "str" | "strength" => attrs.strength = uval,
-                        "dex" | "dexterity" => attrs.dexterity = uval,
-                        "con" | "constitution" => attrs.constitution = uval,
-                        "int" | "intelligence" => attrs.intelligence = uval,
-                        "wis" | "wisdom" => attrs.wisdom = uval,
-                        "cha" | "charisma" => attrs.charisma = uval,
-                        _ => {}
-                    }
-                    updated = true;
+            if let Ok(mut q) = w.query_one::<&mut oxide_core::Attributes>(entity)
+                && let Some(attrs) = q.get()
+            {
+                match attr_name.to_lowercase().as_str() {
+                    "str" | "strength" => attrs.strength = uval,
+                    "dex" | "dexterity" => attrs.dexterity = uval,
+                    "con" | "constitution" => attrs.constitution = uval,
+                    "int" | "intelligence" => attrs.intelligence = uval,
+                    "wis" | "wisdom" => attrs.wisdom = uval,
+                    "cha" | "charisma" => attrs.charisma = uval,
+                    _ => {}
                 }
+                updated = true;
             }
             if updated {
                 let _ = w.insert(entity, (oxide_core::Dirty,));
@@ -236,11 +235,11 @@ pub fn register(engine: &mut Engine) {
         with_current_world(|w| {
             let ent = current_script_context().map(|ctx| ctx.entity);
             if let Some(e) = ent {
-                if let Ok(mut q) = w.query_one::<&mut oxide_core::ScriptParams>(e) {
-                    if let Some(p) = q.get() {
-                        p.0.insert(key, val);
-                        return;
-                    }
+                if let Ok(mut q) = w.query_one::<&mut oxide_core::ScriptParams>(e)
+                    && let Some(p) = q.get()
+                {
+                    p.0.insert(key, val);
+                    return;
                 }
                 let mut params = oxide_core::ScriptParams::default();
                 params.0.insert(key, val);
@@ -252,11 +251,11 @@ pub fn register(engine: &mut Engine) {
         "set_script_param",
         |entity: Entity, key: String, val: String| {
             with_current_world(|w| {
-                if let Ok(mut q) = w.query_one::<&mut oxide_core::ScriptParams>(entity) {
-                    if let Some(p) = q.get() {
-                        p.0.insert(key, val);
-                        return;
-                    }
+                if let Ok(mut q) = w.query_one::<&mut oxide_core::ScriptParams>(entity)
+                    && let Some(p) = q.get()
+                {
+                    p.0.insert(key, val);
+                    return;
                 }
                 let mut params = oxide_core::ScriptParams::default();
                 params.0.insert(key, val);
@@ -331,16 +330,13 @@ pub fn register(engine: &mut Engine) {
     // Exit controls & Room query
     engine.register_fn("is_exit_closed", |room: Entity, dir_str: String| -> bool {
         with_current_world(|w| {
-            if let Ok(mut q) = w.query_one::<&oxide_core::RoomExits>(room) {
-                if let Some(exits) = q.get() {
-                    if let Some(dir) = oxide_core::Direction::from_short(&dir_str)
-                        .or_else(|| oxide_core::Direction::from_long(&dir_str))
-                    {
-                        if let Some(exit) = exits.0.iter().find(|e| e.direction == dir) {
-                            return exit.is_closed();
-                        }
-                    }
-                }
+            if let Ok(mut q) = w.query_one::<&oxide_core::RoomExits>(room)
+                && let Some(exits) = q.get()
+                && let Some(dir) = oxide_core::Direction::from_short(&dir_str)
+                    .or_else(|| oxide_core::Direction::from_long(&dir_str))
+                && let Some(exit) = exits.0.iter().find(|e| e.direction == dir)
+            {
+                return exit.is_closed();
             }
             false
         })
@@ -348,16 +344,13 @@ pub fn register(engine: &mut Engine) {
     });
     engine.register_fn("is_exit_locked", |room: Entity, dir_str: String| -> bool {
         with_current_world(|w| {
-            if let Ok(mut q) = w.query_one::<&oxide_core::RoomExits>(room) {
-                if let Some(exits) = q.get() {
-                    if let Some(dir) = oxide_core::Direction::from_short(&dir_str)
-                        .or_else(|| oxide_core::Direction::from_long(&dir_str))
-                    {
-                        if let Some(exit) = exits.0.iter().find(|e| e.direction == dir) {
-                            return exit.is_locked();
-                        }
-                    }
-                }
+            if let Ok(mut q) = w.query_one::<&oxide_core::RoomExits>(room)
+                && let Some(exits) = q.get()
+                && let Some(dir) = oxide_core::Direction::from_short(&dir_str)
+                    .or_else(|| oxide_core::Direction::from_long(&dir_str))
+                && let Some(exit) = exits.0.iter().find(|e| e.direction == dir)
+            {
+                return exit.is_locked();
             }
             false
         })
@@ -367,16 +360,13 @@ pub fn register(engine: &mut Engine) {
         "set_exit_closed",
         |room: Entity, dir_str: String, closed: bool| {
             with_current_world(|w| {
-                if let Ok(mut q) = w.query_one::<&mut oxide_core::RoomExits>(room) {
-                    if let Some(exits) = q.get() {
-                        if let Some(dir) = oxide_core::Direction::from_short(&dir_str)
-                            .or_else(|| oxide_core::Direction::from_long(&dir_str))
-                        {
-                            if let Some(exit) = exits.0.iter_mut().find(|e| e.direction == dir) {
-                                exit.set_closed(closed);
-                            }
-                        }
-                    }
+                if let Ok(mut q) = w.query_one::<&mut oxide_core::RoomExits>(room)
+                    && let Some(exits) = q.get()
+                    && let Some(dir) = oxide_core::Direction::from_short(&dir_str)
+                        .or_else(|| oxide_core::Direction::from_long(&dir_str))
+                    && let Some(exit) = exits.0.iter_mut().find(|e| e.direction == dir)
+                {
+                    exit.set_closed(closed);
                 }
             });
         },
@@ -385,16 +375,13 @@ pub fn register(engine: &mut Engine) {
         "set_exit_locked",
         |room: Entity, dir_str: String, locked: bool| {
             with_current_world(|w| {
-                if let Ok(mut q) = w.query_one::<&mut oxide_core::RoomExits>(room) {
-                    if let Some(exits) = q.get() {
-                        if let Some(dir) = oxide_core::Direction::from_short(&dir_str)
-                            .or_else(|| oxide_core::Direction::from_long(&dir_str))
-                        {
-                            if let Some(exit) = exits.0.iter_mut().find(|e| e.direction == dir) {
-                                exit.set_locked(locked);
-                            }
-                        }
-                    }
+                if let Ok(mut q) = w.query_one::<&mut oxide_core::RoomExits>(room)
+                    && let Some(exits) = q.get()
+                    && let Some(dir) = oxide_core::Direction::from_short(&dir_str)
+                        .or_else(|| oxide_core::Direction::from_long(&dir_str))
+                    && let Some(exit) = exits.0.iter_mut().find(|e| e.direction == dir)
+                {
+                    exit.set_locked(locked);
                 }
             });
         },
@@ -410,14 +397,14 @@ pub fn register(engine: &mut Engine) {
     });
     engine.register_fn("room_exits", |room: Entity| -> rhai::Array {
         with_current_world(|w| {
-            if let Ok(mut q) = w.query_one::<&oxide_core::RoomExits>(room) {
-                if let Some(exits) = q.get() {
-                    return exits
-                        .0
-                        .iter()
-                        .map(|e| rhai::Dynamic::from(e.direction.long_name().to_string()))
-                        .collect();
-                }
+            if let Ok(mut q) = w.query_one::<&oxide_core::RoomExits>(room)
+                && let Some(exits) = q.get()
+            {
+                return exits
+                    .0
+                    .iter()
+                    .map(|e| rhai::Dynamic::from(e.direction.long_name().to_string()))
+                    .collect();
             }
             Vec::new()
         })
@@ -427,16 +414,13 @@ pub fn register(engine: &mut Engine) {
         "room_exit_target",
         |room: Entity, dir_str: String| -> Entity {
             with_current_world(|w| {
-                if let Ok(mut q) = w.query_one::<&oxide_core::RoomExits>(room) {
-                    if let Some(exits) = q.get() {
-                        if let Some(dir) = oxide_core::Direction::from_short(&dir_str)
-                            .or_else(|| oxide_core::Direction::from_long(&dir_str))
-                        {
-                            if let Some(exit) = exits.0.iter().find(|e| e.direction == dir) {
-                                return exit.dest;
-                            }
-                        }
-                    }
+                if let Ok(mut q) = w.query_one::<&oxide_core::RoomExits>(room)
+                    && let Some(exits) = q.get()
+                    && let Some(dir) = oxide_core::Direction::from_short(&dir_str)
+                        .or_else(|| oxide_core::Direction::from_long(&dir_str))
+                    && let Some(exit) = exits.0.iter().find(|e| e.direction == dir)
+                {
+                    return exit.dest;
                 }
                 room
             })
@@ -702,23 +686,21 @@ pub fn register(engine: &mut Engine) {
                     dtype,
                 );
             if killed && attacker != target {
-                if let Some(ref mob_id) = mob_template_id {
-                    if let Some(templates) = oxide_core::templates::get_global_templates() {
-                        if let Some(corpse_ent) = corpse {
-                            oxide_core::spawn_corpse_loot(
-                                w, corpse_ent, mob_id, mob_level, &templates,
-                            );
-                        }
-                        let is_player_attacker = w
-                            .query_one::<&oxide_core::Player>(attacker)
-                            .is_ok_and(|mut q| q.get().is_some());
-                        if is_player_attacker {
-                            let hook_msgs =
-                                oxide_core::resolve_npc_kill_hooks(w, attacker, mob_id, &templates);
-                            if let Some(bridge) = oxide_core::get_message_bridge() {
-                                for (player, msg) in hook_msgs {
-                                    bridge.send_to_entity(player, &msg);
-                                }
+                if let Some(ref mob_id) = mob_template_id
+                    && let Some(templates) = oxide_core::templates::get_global_templates()
+                {
+                    if let Some(corpse_ent) = corpse {
+                        oxide_core::spawn_corpse_loot(w, corpse_ent, mob_id, mob_level, &templates);
+                    }
+                    let is_player_attacker = w
+                        .query_one::<&oxide_core::Player>(attacker)
+                        .is_ok_and(|mut q| q.get().is_some());
+                    if is_player_attacker {
+                        let hook_msgs =
+                            oxide_core::resolve_npc_kill_hooks(w, attacker, mob_id, &templates);
+                        if let Some(bridge) = oxide_core::get_message_bridge() {
+                            for (player, msg) in hook_msgs {
+                                bridge.send_to_entity(player, &msg);
                             }
                         }
                     }
@@ -736,11 +718,11 @@ pub fn register(engine: &mut Engine) {
                             continue;
                         }
                         let msgs = crate::trigger_award_xp(w, recipient);
-                        if !msgs.is_empty() {
-                            if let Some(bridge) = oxide_core::get_message_bridge() {
-                                for msg in msgs {
-                                    bridge.send_to_entity(recipient, &msg);
-                                }
+                        if !msgs.is_empty()
+                            && let Some(bridge) = oxide_core::get_message_bridge()
+                        {
+                            for msg in msgs {
+                                bridge.send_to_entity(recipient, &msg);
                             }
                         }
                     }
@@ -785,12 +767,12 @@ pub fn register_test_helpers(engine: &mut Engine) {
                     let mut exit = oxide_core::Exit::new(dir, dest);
                     exit.set_closed(closed);
                     exit.set_locked(locked);
-                    if let Ok(mut q) = w.query_one::<&mut oxide_core::RoomExits>(room) {
-                        if let Some(exits) = q.get() {
-                            exits.0.retain(|e| e.direction != dir);
-                            exits.0.push(exit);
-                            return;
-                        }
+                    if let Ok(mut q) = w.query_one::<&mut oxide_core::RoomExits>(room)
+                        && let Some(exits) = q.get()
+                    {
+                        exits.0.retain(|e| e.direction != dir);
+                        exits.0.push(exit);
+                        return;
                     }
                     let _ = w.insert(room, (oxide_core::RoomExits(vec![exit]),));
                 }

@@ -275,17 +275,14 @@ pub fn cmd_help(
             return;
         }
 
-        if let Some(entity) = conn.entity() {
-            if let Some(room) = core::get_pos_room(_world, entity) {
-                if let Ok(mut q) = _world.query_one::<&core::EntityCommands>(room) {
-                    if let Some(cmds) = q.get() {
-                        if let Some(cmd) = cmds.find_exact(query) {
-                            show_entity_cmd_help(conn, cmd);
-                            return;
-                        }
-                    }
-                }
-            }
+        if let Some(entity) = conn.entity()
+            && let Some(room) = core::get_pos_room(_world, entity)
+            && let Ok(mut q) = _world.query_one::<&core::EntityCommands>(room)
+            && let Some(cmds) = q.get()
+            && let Some(cmd) = cmds.find_exact(query)
+        {
+            show_entity_cmd_help(conn, cmd);
+            return;
         }
 
         // 2. Exact topic match
@@ -324,17 +321,14 @@ pub fn cmd_help(
             return;
         }
 
-        if let Some(entity) = conn.entity() {
-            if let Some(room) = core::get_pos_room(_world, entity) {
-                if let Ok(mut q) = _world.query_one::<&core::EntityCommands>(room) {
-                    if let Some(cmds) = q.get() {
-                        if let Some(cmd) = cmds.find(query) {
-                            show_entity_cmd_help(conn, cmd);
-                            return;
-                        }
-                    }
-                }
-            }
+        if let Some(entity) = conn.entity()
+            && let Some(room) = core::get_pos_room(_world, entity)
+            && let Ok(mut q) = _world.query_one::<&core::EntityCommands>(room)
+            && let Some(cmds) = q.get()
+            && let Some(cmd) = cmds.find(query)
+        {
+            show_entity_cmd_help(conn, cmd);
+            return;
         }
 
         if let Some(cmd) = dispatch.find_accessible(query, conn_access) {
@@ -442,11 +436,11 @@ pub fn cmd_width(
 
     if let Some(entity) = conn.entity() {
         let mut updated = false;
-        if let Ok(mut q) = world.query_one::<&mut core::Player>(entity) {
-            if let Some(player) = q.get() {
-                player.screen_width = width;
-                updated = true;
-            }
+        if let Ok(mut q) = world.query_one::<&mut core::Player>(entity)
+            && let Some(player) = q.get()
+        {
+            player.screen_width = width;
+            updated = true;
         }
         if updated {
             let _ = world.insert(entity, (core::Dirty,));
@@ -580,29 +574,29 @@ pub fn cmd_weather(
         .and_then(|mut q| q.get().cloned())
         .unwrap_or_default();
 
-    if let Some(templates) = oxide_server::get_templates() {
-        if let Some(ref weather_config) = templates.weather {
-            let mut descriptions = Vec::new();
+    if let Some(templates) = oxide_server::get_templates()
+        && let Some(ref weather_config) = templates.weather
+    {
+        let mut descriptions = Vec::new();
 
-            if let Some(ref base_id) = weather_state.base {
-                if let Some(def) = weather_config.conditions.get(base_id) {
-                    descriptions.push(def.description.clone());
-                }
-            }
-
-            if let Some(ref mod_id) = weather_state.modifier {
-                if let Some(def) = weather_config.conditions.get(mod_id) {
-                    descriptions.push(def.description.clone());
-                }
-            }
-
-            if descriptions.is_empty() {
-                conn.send_line("The sky is clear and pleasant.");
-            } else {
-                conn.send_line(&descriptions.join(" "));
-            }
-            return;
+        if let Some(ref base_id) = weather_state.base
+            && let Some(def) = weather_config.conditions.get(base_id)
+        {
+            descriptions.push(def.description.clone());
         }
+
+        if let Some(ref mod_id) = weather_state.modifier
+            && let Some(def) = weather_config.conditions.get(mod_id)
+        {
+            descriptions.push(def.description.clone());
+        }
+
+        if descriptions.is_empty() {
+            conn.send_line("The sky is clear and pleasant.");
+        } else {
+            conn.send_line(&descriptions.join(" "));
+        }
+        return;
     }
 
     conn.send_line("The sky is clear and pleasant.");

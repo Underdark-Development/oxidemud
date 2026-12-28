@@ -6,7 +6,7 @@ use oxide_core::content::{ContentLoadError, FileMap};
 use oxide_core::templates::TemplateRegistry;
 
 use crate::content;
-use crate::context::{rpc_call_error_string, HandlerContext};
+use crate::context::{HandlerContext, rpc_call_error_string};
 
 #[derive(Clone)]
 pub(crate) struct CachedSnapshot {
@@ -35,20 +35,19 @@ pub(crate) async fn load_snapshot(ctx: &HandlerContext<'_>) -> Result<CachedSnap
 
     if let Some(cache_lock) = ctx.snapshot_cache() {
         let cached_opt = cache_lock.lock().await.clone();
-        if let Some(cached) = cached_opt {
-            if let Ok(status) = ctx
+        if let Some(cached) = cached_opt
+            && let Ok(status) = ctx
                 .call_rpc_raw("content.status", serde_json::json!({}))
                 .await
+        {
+            let status_boot = status
+                .get("boot_id")
+                .and_then(|v| v.as_str())
+                .map(str::to_string);
+            if status_boot == cached.boot_id
+                && status.get("revision").and_then(|v| v.as_u64()) == Some(cached.revision)
             {
-                let status_boot = status
-                    .get("boot_id")
-                    .and_then(|v| v.as_str())
-                    .map(str::to_string);
-                if status_boot == cached.boot_id
-                    && status.get("revision").and_then(|v| v.as_u64()) == Some(cached.revision)
-                {
-                    return Ok(cached);
-                }
+                return Ok(cached);
             }
         }
     }

@@ -3,7 +3,7 @@ use std::str::FromStr;
 
 use oxide_core as core;
 use oxide_core::templates::SetDef;
-use oxide_core::{get_entity_name, get_pos_room, AccessLevel, World};
+use oxide_core::{AccessLevel, World, get_entity_name, get_pos_room};
 use oxide_server::{Command, CommandHelp, Connection, ConnectionRegistry, Server};
 
 fn trigger_message(trigger: &core::TriggeredEffect, world: &World) -> String {
@@ -40,19 +40,18 @@ pub(crate) fn check_item_restrictions(
 
     if !tmpl.allowed_classes.is_empty() {
         let mut class_names: Vec<String> = Vec::new();
-        if let Ok(mut q_mc) = world.query_one::<&core::MultiClassInfo>(entity) {
-            if let Some(mc) = q_mc.get() {
-                for entry in &mc.classes {
-                    class_names.push(entry.id.to_lowercase());
-                }
+        if let Ok(mut q_mc) = world.query_one::<&core::MultiClassInfo>(entity)
+            && let Some(mc) = q_mc.get()
+        {
+            for entry in &mc.classes {
+                class_names.push(entry.id.to_lowercase());
             }
         }
-        if class_names.is_empty() {
-            if let Ok(mut q_c) = world.query_one::<&core::Class>(entity) {
-                if let Some(c) = q_c.get() {
-                    class_names.push(c.0.to_lowercase());
-                }
-            }
+        if class_names.is_empty()
+            && let Ok(mut q_c) = world.query_one::<&core::Class>(entity)
+            && let Some(c) = q_c.get()
+        {
+            class_names.push(c.0.to_lowercase());
         }
         let class_ok = tmpl
             .allowed_classes
@@ -131,12 +130,10 @@ pub(crate) fn check_item_restrictions_for_item(
     if let (Some(templates), Ok(mut q)) = (
         oxide_server::get_templates(),
         world.query_one::<&core::Item>(item_entity),
-    ) {
-        if let Some(item_comp) = q.get() {
-            if let Some(tmpl) = templates.items.get(&item_comp.template_id) {
-                return check_item_restrictions(world, entity, tmpl, item_entity);
-            }
-        }
+    ) && let Some(item_comp) = q.get()
+        && let Some(tmpl) = templates.items.get(&item_comp.template_id)
+    {
+        return check_item_restrictions(world, entity, tmpl, item_entity);
     }
 
     if let Some(req) = world
@@ -662,41 +659,38 @@ pub fn cmd_wear(
             .and_then(|mut q| q.get().map(|w| w.is_two_handed()))
             .unwrap_or(false);
 
-    if let Ok(mut q) = world.query_one::<&mut core::Inventory>(entity) {
-        if let Some(inv) = q.get() {
-            inv.0.retain(|e| *e != item);
-        }
+    if let Ok(mut q) = world.query_one::<&mut core::Inventory>(entity)
+        && let Some(inv) = q.get()
+    {
+        inv.0.retain(|e| *e != item);
     }
 
-    if let Ok(mut q) = world.query_one::<&mut core::Equipment>(entity) {
-        if let Some(eq) = q.get() {
-            if let Some(old) = eq.unequip(&slot) {
-                if let Ok(mut iq) = world.query_one::<&mut core::Inventory>(entity) {
-                    if let Some(inv) = iq.get() {
-                        inv.0.push(old);
-                    }
-                }
-            }
-            if is_two_handed_weapon {
-                if let Some(old_shield) = eq.unequip(&core::EquipmentSlot::Shield) {
-                    if let Ok(mut name_q) = world.query_one::<&core::Name>(old_shield) {
-                        if let Some(sname) = name_q.get() {
-                            conn.send_line(&format!(
-                                "You unequip {} to wield the two-handed weapon.",
-                                sname.0
-                            ));
-                        }
-                    }
-                    if let Ok(mut iq) = world.query_one::<&mut core::Inventory>(entity) {
-                        if let Some(inv) = iq.get() {
-                            inv.0.push(old_shield);
-                        }
-                    }
-                }
-            }
-            eq.equip(slot, item);
-            conn.send_line("You wear it.");
+    if let Ok(mut q) = world.query_one::<&mut core::Equipment>(entity)
+        && let Some(eq) = q.get()
+    {
+        if let Some(old) = eq.unequip(&slot)
+            && let Ok(mut iq) = world.query_one::<&mut core::Inventory>(entity)
+            && let Some(inv) = iq.get()
+        {
+            inv.0.push(old);
         }
+        if is_two_handed_weapon && let Some(old_shield) = eq.unequip(&core::EquipmentSlot::Shield) {
+            if let Ok(mut name_q) = world.query_one::<&core::Name>(old_shield)
+                && let Some(sname) = name_q.get()
+            {
+                conn.send_line(&format!(
+                    "You unequip {} to wield the two-handed weapon.",
+                    sname.0
+                ));
+            }
+            if let Ok(mut iq) = world.query_one::<&mut core::Inventory>(entity)
+                && let Some(inv) = iq.get()
+            {
+                inv.0.push(old_shield);
+            }
+        }
+        eq.equip(slot, item);
+        conn.send_line("You wear it.");
     }
 
     if let Some(msg) = evaluate_equipment_sets(world, entity) {
@@ -715,18 +709,18 @@ pub fn cmd_wear(
 }
 
 fn notify_equip_commands(world: &World, conn: &mut dyn Connection, item: core::Entity) {
-    if let Ok(mut q) = world.query_one::<&core::EntityCommands>(item) {
-        if let Some(cmds) = q.get() {
-            for cmd in &cmds.commands {
-                if cmd.restrictions.requires_equipped {
-                    if let Some(ref msg) = cmd.equip_message {
-                        conn.send_line(msg);
-                    } else {
-                        conn.send_line(&format!(
-                            "Equipping this item bestows the ability to '{}'.",
-                            cmd.command_name
-                        ));
-                    }
+    if let Ok(mut q) = world.query_one::<&core::EntityCommands>(item)
+        && let Some(cmds) = q.get()
+    {
+        for cmd in &cmds.commands {
+            if cmd.restrictions.requires_equipped {
+                if let Some(ref msg) = cmd.equip_message {
+                    conn.send_line(msg);
+                } else {
+                    conn.send_line(&format!(
+                        "Equipping this item bestows the ability to '{}'.",
+                        cmd.command_name
+                    ));
                 }
             }
         }
@@ -734,18 +728,18 @@ fn notify_equip_commands(world: &World, conn: &mut dyn Connection, item: core::E
 }
 
 fn notify_unequip_commands(world: &World, conn: &mut dyn Connection, item: core::Entity) {
-    if let Ok(mut q) = world.query_one::<&core::EntityCommands>(item) {
-        if let Some(cmds) = q.get() {
-            for cmd in &cmds.commands {
-                if cmd.restrictions.requires_equipped {
-                    if let Some(ref msg) = cmd.unequip_message {
-                        conn.send_line(msg);
-                    } else {
-                        conn.send_line(&format!(
-                            "Unequipping this item removes the ability to '{}'.",
-                            cmd.command_name
-                        ));
-                    }
+    if let Ok(mut q) = world.query_one::<&core::EntityCommands>(item)
+        && let Some(cmds) = q.get()
+    {
+        for cmd in &cmds.commands {
+            if cmd.restrictions.requires_equipped {
+                if let Some(ref msg) = cmd.unequip_message {
+                    conn.send_line(msg);
+                } else {
+                    conn.send_line(&format!(
+                        "Unequipping this item removes the ability to '{}'.",
+                        cmd.command_name
+                    ));
                 }
             }
         }
@@ -811,10 +805,10 @@ pub fn cmd_wield(
         return;
     }
 
-    if let Ok(mut q) = world.query_one::<&mut core::Inventory>(entity) {
-        if let Some(inv) = q.get() {
-            inv.0.retain(|e| *e != item);
-        }
+    if let Ok(mut q) = world.query_one::<&mut core::Inventory>(entity)
+        && let Some(inv) = q.get()
+    {
+        inv.0.retain(|e| *e != item);
     }
 
     let is_two_handed = world
@@ -823,37 +817,34 @@ pub fn cmd_wield(
         .and_then(|mut q| q.get().map(|w| w.is_two_handed()))
         .unwrap_or(false);
 
-    if let Ok(mut q) = world.query_one::<&mut core::Equipment>(entity) {
-        if let Some(eq) = q.get() {
-            if let Some(old) = eq.unequip(&core::EquipmentSlot::Weapon) {
-                if let Ok(mut iq) = world.query_one::<&mut core::Inventory>(entity) {
-                    if let Some(inv) = iq.get() {
-                        inv.0.push(old);
-                    }
-                }
-            }
-
-            if is_two_handed {
-                if let Some(old_shield) = eq.unequip(&core::EquipmentSlot::Shield) {
-                    if let Ok(mut name_q) = world.query_one::<&core::Name>(old_shield) {
-                        if let Some(sname) = name_q.get() {
-                            conn.send_line(&format!(
-                                "You unequip {} to wield the two-handed weapon.",
-                                sname.0
-                            ));
-                        }
-                    }
-                    if let Ok(mut iq) = world.query_one::<&mut core::Inventory>(entity) {
-                        if let Some(inv) = iq.get() {
-                            inv.0.push(old_shield);
-                        }
-                    }
-                }
-            }
-
-            eq.equip(core::EquipmentSlot::Weapon, item);
-            conn.send_line("You wield it.");
+    if let Ok(mut q) = world.query_one::<&mut core::Equipment>(entity)
+        && let Some(eq) = q.get()
+    {
+        if let Some(old) = eq.unequip(&core::EquipmentSlot::Weapon)
+            && let Ok(mut iq) = world.query_one::<&mut core::Inventory>(entity)
+            && let Some(inv) = iq.get()
+        {
+            inv.0.push(old);
         }
+
+        if is_two_handed && let Some(old_shield) = eq.unequip(&core::EquipmentSlot::Shield) {
+            if let Ok(mut name_q) = world.query_one::<&core::Name>(old_shield)
+                && let Some(sname) = name_q.get()
+            {
+                conn.send_line(&format!(
+                    "You unequip {} to wield the two-handed weapon.",
+                    sname.0
+                ));
+            }
+            if let Ok(mut iq) = world.query_one::<&mut core::Inventory>(entity)
+                && let Some(inv) = iq.get()
+            {
+                inv.0.push(old_shield);
+            }
+        }
+
+        eq.equip(core::EquipmentSlot::Weapon, item);
+        conn.send_line("You wield it.");
     }
 
     if let Some(msg) = evaluate_equipment_sets(world, entity) {
@@ -921,19 +912,19 @@ pub fn cmd_remove(
         return;
     }
 
-    if let Ok(mut q) = world.query_one::<&mut core::Equipment>(entity) {
-        if let Some(eq) = q.get() {
-            if let Some(item) = eq.unequip(&slot) {
-                if let Ok(mut iq) = world.query_one::<&mut core::Inventory>(entity) {
-                    if let Some(inv) = iq.get() {
-                        inv.0.push(item);
-                    }
-                }
-                conn.send_line("You remove it.");
-                notify_unequip_commands(world, conn, item);
-            } else {
-                conn.send_line("You aren't wearing anything there.");
+    if let Ok(mut q) = world.query_one::<&mut core::Equipment>(entity)
+        && let Some(eq) = q.get()
+    {
+        if let Some(item) = eq.unequip(&slot) {
+            if let Ok(mut iq) = world.query_one::<&mut core::Inventory>(entity)
+                && let Some(inv) = iq.get()
+            {
+                inv.0.push(item);
             }
+            conn.send_line("You remove it.");
+            notify_unequip_commands(world, conn, item);
+        } else {
+            conn.send_line("You aren't wearing anything there.");
         }
     }
 
@@ -978,10 +969,11 @@ pub fn cmd_examine(
             let room = get_pos_room(world, entity)?;
             let mut floor_q = world.query_one::<&core::FloorItems>(room).ok()?;
             let floor = floor_q.get()?;
-            if let Ok(idx) = item_name.parse::<usize>() {
-                if idx > 0 && idx <= floor.0.len() {
-                    return Some(floor.0[idx - 1]);
-                }
+            if let Ok(idx) = item_name.parse::<usize>()
+                && idx > 0
+                && idx <= floor.0.len()
+            {
+                return Some(floor.0[idx - 1]);
             }
             let candidates: Vec<(String, core::Entity)> = floor
                 .0
@@ -1031,72 +1023,72 @@ pub fn cmd_examine(
 
     conn.send_line(&format!("--- {display_name} ---"));
 
-    if let Ok(mut q) = world.query_one::<&core::AffixNames>(item) {
-        if let Some(affixes) = q.get() {
-            for affix_name in &affixes.0 {
-                conn.send_line(&format!("  ~ {affix_name}"));
-            }
+    if let Ok(mut q) = world.query_one::<&core::AffixNames>(item)
+        && let Some(affixes) = q.get()
+    {
+        for affix_name in &affixes.0 {
+            conn.send_line(&format!("  ~ {affix_name}"));
         }
     }
 
-    if let Ok(mut q) = world.query_one::<&core::AffixModifiers>(item) {
-        if let Some(mods) = q.get() {
-            for m in &mods.0 {
-                conn.send_line(&format!("  * +{} {}", m.amount, m.stat));
-            }
+    if let Ok(mut q) = world.query_one::<&core::AffixModifiers>(item)
+        && let Some(mods) = q.get()
+    {
+        for m in &mods.0 {
+            conn.send_line(&format!("  * +{} {}", m.amount, m.stat));
         }
     }
 
-    if let Ok(mut q) = world.query_one::<&core::Item>(item) {
-        if let Some(item_comp) = q.get() {
-            conn.send_line(&format!("Template: {}", item_comp.template_id));
-        }
+    if let Ok(mut q) = world.query_one::<&core::Item>(item)
+        && let Some(item_comp) = q.get()
+    {
+        conn.send_line(&format!("Template: {}", item_comp.template_id));
     }
 
-    if let Ok(mut q) = world.query_one::<&core::Weapon>(item) {
-        if let Some(wep) = q.get() {
-            conn.send_line(&format!(
-                "Weapon: {} {:?} damage, Range: {:?}",
-                wep.damage_dice, wep.damage_type, wep.range
-            ));
-        }
+    if let Ok(mut q) = world.query_one::<&core::Weapon>(item)
+        && let Some(wep) = q.get()
+    {
+        conn.send_line(&format!(
+            "Weapon: {} {:?} damage, Range: {:?}",
+            wep.damage_dice, wep.damage_type, wep.range
+        ));
     }
 
-    if let Ok(mut q) = world.query_one::<&core::Armor>(item) {
-        if let Some(armor) = q.get() {
-            conn.send_line(&format!("Armor: base {} bonus {}", armor.base, armor.bonus));
-        }
+    if let Ok(mut q) = world.query_one::<&core::Armor>(item)
+        && let Some(armor) = q.get()
+    {
+        conn.send_line(&format!("Armor: base {} bonus {}", armor.base, armor.bonus));
     }
 
-    if let Ok(mut q) = world.query_one::<&core::Durability>(item) {
-        if let Some(dur) = q.get() {
-            conn.send_line(&format!("Durability: {}/{}", dur.current, dur.max));
-        }
+    if let Ok(mut q) = world.query_one::<&core::Durability>(item)
+        && let Some(dur) = q.get()
+    {
+        conn.send_line(&format!("Durability: {}/{}", dur.current, dur.max));
     }
 
-    if let Ok(mut q) = world.query_one::<&core::ActiveScriptEffects>(item) {
-        if let Some(active) = q.get() {
-            for effect in &active.effects {
-                if effect.visible_on_look {
-                    if let Some(ref aura) = effect.look_aura {
-                        conn.send_line(&format!("Active Aura: {}", aura));
-                    } else {
-                        conn.send_line(&format!(
-                            "Active Effect: [{}] {}",
-                            effect.display_name, effect.description
-                        ));
-                    }
+    if let Ok(mut q) = world.query_one::<&core::ActiveScriptEffects>(item)
+        && let Some(active) = q.get()
+    {
+        for effect in &active.effects {
+            if effect.visible_on_look {
+                if let Some(ref aura) = effect.look_aura {
+                    conn.send_line(&format!("Active Aura: {}", aura));
+                } else {
+                    conn.send_line(&format!(
+                        "Active Effect: [{}] {}",
+                        effect.display_name, effect.description
+                    ));
                 }
             }
         }
     }
 
-    if let Ok(mut q) = world.query_one::<&core::EntityCommands>(item) {
-        if let Some(cmds) = q.get() {
-            for cmd in &cmds.commands {
-                if let Some(ref hint) = cmd.examine_hint {
-                    conn.send_line(&format!("  Hint: {}", hint));
-                }
+    if let Ok(mut q) = world.query_one::<&core::EntityCommands>(item)
+        && let Some(cmds) = q.get()
+    {
+        for cmd in &cmds.commands {
+            if let Some(ref hint) = cmd.examine_hint {
+                conn.send_line(&format!("  Hint: {}", hint));
             }
         }
     }
@@ -1235,15 +1227,14 @@ pub fn cmd_get(
         }
 
         let mut lines = Vec::new();
-        if let Ok(mut q) = world.query_one::<&mut core::Inventory>(entity) {
-            if let Some(inv) = q.get() {
-                for item_ent in &items_to_get {
-                    item_container.contents.retain(|e| e != item_ent);
-                    inv.0.push(*item_ent);
-                    let iname =
-                        get_entity_name(world, *item_ent).unwrap_or_else(|| "item".to_string());
-                    lines.push(format!("You get {iname} from the {container_name}."));
-                }
+        if let Ok(mut q) = world.query_one::<&mut core::Inventory>(entity)
+            && let Some(inv) = q.get()
+        {
+            for item_ent in &items_to_get {
+                item_container.contents.retain(|e| e != item_ent);
+                inv.0.push(*item_ent);
+                let iname = get_entity_name(world, *item_ent).unwrap_or_else(|| "item".to_string());
+                lines.push(format!("You get {iname} from the {container_name}."));
             }
         }
         for line in lines {
@@ -1340,13 +1331,13 @@ pub fn cmd_get(
             continue;
         }
 
-        if let Ok(mut q) = world.query_one::<&mut core::Inventory>(entity) {
-            if let Some(inv) = q.get() {
-                inv.0.push(item);
-                let iname = get_entity_name(world, item).unwrap_or_else(|| "item".to_string());
-                conn.send_line(&format!("You pick up {iname}."));
-                picked_up += 1;
-            }
+        if let Ok(mut q) = world.query_one::<&mut core::Inventory>(entity)
+            && let Some(inv) = q.get()
+        {
+            inv.0.push(item);
+            let iname = get_entity_name(world, item).unwrap_or_else(|| "item".to_string());
+            conn.send_line(&format!("You pick up {iname}."));
+            picked_up += 1;
         }
     }
 
@@ -1420,21 +1411,21 @@ pub fn cmd_drop(
         || item_name.to_ascii_lowercase().starts_with("all.");
     for item in items {
         core::systems::combat::strip_item_db_ids_recursive(world, item, 0);
-        if let Ok(mut q) = world.query_one::<&mut core::Inventory>(entity) {
-            if let Some(inv) = q.get() {
-                inv.0.retain(|e| *e != item);
-            }
+        if let Ok(mut q) = world.query_one::<&mut core::Inventory>(entity)
+            && let Some(inv) = q.get()
+        {
+            inv.0.retain(|e| *e != item);
         }
 
-        if let Ok(mut q) = world.query_one::<&mut core::FloorItems>(room) {
-            if let Some(floor) = q.get() {
-                floor.0.push(item);
-                if is_multi {
-                    let iname = get_entity_name(world, item).unwrap_or_else(|| "item".to_string());
-                    conn.send_line(&format!("You drop {iname}."));
-                } else {
-                    conn.send_line("You drop it.");
-                }
+        if let Ok(mut q) = world.query_one::<&mut core::FloorItems>(room)
+            && let Some(floor) = q.get()
+        {
+            floor.0.push(item);
+            if is_multi {
+                let iname = get_entity_name(world, item).unwrap_or_else(|| "item".to_string());
+                conn.send_line(&format!("You drop {iname}."));
+            } else {
+                conn.send_line("You drop it.");
             }
         }
     }
@@ -1588,10 +1579,10 @@ pub fn cmd_put(
                 break;
             }
         }
-        if let Ok(mut inv_q) = world.query_one::<&mut core::Inventory>(entity) {
-            if let Some(inv) = inv_q.get() {
-                inv.0.retain(|&e| e != item_ent);
-            }
+        if let Ok(mut inv_q) = world.query_one::<&mut core::Inventory>(entity)
+            && let Some(inv) = inv_q.get()
+        {
+            inv.0.retain(|&e| e != item_ent);
         }
         item_container.contents.push(item_ent);
         let iname = get_entity_name(world, item_ent).unwrap_or_else(|| "item".to_string());
@@ -1774,15 +1765,15 @@ pub fn cmd_give(
 
     for item_ent in items_to_give {
         core::systems::combat::strip_item_db_ids_recursive(world, item_ent, 0);
-        if let Ok(mut q) = world.query_one::<&mut core::Inventory>(entity) {
-            if let Some(inv) = q.get() {
-                inv.0.retain(|&e| e != item_ent);
-            }
+        if let Ok(mut q) = world.query_one::<&mut core::Inventory>(entity)
+            && let Some(inv) = q.get()
+        {
+            inv.0.retain(|&e| e != item_ent);
         }
-        if let Ok(mut q) = world.query_one::<&mut core::Inventory>(target_ent) {
-            if let Some(inv) = q.get() {
-                inv.0.push(item_ent);
-            }
+        if let Ok(mut q) = world.query_one::<&mut core::Inventory>(target_ent)
+            && let Some(inv) = q.get()
+        {
+            inv.0.push(item_ent);
         }
 
         let item_name = get_entity_name(world, item_ent).unwrap_or_else(|| "item".to_string());
@@ -1943,10 +1934,10 @@ pub fn cmd_repair(
 
     let _ = world.insert(entity, (wallet, core::Dirty));
 
-    if let Ok(mut q) = world.query_one::<&mut core::components::Durability>(item_ent) {
-        if let Some(dur) = q.get() {
-            dur.repair(dur.max);
-        }
+    if let Ok(mut q) = world.query_one::<&mut core::components::Durability>(item_ent)
+        && let Some(dur) = q.get()
+    {
+        dur.repair(dur.max);
     }
 
     conn.send_line(&format!(
@@ -2019,61 +2010,59 @@ pub fn cmd_loot(
         .ok()
         .and_then(|mut q| q.get().map(|d| d.0));
 
-    if let Ok(mut q) = world.query_one::<&core::Corpse>(corpse) {
-        if let Some(c_comp) = q.get() {
-            match c_comp.lootable_by {
-                core::LootRule::Public => {}
-                core::LootRule::OwnerOnly => {
-                    let is_owner = c_comp.owner == Some(entity)
-                        || (player_db_id.is_some() && c_comp.owner_db_id == player_db_id);
-                    if !is_owner {
-                        conn.send_line("This corpse does not belong to you.");
+    if let Ok(mut q) = world.query_one::<&core::Corpse>(corpse)
+        && let Some(c_comp) = q.get()
+    {
+        match c_comp.lootable_by {
+            core::LootRule::Public => {}
+            core::LootRule::OwnerOnly => {
+                let is_owner = c_comp.owner == Some(entity)
+                    || (player_db_id.is_some() && c_comp.owner_db_id == player_db_id);
+                if !is_owner {
+                    conn.send_line("This corpse does not belong to you.");
+                    return;
+                }
+            }
+            core::LootRule::Faction => {
+                let is_owner = c_comp.owner == Some(entity)
+                    || (player_db_id.is_some() && c_comp.owner_db_id == player_db_id);
+                if !is_owner {
+                    let faction_allowed = match c_comp.faction_id.as_deref() {
+                        Some(fid) => world
+                            .query_one::<&core::FactionStanding>(entity)
+                            .ok()
+                            .and_then(|mut q| q.get().map(|fs| fs.standing(fid) >= 0))
+                            .unwrap_or(false),
+                        None => false,
+                    };
+                    if !faction_allowed {
+                        conn.send_line("This corpse belongs to another faction.");
                         return;
                     }
                 }
-                core::LootRule::Faction => {
-                    let is_owner = c_comp.owner == Some(entity)
-                        || (player_db_id.is_some() && c_comp.owner_db_id == player_db_id);
-                    if !is_owner {
-                        let faction_allowed = match c_comp.faction_id.as_deref() {
-                            Some(fid) => world
-                                .query_one::<&core::FactionStanding>(entity)
-                                .ok()
-                                .and_then(|mut q| q.get().map(|fs| fs.standing(fid) >= 0))
-                                .unwrap_or(false),
-                            None => false,
-                        };
-                        if !faction_allowed {
-                            conn.send_line("This corpse belongs to another faction.");
-                            return;
+            }
+            core::LootRule::GroupOnly => {
+                let is_owner = c_comp.owner == Some(entity)
+                    || (player_db_id.is_some() && c_comp.owner_db_id == player_db_id);
+                if !is_owner {
+                    let mut in_same_group = false;
+                    if let Ok(mut q_gm) = world.query_one::<&core::GroupMember>(entity)
+                        && let Some(gm) = q_gm.get()
+                    {
+                        let group_entity = gm.group_id;
+                        if let Ok(mut q_group) = world.query_one::<&core::Group>(group_entity)
+                            && let Some(group) = q_group.get()
+                        {
+                            in_same_group = group.members.iter().any(|m| {
+                                (c_comp.owner.is_some() && m.entity == c_comp.owner)
+                                    || (c_comp.owner_db_id.is_some()
+                                        && Some(m.db_id) == c_comp.owner_db_id)
+                            });
                         }
                     }
-                }
-                core::LootRule::GroupOnly => {
-                    let is_owner = c_comp.owner == Some(entity)
-                        || (player_db_id.is_some() && c_comp.owner_db_id == player_db_id);
-                    if !is_owner {
-                        let mut in_same_group = false;
-                        if let Ok(mut q_gm) = world.query_one::<&core::GroupMember>(entity) {
-                            if let Some(gm) = q_gm.get() {
-                                let group_entity = gm.group_id;
-                                if let Ok(mut q_group) =
-                                    world.query_one::<&core::Group>(group_entity)
-                                {
-                                    if let Some(group) = q_group.get() {
-                                        in_same_group = group.members.iter().any(|m| {
-                                            (c_comp.owner.is_some() && m.entity == c_comp.owner)
-                                                || (c_comp.owner_db_id.is_some()
-                                                    && Some(m.db_id) == c_comp.owner_db_id)
-                                        });
-                                    }
-                                }
-                            }
-                        }
-                        if !in_same_group {
-                            conn.send_line("This corpse does not belong to you or your group.");
-                            return;
-                        }
+                    if !in_same_group {
+                        conn.send_line("This corpse does not belong to you or your group.");
+                        return;
                     }
                 }
             }
@@ -2094,14 +2083,14 @@ pub fn cmd_loot(
         .and_then(|mut q| q.get().map(|inv| std::mem::take(&mut inv.0)))
         .unwrap_or_default();
 
-    if let Ok(mut q) = world.query_one::<&mut core::Equipment>(corpse) {
-        if let Some(eq) = q.get() {
-            items.extend(
-                std::mem::take(&mut eq.slots)
-                    .into_iter()
-                    .map(|(_, item)| item),
-            );
-        }
+    if let Ok(mut q) = world.query_one::<&mut core::Equipment>(corpse)
+        && let Some(eq) = q.get()
+    {
+        items.extend(
+            std::mem::take(&mut eq.slots)
+                .into_iter()
+                .map(|(_, item)| item),
+        );
     }
 
     if items.is_empty() {
@@ -2109,12 +2098,12 @@ pub fn cmd_loot(
         return;
     }
 
-    if let Ok(mut q) = world.query_one::<&mut core::Inventory>(entity) {
-        if let Some(inv) = q.get() {
-            let count = items.len();
-            inv.0.extend(items);
-            conn.send_line(&format!("You loot {count} item(s) from the corpse."));
-        }
+    if let Ok(mut q) = world.query_one::<&mut core::Inventory>(entity)
+        && let Some(inv) = q.get()
+    {
+        let count = items.len();
+        inv.0.extend(items);
+        conn.send_line(&format!("You loot {count} item(s) from the corpse."));
     }
     if let Some(templates) = oxide_server::get_templates() {
         super::common::reconcile_quests_and_award_xp(world, conn, entity, &templates);
@@ -2156,9 +2145,11 @@ mod tests {
 
         cmd_loot(&mut world, &mut conn, "loot", "corpse", &registry);
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("This corpse does not belong to you.")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("This corpse does not belong to you."))
+        );
 
         let _corpse_mine = world.spawn((
             core::Corpse {
@@ -2177,9 +2168,11 @@ mod tests {
 
         cmd_loot(&mut world, &mut conn, "loot", "my_corpse", &registry);
         let lines = conn.take_lines();
-        assert!(!lines
-            .iter()
-            .any(|l| l.contains("This corpse does not belong to you.")));
+        assert!(
+            !lines
+                .iter()
+                .any(|l| l.contains("This corpse does not belong to you."))
+        );
     }
 
     #[test]
@@ -2232,8 +2225,9 @@ mod tests {
 
         cmd_wear(&mut world, &mut conn, "wear", "wooden shield", &conn_reg);
         let lines = conn.take_lines();
-        assert!(lines.iter().any(|l| l
-            .contains("You are wielding a two-handed weapon and cannot use a shield/off-hand.")));
+        assert!(lines.iter().any(|l| {
+            l.contains("You are wielding a two-handed weapon and cannot use a shield/off-hand.")
+        }));
 
         let has_shield = world
             .query_one::<&core::Equipment>(player)
@@ -2254,9 +2248,11 @@ mod tests {
 
         cmd_wield(&mut world, &mut conn, "wield", "greatsword", &conn_reg);
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("You unequip Wooden Shield to wield the two-handed weapon.")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("You unequip Wooden Shield to wield the two-handed weapon."))
+        );
 
         let has_shield = world
             .query_one::<&core::Equipment>(player)
@@ -2360,9 +2356,11 @@ mod tests {
             &conn_reg,
         );
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("You don't see that person here.")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("You don't see that person here."))
+        );
 
         assert_eq!(
             world
@@ -2485,13 +2483,15 @@ mod tests {
         cmd_wear(&mut world, &mut conn, "wear", "mystery hat", &conn_reg);
         let lines = conn.take_lines();
         assert!(lines.iter().any(|l| l.contains("You can't wear that.")));
-        assert!(world
-            .query_one::<&core::Equipment>(player)
-            .unwrap()
-            .get()
-            .unwrap()
-            .equipped(&core::EquipmentSlot::Torso)
-            .is_none());
+        assert!(
+            world
+                .query_one::<&core::Equipment>(player)
+                .unwrap()
+                .get()
+                .unwrap()
+                .equipped(&core::EquipmentSlot::Torso)
+                .is_none()
+        );
 
         // Level/class/race/alignment restriction blocks wearing
         cmd_wear(&mut world, &mut conn, "wear", "arcane crown", &conn_reg);
@@ -2624,9 +2624,11 @@ mod tests {
             &conn_reg,
         );
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("cannot hold that much weight")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("cannot hold that much weight"))
+        );
 
         // Effective weight of Holding Pouch: 1.0 + 8.0 * 0.5 = 5.0 <= Outer Pack capacity 6.0 -> succeeds
         cmd_put(
@@ -2782,13 +2784,15 @@ mod tests {
         cmd_loot(&mut world, &mut conn, "loot", "guard", &conn_reg);
         let lines = conn.take_lines();
         assert!(lines.iter().any(|l| l.contains("You loot 1 item(s)")));
-        assert!(world
-            .query_one::<&core::Inventory>(player)
-            .unwrap()
-            .get()
-            .unwrap()
-            .0
-            .contains(&worn_sword));
+        assert!(
+            world
+                .query_one::<&core::Inventory>(player)
+                .unwrap()
+                .get()
+                .unwrap()
+                .0
+                .contains(&worn_sword)
+        );
     }
 
     #[test]
@@ -2851,13 +2855,15 @@ mod tests {
         cmd_remove(&mut world, &mut conn, "remove", "quiver", &conn_reg);
         let lines = conn.take_lines();
         assert!(lines.iter().any(|l| l.contains("You remove it.")));
-        assert!(world
-            .query_one::<&core::Inventory>(player)
-            .unwrap()
-            .get()
-            .unwrap()
-            .0
-            .contains(&quiver));
+        assert!(
+            world
+                .query_one::<&core::Inventory>(player)
+                .unwrap()
+                .get()
+                .unwrap()
+                .0
+                .contains(&quiver)
+        );
 
         world
             .insert(

@@ -1,5 +1,5 @@
 use crate::context::push_script_context;
-use crate::engine::{construct_test_script, parse_test_blocks, strip_tests, ScriptEngine};
+use crate::engine::{ScriptEngine, construct_test_script, parse_test_blocks, strip_tests};
 use oxide_core::{Room, World};
 use rhai::Scope;
 use std::collections::HashMap;
@@ -127,11 +127,13 @@ assert(val == 20);
     }
     assert_eq!(results[1].name, "fail block");
     assert!(!results[1].success);
-    assert!(results[1]
-        .error
-        .as_ref()
-        .unwrap()
-        .contains("Assertion failed"));
+    assert!(
+        results[1]
+            .error
+            .as_ref()
+            .unwrap()
+            .contains("Assertion failed")
+    );
 }
 
 #[test]
@@ -904,9 +906,11 @@ fn test_room_pulse_ignores_missing_entrypoint_on_say_only_script() {
             .spawn((Room::new("Door Room", "Desc")
                 .with_script(Some("rooms/open_sesame.rhai".to_string())),));
 
-    assert!(engine
-        .execute_room_pulse("rooms/open_sesame.rhai", room, &mut world)
-        .is_ok());
+    assert!(
+        engine
+            .execute_room_pulse("rooms/open_sesame.rhai", room, &mut world)
+            .is_ok()
+    );
 }
 
 #[test]
@@ -928,9 +932,11 @@ fn test_say_hook_ignores_missing_entrypoint_on_pulse_only_script() {
         world.spawn((Room::new("Quiet", "Desc").with_script(Some("pulse_only.rhai".to_string())),));
     let speaker = world.spawn(());
 
-    assert!(engine
-        .execute_say_hook(room, speaker, "hello", &mut world)
-        .is_ok());
+    assert!(
+        engine
+            .execute_say_hook(room, speaker, "hello", &mut world)
+            .is_ok()
+    );
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
@@ -957,9 +963,11 @@ fn test_room_pulse_reports_missing_inner_function_error() {
     let room = world
         .spawn((Room::new("Broken", "Desc").with_script(Some("broken_pulse.rhai".to_string())),));
 
-    assert!(engine
-        .execute_room_pulse("broken_pulse.rhai", room, &mut world)
-        .is_err());
+    assert!(
+        engine
+            .execute_room_pulse("broken_pulse.rhai", room, &mut world)
+            .is_err()
+    );
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }

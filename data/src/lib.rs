@@ -760,19 +760,18 @@ impl Database {
                     .file_name()
                     .and_then(|f| f.to_str())
                     .map(|s| s.to_string());
-                if let Some(filename) = filename {
-                    if filename.starts_with("backup_")
-                        && filename.ends_with(".db")
-                        && filename.len() == 25
-                    {
-                        let date_part = &filename[7..15];
-                        if let Ok(date) = chrono::NaiveDate::parse_from_str(date_part, "%Y%m%d") {
-                            backups.push(BackupFile {
-                                path,
-                                date,
-                                filename,
-                            });
-                        }
+                if let Some(filename) = filename
+                    && filename.starts_with("backup_")
+                    && filename.ends_with(".db")
+                    && filename.len() == 25
+                {
+                    let date_part = &filename[7..15];
+                    if let Ok(date) = chrono::NaiveDate::parse_from_str(date_part, "%Y%m%d") {
+                        backups.push(BackupFile {
+                            path,
+                            date,
+                            filename,
+                        });
                     }
                 }
             }

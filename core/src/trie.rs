@@ -110,10 +110,10 @@ fn parse_input(input: &str) -> (Index, &str) {
     if lower.starts_with("all.") {
         return (Index::All, &input[4..]);
     }
-    if let Some(dot) = input.find('.') {
-        if let Ok(n) = input[..dot].parse::<usize>() {
-            return (Index::Nth(n), &input[dot + 1..]);
-        }
+    if let Some(dot) = input.find('.')
+        && let Ok(n) = input[..dot].parse::<usize>()
+    {
+        return (Index::Nth(n), &input[dot + 1..]);
     }
     (Index::First, input)
 }

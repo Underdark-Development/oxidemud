@@ -1,4 +1,4 @@
-use oxide_core::{prompt, Entity, Player, World};
+use oxide_core::{Entity, Player, World, prompt};
 
 use crate::config;
 use crate::registry::ConnectionRegistry;

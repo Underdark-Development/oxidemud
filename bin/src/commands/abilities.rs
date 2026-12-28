@@ -1,5 +1,5 @@
 use oxide_core as core;
-use oxide_core::{get_pos_room, AccessLevel, World};
+use oxide_core::{AccessLevel, World, get_pos_room};
 use oxide_server::{Command, CommandHelp, Connection, ConnectionRegistry, Server};
 
 pub fn register(server: &mut Server) {
@@ -154,12 +154,11 @@ pub fn cmd_craft(
 
     let mut candidates = Vec::new();
     for recipe_id in &lr.recipes {
-        if let Some(recipe) = templates.recipes.get(recipe_id) {
-            if recipe.name.to_lowercase().starts_with(&recipe_input_lower)
-                || recipe_id.to_lowercase().starts_with(&recipe_input_lower)
-            {
-                candidates.push((recipe_id.clone(), recipe.name.clone()));
-            }
+        if let Some(recipe) = templates.recipes.get(recipe_id)
+            && (recipe.name.to_lowercase().starts_with(&recipe_input_lower)
+                || recipe_id.to_lowercase().starts_with(&recipe_input_lower))
+        {
+            candidates.push((recipe_id.clone(), recipe.name.clone()));
         }
     }
 
@@ -311,17 +310,15 @@ fn execute_skill_or_spell(
             if !has_health {
                 continue;
             }
-            if let Ok(mut q_name) = world.query_one::<&core::Name>(occupant) {
-                if let Some(name) = q_name.get() {
-                    if name
-                        .0
-                        .to_lowercase()
-                        .starts_with(&target_name.to_lowercase())
-                    {
-                        matched = Some(occupant);
-                        break;
-                    }
-                }
+            if let Ok(mut q_name) = world.query_one::<&core::Name>(occupant)
+                && let Some(name) = q_name.get()
+                && name
+                    .0
+                    .to_lowercase()
+                    .starts_with(&target_name.to_lowercase())
+            {
+                matched = Some(occupant);
+                break;
             }
         }
         if matched.is_none() {
@@ -349,18 +346,16 @@ fn execute_skill_or_spell(
     if is_offensive {
         let is_imm_plus = conn.access_level() >= AccessLevel::Immortal
             || core::effective_access_level(world, entity) >= AccessLevel::Immortal;
-        if !is_imm_plus {
-            if let Some(room) = get_pos_room(world, entity) {
-                if world
-                    .query_one::<&core::RoomFlags>(room)
-                    .ok()
-                    .and_then(|mut q| q.get().map(|f| f.is_safe()))
-                    .unwrap_or(false)
-                {
-                    conn.send_line("Violence is not permitted here.");
-                    return;
-                }
-            }
+        if !is_imm_plus
+            && let Some(room) = get_pos_room(world, entity)
+            && world
+                .query_one::<&core::RoomFlags>(room)
+                .ok()
+                .and_then(|mut q| q.get().map(|f| f.is_safe()))
+                .unwrap_or(false)
+        {
+            conn.send_line("Violence is not permitted here.");
+            return;
         }
         if let Some(t) = target_entity {
             if world
@@ -416,21 +411,20 @@ fn execute_skill_or_spell(
             },),
         );
         conn.send_line(&format!("You begin casting {}...", skill_def.name));
-        if let Ok(mut q_name) = world.query_one::<&core::Name>(entity) {
-            if let Some(name) = q_name.get() {
-                if let Some(room) = get_pos_room(world, entity) {
-                    let msg = format!("{} begins casting {}...", name.0, skill_def.name);
-                    let someone_msg = format!("Someone begins casting {}...", skill_def.name);
-                    registry.broadcast_to_room_perceived(
-                        world,
-                        room,
-                        entity,
-                        false,
-                        &format!("{msg}\r\n"),
-                        Some(&format!("{someone_msg}\r\n")),
-                    );
-                }
-            }
+        if let Ok(mut q_name) = world.query_one::<&core::Name>(entity)
+            && let Some(name) = q_name.get()
+            && let Some(room) = get_pos_room(world, entity)
+        {
+            let msg = format!("{} begins casting {}...", name.0, skill_def.name);
+            let someone_msg = format!("Someone begins casting {}...", skill_def.name);
+            registry.broadcast_to_room_perceived(
+                world,
+                room,
+                entity,
+                false,
+                &format!("{msg}\r\n"),
+                Some(&format!("{someone_msg}\r\n")),
+            );
         }
         return;
     }
@@ -456,21 +450,20 @@ fn execute_skill_or_spell(
     let verb_third = if is_cast { "casts" } else { "uses" };
     conn.send_line(&format!("You {verb} {}!", skill_def.name));
 
-    if let Ok(mut q_name) = world.query_one::<&core::Name>(entity) {
-        if let Some(name) = q_name.get() {
-            if let Some(room) = get_pos_room(world, entity) {
-                let msg = format!("{} {verb_third} {}!", name.0, skill_def.name);
-                let someone_msg = format!("Someone {verb_third} {}!", skill_def.name);
-                registry.broadcast_to_room_perceived(
-                    world,
-                    room,
-                    entity,
-                    false,
-                    &format!("{msg}\r\n"),
-                    Some(&format!("{someone_msg}\r\n")),
-                );
-            }
-        }
+    if let Ok(mut q_name) = world.query_one::<&core::Name>(entity)
+        && let Some(name) = q_name.get()
+        && let Some(room) = get_pos_room(world, entity)
+    {
+        let msg = format!("{} {verb_third} {}!", name.0, skill_def.name);
+        let someone_msg = format!("Someone {verb_third} {}!", skill_def.name);
+        registry.broadcast_to_room_perceived(
+            world,
+            room,
+            entity,
+            false,
+            &format!("{msg}\r\n"),
+            Some(&format!("{someone_msg}\r\n")),
+        );
     }
 
     if skill_def.effect.is_some() {
@@ -510,31 +503,29 @@ fn execute_skill_or_spell(
     // Invoke AoE scripts once (they iterate targets themselves) and set fallback
     // cooldown AFTER script execution so scripts checking `is_on_cooldown` don't
     // immediately abort on their own cooldown.
-    if let Some(ref script) = skill_def.script {
-        if !script.is_empty() {
-            if let Some(bridge) = core::get_scripting_bridge() {
-                if is_aoe {
-                    if bridge
-                        .execute_use_skill(script, entity, target_entity, world)
-                        .is_err()
-                    {
-                        conn.send_line(&format!("{} failed to take effect.", skill_def.name));
-                    }
+    if let Some(ref script) = skill_def.script
+        && !script.is_empty()
+        && let Some(bridge) = core::get_scripting_bridge()
+    {
+        if is_aoe {
+            if bridge
+                .execute_use_skill(script, entity, target_entity, world)
+                .is_err()
+            {
+                conn.send_line(&format!("{} failed to take effect.", skill_def.name));
+            }
+        } else {
+            for &target_ent in &resolved_targets {
+                let eff_target = if matches!(skill_def.targeting, core::Targeting::SelfTarget) {
+                    target_entity
                 } else {
-                    for &target_ent in &resolved_targets {
-                        let eff_target =
-                            if matches!(skill_def.targeting, core::Targeting::SelfTarget) {
-                                target_entity
-                            } else {
-                                Some(target_ent)
-                            };
-                        if bridge
-                            .execute_use_skill(script, entity, eff_target, world)
-                            .is_err()
-                        {
-                            conn.send_line(&format!("{} failed to take effect.", skill_def.name));
-                        }
-                    }
+                    Some(target_ent)
+                };
+                if bridge
+                    .execute_use_skill(script, entity, eff_target, world)
+                    .is_err()
+                {
+                    conn.send_line(&format!("{} failed to take effect.", skill_def.name));
                 }
             }
         }
@@ -599,29 +590,29 @@ pub fn cmd_cast(
             conn.send_line("You cannot do that right now");
             return;
         }
-        if let Ok(mut q_state) = world.query_one::<&core::PlayerState>(entity) {
-            if let Some(ps) = q_state.get() {
-                match ps {
-                    core::PlayerState::Dead | core::PlayerState::Resting(core::RestState::Dead) => {
-                        conn.send_line("You cannot do that while dead.");
-                        return;
-                    }
-                    core::PlayerState::Stunned { .. } => {
-                        conn.send_line("You are stunned!");
-                        return;
-                    }
-                    core::PlayerState::Casting { .. } => {
-                        conn.send_line("You are already casting a spell.");
-                        return;
-                    }
-                    core::PlayerState::Resting(
-                        core::RestState::Sleeping | core::RestState::Unconscious,
-                    ) => {
-                        conn.send_line("You cannot do that while sleeping or unconscious.");
-                        return;
-                    }
-                    _ => {}
+        if let Ok(mut q_state) = world.query_one::<&core::PlayerState>(entity)
+            && let Some(ps) = q_state.get()
+        {
+            match ps {
+                core::PlayerState::Dead | core::PlayerState::Resting(core::RestState::Dead) => {
+                    conn.send_line("You cannot do that while dead.");
+                    return;
                 }
+                core::PlayerState::Stunned { .. } => {
+                    conn.send_line("You are stunned!");
+                    return;
+                }
+                core::PlayerState::Casting { .. } => {
+                    conn.send_line("You are already casting a spell.");
+                    return;
+                }
+                core::PlayerState::Resting(
+                    core::RestState::Sleeping | core::RestState::Unconscious,
+                ) => {
+                    conn.send_line("You cannot do that while sleeping or unconscious.");
+                    return;
+                }
+                _ => {}
             }
         }
         if let Err(msg) = oxide_server::check_command_restrictions(
@@ -723,103 +714,94 @@ fn consume_item_effects(
 
     conn.send_line(&action_line);
 
-    if consumable.restore_health > 0 {
-        if let Ok(mut q) = world.query_one::<&mut core::Health>(entity) {
-            if let Some(hp) = q.get() {
-                hp.current = (hp.current + consumable.restore_health).min(hp.max);
-                conn.send_line(&format!(
-                    "You feel a wave of healing energy (+{} HP).",
-                    consumable.restore_health
-                ));
-            }
-        }
+    if consumable.restore_health > 0
+        && let Ok(mut q) = world.query_one::<&mut core::Health>(entity)
+        && let Some(hp) = q.get()
+    {
+        hp.current = (hp.current + consumable.restore_health).min(hp.max);
+        conn.send_line(&format!(
+            "You feel a wave of healing energy (+{} HP).",
+            consumable.restore_health
+        ));
     }
-    if consumable.restore_mana > 0 {
-        if let Ok(mut q) = world.query_one::<&mut core::Mana>(entity) {
-            if let Some(mp) = q.get() {
-                let restore = u16::try_from(consumable.restore_mana).unwrap_or(u16::MAX);
-                mp.current = mp.current.saturating_add(restore).min(mp.max);
-                conn.send_line(&format!(
-                    "Your mind clears and mana restores (+{} MP).",
-                    consumable.restore_mana
-                ));
-            }
-        }
+    if consumable.restore_mana > 0
+        && let Ok(mut q) = world.query_one::<&mut core::Mana>(entity)
+        && let Some(mp) = q.get()
+    {
+        let restore = u16::try_from(consumable.restore_mana).unwrap_or(u16::MAX);
+        mp.current = mp.current.saturating_add(restore).min(mp.max);
+        conn.send_line(&format!(
+            "Your mind clears and mana restores (+{} MP).",
+            consumable.restore_mana
+        ));
     }
     if consumable.restore_stamina > 0 {
-        if let Ok(mut q) = world.query_one::<&mut core::Stamina>(entity) {
-            if let Some(st) = q.get() {
-                let restore = u16::try_from(consumable.restore_stamina).unwrap_or(u16::MAX);
-                st.current = st.current.saturating_add(restore).min(st.max);
-                conn.send_line(&format!(
-                    "Vigor returns to your limbs (+{} Stamina).",
-                    consumable.restore_stamina
-                ));
-            }
+        if let Ok(mut q) = world.query_one::<&mut core::Stamina>(entity)
+            && let Some(st) = q.get()
+        {
+            let restore = u16::try_from(consumable.restore_stamina).unwrap_or(u16::MAX);
+            st.current = st.current.saturating_add(restore).min(st.max);
+            conn.send_line(&format!(
+                "Vigor returns to your limbs (+{} Stamina).",
+                consumable.restore_stamina
+            ));
         }
     } else if consumable.kind == core::components::ConsumableKind::Food
         && consumable.restore_health <= 0
         && consumable.restore_mana <= 0
         && !has_script
+        && let Ok(mut q) = world.query_one::<&mut core::Stamina>(entity)
+        && let Some(st) = q.get()
     {
-        if let Ok(mut q) = world.query_one::<&mut core::Stamina>(entity) {
-            if let Some(st) = q.get() {
-                st.current = st.current.saturating_add(15).min(st.max);
-                conn.send_line("You feel nourished (+15 Stamina).");
-            }
-        }
+        st.current = st.current.saturating_add(15).min(st.max);
+        conn.send_line("You feel nourished (+15 Stamina).");
     }
 
-    if let Some(ref script) = consumable.effect_script {
-        if !script.is_empty() {
-            if let Some(bridge) = core::get_scripting_bridge() {
-                let _ = bridge.execute_use_skill(script, entity, target_entity, world);
-            }
-        }
+    if let Some(ref script) = consumable.effect_script
+        && !script.is_empty()
+        && let Some(bridge) = core::get_scripting_bridge()
+    {
+        let _ = bridge.execute_use_skill(script, entity, target_entity, world);
     }
 
     if !consumable.replenishable && consumable.is_empty() {
         let mut removed_from_inv = false;
-        if let Ok(mut q) = world.query_one::<&mut core::Inventory>(entity) {
-            if let Some(inv) = q.get() {
-                let before = inv.0.len();
-                inv.0.retain(|&e| e != item);
-                removed_from_inv = inv.0.len() < before;
-            }
+        if let Ok(mut q) = world.query_one::<&mut core::Inventory>(entity)
+            && let Some(inv) = q.get()
+        {
+            let before = inv.0.len();
+            inv.0.retain(|&e| e != item);
+            removed_from_inv = inv.0.len() < before;
         }
         let mut removed_from_room = false;
-        if !removed_from_inv {
-            if let Some(room_ent) = room {
-                if let Ok(mut q) = world.query_one::<&mut core::FloorItems>(room_ent) {
-                    if let Some(floor) = q.get() {
-                        let before = floor.0.len();
-                        floor.0.retain(|&e| e != item);
-                        removed_from_room = floor.0.len() < before;
-                    }
-                }
-            }
+        if !removed_from_inv
+            && let Some(room_ent) = room
+            && let Ok(mut q) = world.query_one::<&mut core::FloorItems>(room_ent)
+            && let Some(floor) = q.get()
+        {
+            let before = floor.0.len();
+            floor.0.retain(|&e| e != item);
+            removed_from_room = floor.0.len() < before;
         }
         let _ = world.despawn(item);
-        if let Some(ref dep_tmpl_id) = consumable.depleted_template {
-            if let Some(templates) = oxide_server::get_templates() {
-                if let Some(tmpl) = templates.items.get(dep_tmpl_id) {
-                    let depleted = tmpl.spawn(world);
-                    if removed_from_room {
-                        if let Some(room_ent) = room {
-                            if let Ok(mut q) = world.query_one::<&mut core::FloorItems>(room_ent) {
-                                if let Some(floor) = q.get() {
-                                    floor.0.push(depleted);
-                                    conn.send_line(&format!("{} is left behind.", tmpl.name));
-                                }
-                            }
-                        }
-                    } else if let Ok(mut q) = world.query_one::<&mut core::Inventory>(entity) {
-                        if let Some(inv) = q.get() {
-                            inv.0.push(depleted);
-                            conn.send_line(&format!("You are left holding {}.", tmpl.name));
-                        }
-                    }
+        if let Some(ref dep_tmpl_id) = consumable.depleted_template
+            && let Some(templates) = oxide_server::get_templates()
+            && let Some(tmpl) = templates.items.get(dep_tmpl_id)
+        {
+            let depleted = tmpl.spawn(world);
+            if removed_from_room {
+                if let Some(room_ent) = room
+                    && let Ok(mut q) = world.query_one::<&mut core::FloorItems>(room_ent)
+                    && let Some(floor) = q.get()
+                {
+                    floor.0.push(depleted);
+                    conn.send_line(&format!("{} is left behind.", tmpl.name));
                 }
+            } else if let Ok(mut q) = world.query_one::<&mut core::Inventory>(entity)
+                && let Some(inv) = q.get()
+            {
+                inv.0.push(depleted);
+                conn.send_line(&format!("You are left holding {}.", tmpl.name));
             }
         }
     } else {
@@ -899,15 +881,14 @@ fn resolve_item_and_room_target(
             continue;
         }
         if let Some(item) = super::common::find_item_in_inventory(world, entity, left) {
-            if let Some(r) = room {
-                if let Some(target) =
+            if let Some(r) = room
+                && let Some(target) =
                     find_visible_target_in_room(world, entity, observer_access, r, right)
-                {
-                    return ItemTargetParse::Matched {
-                        item,
-                        target: Some(target),
-                    };
-                }
+            {
+                return ItemTargetParse::Matched {
+                    item,
+                    target: Some(target),
+                };
             }
             if missing_target.is_none() {
                 missing_target = Some(right.to_string());
@@ -1341,24 +1322,24 @@ pub fn cmd_drink(
             conn.send_line(&msg);
             return;
         }
-        if let Ok(mut q) = world.query_one::<&mut core::components::DrinkContainer>(item) {
-            if let Some(dc) = q.get() {
-                if !dc.replenishable && dc.charges == 0 {
-                    conn.send_line(&format!("The {item_name} is empty."));
-                    return;
-                }
-                let liquid = dc.liquid_type.clone();
-                if dc.replenishable {
-                    conn.send_line(&format!(
-                        "You drink a refreshing draught of {liquid} from the {item_name}."
-                    ));
-                } else {
-                    dc.charges = dc.charges.saturating_sub(1);
-                    conn.send_line(&format!(
+        if let Ok(mut q) = world.query_one::<&mut core::components::DrinkContainer>(item)
+            && let Some(dc) = q.get()
+        {
+            if !dc.replenishable && dc.charges == 0 {
+                conn.send_line(&format!("The {item_name} is empty."));
+                return;
+            }
+            let liquid = dc.liquid_type.clone();
+            if dc.replenishable {
+                conn.send_line(&format!(
+                    "You drink a refreshing draught of {liquid} from the {item_name}."
+                ));
+            } else {
+                dc.charges = dc.charges.saturating_sub(1);
+                conn.send_line(&format!(
                         "You drink a refreshing draught of {liquid} from the {item_name}. ({}/{} charges remaining)",
                         dc.charges, dc.max_charges
                     ));
-                }
             }
         }
         let _ = world.insert(entity, (core::Dirty,));
@@ -1369,27 +1350,27 @@ pub fn cmd_drink(
         .query_one::<&core::components::Consumable>(item)
         .ok()
         .and_then(|mut q| q.get().cloned());
-    if let Some(c) = consumable {
-        if c.kind == core::components::ConsumableKind::Drink {
-            if !c.replenishable && c.is_empty() {
-                conn.send_line(&format!("The {item_name} is empty."));
-                return;
-            }
-            let liquid = c.liquid_type.as_deref().unwrap_or("beverage").to_string();
-            consume_item_effects(
-                world,
-                conn,
-                entity,
-                ConsumeRequest {
-                    item,
-                    consumable: c,
-                    room: Some(room),
-                    target_entity: None,
-                    action_line: format!("You drink the {liquid} from the {item_name}."),
-                },
-            );
+    if let Some(c) = consumable
+        && c.kind == core::components::ConsumableKind::Drink
+    {
+        if !c.replenishable && c.is_empty() {
+            conn.send_line(&format!("The {item_name} is empty."));
             return;
         }
+        let liquid = c.liquid_type.as_deref().unwrap_or("beverage").to_string();
+        consume_item_effects(
+            world,
+            conn,
+            entity,
+            ConsumeRequest {
+                item,
+                consumable: c,
+                room: Some(room),
+                target_entity: None,
+                action_line: format!("You drink the {liquid} from the {item_name}."),
+            },
+        );
+        return;
     }
 
     conn.send_line(&format!("You cannot drink from the {item_name}."));
@@ -1551,24 +1532,23 @@ pub fn cmd_fill(
     if !source_replenishable && transfer > 0 {
         if source_is_dc {
             if let Ok(mut q) = world.query_one::<&mut core::components::DrinkContainer>(source_item)
+                && let Some(src_dc) = q.get()
             {
-                if let Some(src_dc) = q.get() {
-                    src_dc.charges = src_dc.charges.saturating_sub(transfer);
-                }
+                src_dc.charges = src_dc.charges.saturating_sub(transfer);
             }
         } else {
             let mut empty_after = false;
-            if let Ok(mut q) = world.query_one::<&mut core::components::Consumable>(source_item) {
-                if let Some(src_c) = q.get() {
-                    src_c.charges = src_c.charges.saturating_sub(transfer);
-                    empty_after = src_c.is_empty();
-                }
+            if let Ok(mut q) = world.query_one::<&mut core::components::Consumable>(source_item)
+                && let Some(src_c) = q.get()
+            {
+                src_c.charges = src_c.charges.saturating_sub(transfer);
+                empty_after = src_c.is_empty();
             }
             if empty_after {
-                if let Ok(mut q) = world.query_one::<&mut core::FloorItems>(room) {
-                    if let Some(floor) = q.get() {
-                        floor.0.retain(|&e| e != source_item);
-                    }
+                if let Ok(mut q) = world.query_one::<&mut core::FloorItems>(room)
+                    && let Some(floor) = q.get()
+                {
+                    floor.0.retain(|&e| e != source_item);
                 }
                 let _ = world.despawn(source_item);
             }
@@ -1612,9 +1592,11 @@ mod tests {
         cmd_use(&mut world, &mut conn, "use", "potion_minor_heal", &conn_reg);
 
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("You use Minor Healing Potion!")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("You use Minor Healing Potion!"))
+        );
         assert!(lines.iter().any(|l| l.contains("heal")));
 
         let mut hp = world.query_one::<&core::Health>(player).unwrap();
@@ -1656,9 +1638,11 @@ mod tests {
         );
 
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("You cast Scroll of Fireball!")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("You cast Scroll of Fireball!"))
+        );
 
         let mut mob_hp = world.query_one::<&core::Health>(mob).unwrap();
         assert!(mob_hp.get().unwrap().current < 50);
@@ -1743,9 +1727,11 @@ mod tests {
         );
 
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("Your target is already dead.")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("Your target is already dead."))
+        );
     }
 
     #[test]
@@ -1803,9 +1789,11 @@ mod tests {
             &conn_reg,
         );
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("You don't have that container")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("You don't have that container"))
+        );
     }
 
     #[test]
@@ -1842,9 +1830,11 @@ mod tests {
             &conn_reg,
         );
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("cannot attack other players")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("cannot attack other players"))
+        );
 
         // Mark room_a safe and try casting offensive spell at an NPC
         let _mob = world.spawn((
@@ -1864,9 +1854,11 @@ mod tests {
             &conn_reg,
         );
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("Violence is not permitted")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("Violence is not permitted"))
+        );
     }
 
     #[test]
@@ -1894,11 +1886,13 @@ mod tests {
             .unwrap()
             .clone();
         assert_eq!(ps, core::PlayerState::Casting { remaining_ms: 2000 });
-        assert!(world
-            .query_one::<&core::PendingCast>(player)
-            .unwrap()
-            .get()
-            .is_some());
+        assert!(
+            world
+                .query_one::<&core::PendingCast>(player)
+                .unwrap()
+                .get()
+                .is_some()
+        );
     }
 
     #[test]
@@ -2050,14 +2044,16 @@ mod tests {
                 .current,
             30
         );
-        assert!(world
-            .query_one::<&core::Inventory>(player)
-            .unwrap()
-            .get()
-            .unwrap()
-            .0
-            .iter()
-            .any(|&e| core::get_entity_name(&world, e).as_deref() == Some("empty cup")));
+        assert!(
+            world
+                .query_one::<&core::Inventory>(player)
+                .unwrap()
+                .get()
+                .unwrap()
+                .0
+                .iter()
+                .any(|&e| core::get_entity_name(&world, e).as_deref() == Some("empty cup"))
+        );
 
         cmd_eat(&mut world, &mut conn, "eat", "bread", &conn_reg);
         let _ = conn.take_lines();

@@ -1,8 +1,8 @@
 use std::time::Duration;
 
 use crate::{
-    regen::{rest_multiplier, PoolRegen},
     Attributes, Energy, Health, Mana, PlayerState, Position, Psi, Stamina, World,
+    regen::{PoolRegen, rest_multiplier},
 };
 
 fn effective_rest_mult(world: &World, entity: crate::Entity, skip_unconscious: bool) -> f32 {
@@ -22,20 +22,20 @@ fn effective_rest_mult(world: &World, entity: crate::Entity, skip_unconscious: b
         .and_then(|mut q| q.get().map(|cs| cs.is_in_combat()))
         .unwrap_or(false);
 
-    if let Ok(mut q) = world.query_one::<&PlayerState>(entity) {
-        if let Some(ps) = q.get() {
-            let rest = ps.rest();
-            if matches!(rest, crate::RestState::Dead) {
-                return 0.0;
-            }
-            if skip_unconscious && matches!(rest, crate::RestState::Unconscious) {
-                return 0.0;
-            }
-            if in_combat {
-                return crate::game_rules().regen.rest_mult_in_combat;
-            }
-            return rest_multiplier(&rest);
+    if let Ok(mut q) = world.query_one::<&PlayerState>(entity)
+        && let Some(ps) = q.get()
+    {
+        let rest = ps.rest();
+        if matches!(rest, crate::RestState::Dead) {
+            return 0.0;
         }
+        if skip_unconscious && matches!(rest, crate::RestState::Unconscious) {
+            return 0.0;
+        }
+        if in_combat {
+            return crate::game_rules().regen.rest_mult_in_combat;
+        }
+        return rest_multiplier(&rest);
     }
 
     if in_combat {
@@ -91,22 +91,22 @@ pub fn run_regen_pulse(
     for (entity, amount, is_bleeding) in hp_updates {
         if is_bleeding {
             let mut truly_dead = false;
-            if let Ok(mut q) = world.query_one::<&mut Health>(entity) {
-                if let Some(hp) = q.get() {
-                    if amount < 0 {
-                        hp.damage(-amount);
-                    }
-                    let is_player = world
-                        .query_one::<&crate::Player>(entity)
-                        .is_ok_and(|mut q| q.get().is_some());
-                    let dead = if is_player {
-                        hp.is_truly_dead()
-                    } else {
-                        hp.is_dead()
-                    };
-                    if dead {
-                        truly_dead = true;
-                    }
+            if let Ok(mut q) = world.query_one::<&mut Health>(entity)
+                && let Some(hp) = q.get()
+            {
+                if amount < 0 {
+                    hp.damage(-amount);
+                }
+                let is_player = world
+                    .query_one::<&crate::Player>(entity)
+                    .is_ok_and(|mut q| q.get().is_some());
+                let dead = if is_player {
+                    hp.is_truly_dead()
+                } else {
+                    hp.is_dead()
+                };
+                if dead {
+                    truly_dead = true;
                 }
             }
             if truly_dead {
@@ -121,10 +121,10 @@ pub fn run_regen_pulse(
 
     let mut returned_dead = Vec::new();
     for entity in &dead_entities {
-        if let Ok(mut q) = world.query_one::<&Position>(*entity) {
-            if let Some(pos) = q.get() {
-                returned_dead.push((*entity, pos.room));
-            }
+        if let Ok(mut q) = world.query_one::<&Position>(*entity)
+            && let Some(pos) = q.get()
+        {
+            returned_dead.push((*entity, pos.room));
         }
     }
 
@@ -189,11 +189,11 @@ pub fn run_regen_pulse(
     for (entity, amount) in hp_amounts {
         if amount > 0 {
             let mut healed = false;
-            if let Ok(mut q) = world.query_one::<&mut Health>(entity) {
-                if let Some(hp) = q.get() {
-                    hp.heal(amount);
-                    healed = true;
-                }
+            if let Ok(mut q) = world.query_one::<&mut Health>(entity)
+                && let Some(hp) = q.get()
+            {
+                hp.heal(amount);
+                healed = true;
             }
             if healed
                 && world
@@ -220,14 +220,14 @@ fn apply_pool_regen<T: PoolRegen + Send + Sync + 'static>(
     for (entity, amount) in amounts {
         if amount > 0 {
             let mut increased = false;
-            if let Ok(mut q) = world.query_one::<&mut T>(entity) {
-                if let Some(pool) = q.get() {
-                    let old = pool.current();
-                    let new = old.saturating_add(amount).min(pool.max());
-                    if new > old {
-                        pool.set_current(new);
-                        increased = true;
-                    }
+            if let Ok(mut q) = world.query_one::<&mut T>(entity)
+                && let Some(pool) = q.get()
+            {
+                let old = pool.current();
+                let new = old.saturating_add(amount).min(pool.max());
+                if new > old {
+                    pool.set_current(new);
+                    increased = true;
                 }
             }
             if increased
@@ -257,14 +257,14 @@ fn regen_pool<T: PoolRegen + Send + Sync + 'static>(world: &mut World, tick_dura
     for (entity, amount) in targets {
         if amount > 0 {
             let mut increased = false;
-            if let Ok(mut q) = world.query_one::<&mut T>(entity) {
-                if let Some(pool) = q.get() {
-                    let old = pool.current();
-                    let new = old.saturating_add(amount).min(pool.max());
-                    if new > old {
-                        pool.set_current(new);
-                        increased = true;
-                    }
+            if let Ok(mut q) = world.query_one::<&mut T>(entity)
+                && let Some(pool) = q.get()
+            {
+                let old = pool.current();
+                let new = old.saturating_add(amount).min(pool.max());
+                if new > old {
+                    pool.set_current(new);
+                    increased = true;
                 }
             }
             if increased

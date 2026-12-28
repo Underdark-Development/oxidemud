@@ -70,60 +70,60 @@ pub fn cmd_group(
             }
         };
 
-        if let Ok(mut q_group) = world.query_one::<&core::Group>(group_entity) {
-            if let Some(group) = q_group.get() {
-                conn.send_line("--------------------------------------------------");
-                conn.send_line("Group Status");
-                conn.send_line(&format!(
-                    "  Loot Mode: {}",
-                    format_loot_mode(group.loot_mode)
-                ));
-                conn.send_line(&format!(
-                    "  Formation: {}",
-                    format_formation(group.formation)
-                ));
-                conn.send_line("Members:");
+        if let Ok(mut q_group) = world.query_one::<&core::Group>(group_entity)
+            && let Some(group) = q_group.get()
+        {
+            conn.send_line("--------------------------------------------------");
+            conn.send_line("Group Status");
+            conn.send_line(&format!(
+                "  Loot Mode: {}",
+                format_loot_mode(group.loot_mode)
+            ));
+            conn.send_line(&format!(
+                "  Formation: {}",
+                format_formation(group.formation)
+            ));
+            conn.send_line("Members:");
 
-                for m in &group.members {
-                    let role_str = match Some(group.leader) == m.entity {
-                        true => " [Leader]",
-                        false => "",
-                    };
+            for m in &group.members {
+                let role_str = match Some(group.leader) == m.entity {
+                    true => " [Leader]",
+                    false => "",
+                };
 
-                    if let Some(m_ent) = m.entity {
-                        let mut vitals = Vec::new();
-                        if let Ok(mut q_hp) = world.query_one::<&core::Health>(m_ent) {
-                            if let Some(h) = q_hp.get() {
-                                vitals.push(format!("HP: {}/{}", h.current, h.max));
-                            }
-                        }
-                        if let Ok(mut q_mn) = world.query_one::<&core::Mana>(m_ent) {
-                            if let Some(mn) = q_mn.get() {
-                                vitals.push(format!("Mana: {}/{}", mn.current, mn.max));
-                            }
-                        }
-                        if let Ok(mut q_st) = world.query_one::<&core::Stamina>(m_ent) {
-                            if let Some(st) = q_st.get() {
-                                vitals.push(format!("Stamina: {}/{}", st.current, st.max));
-                            }
-                        }
-
-                        if vitals.is_empty() {
-                            conn.send_line(&format!("  * {}{}", m.name, role_str));
-                        } else {
-                            conn.send_line(&format!(
-                                "  * {}{} - {}",
-                                m.name,
-                                role_str,
-                                vitals.join(", ")
-                            ));
-                        }
-                    } else {
-                        conn.send_line(&format!("  * {} (Offline)", m.name));
+                if let Some(m_ent) = m.entity {
+                    let mut vitals = Vec::new();
+                    if let Ok(mut q_hp) = world.query_one::<&core::Health>(m_ent)
+                        && let Some(h) = q_hp.get()
+                    {
+                        vitals.push(format!("HP: {}/{}", h.current, h.max));
                     }
+                    if let Ok(mut q_mn) = world.query_one::<&core::Mana>(m_ent)
+                        && let Some(mn) = q_mn.get()
+                    {
+                        vitals.push(format!("Mana: {}/{}", mn.current, mn.max));
+                    }
+                    if let Ok(mut q_st) = world.query_one::<&core::Stamina>(m_ent)
+                        && let Some(st) = q_st.get()
+                    {
+                        vitals.push(format!("Stamina: {}/{}", st.current, st.max));
+                    }
+
+                    if vitals.is_empty() {
+                        conn.send_line(&format!("  * {}{}", m.name, role_str));
+                    } else {
+                        conn.send_line(&format!(
+                            "  * {}{} - {}",
+                            m.name,
+                            role_str,
+                            vitals.join(", ")
+                        ));
+                    }
+                } else {
+                    conn.send_line(&format!("  * {} (Offline)", m.name));
                 }
-                conn.send_line("--------------------------------------------------");
             }
+            conn.send_line("--------------------------------------------------");
         }
         return;
     }
@@ -150,13 +150,12 @@ pub fn cmd_group(
                 {
                     continue;
                 }
-                if let Ok(mut q) = world.query_one::<(&core::Name, &core::Player)>(ent) {
-                    if let Some((n_comp, _)) = q.get() {
-                        if n_comp.as_str().eq_ignore_ascii_case(target_name) {
-                            target_entity = Some(ent);
-                            break;
-                        }
-                    }
+                if let Ok(mut q) = world.query_one::<(&core::Name, &core::Player)>(ent)
+                    && let Some((n_comp, _)) = q.get()
+                    && n_comp.as_str().eq_ignore_ascii_case(target_name)
+                {
+                    target_entity = Some(ent);
+                    break;
                 }
             }
 
@@ -197,19 +196,17 @@ pub fn cmd_group(
             Ok((_inviter, group_entity, invitee_name)) => {
                 conn.send_line("You join the group.");
 
-                if let Ok(mut q_group) = world.query_one::<&core::Group>(group_entity) {
-                    if let Some(group) = q_group.get() {
-                        for m in &group.members {
-                            if let Some(m_ent) = m.entity {
-                                if m_ent != entity {
-                                    if let Some(tx) = registry.sender(m_ent) {
-                                        let _ = tx.send(
-                                            format!("{} has joined the group.\r\n", invitee_name)
-                                                .into_bytes(),
-                                        );
-                                    }
-                                }
-                            }
+                if let Ok(mut q_group) = world.query_one::<&core::Group>(group_entity)
+                    && let Some(group) = q_group.get()
+                {
+                    for m in &group.members {
+                        if let Some(m_ent) = m.entity
+                            && m_ent != entity
+                            && let Some(tx) = registry.sender(m_ent)
+                        {
+                            let _ = tx.send(
+                                format!("{} has joined the group.\r\n", invitee_name).into_bytes(),
+                            );
                         }
                     }
                 }
@@ -272,28 +269,28 @@ pub fn cmd_group(
                         .and_then(|e| core::get_name(world, e).map(|n| n.0))
                         .unwrap_or_else(|| target_name.to_string());
 
-                    if let Some(kicked) = kicked_entity {
-                        if let Some(tx) = registry.sender(kicked) {
-                            let _ = tx.send(b"You have been kicked from the group.\r\n".to_vec());
-                        }
+                    if let Some(kicked) = kicked_entity
+                        && let Some(tx) = registry.sender(kicked)
+                    {
+                        let _ = tx.send(b"You have been kicked from the group.\r\n".to_vec());
                     }
 
-                    if let Ok(mut q_group) = world.query_one::<&core::Group>(group_entity) {
-                        if let Some(group) = q_group.get() {
-                            for m in &group.members {
-                                if let Some(m_ent) = m.entity {
-                                    if m_ent == entity {
-                                        continue;
-                                    }
-                                    if let Some(tx) = registry.sender(m_ent) {
-                                        let _ = tx.send(
-                                            format!(
-                                                "{} has been kicked from the group.\r\n",
-                                                display_name
-                                            )
-                                            .into_bytes(),
-                                        );
-                                    }
+                    if let Ok(mut q_group) = world.query_one::<&core::Group>(group_entity)
+                        && let Some(group) = q_group.get()
+                    {
+                        for m in &group.members {
+                            if let Some(m_ent) = m.entity {
+                                if m_ent == entity {
+                                    continue;
+                                }
+                                if let Some(tx) = registry.sender(m_ent) {
+                                    let _ = tx.send(
+                                        format!(
+                                            "{} has been kicked from the group.\r\n",
+                                            display_name
+                                        )
+                                        .into_bytes(),
+                                    );
                                 }
                             }
                         }
@@ -315,18 +312,16 @@ pub fn cmd_group(
                 Ok(mode) => {
                     let msg = format!("Loot mode changed to {}.\r\n", format_loot_mode(mode));
 
-                    if let Ok(mut q_gm) = world.query_one::<&core::GroupMember>(entity) {
-                        if let Some(gm) = q_gm.get() {
-                            if let Ok(mut q_group) = world.query_one::<&core::Group>(gm.group_id) {
-                                if let Some(group) = q_group.get() {
-                                    for m in &group.members {
-                                        if let Some(m_ent) = m.entity {
-                                            if let Some(tx) = registry.sender(m_ent) {
-                                                let _ = tx.send(msg.clone().into_bytes());
-                                            }
-                                        }
-                                    }
-                                }
+                    if let Ok(mut q_gm) = world.query_one::<&core::GroupMember>(entity)
+                        && let Some(gm) = q_gm.get()
+                        && let Ok(mut q_group) = world.query_one::<&core::Group>(gm.group_id)
+                        && let Some(group) = q_group.get()
+                    {
+                        for m in &group.members {
+                            if let Some(m_ent) = m.entity
+                                && let Some(tx) = registry.sender(m_ent)
+                            {
+                                let _ = tx.send(msg.clone().into_bytes());
                             }
                         }
                     }
@@ -349,18 +344,16 @@ pub fn cmd_group(
                 Ok(formation) => {
                     let msg = format!("Formation changed to {}.\r\n", format_formation(formation));
 
-                    if let Ok(mut q_gm) = world.query_one::<&core::GroupMember>(entity) {
-                        if let Some(gm) = q_gm.get() {
-                            if let Ok(mut q_group) = world.query_one::<&core::Group>(gm.group_id) {
-                                if let Some(group) = q_group.get() {
-                                    for m in &group.members {
-                                        if let Some(m_ent) = m.entity {
-                                            if let Some(tx) = registry.sender(m_ent) {
-                                                let _ = tx.send(msg.clone().into_bytes());
-                                            }
-                                        }
-                                    }
-                                }
+                    if let Ok(mut q_gm) = world.query_one::<&core::GroupMember>(entity)
+                        && let Some(gm) = q_gm.get()
+                        && let Ok(mut q_group) = world.query_one::<&core::Group>(gm.group_id)
+                        && let Some(group) = q_group.get()
+                    {
+                        for m in &group.members {
+                            if let Some(m_ent) = m.entity
+                                && let Some(tx) = registry.sender(m_ent)
+                            {
+                                let _ = tx.send(msg.clone().into_bytes());
                             }
                         }
                     }
@@ -385,26 +378,20 @@ pub fn cmd_group(
                         .map(|n| n.0)
                         .unwrap_or_else(|| target_name.to_string());
 
-                    if let Ok(mut q_gm) = world.query_one::<&core::GroupMember>(new_leader_entity) {
-                        if let Some(gm) = q_gm.get() {
-                            if let Ok(mut q_group) = world.query_one::<&core::Group>(gm.group_id) {
-                                if let Some(group) = q_group.get() {
-                                    for m in &group.members {
-                                        if let Some(m_ent) = m.entity {
-                                            if m_ent != entity {
-                                                if let Some(tx) = registry.sender(m_ent) {
-                                                    let _ = tx.send(
-                                                        format!(
-                                                            "{} is now the group leader.\r\n",
-                                                            canonical_leader
-                                                        )
-                                                        .into_bytes(),
-                                                    );
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                    if let Ok(mut q_gm) = world.query_one::<&core::GroupMember>(new_leader_entity)
+                        && let Some(gm) = q_gm.get()
+                        && let Ok(mut q_group) = world.query_one::<&core::Group>(gm.group_id)
+                        && let Some(group) = q_group.get()
+                    {
+                        for m in &group.members {
+                            if let Some(m_ent) = m.entity
+                                && m_ent != entity
+                                && let Some(tx) = registry.sender(m_ent)
+                            {
+                                let _ = tx.send(
+                                    format!("{} is now the group leader.\r\n", canonical_leader)
+                                        .into_bytes(),
+                                );
                             }
                         }
                     }
@@ -480,9 +467,11 @@ mod tests {
             &registry,
         );
         let lines = leader_conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("No player by that name is online.")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("No player by that name is online."))
+        );
 
         // Invite and accept Ally
         cmd_group(

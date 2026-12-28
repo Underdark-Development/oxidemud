@@ -5,10 +5,10 @@ use crate::components::{
     Attributes, FactionMember, FactionStanding, HaggleCooldown, LastRestock, PendingHaggle,
     ShopStock, Shopkeeper,
 };
-use crate::templates::registry::TemplateRegistry;
 use crate::templates::ItemTemplate;
 use crate::templates::ShopInventoryEntry;
 use crate::templates::ShopTemplate;
+use crate::templates::registry::TemplateRegistry;
 use crate::{Entity, World};
 
 // ---------------------------------------------------------------------------
@@ -314,13 +314,13 @@ pub fn restock_shops(world: &mut World, registry: &TemplateRegistry) -> usize {
         }
 
         let mut refreshed = false;
-        if let Ok(mut q) = world.query_one::<&mut ShopStock>(keeper) {
-            if let Some(stock) = q.get() {
-                for entry in &shop.inventory {
-                    stock.0.insert(entry.item.clone(), roll_count(entry));
-                }
-                refreshed = true;
+        if let Ok(mut q) = world.query_one::<&mut ShopStock>(keeper)
+            && let Some(stock) = q.get()
+        {
+            for entry in &shop.inventory {
+                stock.0.insert(entry.item.clone(), roll_count(entry));
             }
+            refreshed = true;
         }
         if refreshed {
             let _ = world.insert(keeper, (LastRestock(now),));

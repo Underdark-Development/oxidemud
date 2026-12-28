@@ -466,10 +466,12 @@ async fn test_content_read_and_list_methods() {
     let item_list = item_files["files"].as_array().unwrap();
     assert_eq!(item_list.len(), 1);
     assert_eq!(item_list[0]["path"], "items/sword.toml");
-    assert!(item_list[0]["content"]
-        .as_str()
-        .unwrap()
-        .contains("iron_sword"));
+    assert!(
+        item_list[0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("iron_sword")
+    );
 
     // 7. Traversal in category filter rejected
     let bad_cat = list_content_sync(&content_dir, Some("../areas"), false);
@@ -554,12 +556,13 @@ async fn ws_rpc_simulate_rbac_dispatch_and_concurrency_guard() {
         "death_penalty failed: {:?}",
         resp.error
     );
-    assert!(resp
-        .result
-        .as_ref()
-        .and_then(|v| v.get("output"))
-        .and_then(|v| v.as_str())
-        .is_some());
+    assert!(
+        resp.result
+            .as_ref()
+            .and_then(|v| v.get("output"))
+            .and_then(|v| v.as_str())
+            .is_some()
+    );
 
     // 2. Unknown simulate.<op> returns ERR_METHOD_NOT_FOUND.
     let resp = handle_request(

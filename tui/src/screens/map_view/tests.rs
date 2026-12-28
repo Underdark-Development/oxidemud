@@ -13,7 +13,7 @@ use ratatui::{
 use crate::content::FileMap;
 use crate::screens::{Screen, ScreenAction};
 
-use super::layout::{build_area_layout, EdgeKind};
+use super::layout::{EdgeKind, build_area_layout};
 use super::{MapPane, MapViewScreen, ZoomLevel};
 
 fn key(code: KeyCode) -> KeyEvent {
@@ -666,18 +666,20 @@ fn dig_stubs_include_all_eight_planar_and_up_down_and_quick_dig() {
         assert!(stub_dirs.contains(expected), "missing dig stub: {expected}");
     }
 
-    assert!(screen
-        .execute_dig(
-            "starting_vale.sewers",
-            "sewer_entrance",
-            "north",
-            "../bad",
-            "Bad",
-            1,
-            true,
-            false
-        )
-        .is_err());
+    assert!(
+        screen
+            .execute_dig(
+                "starting_vale.sewers",
+                "sewer_entrance",
+                "north",
+                "../bad",
+                "Bad",
+                1,
+                true,
+                false
+            )
+            .is_err()
+    );
 
     // Quick-Dig chord: 'D' then 'u' (northeast diagonal)
     assert!(screen.handle_key(key(KeyCode::Char('D'))));
@@ -1213,10 +1215,12 @@ fn inspector_shows_diff_for_unsaved_room_edits() {
     // Canonical TOML + DiffView produces deterministic inline git-style diffs
     let new_room_diff = DiffView::from_texts("", &base_toml, 0);
     assert!(!new_room_diff.is_empty());
-    assert!(new_room_diff
-        .lines
-        .iter()
-        .all(|l| l.kind == DiffLineKind::Added));
+    assert!(
+        new_room_diff
+            .lines
+            .iter()
+            .all(|l| l.kind == DiffLineKind::Added)
+    );
 
     let mut edited = base_room.clone();
     edited.z = Some(-2);
@@ -1238,14 +1242,16 @@ fn inspector_shows_diff_for_unsaved_room_edits() {
         .lines
         .iter()
         .any(|l| l.kind == DiffLineKind::Removed && l.text.contains("north = \"market_stall\"")));
-    assert!(diff
-        .lines
-        .iter()
-        .any(|l| l.kind == DiffLineKind::Added && l.text.contains("distance = 3")));
-    assert!(diff
-        .lines
-        .iter()
-        .any(|l| l.kind == DiffLineKind::Added && l.text == "z = -2"));
+    assert!(
+        diff.lines
+            .iter()
+            .any(|l| l.kind == DiffLineKind::Added && l.text.contains("distance = 3"))
+    );
+    assert!(
+        diff.lines
+            .iter()
+            .any(|l| l.kind == DiffLineKind::Added && l.text == "z = -2")
+    );
 
     // End-to-end Inspector render after Map View edits
     let mut screen = MapViewScreen::new(PathBuf::from("content"), reg, FileMap::default());
@@ -1330,26 +1336,36 @@ fn inspector_diff_displays_non_exit_room_changes() {
         &edited_reg.areas["starting_vale"].rooms["town_square"],
     );
     let full_diff = crate::components::DiffView::from_texts(&base_toml, &edited_toml, 0);
-    assert!(full_diff
-        .lines
-        .iter()
-        .any(|l| l.text == "name = \"Village Square\""));
-    assert!(full_diff
-        .lines
-        .iter()
-        .any(|l| l.text == "name = \"Grand Square\""));
-    assert!(full_diff
-        .lines
-        .iter()
-        .any(|l| l.text == "description = \"Updated plaza description.\""));
-    assert!(full_diff
-        .lines
-        .iter()
-        .any(|l| l.text == "allow_revive = true"));
-    assert!(full_diff
-        .lines
-        .iter()
-        .any(|l| l.text == "template_id = \"town_guard\""));
+    assert!(
+        full_diff
+            .lines
+            .iter()
+            .any(|l| l.text == "name = \"Village Square\"")
+    );
+    assert!(
+        full_diff
+            .lines
+            .iter()
+            .any(|l| l.text == "name = \"Grand Square\"")
+    );
+    assert!(
+        full_diff
+            .lines
+            .iter()
+            .any(|l| l.text == "description = \"Updated plaza description.\"")
+    );
+    assert!(
+        full_diff
+            .lines
+            .iter()
+            .any(|l| l.text == "allow_revive = true")
+    );
+    assert!(
+        full_diff
+            .lines
+            .iter()
+            .any(|l| l.text == "template_id = \"town_guard\"")
+    );
 
     let mut screen = MapViewScreen::new(
         PathBuf::from("content"),

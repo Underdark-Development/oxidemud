@@ -1,6 +1,6 @@
+use crate::components::CommandAction;
 use crate::components::command_palette::CommandPalette;
 use crate::components::menu_bar::MenuBar;
-use crate::components::CommandAction;
 use crate::config_file::{PrefsConfig, SpadeConfig};
 use crate::content::{self, FileMap};
 use crate::network::ConnectionStatus;
@@ -13,13 +13,13 @@ use crate::screens::validation_panel::ValidationPanelScreen;
 use crate::screens::{Screen, ScreenId};
 use oxide_core::templates::TemplateRegistry;
 use ratatui::{
+    Terminal,
     backend::CrosstermBackend,
     crossterm::{
         execute,
-        terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
+        terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
     },
     layout::Rect,
-    Terminal,
 };
 use std::io;
 use std::path::PathBuf;
@@ -99,14 +99,13 @@ impl App {
                 .map(|u| u.starts_with("wss://") || u.starts_with("https://"))
                 .unwrap_or(false);
 
-        if let Some(ref u) = url {
-            if let Some((parsed_host, parsed_port, parsed_tls)) =
+        if let Some(ref u) = url
+            && let Some((parsed_host, parsed_port, parsed_tls)) =
                 crate::network::parse_host_port_from_url(u)
-            {
-                host = parsed_host;
-                port = parsed_port;
-                tls = parsed_tls;
-            }
+        {
+            host = parsed_host;
+            port = parsed_port;
+            tls = parsed_tls;
         }
 
         let api_key = cli.api_key.or(file_config.connection.api_key);
@@ -252,11 +251,9 @@ impl App {
                 pending_drafts = entities.drafts_map();
             }
         }
-        if drafts_dirty {
-            if let Err(e) = crate::config_file::drafts::save(&pending_drafts) {
-                self.add_spade_log(format!("[DRAFTS] Failed to persist drafts: {e}"));
-                self.set_status(format!("⚠️ Draft persistence error: {e}"));
-            }
+        if drafts_dirty && let Err(e) = crate::config_file::drafts::save(&pending_drafts) {
+            self.add_spade_log(format!("[DRAFTS] Failed to persist drafts: {e}"));
+            self.set_status(format!("⚠️ Draft persistence error: {e}"));
         }
     }
 
@@ -318,7 +315,11 @@ impl App {
                     "You have unsaved changes in {} entity/entities.\nDo you want to save before quitting?",
                     total_unsaved
                 ),
-                &["Cancel".into(), "Save & Quit".into(), "Quit Without Saving".into()],
+                &[
+                    "Cancel".into(),
+                    "Save & Quit".into(),
+                    "Quit Without Saving".into(),
+                ],
             ));
         } else {
             self.should_quit = true;
@@ -448,10 +449,10 @@ impl App {
     }
 
     pub fn add_spade_log(&mut self, line: String) {
-        if let Some(screen) = self.screens.get_mut(ScreenId::SpadeLogs.as_index()) {
-            if let Some(logs) = screen.as_any_mut().downcast_mut::<SpadeLogsScreen>() {
-                logs.add_log(line);
-            }
+        if let Some(screen) = self.screens.get_mut(ScreenId::SpadeLogs.as_index())
+            && let Some(logs) = screen.as_any_mut().downcast_mut::<SpadeLogsScreen>()
+        {
+            logs.add_log(line);
         }
     }
 
@@ -1041,13 +1042,12 @@ impl App {
                                 self.should_quit = true;
                             }
                         } else if let Some(path) = desc.strip_prefix("load remote script ") {
-                            if let Some(content) = val.get("content").and_then(|c| c.as_str()) {
-                                if let Some(sc) = self.screens[ScreenId::ScriptConsole.as_index()]
+                            if let Some(content) = val.get("content").and_then(|c| c.as_str())
+                                && let Some(sc) = self.screens[ScreenId::ScriptConsole.as_index()]
                                     .as_any_mut()
                                     .downcast_mut::<ScriptConsoleScreen>()
-                                {
-                                    sc.apply_remote_script(path, content);
-                                }
+                            {
+                                sc.apply_remote_script(path, content);
                             }
                         } else if desc.starts_with("delete remote entity ") {
                             self.propagate_registry();
@@ -1082,13 +1082,12 @@ impl App {
                             {
                                 sc.fail_remote_save(&err);
                             }
-                        } else if desc.starts_with("load remote script ") {
-                            if let Some(sc) = self.screens[ScreenId::ScriptConsole.as_index()]
+                        } else if desc.starts_with("load remote script ")
+                            && let Some(sc) = self.screens[ScreenId::ScriptConsole.as_index()]
                                 .as_any_mut()
                                 .downcast_mut::<ScriptConsoleScreen>()
-                            {
-                                sc.fail_remote_load(&err);
-                            }
+                        {
+                            sc.fail_remote_load(&err);
                         }
                         self.add_spade_log(format!("[RPC ERROR] {desc} failed: {err}"));
                         if !self.pending_quit_after_saves {

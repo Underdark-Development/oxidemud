@@ -1,6 +1,6 @@
 use crate::{
-    components::CombatStats, templates::TemplateRegistry, Alignment, Entity, FactionStanding,
-    LearnedSkills, Level, MultiClassInfo, PrestigeGate, QuestLog, Race, World,
+    Alignment, Entity, FactionStanding, LearnedSkills, Level, MultiClassInfo, PrestigeGate,
+    QuestLog, Race, World, components::CombatStats, templates::TemplateRegistry,
 };
 
 pub fn satisfies_prestige_gate(
@@ -115,21 +115,20 @@ pub fn satisfies_prestige_gate(
     }
 
     // 7. Faction requirement
-    if let Some(ref req_faction) = gate.requires_faction {
-        if let Some((fac_id, req_std_str)) = req_faction.split_once(':') {
-            if let Ok(req_std) = req_std_str.parse::<i32>() {
-                let actual_std = world
-                    .query_one::<&FactionStanding>(player)
-                    .ok()
-                    .and_then(|mut q| q.get().map(|fs| fs.standing(fac_id)))
-                    .unwrap_or(0);
-                if actual_std < req_std {
-                    return Err(format!(
-                        "Requires standing {} with faction '{}', but yours is {}",
-                        req_std, fac_id, actual_std
-                    ));
-                }
-            }
+    if let Some(ref req_faction) = gate.requires_faction
+        && let Some((fac_id, req_std_str)) = req_faction.split_once(':')
+        && let Ok(req_std) = req_std_str.parse::<i32>()
+    {
+        let actual_std = world
+            .query_one::<&FactionStanding>(player)
+            .ok()
+            .and_then(|mut q| q.get().map(|fs| fs.standing(fac_id)))
+            .unwrap_or(0);
+        if actual_std < req_std {
+            return Err(format!(
+                "Requires standing {} with faction '{}', but yours is {}",
+                req_std, fac_id, actual_std
+            ));
         }
     }
 

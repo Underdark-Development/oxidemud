@@ -6,10 +6,10 @@ use oxide_core::{AccessLevel, Alignment, World};
 use crate::login::prompt;
 use crate::registry::ConnectionRegistry;
 
+use super::super::super::super::LoginFlow;
 use super::super::super::super::state::{
     ChangePasswordSubstate, CharacterCreateSubstate, CharacterSelectSubstate, LoginState,
 };
-use super::super::super::super::LoginFlow;
 use super::super::helpers::*;
 use super::*;
 
@@ -612,13 +612,13 @@ pub fn handle_character_create_race_state(
     };
 
     // Guard against races that have zero non-prestige classes configured.
-    if let Some(t) = templates {
-        if t.available_classes_for_race(&race_id).is_empty() {
-            return vec![
-                "{red}That race currently has no playable classes available.{/} Please pick another."
-                    .to_string(),
-            ];
-        }
+    if let Some(t) = templates
+        && t.available_classes_for_race(&race_id).is_empty()
+    {
+        return vec![
+            "{red}That race currently has no playable classes available.{/} Please pick another."
+                .to_string(),
+        ];
     }
 
     let changed = flow.create_buffer.race.as_deref() != Some(race_id.as_str());
@@ -987,17 +987,17 @@ pub fn handle_character_create_class_state(
             ));
             return Vec::new();
         }
-        if allowed_genders.len() == 1 {
-            if let Some((gid, pronouns)) = allowed_genders.into_iter().next() {
-                flow.create_buffer.gender = Some(gid.clone());
-                flow.create_buffer.pronoun_subject = Some(pronouns.subject);
-                flow.create_buffer.pronoun_object = Some(pronouns.object);
-                flow.create_buffer.pronoun_possessive = Some(pronouns.possessive);
-                flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
-                    initial_attribute_substate(),
-                ));
-                return vec![format!("Gender set to: {gid}.")];
-            }
+        if allowed_genders.len() == 1
+            && let Some((gid, pronouns)) = allowed_genders.into_iter().next()
+        {
+            flow.create_buffer.gender = Some(gid.clone());
+            flow.create_buffer.pronoun_subject = Some(pronouns.subject);
+            flow.create_buffer.pronoun_object = Some(pronouns.object);
+            flow.create_buffer.pronoun_possessive = Some(pronouns.possessive);
+            flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+                initial_attribute_substate(),
+            ));
+            return vec![format!("Gender set to: {gid}.")];
         }
     }
 
@@ -1087,10 +1087,10 @@ pub fn handle_character_create_gender_state(
 
 fn parse_alignment_input(input: &str) -> Option<&'static str> {
     let lower = input.trim().to_ascii_lowercase().replace('-', "_");
-    if let Ok(idx) = lower.parse::<usize>() {
-        if (1..=9).contains(&idx) {
-            return Some(Alignment::ALL[idx - 1]);
-        }
+    if let Ok(idx) = lower.parse::<usize>()
+        && (1..=9).contains(&idx)
+    {
+        return Some(Alignment::ALL[idx - 1]);
     }
     match lower.as_str() {
         "lg" | "lawful good" | "lawful_good" => Some("lawful_good"),
@@ -1146,18 +1146,17 @@ pub fn handle_alignment_state(
         // Re-validate deity if alignment changed
         if let Some(t) = templates {
             let allowed_deities = get_allowed_deities(flow, Some(t));
-            if let Some(ref d) = flow.create_buffer.deity {
-                if !allowed_deities.contains(d) {
-                    flow.create_buffer.deity = None;
-                    flow.state =
-                        LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
-                            CharacterCreateSubstate::Deity(allowed_deities),
-                        ));
-                    return vec![
-                        "Alignment changed; your previous deity is incompatible. Choose a new deity."
-                            .to_string(),
-                    ];
-                }
+            if let Some(ref d) = flow.create_buffer.deity
+                && !allowed_deities.contains(d)
+            {
+                flow.create_buffer.deity = None;
+                flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+                    CharacterCreateSubstate::Deity(allowed_deities),
+                ));
+                return vec![
+                    "Alignment changed; your previous deity is incompatible. Choose a new deity."
+                        .to_string(),
+                ];
             }
         }
         return_to_confirm_state(flow);
@@ -1190,10 +1189,10 @@ pub(super) fn get_allowed_deities(
     }
 
     for (id, deity) in &templates.deities {
-        if let oxide_core::templates::DeityPolicy::Subset(subset) = policy {
-            if !subset.contains(id) {
-                continue;
-            }
+        if let oxide_core::templates::DeityPolicy::Subset(subset) = policy
+            && !subset.contains(id)
+        {
+            continue;
         }
         if !deity.allowed_classes.is_empty()
             && !deity.allowed_classes.contains(&class_id.to_string())
@@ -1415,13 +1414,14 @@ pub fn handle_spawn_select_state(
         ];
     }
 
-    if let Ok(idx) = trimmed.parse::<usize>() {
-        if idx > 0 && idx <= available.len() {
-            let (area_id, spawn) = available[idx - 1];
-            flow.create_buffer.spawn_key = Some(format!("{area_id}:{}", spawn.room));
-            return_to_confirm_state(flow);
-            return Vec::new();
-        }
+    if let Ok(idx) = trimmed.parse::<usize>()
+        && idx > 0
+        && idx <= available.len()
+    {
+        let (area_id, spawn) = available[idx - 1];
+        flow.create_buffer.spawn_key = Some(format!("{area_id}:{}", spawn.room));
+        return_to_confirm_state(flow);
+        return Vec::new();
     }
 
     if let Some((area_id, spawn)) = available.iter().find(|(_, s)| {
@@ -1443,10 +1443,11 @@ fn resolve_id_by_index_or_name<'a, F>(
 where
     F: Fn(&str) -> Option<&'a str>,
 {
-    if let Ok(idx) = input_lower.parse::<usize>() {
-        if idx >= 1 && idx <= ids.len() {
-            return Some(ids[idx - 1].clone());
-        }
+    if let Ok(idx) = input_lower.parse::<usize>()
+        && idx >= 1
+        && idx <= ids.len()
+    {
+        return Some(ids[idx - 1].clone());
     }
     ids.iter()
         .find(|id| {

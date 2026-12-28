@@ -1,6 +1,6 @@
 pub use oxide_core::content::{
-    area_dir_from_file, assert_within_content_dir, delete_file, find_file, validate_content_id,
-    FileMap,
+    FileMap, area_dir_from_file, assert_within_content_dir, delete_file, find_file,
+    validate_content_id,
 };
 
 /// Stamp `format_version = CURRENT_FORMAT_VERSION` at the top of serialized

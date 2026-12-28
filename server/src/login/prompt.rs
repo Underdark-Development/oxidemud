@@ -5,12 +5,12 @@ use oxide_core::{Name, World};
 
 use crate::registry::ConnectionRegistry;
 
+use super::LoginFlow;
 use super::handlers::creation::helpers::{
-    current_attr_offsets, default_appearance_for_race, escape_tags, favored_attributes_for_class,
-    format_height, format_wallet, point_buy_cost, STAT_NAMES,
+    STAT_NAMES, current_attr_offsets, default_appearance_for_race, escape_tags,
+    favored_attributes_for_class, format_height, format_wallet, point_buy_cost,
 };
 use super::state::{CharacterCreateSubstate, CharacterSelectSubstate, LoginState};
-use super::LoginFlow;
 
 fn format_menu_line(items: &[String], screen_width: u16) -> Vec<String> {
     let mut lines = Vec::new();
@@ -754,46 +754,46 @@ pub fn show_skill_customize_choice_prompt(
         step_header(flow, "Skills & Spell Groups"),
         String::new(),
     ];
-    if let (Some(class_id), Some(t)) = (flow.create_buffer.class.as_deref(), templates) {
-        if let Some(class) = t.get_class(class_id) {
-            if !class.base_groups.is_empty() {
-                let names: Vec<String> = class
-                    .base_groups
-                    .iter()
-                    .map(|id| {
-                        t.get_skill_group(id)
-                            .map(|g| g.name.clone())
-                            .unwrap_or_else(|| id.clone())
-                    })
-                    .collect();
-                lines.push(format!("  Included free:   {}", names.join(", ")));
-            }
-            if !class.default_groups.is_empty() {
-                let names: Vec<String> = class
-                    .default_groups
-                    .iter()
-                    .map(|id| {
-                        t.get_skill_group(id)
-                            .map(|g| g.name.clone())
-                            .unwrap_or_else(|| id.clone())
-                    })
-                    .collect();
-                lines.push(format!("  Default groups:  {}", names.join(", ")));
-            }
-            if !class.default_skills.is_empty() {
-                let names: Vec<String> = class
-                    .default_skills
-                    .iter()
-                    .map(|id| {
-                        t.get_skill(id)
-                            .map(|s| s.name.clone())
-                            .unwrap_or_else(|| id.clone())
-                    })
-                    .collect();
-                lines.push(format!("  Default skills:  {}", names.join(", ")));
-            }
-            lines.push(format!("  CP budget:       {}", class.creation_points));
+    if let (Some(class_id), Some(t)) = (flow.create_buffer.class.as_deref(), templates)
+        && let Some(class) = t.get_class(class_id)
+    {
+        if !class.base_groups.is_empty() {
+            let names: Vec<String> = class
+                .base_groups
+                .iter()
+                .map(|id| {
+                    t.get_skill_group(id)
+                        .map(|g| g.name.clone())
+                        .unwrap_or_else(|| id.clone())
+                })
+                .collect();
+            lines.push(format!("  Included free:   {}", names.join(", ")));
         }
+        if !class.default_groups.is_empty() {
+            let names: Vec<String> = class
+                .default_groups
+                .iter()
+                .map(|id| {
+                    t.get_skill_group(id)
+                        .map(|g| g.name.clone())
+                        .unwrap_or_else(|| id.clone())
+                })
+                .collect();
+            lines.push(format!("  Default groups:  {}", names.join(", ")));
+        }
+        if !class.default_skills.is_empty() {
+            let names: Vec<String> = class
+                .default_skills
+                .iter()
+                .map(|id| {
+                    t.get_skill(id)
+                        .map(|s| s.name.clone())
+                        .unwrap_or_else(|| id.clone())
+                })
+                .collect();
+            lines.push(format!("  Default skills:  {}", names.join(", ")));
+        }
+        lines.push(format!("  CP budget:       {}", class.creation_points));
     }
     lines.push(String::new());
     lines.push("{yellow}Do you wish to customize this character? (Y/N):{/}".to_string());
@@ -821,16 +821,16 @@ pub fn show_skill_group_customize_prompt(
         step_header(flow, "Customize Skill Groups & Skills"),
         String::new(),
     ];
-    if let (Some(class_id), Some(t)) = (flow.create_buffer.class.as_deref(), templates) {
-        if let Some(class) = t.get_class(class_id) {
-            lines.extend(super::handlers::creation::steps::format_customize_choices(
-                t,
-                class,
-                &selected_groups,
-                &selected_skills,
-                cp_budget,
-            ));
-        }
+    if let (Some(class_id), Some(t)) = (flow.create_buffer.class.as_deref(), templates)
+        && let Some(class) = t.get_class(class_id)
+    {
+        lines.extend(super::handlers::creation::steps::format_customize_choices(
+            t,
+            class,
+            &selected_groups,
+            &selected_skills,
+            cp_budget,
+        ));
     }
     lines.push(String::new());
     lines.push(
@@ -1296,20 +1296,20 @@ pub fn show_character_confirm(flow: &mut LoginFlow, templates: &TemplateRegistry
     lines.push(String::new());
     lines.push(format!("  Coin:       {}", format_wallet(&wallet)));
 
-    if let Some(r) = race {
-        if !r.racial_abilities.is_empty() {
-            let names: Vec<String> = r
-                .racial_abilities
-                .iter()
-                .map(|ab| {
-                    templates
-                        .get_passive(ab)
-                        .map(|p| p.name.clone())
-                        .unwrap_or_else(|| ab.replace('_', " "))
-                })
-                .collect();
-            lines.push(format!("  Traits:     {}", names.join(", ")));
-        }
+    if let Some(r) = race
+        && !r.racial_abilities.is_empty()
+    {
+        let names: Vec<String> = r
+            .racial_abilities
+            .iter()
+            .map(|ab| {
+                templates
+                    .get_passive(ab)
+                    .map(|p| p.name.clone())
+                    .unwrap_or_else(|| ab.replace('_', " "))
+            })
+            .collect();
+        lines.push(format!("  Traits:     {}", names.join(", ")));
     }
     if let Some(c) = class {
         if c.uses_skill_groups() {
@@ -1672,8 +1672,10 @@ mod tests {
         let admin_hl_who =
             list_who_for_observer(&world, &reg, oxide_core::AccessLevel::Admin, true);
         assert!(admin_hl_who.iter().any(|l| l == "Players online (3):"));
-        assert!(admin_hl_who
-            .iter()
-            .any(|l| l.contains("HiddenAdmin") && l.contains("[Wizin]")));
+        assert!(
+            admin_hl_who
+                .iter()
+                .any(|l| l.contains("HiddenAdmin") && l.contains("[Wizin]"))
+        );
     }
 }

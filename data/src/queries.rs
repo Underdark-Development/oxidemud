@@ -1,4 +1,4 @@
-use rusqlite::{params, Connection};
+use rusqlite::{Connection, params};
 
 use oxide_core::Appearance;
 
@@ -2562,17 +2562,21 @@ mod tests {
             },
         )
         .unwrap();
-        assert!(get_character_by_name(&conn, "SeenMe")
-            .unwrap()
-            .unwrap()
-            .last_seen
-            .is_none());
+        assert!(
+            get_character_by_name(&conn, "SeenMe")
+                .unwrap()
+                .unwrap()
+                .last_seen
+                .is_none()
+        );
         update_character_last_seen(&conn, eid).unwrap();
-        assert!(get_character_by_name(&conn, "SeenMe")
-            .unwrap()
-            .unwrap()
-            .last_seen
-            .is_some());
+        assert!(
+            get_character_by_name(&conn, "SeenMe")
+                .unwrap()
+                .unwrap()
+                .last_seen
+                .is_some()
+        );
     }
 
     // ── Entity persistence tests ─────────────────────────────
@@ -2983,9 +2987,11 @@ mod tests {
         let conn = setup();
         let entity_id = insert_entity(&conn, "player").unwrap();
 
-        assert!(load_bank_account_component(&conn, entity_id)
-            .unwrap()
-            .is_none());
+        assert!(
+            load_bank_account_component(&conn, entity_id)
+                .unwrap()
+                .is_none()
+        );
 
         save_bank_account_component(&conn, entity_id, 1234).unwrap();
         assert_eq!(
@@ -3000,9 +3006,11 @@ mod tests {
         );
 
         delete_entity(&conn, entity_id).unwrap();
-        assert!(load_bank_account_component(&conn, entity_id)
-            .unwrap()
-            .is_none());
+        assert!(
+            load_bank_account_component(&conn, entity_id)
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]

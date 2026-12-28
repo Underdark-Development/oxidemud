@@ -90,10 +90,10 @@ impl ConnectionRegistry {
 
     /// Remove the active in-world session for `char_entity_id` only if it matches `conn_id`.
     pub fn remove_character_session(&mut self, char_entity_id: i64, conn_id: &str) {
-        if let Some(existing) = self.active_characters.get(&char_entity_id) {
-            if existing.conn_id == conn_id {
-                self.active_characters.remove(&char_entity_id);
-            }
+        if let Some(existing) = self.active_characters.get(&char_entity_id)
+            && existing.conn_id == conn_id
+        {
+            self.active_characters.remove(&char_entity_id);
         }
     }
 
@@ -503,16 +503,18 @@ mod tests {
         registry.remove_account_session(7, "a2");
         assert!(!registry.is_account_online(7));
 
-        assert!(registry
-            .replace_character_session(
-                99,
-                ActiveAccountSession {
-                    conn_id: "a1".to_string(),
-                    tx: tx1,
-                    cleanup_done: n1,
-                },
-            )
-            .is_none());
+        assert!(
+            registry
+                .replace_character_session(
+                    99,
+                    ActiveAccountSession {
+                        conn_id: "a1".to_string(),
+                        tx: tx1,
+                        cleanup_done: n1,
+                    },
+                )
+                .is_none()
+        );
         let taken = registry.take_character_session(99);
         assert_eq!(taken.map(|s| s.conn_id), Some("a1".to_string()));
         assert!(registry.take_character_session(99).is_none());

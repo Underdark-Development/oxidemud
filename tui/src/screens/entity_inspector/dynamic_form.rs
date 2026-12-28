@@ -6,8 +6,8 @@ use toml::Table as TomlTable;
 use toml::Value;
 use unicode_width::UnicodeWidthStr;
 
-use crate::components::table::{Badge, BadgeKind, RowBadges};
 use crate::components::Table;
+use crate::components::table::{Badge, BadgeKind, RowBadges};
 use crate::theme;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -501,9 +501,7 @@ pub fn populate_dynamic_table_with_options(
             if let Some(first) = item.rows.first_mut() {
                 let label = humanize_field_label(&item.field_path, sec_id);
                 if let RowMeta::ArrayHeader {
-                    count,
-                    ref mut collapsed,
-                    ..
+                    count, collapsed, ..
                 } = &mut first.meta
                 {
                     *collapsed = array_collapsed || *count == 0;
@@ -1819,12 +1817,12 @@ pub fn parse_string_to_array(val_str: &str) -> Value {
         return Value::Array(Vec::new());
     }
 
-    if trimmed.starts_with('[') && trimmed.ends_with(']') {
-        if let Ok(parsed) = toml::from_str::<TomlTable>(&format!("val = {trimmed}")) {
-            if let Some(Value::Array(arr)) = parsed.get("val") {
-                return Value::Array(arr.clone());
-            }
-        }
+    if trimmed.starts_with('[')
+        && trimmed.ends_with(']')
+        && let Ok(parsed) = toml::from_str::<TomlTable>(&format!("val = {trimmed}"))
+        && let Some(Value::Array(arr)) = parsed.get("val")
+    {
+        return Value::Array(arr.clone());
     }
 
     let items: Vec<Value> = trimmed
@@ -1898,7 +1896,7 @@ fn coerce_value_by_existing_or_name(
     }
 
     // Name-based heuristic if existing value is absent
-    if leaf == "level"
+    if (leaf == "level"
         || leaf == "base"
         || leaf == "bonus"
         || leaf == "z"
@@ -1980,37 +1978,35 @@ fn coerce_value_by_existing_or_name(
         || leaf == "min_pieces"
         || leaf == "respawn_secs"
         || leaf == "min_count"
-        || leaf == "max_count"
+        || leaf == "max_count")
+        && let Ok(n) = val_str.parse::<i64>()
     {
-        if let Ok(n) = val_str.parse::<i64>() {
-            return Value::Integer(n);
-        }
+        return Value::Integer(n);
     }
 
     if leaf == "weight" {
-        if !val_str.contains('.') {
-            if let Ok(n) = val_str.parse::<i64>() {
-                return Value::Integer(n);
-            }
+        if !val_str.contains('.')
+            && let Ok(n) = val_str.parse::<i64>()
+        {
+            return Value::Integer(n);
         }
         if let Ok(f) = val_str.parse::<f64>() {
             return Value::Float(f);
         }
     }
 
-    if leaf == "speed"
+    if (leaf == "speed"
         || leaf == "capacity_weight"
         || leaf == "multiplier"
         || leaf == "buy_rate"
         || leaf == "sell_rate"
-        || leaf == "decay_rate"
+        || leaf == "decay_rate")
+        && let Ok(f) = val_str.parse::<f64>()
     {
-        if let Ok(f) = val_str.parse::<f64>() {
-            return Value::Float(f);
-        }
+        return Value::Float(f);
     }
 
-    if leaf == "must_train"
+    if (leaf == "must_train"
         || leaf == "use_while_fighting"
         || leaf == "use_while_sitting"
         || leaf == "wander_area"
@@ -2032,23 +2028,20 @@ fn coerce_value_by_existing_or_name(
         || leaf == "door"
         || leaf == "closed"
         || leaf == "locked"
-        || leaf == "hidden"
+        || leaf == "hidden")
+        && let Ok(b) = val_str.parse::<bool>()
     {
-        if let Ok(b) = val_str.parse::<bool>() {
-            return Value::Boolean(b);
-        }
+        return Value::Boolean(b);
     }
 
     // Try parsing as JSON/TOML array or table literal if formatted as such
     let trimmed = val_str.trim();
-    if (trimmed.starts_with('[') && trimmed.ends_with(']'))
-        || (trimmed.starts_with('{') && trimmed.ends_with('}'))
+    if ((trimmed.starts_with('[') && trimmed.ends_with(']'))
+        || (trimmed.starts_with('{') && trimmed.ends_with('}')))
+        && let Ok(mut table) = toml::from_str::<toml::Table>(&format!("val = {trimmed}"))
+        && let Some(parsed) = table.remove("val")
     {
-        if let Ok(mut table) = toml::from_str::<toml::Table>(&format!("val = {trimmed}")) {
-            if let Some(parsed) = table.remove("val") {
-                return parsed;
-            }
-        }
+        return parsed;
     }
 
     Value::String(val_str.to_string())

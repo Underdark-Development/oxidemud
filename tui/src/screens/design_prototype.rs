@@ -11,7 +11,7 @@ use crate::components::{
     InputFilter, LogStream, RecordModal, RowBadges, ScrollState, Table, Tabs, TabsStyle,
     TextEditorModal, TextInput, TooltipPopup, Tree, TreeNode,
 };
-use crate::screens::{has_action_modifier, Screen};
+use crate::screens::{Screen, has_action_modifier};
 use crate::theme::{self, ButtonState, ButtonVariant, DialogTone};
 use ratatui::{
     buffer::Buffer,

@@ -304,12 +304,16 @@ mod tests {
             ButtonVariant::Neutral,
             ButtonVariant::Warning,
         ] {
-            assert!(button_style(variant, ButtonState::Active)
-                .add_modifier
-                .contains(Modifier::BOLD));
-            assert!(!button_style(variant, ButtonState::Inactive)
-                .add_modifier
-                .contains(Modifier::BOLD));
+            assert!(
+                button_style(variant, ButtonState::Active)
+                    .add_modifier
+                    .contains(Modifier::BOLD)
+            );
+            assert!(
+                !button_style(variant, ButtonState::Inactive)
+                    .add_modifier
+                    .contains(Modifier::BOLD)
+            );
         }
     }
 

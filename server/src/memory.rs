@@ -4,8 +4,8 @@
 //! safe buffer for the OS kernel and page cache, and exposes lock-free queries
 //! for load shedding and dynamic Argon2 concurrency sizing.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 use sysinfo::System;
 use tokio::sync::Semaphore;

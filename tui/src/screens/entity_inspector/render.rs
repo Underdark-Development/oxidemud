@@ -251,11 +251,7 @@ impl EntityInspectorScreen {
                 }
                 None
             }
-            EditMode::Dropdown {
-                row,
-                ref mut dropdown,
-                ..
-            } => {
+            EditMode::Dropdown { row, dropdown, .. } => {
                 if !dropdown.options.is_empty() {
                     let visible_row = (*row).saturating_sub(scroll_offset);
                     let filter_rows = u16::from(filter_visible);

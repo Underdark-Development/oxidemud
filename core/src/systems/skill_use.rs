@@ -34,65 +34,62 @@ pub fn can_use_skill(
     target: Option<Entity>,
 ) -> Result<(), String> {
     // 1. Level check (respecting per-class level overrides when present)
-    if let Ok(mut q_lvl) = world.query_one::<&crate::components::Level>(entity) {
-        if let Some(level) = q_lvl.get() {
-            let mut required_level = skill.level_requirement;
-            if !skill.class_levels.is_empty() {
-                let mut class_ids: Vec<String> = Vec::new();
-                if let Ok(mut q_mc) = world.query_one::<&crate::components::MultiClassInfo>(entity)
-                {
-                    if let Some(mc) = q_mc.get() {
-                        for entry in &mc.classes {
-                            class_ids.push(entry.id.to_lowercase());
-                        }
-                    }
-                }
-                if class_ids.is_empty() {
-                    if let Ok(mut q_c) = world.query_one::<&crate::components::Class>(entity) {
-                        if let Some(c) = q_c.get() {
-                            class_ids.push(c.0.to_lowercase());
-                        }
-                    }
-                }
-                if let Some(min_class_lvl) = class_ids
-                    .iter()
-                    .filter_map(|cid| {
-                        skill
-                            .class_levels
-                            .iter()
-                            .find(|(k, _)| k.eq_ignore_ascii_case(cid))
-                            .map(|(_, &lvl)| lvl)
-                    })
-                    .min()
-                {
-                    required_level = min_class_lvl;
+    if let Ok(mut q_lvl) = world.query_one::<&crate::components::Level>(entity)
+        && let Some(level) = q_lvl.get()
+    {
+        let mut required_level = skill.level_requirement;
+        if !skill.class_levels.is_empty() {
+            let mut class_ids: Vec<String> = Vec::new();
+            if let Ok(mut q_mc) = world.query_one::<&crate::components::MultiClassInfo>(entity)
+                && let Some(mc) = q_mc.get()
+            {
+                for entry in &mc.classes {
+                    class_ids.push(entry.id.to_lowercase());
                 }
             }
-            if level.0 < required_level {
-                return Err(format!(
-                    "You must be at least level {} to use this skill.",
-                    required_level
-                ));
+            if class_ids.is_empty()
+                && let Ok(mut q_c) = world.query_one::<&crate::components::Class>(entity)
+                && let Some(c) = q_c.get()
+            {
+                class_ids.push(c.0.to_lowercase());
             }
+            if let Some(min_class_lvl) = class_ids
+                .iter()
+                .filter_map(|cid| {
+                    skill
+                        .class_levels
+                        .iter()
+                        .find(|(k, _)| k.eq_ignore_ascii_case(cid))
+                        .map(|(_, &lvl)| lvl)
+                })
+                .min()
+            {
+                required_level = min_class_lvl;
+            }
+        }
+        if level.0 < required_level {
+            return Err(format!(
+                "You must be at least level {} to use this skill.",
+                required_level
+            ));
         }
     }
 
     // 2. Class/Race restrictions (supports MultiClassInfo)
     if !skill.allowed_classes.is_empty() {
         let mut class_names: Vec<String> = Vec::new();
-        if let Ok(mut q_mc) = world.query_one::<&crate::components::MultiClassInfo>(entity) {
-            if let Some(mc) = q_mc.get() {
-                for entry in &mc.classes {
-                    class_names.push(entry.id.to_lowercase());
-                }
+        if let Ok(mut q_mc) = world.query_one::<&crate::components::MultiClassInfo>(entity)
+            && let Some(mc) = q_mc.get()
+        {
+            for entry in &mc.classes {
+                class_names.push(entry.id.to_lowercase());
             }
         }
-        if class_names.is_empty() {
-            if let Ok(mut q_c) = world.query_one::<&crate::components::Class>(entity) {
-                if let Some(c) = q_c.get() {
-                    class_names.push(c.0.to_lowercase());
-                }
-            }
+        if class_names.is_empty()
+            && let Ok(mut q_c) = world.query_one::<&crate::components::Class>(entity)
+            && let Some(c) = q_c.get()
+        {
+            class_names.push(c.0.to_lowercase());
         }
         let is_allowed = skill
             .allowed_classes
@@ -137,14 +134,12 @@ pub fn can_use_skill(
     }
 
     // 4. Cooldown check
-    if let Ok(mut q_cd) = world.query_one::<&SkillCooldowns>(entity) {
-        if let Some(sc) = q_cd.get() {
-            if let Some(&rem) = sc.cooldowns.get(&skill.id) {
-                if rem > 0 {
-                    return Err(format!("That skill is on cooldown ({}s remaining).", rem));
-                }
-            }
-        }
+    if let Ok(mut q_cd) = world.query_one::<&SkillCooldowns>(entity)
+        && let Some(sc) = q_cd.get()
+        && let Some(&rem) = sc.cooldowns.get(&skill.id)
+        && rem > 0
+    {
+        return Err(format!("That skill is on cooldown ({}s remaining).", rem));
     }
 
     // 5. Combat / rest state constraints
@@ -157,28 +152,28 @@ pub fn can_use_skill(
         return Err("You cannot use that skill while fighting!".to_string());
     }
 
-    if let Ok(mut q_state) = world.query_one::<&PlayerState>(entity) {
-        if let Some(ps) = q_state.get() {
-            match ps {
-                PlayerState::Dead | PlayerState::Resting(RestState::Dead) => {
-                    return Err("You cannot do that while dead.".to_string());
-                }
-                PlayerState::Stunned { .. } => {
-                    return Err("You are stunned!".to_string());
-                }
-                PlayerState::Casting { .. } => {
-                    return Err("You are already casting a spell.".to_string());
-                }
-                PlayerState::Resting(RestState::Sleeping | RestState::Unconscious) => {
-                    return Err("You cannot do that while sleeping or unconscious.".to_string());
-                }
-                PlayerState::Resting(RestState::Sitting | RestState::Resting) => {
-                    if !skill.use_while_sitting {
-                        return Err("You must stand up first.".to_string());
-                    }
-                }
-                PlayerState::Resting(RestState::Standing) => {}
+    if let Ok(mut q_state) = world.query_one::<&PlayerState>(entity)
+        && let Some(ps) = q_state.get()
+    {
+        match ps {
+            PlayerState::Dead | PlayerState::Resting(RestState::Dead) => {
+                return Err("You cannot do that while dead.".to_string());
             }
+            PlayerState::Stunned { .. } => {
+                return Err("You are stunned!".to_string());
+            }
+            PlayerState::Casting { .. } => {
+                return Err("You are already casting a spell.".to_string());
+            }
+            PlayerState::Resting(RestState::Sleeping | RestState::Unconscious) => {
+                return Err("You cannot do that while sleeping or unconscious.".to_string());
+            }
+            PlayerState::Resting(RestState::Sitting | RestState::Resting) => {
+                if !skill.use_while_sitting {
+                    return Err("You must stand up first.".to_string());
+                }
+            }
+            PlayerState::Resting(RestState::Standing) => {}
         }
     }
 
@@ -227,19 +222,19 @@ pub fn can_use_skill(
                 let target_is_player = world
                     .query_one::<&crate::components::Player>(t)
                     .is_ok_and(|mut q| q.get().is_some());
-                if let Ok(mut q_hp) = world.query_one::<&Health>(t) {
-                    if let Some(hp) = q_hp.get() {
-                        let truly_dead = if target_is_player {
-                            hp.is_truly_dead()
-                        } else {
-                            hp.is_dead()
-                        };
-                        if truly_dead {
-                            return Err("Your target is already dead.".to_string());
-                        }
-                        if !is_pure_heal && !hp.is_conscious() {
-                            return Err("Your target is unconscious.".to_string());
-                        }
+                if let Ok(mut q_hp) = world.query_one::<&Health>(t)
+                    && let Some(hp) = q_hp.get()
+                {
+                    let truly_dead = if target_is_player {
+                        hp.is_truly_dead()
+                    } else {
+                        hp.is_dead()
+                    };
+                    if truly_dead {
+                        return Err("Your target is already dead.".to_string());
+                    }
+                    if !is_pure_heal && !hp.is_conscious() {
+                        return Err("Your target is unconscious.".to_string());
                     }
                 }
             } else if !optional_target {
@@ -335,48 +330,48 @@ pub fn deduct_resource_cost(
     match cost {
         ResourceCost::None => {}
         ResourceCost::Stamina(amount) => {
-            if let Ok(mut q) = world.query_one::<&mut Stamina>(entity) {
-                if let Some(pool) = q.get() {
-                    pool.current = pool.current.saturating_sub(*amount);
-                }
+            if let Ok(mut q) = world.query_one::<&mut Stamina>(entity)
+                && let Some(pool) = q.get()
+            {
+                pool.current = pool.current.saturating_sub(*amount);
             }
         }
         ResourceCost::Mana(amount) => {
-            if let Ok(mut q) = world.query_one::<&mut Mana>(entity) {
-                if let Some(pool) = q.get() {
-                    pool.current = pool.current.saturating_sub(*amount);
-                }
+            if let Ok(mut q) = world.query_one::<&mut Mana>(entity)
+                && let Some(pool) = q.get()
+            {
+                pool.current = pool.current.saturating_sub(*amount);
             }
         }
         ResourceCost::Energy(amount) => {
-            if let Ok(mut q) = world.query_one::<&mut Energy>(entity) {
-                if let Some(pool) = q.get() {
-                    pool.current = pool.current.saturating_sub(*amount);
-                }
+            if let Ok(mut q) = world.query_one::<&mut Energy>(entity)
+                && let Some(pool) = q.get()
+            {
+                pool.current = pool.current.saturating_sub(*amount);
             }
         }
         ResourceCost::Psi(amount) => {
-            if let Ok(mut q) = world.query_one::<&mut Psi>(entity) {
-                if let Some(pool) = q.get() {
-                    pool.current = pool.current.saturating_sub(*amount);
-                }
+            if let Ok(mut q) = world.query_one::<&mut Psi>(entity)
+                && let Some(pool) = q.get()
+            {
+                pool.current = pool.current.saturating_sub(*amount);
             }
         }
         ResourceCost::Gold(amount) => {
-            if let Ok(mut q) = world.query_one::<&mut crate::components::Wallet>(entity) {
-                if let Some(wallet) = q.get() {
-                    let copper_cost = *amount
-                        * crate::components::Wallet::COPPER_PER_SILVER
-                        * crate::components::Wallet::SILVER_PER_GOLD;
-                    let _ = wallet.deduct_copper(copper_cost);
-                }
+            if let Ok(mut q) = world.query_one::<&mut crate::components::Wallet>(entity)
+                && let Some(wallet) = q.get()
+            {
+                let copper_cost = *amount
+                    * crate::components::Wallet::COPPER_PER_SILVER
+                    * crate::components::Wallet::SILVER_PER_GOLD;
+                let _ = wallet.deduct_copper(copper_cost);
             }
         }
         ResourceCost::Xp(amount) => {
-            if let Ok(mut q) = world.query_one::<&mut crate::components::Experience>(entity) {
-                if let Some(xp) = q.get() {
-                    xp.0 = xp.0.saturating_sub(*amount);
-                }
+            if let Ok(mut q) = world.query_one::<&mut crate::components::Experience>(entity)
+                && let Some(xp) = q.get()
+            {
+                xp.0 = xp.0.saturating_sub(*amount);
             }
         }
     }
@@ -425,57 +420,54 @@ pub fn resolve_skill_targets(
             let is_pure_heal = matches!(skill.effect, Some(EffectTemplate::Heal { .. }));
 
             if is_beneficial {
-                if let Ok(mut q_gm) = world.query_one::<&crate::components::GroupMember>(actor) {
-                    if let Some(gm) = q_gm.get() {
-                        if let Ok(mut q_group) =
-                            world.query_one::<&crate::components::Group>(gm.group_id)
-                        {
-                            if let Some(group) = q_group.get() {
-                                let mut allies = Vec::new();
-                                for m in &group.members {
-                                    if let Some(m_ent) = m.entity {
-                                        let in_scope = world
-                                            .query_one::<&Position>(m_ent)
-                                            .ok()
-                                            .and_then(|mut q| q.get().map(|p| p.room))
-                                            .is_some_and(|r| rooms.contains(&r));
-                                        let dead_state = world
-                                            .query_one::<&PlayerState>(m_ent)
-                                            .ok()
-                                            .and_then(|mut q| {
-                                                q.get().map(|ps| {
-                                                    matches!(
-                                                        ps,
-                                                        PlayerState::Dead
-                                                            | PlayerState::Resting(RestState::Dead)
-                                                    )
-                                                })
-                                            })
-                                            .unwrap_or(false);
-                                        let alive = !dead_state
-                                            && world
-                                                .query_one::<&Health>(m_ent)
-                                                .ok()
-                                                .and_then(|mut q| {
-                                                    q.get().map(|hp| {
-                                                        if is_pure_heal {
-                                                            !hp.is_truly_dead()
-                                                        } else {
-                                                            hp.is_conscious()
-                                                        }
-                                                    })
-                                                })
-                                                .unwrap_or(false);
-                                        if in_scope && alive {
-                                            allies.push(m_ent);
-                                        }
-                                    }
-                                }
-                                if !allies.is_empty() {
-                                    return allies;
-                                }
+                if let Ok(mut q_gm) = world.query_one::<&crate::components::GroupMember>(actor)
+                    && let Some(gm) = q_gm.get()
+                    && let Ok(mut q_group) =
+                        world.query_one::<&crate::components::Group>(gm.group_id)
+                    && let Some(group) = q_group.get()
+                {
+                    let mut allies = Vec::new();
+                    for m in &group.members {
+                        if let Some(m_ent) = m.entity {
+                            let in_scope = world
+                                .query_one::<&Position>(m_ent)
+                                .ok()
+                                .and_then(|mut q| q.get().map(|p| p.room))
+                                .is_some_and(|r| rooms.contains(&r));
+                            let dead_state = world
+                                .query_one::<&PlayerState>(m_ent)
+                                .ok()
+                                .and_then(|mut q| {
+                                    q.get().map(|ps| {
+                                        matches!(
+                                            ps,
+                                            PlayerState::Dead
+                                                | PlayerState::Resting(RestState::Dead)
+                                        )
+                                    })
+                                })
+                                .unwrap_or(false);
+                            let alive = !dead_state
+                                && world
+                                    .query_one::<&Health>(m_ent)
+                                    .ok()
+                                    .and_then(|mut q| {
+                                        q.get().map(|hp| {
+                                            if is_pure_heal {
+                                                !hp.is_truly_dead()
+                                            } else {
+                                                hp.is_conscious()
+                                            }
+                                        })
+                                    })
+                                    .unwrap_or(false);
+                            if in_scope && alive {
+                                allies.push(m_ent);
                             }
                         }
+                    }
+                    if !allies.is_empty() {
+                        return allies;
                     }
                 }
                 return vec![actor];
@@ -658,19 +650,19 @@ fn apply_skill_effect_inner(
                     .and_then(|mut q| q.get().map(|n| n.0.clone()))
                     .unwrap_or_else(|| "target".to_string());
 
-                if let Some((save_type, dc)) = save_spec {
-                    if crate::systems::combat::roll_saving_throw(
+                if let Some((save_type, dc)) = save_spec
+                    && crate::systems::combat::roll_saving_throw(
                         world,
                         resolved_target,
                         save_type,
                         dc,
-                    ) {
-                        damage = (damage / 2).max(1);
-                        msgs.push(format!(
-                            "{} partially resists {}!",
-                            target_name, source_name
-                        ));
-                    }
+                    )
+                {
+                    damage = (damage / 2).max(1);
+                    msgs.push(format!(
+                        "{} partially resists {}!",
+                        target_name, source_name
+                    ));
                 }
 
                 let (mob_template_id, mob_level) = world
@@ -736,20 +728,19 @@ fn apply_skill_effect_inner(
                 let heal = roll.roll();
                 let mut target_name = "target".to_string();
                 if let Ok(mut q_name) = world.query_one::<&crate::components::Name>(resolved_target)
+                    && let Some(name) = q_name.get()
                 {
-                    if let Some(name) = q_name.get() {
-                        target_name = name.0.clone();
-                    }
+                    target_name = name.0.clone();
                 }
 
-                if let Ok(mut q_hp) = world.query_one::<&mut Health>(resolved_target) {
-                    if let Some(hp) = q_hp.get() {
-                        hp.heal(heal);
-                        msgs.push(format!(
-                            "You heal {} with {} for {} points!",
-                            target_name, source_name, heal
-                        ));
-                    }
+                if let Ok(mut q_hp) = world.query_one::<&mut Health>(resolved_target)
+                    && let Some(hp) = q_hp.get()
+                {
+                    hp.heal(heal);
+                    msgs.push(format!(
+                        "You heal {} with {} for {} points!",
+                        target_name, source_name, heal
+                    ));
                 }
                 let _ = world.insert(resolved_target, (crate::Dirty,));
             }
@@ -785,17 +776,16 @@ fn apply_skill_effect_inner(
             amount: _,
             duration,
         } => {
-            if let Some((save_type, dc)) = save_spec {
-                if crate::systems::combat::roll_saving_throw(world, resolved_target, save_type, dc)
-                {
-                    let target_name = world
-                        .query_one::<&crate::components::Name>(resolved_target)
-                        .ok()
-                        .and_then(|mut q| q.get().map(|n| n.0.clone()))
-                        .unwrap_or_else(|| "target".to_string());
-                    msgs.push(format!("{} resists {}!", target_name, source_name));
-                    return msgs;
-                }
+            if let Some((save_type, dc)) = save_spec
+                && crate::systems::combat::roll_saving_throw(world, resolved_target, save_type, dc)
+            {
+                let target_name = world
+                    .query_one::<&crate::components::Name>(resolved_target)
+                    .ok()
+                    .and_then(|mut q| q.get().map(|n| n.0.clone()))
+                    .unwrap_or_else(|| "target".to_string());
+                msgs.push(format!("{} resists {}!", target_name, source_name));
+                return msgs;
             }
             let temp_effect = TemporaryEffect {
                 effect: effect.clone(),
@@ -1066,46 +1056,44 @@ fn matches_passive_condition(
 }
 
 fn collect_item_stat_deltas(world: &World, entity: Entity, mut on_stat: impl FnMut(&str, i32)) {
-    if let Ok(mut q_pa) = world.query_one::<&crate::components::PermanentItemAffects>(entity) {
-        if let Some(affects) = q_pa.get() {
-            for aff in &affects.affects {
-                if matches_passive_condition(world, entity, &aff.condition) {
-                    on_stat(&aff.stat, aff.amount);
-                }
+    if let Ok(mut q_pa) = world.query_one::<&crate::components::PermanentItemAffects>(entity)
+        && let Some(affects) = q_pa.get()
+    {
+        for aff in &affects.affects {
+            if matches_passive_condition(world, entity, &aff.condition) {
+                on_stat(&aff.stat, aff.amount);
             }
         }
     }
 
-    if let Ok(mut eq_q) = world.query_one::<&crate::components::Equipment>(entity) {
-        if let Some(eq) = eq_q.get() {
-            for (_slot, item_ent) in &eq.slots {
-                let broken = world
-                    .query_one::<&crate::components::Durability>(*item_ent)
-                    .ok()
-                    .and_then(|mut q| q.get().map(|d| d.is_broken()))
-                    .unwrap_or(false);
-                if broken {
-                    continue;
-                }
-                if let Ok(mut aq) = world.query_one::<&crate::components::AffixModifiers>(*item_ent)
-                {
-                    if let Some(mods) = aq.get() {
-                        for m in &mods.0 {
-                            if m.element.is_none() && m.amount != 0 {
-                                on_stat(&m.stat, m.amount);
-                            }
-                        }
+    if let Ok(mut eq_q) = world.query_one::<&crate::components::Equipment>(entity)
+        && let Some(eq) = eq_q.get()
+    {
+        for (_slot, item_ent) in &eq.slots {
+            let broken = world
+                .query_one::<&crate::components::Durability>(*item_ent)
+                .ok()
+                .and_then(|mut q| q.get().map(|d| d.is_broken()))
+                .unwrap_or(false);
+            if broken {
+                continue;
+            }
+            if let Ok(mut aq) = world.query_one::<&crate::components::AffixModifiers>(*item_ent)
+                && let Some(mods) = aq.get()
+            {
+                for m in &mods.0 {
+                    if m.element.is_none() && m.amount != 0 {
+                        on_stat(&m.stat, m.amount);
                     }
                 }
-                if let Ok(mut pq) =
-                    world.query_one::<&crate::components::PermanentItemAffects>(*item_ent)
-                {
-                    if let Some(affects) = pq.get() {
-                        for aff in &affects.affects {
-                            if matches_passive_condition(world, entity, &aff.condition) {
-                                on_stat(&aff.stat, aff.amount);
-                            }
-                        }
+            }
+            if let Ok(mut pq) =
+                world.query_one::<&crate::components::PermanentItemAffects>(*item_ent)
+                && let Some(affects) = pq.get()
+            {
+                for aff in &affects.affects {
+                    if matches_passive_condition(world, entity, &aff.condition) {
+                        on_stat(&aff.stat, aff.amount);
                     }
                 }
             }
@@ -1119,30 +1107,30 @@ pub fn get_stat_bonus(world: &World, entity: Entity, target_stats: &[&str]) -> i
     let matches = |stat: &str| target_stats.iter().any(|t| stat.eq_ignore_ascii_case(t));
     let mut total = 0i32;
 
-    if let Ok(mut q) = world.query_one::<&Vec<crate::components::ActiveEffect>>(entity) {
-        if let Some(effects) = q.get() {
-            for effect in effects {
-                if let (Some(stat), Some(amount)) = (&effect.stat, effect.amount) {
-                    if matches(stat) {
-                        total += amount;
-                    }
-                }
+    if let Ok(mut q) = world.query_one::<&Vec<crate::components::ActiveEffect>>(entity)
+        && let Some(effects) = q.get()
+    {
+        for effect in effects {
+            if let (Some(stat), Some(amount)) = (&effect.stat, effect.amount)
+                && matches(stat)
+            {
+                total += amount;
             }
         }
     }
 
-    if let Ok(mut q) = world.query_one::<&Vec<TemporaryEffect>>(entity) {
-        if let Some(temps) = q.get() {
-            for temp in temps {
-                match &temp.effect {
-                    EffectTemplate::Buff { stat, amount, .. } if matches(stat) => {
-                        total += *amount;
-                    }
-                    EffectTemplate::Debuff { stat, amount, .. } if matches(stat) => {
-                        total -= *amount;
-                    }
-                    _ => {}
+    if let Ok(mut q) = world.query_one::<&Vec<TemporaryEffect>>(entity)
+        && let Some(temps) = q.get()
+    {
+        for temp in temps {
+            match &temp.effect {
+                EffectTemplate::Buff { stat, amount, .. } if matches(stat) => {
+                    total += *amount;
                 }
+                EffectTemplate::Debuff { stat, amount, .. } if matches(stat) => {
+                    total -= *amount;
+                }
+                _ => {}
             }
         }
     }
@@ -1168,50 +1156,47 @@ pub fn get_modified_attributes(world: &World, entity: Entity) -> crate::componen
     let mut deltas = [0i32; 6];
 
     // 1. ActiveEffects (passives, set bonuses)
-    if let Ok(mut q_effs) = world.query_one::<&Vec<crate::components::ActiveEffect>>(entity) {
-        if let Some(effects) = q_effs.get() {
-            for effect in effects {
-                if let (Some(stat), Some(amount)) = (&effect.stat, effect.amount) {
-                    if let Some(idx) = resolve_attr_idx(stat) {
-                        deltas[idx] += amount;
-                    }
-                }
+    if let Ok(mut q_effs) = world.query_one::<&Vec<crate::components::ActiveEffect>>(entity)
+        && let Some(effects) = q_effs.get()
+    {
+        for effect in effects {
+            if let (Some(stat), Some(amount)) = (&effect.stat, effect.amount)
+                && let Some(idx) = resolve_attr_idx(stat)
+            {
+                deltas[idx] += amount;
             }
         }
     }
 
     // 2. TemporaryEffects (buffs, debuffs)
-    if let Ok(mut q_temps) = world.query_one::<&Vec<TemporaryEffect>>(entity) {
-        if let Some(temps) = q_temps.get() {
-            for temp in temps {
-                match &temp.effect {
-                    EffectTemplate::Buff { stat, amount, .. } => {
-                        if let Some(idx) = resolve_attr_idx(stat) {
-                            deltas[idx] += *amount;
-                        }
+    if let Ok(mut q_temps) = world.query_one::<&Vec<TemporaryEffect>>(entity)
+        && let Some(temps) = q_temps.get()
+    {
+        for temp in temps {
+            match &temp.effect {
+                EffectTemplate::Buff { stat, amount, .. } => {
+                    if let Some(idx) = resolve_attr_idx(stat) {
+                        deltas[idx] += *amount;
                     }
-                    EffectTemplate::Debuff { stat, amount, .. } => {
-                        if let Some(idx) = resolve_attr_idx(stat) {
-                            deltas[idx] -= *amount;
-                        }
-                    }
-                    _ => {}
                 }
+                EffectTemplate::Debuff { stat, amount, .. } => {
+                    if let Some(idx) = resolve_attr_idx(stat) {
+                        deltas[idx] -= *amount;
+                    }
+                }
+                _ => {}
             }
         }
     }
 
     // 3. WeatherState dexterity modifier from room
-    if let Ok(mut q_pos) = world.query_one::<&crate::Position>(entity) {
-        if let Some(pos) = q_pos.get() {
-            if let Ok(mut q_ws) = world.query_one::<&crate::WeatherState>(pos.room) {
-                if let Some(ws) = q_ws.get() {
-                    if let Some(dex_mod) = ws.effects.dexterity {
-                        deltas[1] += dex_mod;
-                    }
-                }
-            }
-        }
+    if let Ok(mut q_pos) = world.query_one::<&crate::Position>(entity)
+        && let Some(pos) = q_pos.get()
+        && let Ok(mut q_ws) = world.query_one::<&crate::WeatherState>(pos.room)
+        && let Some(ws) = q_ws.get()
+        && let Some(dex_mod) = ws.effects.dexterity
+    {
+        deltas[1] += dex_mod;
     }
 
     // 4. Equipped non-broken AffixModifiers & PermanentItemAffects
@@ -1268,10 +1253,10 @@ mod tests {
         let mut skill = SkillDef::new("fireball", "Fireball", "A fire spell", SkillType::Magic);
         skill.level_requirement = 15;
 
-        if let Ok(mut q) = world.query_one::<&mut LearnedSkills>(actor) {
-            if let Some(ls) = q.get() {
-                ls.skills.insert("fireball".to_string(), 1);
-            }
+        if let Ok(mut q) = world.query_one::<&mut LearnedSkills>(actor)
+            && let Some(ls) = q.get()
+        {
+            ls.skills.insert("fireball".to_string(), 1);
         }
 
         let res = can_use_skill(&world, actor, &skill, None);
@@ -1285,10 +1270,10 @@ mod tests {
         let mut skill = SkillDef::new("fireball", "Fireball", "A fire spell", SkillType::Magic);
         skill.cost = ResourceCost::Mana(40);
 
-        if let Ok(mut q) = world.query_one::<&mut LearnedSkills>(actor) {
-            if let Some(ls) = q.get() {
-                ls.skills.insert("fireball".to_string(), 1);
-            }
+        if let Ok(mut q) = world.query_one::<&mut LearnedSkills>(actor)
+            && let Some(ls) = q.get()
+        {
+            ls.skills.insert("fireball".to_string(), 1);
         }
 
         assert!(can_use_skill(&world, actor, &skill, None).is_ok());
@@ -1547,11 +1532,13 @@ mod tests {
         world.insert(actor, (script_effects,)).unwrap();
         let expired = run_temporary_effect_decay(&mut world, 5);
         assert!(expired.is_empty());
-        assert!(world
-            .query_one::<&crate::ActiveScriptEffects>(actor)
-            .unwrap()
-            .get()
-            .is_some());
+        assert!(
+            world
+                .query_one::<&crate::ActiveScriptEffects>(actor)
+                .unwrap()
+                .get()
+                .is_some()
+        );
     }
 
     #[test]
@@ -1579,10 +1566,12 @@ mod tests {
 
         let msgs = apply_skill_def_effect(&mut world, actor, Some(target), &curse, &templates);
         assert!(msgs.iter().any(|m| m.contains("resists")));
-        assert!(world
-            .query_one::<&Vec<TemporaryEffect>>(target)
-            .unwrap()
-            .get()
-            .is_none());
+        assert!(
+            world
+                .query_one::<&Vec<TemporaryEffect>>(target)
+                .unwrap()
+                .get()
+                .is_none()
+        );
     }
 }

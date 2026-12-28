@@ -522,12 +522,11 @@ fn find_mob_in_room(
         if is_player {
             continue;
         }
-        if let Ok(mut q) = world.query_one::<&core::Name>(entity) {
-            if let Some(n) = q.get() {
-                if n.0.to_lowercase().contains(&target_lower) {
-                    return Some(entity);
-                }
-            }
+        if let Ok(mut q) = world.query_one::<&core::Name>(entity)
+            && let Some(n) = q.get()
+            && n.0.to_lowercase().contains(&target_lower)
+        {
+            return Some(entity);
         }
     }
     None
@@ -632,10 +631,10 @@ pub fn cmd_goto(
         return;
     };
 
-    if let Ok(mut q) = world.query_one::<&mut core::Position>(entity) {
-        if let Some(pos) = q.get() {
-            pos.room = dest_room;
-        }
+    if let Ok(mut q) = world.query_one::<&mut core::Position>(entity)
+        && let Some(pos) = q.get()
+    {
+        pos.room = dest_room;
     }
     conn.send_line("You teleport through space.");
     cmd_look(world, conn, "look", "", _registry);
@@ -679,10 +678,10 @@ pub fn cmd_at(
     };
 
     if let Some(orig) = orig_room {
-        if let Ok(mut q) = world.query_one::<&mut core::Position>(entity) {
-            if let Some(pos) = q.get() {
-                pos.room = dest_room;
-            }
+        if let Ok(mut q) = world.query_one::<&mut core::Position>(entity)
+            && let Some(pos) = q.get()
+        {
+            pos.room = dest_room;
         }
         let Some(dispatch) = oxide_server::get_commands() else {
             conn.send_line("Command dispatch is unavailable.");
@@ -690,10 +689,10 @@ pub fn cmd_at(
         };
         dispatch.execute(world, conn, cmd_to_run, registry);
 
-        if let Ok(mut q) = world.query_one::<&mut core::Position>(entity) {
-            if let Some(pos) = q.get() {
-                pos.room = orig;
-            }
+        if let Ok(mut q) = world.query_one::<&mut core::Position>(entity)
+            && let Some(pos) = q.get()
+        {
+            pos.room = orig;
         }
     }
 }
@@ -866,38 +865,38 @@ pub fn cmd_stat(
 
     conn.send_line(&format!("Entity: {}", ent.id()));
 
-    if let Ok(mut q) = world.query_one::<&core::Name>(ent) {
-        if let Some(n) = q.get() {
-            conn.send_line(&format!("  Name: {}", n.0));
-        }
+    if let Ok(mut q) = world.query_one::<&core::Name>(ent)
+        && let Some(n) = q.get()
+    {
+        conn.send_line(&format!("  Name: {}", n.0));
     }
-    if let Ok(mut q) = world.query_one::<&core::Attributes>(ent) {
-        if let Some(a) = q.get() {
-            conn.send_line(&format!(
-                "  Attributes: STR:{} DEX:{} INT:{} WIS:{} CON:{} CHA:{}",
-                a.strength, a.dexterity, a.intelligence, a.wisdom, a.constitution, a.charisma
-            ));
-        }
+    if let Ok(mut q) = world.query_one::<&core::Attributes>(ent)
+        && let Some(a) = q.get()
+    {
+        conn.send_line(&format!(
+            "  Attributes: STR:{} DEX:{} INT:{} WIS:{} CON:{} CHA:{}",
+            a.strength, a.dexterity, a.intelligence, a.wisdom, a.constitution, a.charisma
+        ));
     }
-    if let Ok(mut q) = world.query_one::<&core::Health>(ent) {
-        if let Some(h) = q.get() {
-            conn.send_line(&format!("  Health: {} / {}", h.current, h.max));
-        }
+    if let Ok(mut q) = world.query_one::<&core::Health>(ent)
+        && let Some(h) = q.get()
+    {
+        conn.send_line(&format!("  Health: {} / {}", h.current, h.max));
     }
-    if let Ok(mut q) = world.query_one::<&core::Level>(ent) {
-        if let Some(l) = q.get() {
-            conn.send_line(&format!("  Level: {}", l.0));
-        }
+    if let Ok(mut q) = world.query_one::<&core::Level>(ent)
+        && let Some(l) = q.get()
+    {
+        conn.send_line(&format!("  Level: {}", l.0));
     }
-    if let Ok(mut q) = world.query_one::<&core::RoomKey>(ent) {
-        if let Some(rk) = q.get() {
-            conn.send_line(&format!("  RoomKey: {}", rk.0));
-        }
+    if let Ok(mut q) = world.query_one::<&core::RoomKey>(ent)
+        && let Some(rk) = q.get()
+    {
+        conn.send_line(&format!("  RoomKey: {}", rk.0));
     }
-    if let Ok(mut q) = world.query_one::<&core::Position>(ent) {
-        if let Some(p) = q.get() {
-            conn.send_line(&format!("  Position Room ID: {}", p.room.id()));
-        }
+    if let Ok(mut q) = world.query_one::<&core::Position>(ent)
+        && let Some(p) = q.get()
+    {
+        conn.send_line(&format!("  Position Room ID: {}", p.room.id()));
     }
 }
 
@@ -1307,10 +1306,10 @@ pub fn cmd_purge(
                 item_count += 1;
             }
         }
-        if let Ok(mut q) = world.query_one::<&mut core::FloorItems>(room) {
-            if let Some(floor) = q.get() {
-                floor.0 = kept_items;
-            }
+        if let Ok(mut q) = world.query_one::<&mut core::FloorItems>(room)
+            && let Some(floor) = q.get()
+        {
+            floor.0 = kept_items;
         }
     } else {
         let mut mob_candidates = Vec::new();
@@ -1376,10 +1375,10 @@ pub fn cmd_purge(
             core::trie::TrieMatch::None => Vec::new(),
         };
         if !matched_items.is_empty() {
-            if let Ok(mut q) = world.query_one::<&mut core::FloorItems>(room) {
-                if let Some(floor) = q.get() {
-                    floor.0.retain(|e| !matched_items.contains(e));
-                }
+            if let Ok(mut q) = world.query_one::<&mut core::FloorItems>(room)
+                && let Some(floor) = q.get()
+            {
+                floor.0.retain(|e| !matched_items.contains(e));
             }
             for it in matched_items {
                 if world.despawn(it).is_ok() {
@@ -1468,10 +1467,8 @@ pub fn cmd_immtalk(
     for entity in registry.connected_entities() {
         let has_staff_access =
             core::effective_access_level(world, entity) >= core::AccessLevel::Builder;
-        if has_staff_access {
-            if let Some(tx) = registry.sender(entity) {
-                let _ = tx.send(formatted.clone());
-            }
+        if has_staff_access && let Some(tx) = registry.sender(entity) {
+            let _ = tx.send(formatted.clone());
         }
     }
 }
@@ -1648,10 +1645,10 @@ pub fn cmd_teleport(
     };
 
     core::systems::combat::handle_combatant_down(world, target);
-    if let Ok(mut q) = world.query_one::<&mut core::Position>(target) {
-        if let Some(pos) = q.get() {
-            pos.room = dest;
-        }
+    if let Ok(mut q) = world.query_one::<&mut core::Position>(target)
+        && let Some(pos) = q.get()
+    {
+        pos.room = dest;
     }
     let _ = world.insert(target, (core::Dirty,));
     tracing::warn!(
@@ -1951,30 +1948,30 @@ pub fn cmd_desc(
         return;
     }
 
-    if let Ok(mut q) = world.query_one::<&mut core::Room>(room_entity) {
-        if let Some(room) = q.get() {
-            room.description = desc.to_string();
-        }
+    if let Ok(mut q) = world.query_one::<&mut core::Room>(room_entity)
+        && let Some(room) = q.get()
+    {
+        room.description = desc.to_string();
     }
 
     let room_key_str = world
         .query_one::<&core::RoomKey>(room_entity)
         .ok()
         .and_then(|mut q| q.get().map(|k| k.0.clone()));
-    if let Some(ref key_str) = room_key_str {
-        if let Some((area_id, room_id)) = key_str.split_once(':') {
-            let area_id = area_id.to_string();
-            let room_id = room_id.to_string();
-            let desc_clone = desc.to_string();
-            let _ = oxide_server::preview::update_active_templates(conn, move |reg| {
-                if let Some(area) = reg.areas.get_mut(&area_id) {
-                    if let Some(room) = area.rooms.get_mut(&room_id) {
-                        room.description = desc_clone;
-                    }
-                }
-            });
-            stage_room_by_key(conn, key_str);
-        }
+    if let Some(ref key_str) = room_key_str
+        && let Some((area_id, room_id)) = key_str.split_once(':')
+    {
+        let area_id = area_id.to_string();
+        let room_id = room_id.to_string();
+        let desc_clone = desc.to_string();
+        let _ = oxide_server::preview::update_active_templates(conn, move |reg| {
+            if let Some(area) = reg.areas.get_mut(&area_id)
+                && let Some(room) = area.rooms.get_mut(&room_id)
+            {
+                room.description = desc_clone;
+            }
+        });
+        stage_room_by_key(conn, key_str);
     }
 
     conn.send_line("Room description updated.");
@@ -2208,13 +2205,13 @@ pub fn cmd_link(
         let dir_long_str = direction.long_name().to_string();
 
         let _ = oxide_server::preview::update_active_templates(conn, move |reg| {
-            if let Some(area) = reg.areas.get_mut(&current_area_id) {
-                if let Some(current_room_template) = area.rooms.get_mut(&current_room_id) {
-                    current_room_template.exits.insert(
-                        dir_long_str,
-                        core::templates::ExitTemplate::Simple(dest_name_clone),
-                    );
-                }
+            if let Some(area) = reg.areas.get_mut(&current_area_id)
+                && let Some(current_room_template) = area.rooms.get_mut(&current_room_id)
+            {
+                current_room_template.exits.insert(
+                    dir_long_str,
+                    core::templates::ExitTemplate::Simple(dest_name_clone),
+                );
             }
         });
         stage_room_by_key(conn, &current_room_key);
@@ -2294,10 +2291,10 @@ pub fn cmd_unlink(
         let dir_long_str = direction.long_name().to_string();
 
         let _ = oxide_server::preview::update_active_templates(conn, move |reg| {
-            if let Some(area) = reg.areas.get_mut(&current_area_id) {
-                if let Some(current_room_template) = area.rooms.get_mut(&current_room_id) {
-                    current_room_template.exits.remove(&dir_long_str);
-                }
+            if let Some(area) = reg.areas.get_mut(&current_area_id)
+                && let Some(current_room_template) = area.rooms.get_mut(&current_room_id)
+            {
+                current_room_template.exits.remove(&dir_long_str);
             }
         });
         stage_room_by_key(conn, &current_room_key);
@@ -2367,16 +2364,14 @@ pub fn cmd_room(
                 .ok()
                 .and_then(|mut q| q.get().map(|k| k.0.clone()));
 
-            if let (Some(dir), Some(key_str)) = (active_content_dir(), target_key.as_deref()) {
-                if conn.is_in_preview() {
-                    if let Some((area_id, room_id)) = key_str.split_once(':') {
-                        let rel = format!("{}/rooms/{room_id}.toml", area_rel_dir(area_id));
-                        if let Err(e) = oxide_server::api::staging::stage_delete_public(&dir, &rel)
-                        {
-                            conn.send_line(&format!("Error staging room delete: {e}"));
-                            return;
-                        }
-                    }
+            if let (Some(dir), Some(key_str)) = (active_content_dir(), target_key.as_deref())
+                && conn.is_in_preview()
+                && let Some((area_id, room_id)) = key_str.split_once(':')
+            {
+                let rel = format!("{}/rooms/{room_id}.toml", area_rel_dir(area_id));
+                if let Err(e) = oxide_server::api::staging::stage_delete_public(&dir, &rel) {
+                    conn.send_line(&format!("Error staging room delete: {e}"));
+                    return;
                 }
             }
 
@@ -2405,12 +2400,11 @@ pub fn cmd_room(
                         let mut q_void = world.query::<(&core::VoidRoom,)>();
                         q_void.iter().next().map(|(e, _)| e)
                     };
-                    if let Some(vr) = void_room {
-                        if let Ok(mut q_pos) = world.query_one::<&mut core::Position>(occ) {
-                            if let Some(pos) = q_pos.get() {
-                                pos.room = vr;
-                            }
-                        }
+                    if let Some(vr) = void_room
+                        && let Ok(mut q_pos) = world.query_one::<&mut core::Position>(occ)
+                        && let Some(pos) = q_pos.get()
+                    {
+                        pos.room = vr;
                     }
                 } else {
                     let _ = world.despawn(occ);
@@ -2520,21 +2514,21 @@ pub fn cmd_portal(
                 let portal_name_str = portal_name.to_string();
                 let is_hidden = hide;
                 let _ = oxide_server::preview::update_active_templates(conn, move |reg| {
-                    if let Some(area) = reg.areas.get_mut(&current_area_id) {
-                        if let Some(room) = area.rooms.get_mut(&current_room_id) {
-                            room.portals.retain(|p| p.keyword != portal_name_str);
-                            room.portals.push(core::templates::RoomPortalTemplate {
-                                keyword: portal_name_str.clone(),
-                                dest: target_key_str.clone(),
-                                description: format!("A shimmering portal to {target_key_str}."),
-                                room_desc: None,
-                                flags: if is_hidden {
-                                    vec!["hidden".to_string()]
-                                } else {
-                                    Vec::new()
-                                },
-                            });
-                        }
+                    if let Some(area) = reg.areas.get_mut(&current_area_id)
+                        && let Some(room) = area.rooms.get_mut(&current_room_id)
+                    {
+                        room.portals.retain(|p| p.keyword != portal_name_str);
+                        room.portals.push(core::templates::RoomPortalTemplate {
+                            keyword: portal_name_str.clone(),
+                            dest: target_key_str.clone(),
+                            description: format!("A shimmering portal to {target_key_str}."),
+                            room_desc: None,
+                            flags: if is_hidden {
+                                vec!["hidden".to_string()]
+                            } else {
+                                Vec::new()
+                            },
+                        });
                     }
                 });
                 stage_room_by_key(conn, &current_room_key);
@@ -2582,10 +2576,10 @@ pub fn cmd_portal(
                     .unwrap_or_default();
                 let portal_name_str = portal_name.to_string();
                 let _ = oxide_server::preview::update_active_templates(conn, move |reg| {
-                    if let Some(area) = reg.areas.get_mut(&current_area_id) {
-                        if let Some(room) = area.rooms.get_mut(&current_room_id) {
-                            room.portals.retain(|p| p.keyword != portal_name_str);
-                        }
+                    if let Some(area) = reg.areas.get_mut(&current_area_id)
+                        && let Some(room) = area.rooms.get_mut(&current_room_id)
+                    {
+                        room.portals.retain(|p| p.keyword != portal_name_str);
                     }
                 });
                 stage_room_by_key(conn, &current_room_key);
@@ -2635,14 +2629,14 @@ pub fn cmd_portal(
                     .unwrap_or_default();
                 let portal_name_str = portal_name.to_string();
                 let _ = oxide_server::preview::update_active_templates(conn, move |reg| {
-                    if let Some(area) = reg.areas.get_mut(&current_area_id) {
-                        if let Some(room) = area.rooms.get_mut(&current_room_id) {
-                            for p in &mut room.portals {
-                                if p.keyword == portal_name_str
-                                    && !p.flags.contains(&"hidden".to_string())
-                                {
-                                    p.flags.push("hidden".to_string());
-                                }
+                    if let Some(area) = reg.areas.get_mut(&current_area_id)
+                        && let Some(room) = area.rooms.get_mut(&current_room_id)
+                    {
+                        for p in &mut room.portals {
+                            if p.keyword == portal_name_str
+                                && !p.flags.contains(&"hidden".to_string())
+                            {
+                                p.flags.push("hidden".to_string());
                             }
                         }
                     }
@@ -2694,12 +2688,12 @@ pub fn cmd_portal(
                     .unwrap_or_default();
                 let portal_name_str = portal_name.to_string();
                 let _ = oxide_server::preview::update_active_templates(conn, move |reg| {
-                    if let Some(area) = reg.areas.get_mut(&current_area_id) {
-                        if let Some(room) = area.rooms.get_mut(&current_room_id) {
-                            for p in &mut room.portals {
-                                if p.keyword == portal_name_str {
-                                    p.flags.retain(|f| f != "hidden");
-                                }
+                    if let Some(area) = reg.areas.get_mut(&current_area_id)
+                        && let Some(room) = area.rooms.get_mut(&current_room_id)
+                    {
+                        for p in &mut room.portals {
+                            if p.keyword == portal_name_str {
+                                p.flags.retain(|f| f != "hidden");
                             }
                         }
                     }
@@ -2819,55 +2813,50 @@ pub fn cmd_portal(
                         .query_one::<&core::RoomKey>(current_room)
                         .ok()
                         .and_then(|mut q| q.get().map(|k| k.0.clone()));
-                    if let Ok(mut q) = world.query_one::<&mut core::RoomPortals>(current_room) {
-                        if let Some(portals) = q.get() {
-                            if let Some(p) = portals
-                                .0
-                                .iter_mut()
-                                .find(|p| p.keyword.eq_ignore_ascii_case(portal_name))
-                            {
-                                if is_room_desc {
-                                    p.room_desc = if new_text.trim().is_empty() {
-                                        None
-                                    } else {
-                                        Some(new_text.clone())
-                                    };
-                                } else {
-                                    p.description = new_text.clone();
-                                }
-                            }
+                    if let Ok(mut q) = world.query_one::<&mut core::RoomPortals>(current_room)
+                        && let Some(portals) = q.get()
+                        && let Some(p) = portals
+                            .0
+                            .iter_mut()
+                            .find(|p| p.keyword.eq_ignore_ascii_case(portal_name))
+                    {
+                        if is_room_desc {
+                            p.room_desc = if new_text.trim().is_empty() {
+                                None
+                            } else {
+                                Some(new_text.clone())
+                            };
+                        } else {
+                            p.description = new_text.clone();
                         }
                     }
-                    if let Some(ref key_str) = room_key {
-                        if let Some((area_id, room_id)) = key_str.split_once(':') {
-                            let area_id = area_id.to_string();
-                            let room_id = room_id.to_string();
-                            let kw = portal_name.to_string();
-                            let txt = new_text.clone();
-                            let _ =
-                                oxide_server::preview::update_active_templates(conn, move |reg| {
-                                    if let Some(area) = reg.areas.get_mut(&area_id) {
-                                        if let Some(room) = area.rooms.get_mut(&room_id) {
-                                            if let Some(p) = room
-                                                .portals
-                                                .iter_mut()
-                                                .find(|p| p.keyword.eq_ignore_ascii_case(&kw))
-                                            {
-                                                if is_room_desc {
-                                                    p.room_desc = if txt.trim().is_empty() {
-                                                        None
-                                                    } else {
-                                                        Some(txt)
-                                                    };
-                                                } else {
-                                                    p.description = txt;
-                                                }
-                                            }
-                                        }
-                                    }
-                                });
-                            stage_room_by_key(conn, key_str);
-                        }
+                    if let Some(ref key_str) = room_key
+                        && let Some((area_id, room_id)) = key_str.split_once(':')
+                    {
+                        let area_id = area_id.to_string();
+                        let room_id = room_id.to_string();
+                        let kw = portal_name.to_string();
+                        let txt = new_text.clone();
+                        let _ = oxide_server::preview::update_active_templates(conn, move |reg| {
+                            if let Some(area) = reg.areas.get_mut(&area_id)
+                                && let Some(room) = area.rooms.get_mut(&room_id)
+                                && let Some(p) = room
+                                    .portals
+                                    .iter_mut()
+                                    .find(|p| p.keyword.eq_ignore_ascii_case(&kw))
+                            {
+                                if is_room_desc {
+                                    p.room_desc = if txt.trim().is_empty() {
+                                        None
+                                    } else {
+                                        Some(txt)
+                                    };
+                                } else {
+                                    p.description = txt;
+                                }
+                            }
+                        });
+                        stage_room_by_key(conn, key_str);
                     }
                     let field = if is_room_desc {
                         "room description"
@@ -3258,13 +3247,12 @@ pub fn cmd_item(
             }
             let template_id = parts[1].to_string();
             let rel = format!("items/{template_id}.toml");
-            if conn.is_in_preview() {
-                if let Some(dir) = active_content_dir() {
-                    if let Err(e) = oxide_server::api::staging::stage_delete_public(&dir, &rel) {
-                        conn.send_line(&format!("Error staging item delete '{rel}': {e}"));
-                        return;
-                    }
-                }
+            if conn.is_in_preview()
+                && let Some(dir) = active_content_dir()
+                && let Err(e) = oxide_server::api::staging::stage_delete_public(&dir, &rel)
+            {
+                conn.send_line(&format!("Error staging item delete '{rel}': {e}"));
+                return;
             }
             let template_id_clone = template_id.clone();
             let found = oxide_server::preview::update_active_templates(conn, move |reg| {
@@ -3428,10 +3416,10 @@ pub fn cmd_load(
             for _ in 0..count {
                 spawned.push(item_tpl.spawn(world));
             }
-            if let Ok(mut q) = world.query_one::<&mut core::Inventory>(target) {
-                if let Some(inv) = q.get() {
-                    inv.0.extend(spawned);
-                }
+            if let Ok(mut q) = world.query_one::<&mut core::Inventory>(target)
+                && let Some(inv) = q.get()
+            {
+                inv.0.extend(spawned);
             }
             let _ = world.insert(target, (core::Dirty,));
 
@@ -3671,12 +3659,11 @@ pub fn cmd_area(
                         "level_range" => {
                             let range_parts: Vec<&str> =
                                 value_clone.split(&['-', ' '][..]).collect();
-                            if range_parts.len() == 2 {
-                                if let (Ok(min), Ok(max)) =
+                            if range_parts.len() == 2
+                                && let (Ok(min), Ok(max)) =
                                     (range_parts[0].parse::<u8>(), range_parts[1].parse::<u8>())
-                                {
-                                    area.level_range = Some([min, max]);
-                                }
+                            {
+                                area.level_range = Some([min, max]);
                             }
                         }
                         "flags" | "flag" => {
@@ -3715,30 +3702,30 @@ pub fn cmd_area(
             }
             let id = parts[1].to_string();
 
-            if conn.is_in_preview() {
-                if let Some(dir) = active_content_dir() {
-                    let base = area_rel_dir(&id);
-                    let mut candidates = Vec::new();
-                    if let Some(templates) = oxide_server::preview::active_templates(conn) {
-                        if let Some(area) = templates.areas.get(&id) {
-                            for room_id in area.rooms.keys() {
-                                candidates.push(format!("{base}/rooms/{room_id}.toml"));
-                            }
-                        }
+            if conn.is_in_preview()
+                && let Some(dir) = active_content_dir()
+            {
+                let base = area_rel_dir(&id);
+                let mut candidates = Vec::new();
+                if let Some(templates) = oxide_server::preview::active_templates(conn)
+                    && let Some(area) = templates.areas.get(&id)
+                {
+                    for room_id in area.rooms.keys() {
+                        candidates.push(format!("{base}/rooms/{room_id}.toml"));
                     }
-                    candidates.push(format!("{base}/area.toml"));
-                    let existing: Vec<String> = candidates
-                        .into_iter()
-                        .filter(|rel| {
-                            dir.join(rel).is_file() || dir.join(".staging").join(rel).is_file()
-                        })
-                        .collect();
-                    if let Err(e) =
-                        oxide_server::api::staging::stage_delete_batch_public(&dir, &existing)
-                    {
-                        conn.send_line(&format!("Error staging area delete '{id}': {e}"));
-                        return;
-                    }
+                }
+                candidates.push(format!("{base}/area.toml"));
+                let existing: Vec<String> = candidates
+                    .into_iter()
+                    .filter(|rel| {
+                        dir.join(rel).is_file() || dir.join(".staging").join(rel).is_file()
+                    })
+                    .collect();
+                if let Err(e) =
+                    oxide_server::api::staging::stage_delete_batch_public(&dir, &existing)
+                {
+                    conn.send_line(&format!("Error staging area delete '{id}': {e}"));
+                    return;
                 }
             }
 
@@ -3769,12 +3756,11 @@ pub fn cmd_area(
             let mut room_entities = Vec::new();
             for (r, _) in world.query::<&core::RoomKey>().iter() {
                 let ent = r;
-                if let Ok(mut q) = world.query_one::<&core::RoomKey>(ent) {
-                    if let Some(key) = q.get() {
-                        if key.0.starts_with(&format!("{area_id}:")) {
-                            room_entities.push(ent);
-                        }
-                    }
+                if let Ok(mut q) = world.query_one::<&core::RoomKey>(ent)
+                    && let Some(key) = q.get()
+                    && key.0.starts_with(&format!("{area_id}:"))
+                {
+                    room_entities.push(ent);
                 }
             }
 
@@ -3922,48 +3908,48 @@ pub fn cmd_set(
             .and_then(|mut q| q.get().map(|k| k.0.clone()));
         match field.to_lowercase().as_str() {
             "name" => {
-                if let Ok(mut q) = world.query_one::<&mut core::Room>(target) {
-                    if let Some(r) = q.get() {
-                        r.name = full_value.clone();
-                    }
+                if let Ok(mut q) = world.query_one::<&mut core::Room>(target)
+                    && let Some(r) = q.get()
+                {
+                    r.name = full_value.clone();
                 }
-                if let Some(ref key_str) = room_key_str {
-                    if let Some((area_id, room_id)) = key_str.split_once(':') {
-                        let area_id = area_id.to_string();
-                        let room_id = room_id.to_string();
-                        let name_clone = full_value.clone();
-                        let _ = oxide_server::preview::update_active_templates(conn, move |reg| {
-                            if let Some(area) = reg.areas.get_mut(&area_id) {
-                                if let Some(room) = area.rooms.get_mut(&room_id) {
-                                    room.name = name_clone;
-                                }
-                            }
-                        });
-                        stage_room_by_key(conn, key_str);
-                    }
+                if let Some(ref key_str) = room_key_str
+                    && let Some((area_id, room_id)) = key_str.split_once(':')
+                {
+                    let area_id = area_id.to_string();
+                    let room_id = room_id.to_string();
+                    let name_clone = full_value.clone();
+                    let _ = oxide_server::preview::update_active_templates(conn, move |reg| {
+                        if let Some(area) = reg.areas.get_mut(&area_id)
+                            && let Some(room) = area.rooms.get_mut(&room_id)
+                        {
+                            room.name = name_clone;
+                        }
+                    });
+                    stage_room_by_key(conn, key_str);
                 }
                 conn.send_line(&format!("Set room name to '{}'.", full_value));
             }
             "desc" | "description" => {
-                if let Ok(mut q) = world.query_one::<&mut core::Room>(target) {
-                    if let Some(r) = q.get() {
-                        r.description = full_value.clone();
-                    }
+                if let Ok(mut q) = world.query_one::<&mut core::Room>(target)
+                    && let Some(r) = q.get()
+                {
+                    r.description = full_value.clone();
                 }
-                if let Some(ref key_str) = room_key_str {
-                    if let Some((area_id, room_id)) = key_str.split_once(':') {
-                        let area_id = area_id.to_string();
-                        let room_id = room_id.to_string();
-                        let desc_clone = full_value.clone();
-                        let _ = oxide_server::preview::update_active_templates(conn, move |reg| {
-                            if let Some(area) = reg.areas.get_mut(&area_id) {
-                                if let Some(room) = area.rooms.get_mut(&room_id) {
-                                    room.description = desc_clone;
-                                }
-                            }
-                        });
-                        stage_room_by_key(conn, key_str);
-                    }
+                if let Some(ref key_str) = room_key_str
+                    && let Some((area_id, room_id)) = key_str.split_once(':')
+                {
+                    let area_id = area_id.to_string();
+                    let room_id = room_id.to_string();
+                    let desc_clone = full_value.clone();
+                    let _ = oxide_server::preview::update_active_templates(conn, move |reg| {
+                        if let Some(area) = reg.areas.get_mut(&area_id)
+                            && let Some(room) = area.rooms.get_mut(&room_id)
+                        {
+                            room.description = desc_clone;
+                        }
+                    });
+                    stage_room_by_key(conn, key_str);
                 }
                 conn.send_line(&format!("Set room description to '{}'.", full_value));
             }
@@ -3981,38 +3967,37 @@ pub fn cmd_set(
                 };
                 if let Some(b) = bit {
                     let mut added = false;
-                    if let Ok(mut q) = world.query_one::<&mut core::RoomFlags>(target) {
-                        if let Some(flags) = q.get() {
-                            if flags.0 & b != 0 {
-                                flags.0 &= !b;
-                            } else {
-                                flags.0 |= b;
-                                added = true;
-                            }
+                    if let Ok(mut q) = world.query_one::<&mut core::RoomFlags>(target)
+                        && let Some(flags) = q.get()
+                    {
+                        if flags.0 & b != 0 {
+                            flags.0 &= !b;
+                        } else {
+                            flags.0 |= b;
+                            added = true;
                         }
                     }
-                    if let Some(ref key_str) = room_key_str {
-                        if let Some((area_id, room_id)) = key_str.split_once(':') {
-                            let area_id = area_id.to_string();
-                            let room_id = room_id.to_string();
-                            let flag_clone = flag_name.clone();
-                            let add = added;
-                            let _ =
-                                oxide_server::preview::update_active_templates(conn, move |reg| {
-                                    if let Some(area) = reg.areas.get_mut(&area_id) {
-                                        if let Some(room) = area.rooms.get_mut(&room_id) {
-                                            if add {
-                                                if !room.flags.contains(&flag_clone) {
-                                                    room.flags.push(flag_clone);
-                                                }
-                                            } else {
-                                                room.flags.retain(|f| f != &flag_clone);
-                                            }
-                                        }
+                    if let Some(ref key_str) = room_key_str
+                        && let Some((area_id, room_id)) = key_str.split_once(':')
+                    {
+                        let area_id = area_id.to_string();
+                        let room_id = room_id.to_string();
+                        let flag_clone = flag_name.clone();
+                        let add = added;
+                        let _ = oxide_server::preview::update_active_templates(conn, move |reg| {
+                            if let Some(area) = reg.areas.get_mut(&area_id)
+                                && let Some(room) = area.rooms.get_mut(&room_id)
+                            {
+                                if add {
+                                    if !room.flags.contains(&flag_clone) {
+                                        room.flags.push(flag_clone);
                                     }
-                                });
-                            stage_room_by_key(conn, key_str);
-                        }
+                                } else {
+                                    room.flags.retain(|f| f != &flag_clone);
+                                }
+                            }
+                        });
+                        stage_room_by_key(conn, key_str);
                     }
                     if added {
                         conn.send_line(&format!("Added room flag '{}'.", flag_name));
@@ -4026,37 +4011,37 @@ pub fn cmd_set(
             "tag" | "tags" => {
                 let tag_name = value_str.to_lowercase();
                 let mut added = false;
-                if let Ok(mut q) = world.query_one::<&mut core::RoomTags>(target) {
-                    if let Some(tags) = q.get() {
-                        if tags.tags.contains(&tag_name) {
-                            tags.tags.retain(|t| t != &tag_name);
-                        } else {
-                            tags.tags.push(tag_name.clone());
-                            added = true;
-                        }
+                if let Ok(mut q) = world.query_one::<&mut core::RoomTags>(target)
+                    && let Some(tags) = q.get()
+                {
+                    if tags.tags.contains(&tag_name) {
+                        tags.tags.retain(|t| t != &tag_name);
+                    } else {
+                        tags.tags.push(tag_name.clone());
+                        added = true;
                     }
                 }
-                if let Some(ref key_str) = room_key_str {
-                    if let Some((area_id, room_id)) = key_str.split_once(':') {
-                        let area_id = area_id.to_string();
-                        let room_id = room_id.to_string();
-                        let tag_clone = tag_name.clone();
-                        let add = added;
-                        let _ = oxide_server::preview::update_active_templates(conn, move |reg| {
-                            if let Some(area) = reg.areas.get_mut(&area_id) {
-                                if let Some(room) = area.rooms.get_mut(&room_id) {
-                                    if add {
-                                        if !room.flags.contains(&tag_clone) {
-                                            room.flags.push(tag_clone);
-                                        }
-                                    } else {
-                                        room.flags.retain(|f| f != &tag_clone);
-                                    }
+                if let Some(ref key_str) = room_key_str
+                    && let Some((area_id, room_id)) = key_str.split_once(':')
+                {
+                    let area_id = area_id.to_string();
+                    let room_id = room_id.to_string();
+                    let tag_clone = tag_name.clone();
+                    let add = added;
+                    let _ = oxide_server::preview::update_active_templates(conn, move |reg| {
+                        if let Some(area) = reg.areas.get_mut(&area_id)
+                            && let Some(room) = area.rooms.get_mut(&room_id)
+                        {
+                            if add {
+                                if !room.flags.contains(&tag_clone) {
+                                    room.flags.push(tag_clone);
                                 }
+                            } else {
+                                room.flags.retain(|f| f != &tag_clone);
                             }
-                        });
-                        stage_room_by_key(conn, key_str);
-                    }
+                        }
+                    });
+                    stage_room_by_key(conn, key_str);
                 }
                 if added {
                     conn.send_line(&format!("Added room tag '{}'.", tag_name));
@@ -4074,11 +4059,11 @@ pub fn cmd_set(
     match field.to_lowercase().as_str() {
         "hp" | "health" => {
             if let Ok(val) = value_str.parse::<i32>() {
-                if let Ok(mut q) = world.query_one::<&mut core::Health>(target) {
-                    if let Some(h) = q.get() {
-                        h.current = val;
-                        conn.send_line(&format!("Set Health to {val}."));
-                    }
+                if let Ok(mut q) = world.query_one::<&mut core::Health>(target)
+                    && let Some(h) = q.get()
+                {
+                    h.current = val;
+                    conn.send_line(&format!("Set Health to {val}."));
                 }
             } else {
                 conn.send_line("Value must be an integer.");
@@ -4086,11 +4071,11 @@ pub fn cmd_set(
         }
         "max_hp" | "max_health" => {
             if let Ok(val) = value_str.parse::<i32>() {
-                if let Ok(mut q) = world.query_one::<&mut core::Health>(target) {
-                    if let Some(h) = q.get() {
-                        h.max = val;
-                        conn.send_line(&format!("Set Max Health to {val}."));
-                    }
+                if let Ok(mut q) = world.query_one::<&mut core::Health>(target)
+                    && let Some(h) = q.get()
+                {
+                    h.max = val;
+                    conn.send_line(&format!("Set Max Health to {val}."));
                 }
             } else {
                 conn.send_line("Value must be an integer.");
@@ -4098,74 +4083,68 @@ pub fn cmd_set(
         }
         "level" => {
             if let Ok(val) = value_str.parse::<u8>() {
-                if let Ok(mut q) = world.query_one::<&mut core::Level>(target) {
-                    if let Some(l) = q.get() {
-                        l.0 = val;
-                        conn.send_line(&format!("Set Level to {val}."));
-                    }
+                if let Ok(mut q) = world.query_one::<&mut core::Level>(target)
+                    && let Some(l) = q.get()
+                {
+                    l.0 = val;
+                    conn.send_line(&format!("Set Level to {val}."));
                 }
             } else {
                 conn.send_line("Value must be an integer (0-255).");
             }
         }
         "strength" | "str" => {
-            if let Ok(val) = value_str.parse::<u8>() {
-                if let Ok(mut q) = world.query_one::<&mut core::Attributes>(target) {
-                    if let Some(a) = q.get() {
-                        a.strength = val;
-                        conn.send_line(&format!("Set Strength to {val}."));
-                    }
-                }
+            if let Ok(val) = value_str.parse::<u8>()
+                && let Ok(mut q) = world.query_one::<&mut core::Attributes>(target)
+                && let Some(a) = q.get()
+            {
+                a.strength = val;
+                conn.send_line(&format!("Set Strength to {val}."));
             }
         }
         "dexterity" | "dex" => {
-            if let Ok(val) = value_str.parse::<u8>() {
-                if let Ok(mut q) = world.query_one::<&mut core::Attributes>(target) {
-                    if let Some(a) = q.get() {
-                        a.dexterity = val;
-                        conn.send_line(&format!("Set Dexterity to {val}."));
-                    }
-                }
+            if let Ok(val) = value_str.parse::<u8>()
+                && let Ok(mut q) = world.query_one::<&mut core::Attributes>(target)
+                && let Some(a) = q.get()
+            {
+                a.dexterity = val;
+                conn.send_line(&format!("Set Dexterity to {val}."));
             }
         }
         "intelligence" | "int" => {
-            if let Ok(val) = value_str.parse::<u8>() {
-                if let Ok(mut q) = world.query_one::<&mut core::Attributes>(target) {
-                    if let Some(a) = q.get() {
-                        a.intelligence = val;
-                        conn.send_line(&format!("Set Intelligence to {val}."));
-                    }
-                }
+            if let Ok(val) = value_str.parse::<u8>()
+                && let Ok(mut q) = world.query_one::<&mut core::Attributes>(target)
+                && let Some(a) = q.get()
+            {
+                a.intelligence = val;
+                conn.send_line(&format!("Set Intelligence to {val}."));
             }
         }
         "wisdom" | "wis" => {
-            if let Ok(val) = value_str.parse::<u8>() {
-                if let Ok(mut q) = world.query_one::<&mut core::Attributes>(target) {
-                    if let Some(a) = q.get() {
-                        a.wisdom = val;
-                        conn.send_line(&format!("Set Wisdom to {val}."));
-                    }
-                }
+            if let Ok(val) = value_str.parse::<u8>()
+                && let Ok(mut q) = world.query_one::<&mut core::Attributes>(target)
+                && let Some(a) = q.get()
+            {
+                a.wisdom = val;
+                conn.send_line(&format!("Set Wisdom to {val}."));
             }
         }
         "constitution" | "con" => {
-            if let Ok(val) = value_str.parse::<u8>() {
-                if let Ok(mut q) = world.query_one::<&mut core::Attributes>(target) {
-                    if let Some(a) = q.get() {
-                        a.constitution = val;
-                        conn.send_line(&format!("Set Constitution to {val}."));
-                    }
-                }
+            if let Ok(val) = value_str.parse::<u8>()
+                && let Ok(mut q) = world.query_one::<&mut core::Attributes>(target)
+                && let Some(a) = q.get()
+            {
+                a.constitution = val;
+                conn.send_line(&format!("Set Constitution to {val}."));
             }
         }
         "charisma" | "cha" => {
-            if let Ok(val) = value_str.parse::<u8>() {
-                if let Ok(mut q) = world.query_one::<&mut core::Attributes>(target) {
-                    if let Some(a) = q.get() {
-                        a.charisma = val;
-                        conn.send_line(&format!("Set Charisma to {val}."));
-                    }
-                }
+            if let Ok(val) = value_str.parse::<u8>()
+                && let Ok(mut q) = world.query_one::<&mut core::Attributes>(target)
+                && let Some(a) = q.get()
+            {
+                a.charisma = val;
+                conn.send_line(&format!("Set Charisma to {val}."));
             }
         }
         _ => {
@@ -4419,9 +4398,11 @@ mod tests {
         cmd_switch(&mut world, &mut conn, "switch", "goblin", &conn_reg);
 
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("You possess the body of Goblin Guard.")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("You possess the body of Goblin Guard."))
+        );
 
         assert_eq!(conn.entity(), Some(mob));
 
@@ -4447,9 +4428,11 @@ mod tests {
         cmd_switch(&mut world, &mut conn, "switch", "bob", &conn_reg);
 
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("No such mob in this room.")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("No such mob in this room."))
+        );
 
         assert_eq!(conn.entity(), Some(player));
     }
@@ -4473,9 +4456,9 @@ mod tests {
         cmd_return(&mut world, &mut conn, "return", "", &conn_reg);
 
         let lines = conn.take_lines();
-        assert!(lines.iter().any(
-            |l| l.contains("You release control of Goblin Guard and return to your original form.")
-        ));
+        assert!(lines.iter().any(|l| {
+            l.contains("You release control of Goblin Guard and return to your original form.")
+        }));
 
         assert_eq!(conn.entity(), Some(player));
 
@@ -4595,9 +4578,11 @@ mod tests {
 
         cmd_help(&mut world, &mut conn, "help", "goto", &conn_reg);
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("No help found for 'goto'.")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("No help found for 'goto'."))
+        );
 
         conn.set_access_level(core::AccessLevel::Builder);
         cmd_help(&mut world, &mut conn, "help", "", &conn_reg);
@@ -4625,10 +4610,9 @@ mod tests {
         // Ambiguous topic match: "co" matches "Combat" and "Communication"
         cmd_help(&mut world, &mut conn, "help", "co", &conn_reg);
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l
-                .contains("Help topic 'co' is ambiguous. Matching topics: Combat, Communication")));
+        assert!(lines.iter().any(|l| {
+            l.contains("Help topic 'co' is ambiguous. Matching topics: Combat, Communication")
+        }));
 
         // Exact command match: "look"
         cmd_help(&mut world, &mut conn, "help", "look", &conn_reg);
@@ -4643,17 +4627,21 @@ mod tests {
         // Access level filtering: normal player typing "shou" matches "shout"
         cmd_help(&mut world, &mut conn, "help", "shou", &conn_reg);
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("shout - Shout description")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("shout - Shout description"))
+        );
 
         // Admin typing "shut" matches "shutdown"
         conn.set_access_level(core::AccessLevel::Admin);
         cmd_help(&mut world, &mut conn, "help", "shut", &conn_reg);
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("shutdown - Shutdown description")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("shutdown - Shutdown description"))
+        );
 
         // Contextual room command with partial match
         let room = world.spawn(());
@@ -4666,9 +4654,11 @@ mod tests {
         cmd_help(&mut world, &mut conn, "help", "pu", &conn_reg);
         let lines = conn.take_lines();
         assert!(lines.iter().any(|l| l.contains("pull (Room Command)")));
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("Pull the lever to open door")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("Pull the lever to open door"))
+        );
     }
 
     #[test]
@@ -4690,9 +4680,11 @@ mod tests {
             &conn_reg,
         );
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("Area 'test_area' created in-memory.")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("Area 'test_area' created in-memory."))
+        );
 
         let templates = oxide_server::get_templates().unwrap();
         assert!(templates.areas.contains_key("test_area"));
@@ -4755,9 +4747,11 @@ mod tests {
             &conn_reg,
         );
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("You dig east and create room 'The Chamber'")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("You dig east and create room 'The Chamber'"))
+        );
 
         let templates = oxide_server::get_templates().unwrap();
         let area = templates.areas.get("test_area").unwrap();
@@ -4787,9 +4781,11 @@ mod tests {
             &conn_reg,
         );
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("Set room name to 'The Grand Chamber'")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("Set room name to 'The Grand Chamber'"))
+        );
 
         cmd_desc(
             &mut world,
@@ -4799,9 +4795,11 @@ mod tests {
             &conn_reg,
         );
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("Room description updated.")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("Room description updated."))
+        );
 
         let templates = oxide_server::get_templates().unwrap();
         let area = templates.areas.get("test_area").unwrap();
@@ -4812,15 +4810,19 @@ mod tests {
 
         cmd_validate(&mut world, &mut conn, "validate", "", &conn_reg);
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("Validation complete: 0 errors found.")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("Validation complete: 0 errors found."))
+        );
 
         cmd_area(&mut world, &mut conn, "area", "delete test_area", &conn_reg);
         let lines = conn.take_lines();
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("Area 'test_area' deleted.")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("Area 'test_area' deleted."))
+        );
 
         let templates = oxide_server::get_templates().unwrap();
         assert!(!templates.areas.contains_key("test_area"));

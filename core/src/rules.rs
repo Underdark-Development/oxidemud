@@ -925,13 +925,13 @@ impl GameRules {
                 "must be at least 1".into(),
             ));
         }
-        if let Some(ref table) = p.xp_table {
-            if table.is_empty() {
-                errs.push((
-                    "progression.xp_table".into(),
-                    "must not be empty when specified".into(),
-                ));
-            }
+        if let Some(ref table) = p.xp_table
+            && table.is_empty()
+        {
+            errs.push((
+                "progression.xp_table".into(),
+                "must not be empty when specified".into(),
+            ));
         }
         if p.attribute_min == 0 || p.attribute_min > p.attribute_max {
             errs.push((
@@ -1477,19 +1477,22 @@ pvp_enabled = true
         assert!(errs.iter().any(|(k, _)| k == "progression.max_level"));
         assert!(errs.iter().any(|(k, _)| k == "progression.attribute_min"));
         assert!(errs.iter().any(|(k, _)| k == "creation.point_buy_costs"));
-        assert!(errs
-            .iter()
-            .any(|(k, _)| k == "creation.allowed_stat_methods"));
+        assert!(
+            errs.iter()
+                .any(|(k, _)| k == "creation.allowed_stat_methods")
+        );
         assert!(errs.iter().any(|(k, _)| k == "skills.practice_cap"));
-        assert!(errs
-            .iter()
-            .any(|(k, _)| k == "combat.unarmed_default_damage"));
+        assert!(
+            errs.iter()
+                .any(|(k, _)| k == "combat.unarmed_default_damage")
+        );
         assert!(errs.iter().any(|(k, _)| k == "death.true_death_hp"));
         assert!(errs.iter().any(|(k, _)| k == "regen.tick_min_secs"));
         assert!(errs.iter().any(|(k, _)| k == "groups.max_members"));
-        assert!(errs
-            .iter()
-            .any(|(k, _)| k == "world.default_room_pulse_secs"));
+        assert!(
+            errs.iter()
+                .any(|(k, _)| k == "world.default_room_pulse_secs")
+        );
     }
 
     #[test]

@@ -240,17 +240,17 @@ impl ScriptingBridge for ScriptEngine {
                             if let Some(v) = map.get("stamina").and_then(|d| d.as_int().ok()) {
                                 stamina = v.max(0) as i32;
                             }
-                        } else if let Some(arr) = val.try_cast::<rhai::Array>() {
-                            if arr.len() >= 3 {
-                                if let Ok(v) = arr[0].as_int() {
-                                    hp = v.max(0) as i32;
-                                }
-                                if let Ok(v) = arr[1].as_int() {
-                                    mana = v.max(0) as i32;
-                                }
-                                if let Ok(v) = arr[2].as_int() {
-                                    stamina = v.max(0) as i32;
-                                }
+                        } else if let Some(arr) = val.try_cast::<rhai::Array>()
+                            && arr.len() >= 3
+                        {
+                            if let Ok(v) = arr[0].as_int() {
+                                hp = v.max(0) as i32;
+                            }
+                            if let Ok(v) = arr[1].as_int() {
+                                mana = v.max(0) as i32;
+                            }
+                            if let Ok(v) = arr[2].as_int() {
+                                stamina = v.max(0) as i32;
                             }
                         }
                     }
@@ -446,32 +446,32 @@ impl ScriptingBridge for ScriptEngine {
         scope.push("quest_id", quest_id.to_string());
 
         let mut rewards_map = rhai::Map::new();
-        if let Some(templates) = oxide_core::templates::get_global_templates() {
-            if let Some(quest_def) = templates.quests.get(quest_id) {
-                rewards_map.insert("xp".into(), (quest_def.rewards.xp as i64).into());
-                rewards_map.insert("gold".into(), (quest_def.rewards.gold as i64).into());
+        if let Some(templates) = oxide_core::templates::get_global_templates()
+            && let Some(quest_def) = templates.quests.get(quest_id)
+        {
+            rewards_map.insert("xp".into(), (quest_def.rewards.xp as i64).into());
+            rewards_map.insert("gold".into(), (quest_def.rewards.gold as i64).into());
 
-                let mut items_arr = rhai::Array::new();
-                for item in &quest_def.rewards.items {
-                    let mut item_map = rhai::Map::new();
-                    item_map.insert(
-                        "item_template_id".into(),
-                        item.item_template_id.clone().into(),
-                    );
-                    item_map.insert("count".into(), (item.count as i64).into());
-                    items_arr.push(item_map.into());
-                }
-                rewards_map.insert("items".into(), items_arr.into());
-
-                let mut faction_arr = rhai::Array::new();
-                for fac in &quest_def.rewards.faction {
-                    let mut fac_map = rhai::Map::new();
-                    fac_map.insert("faction_id".into(), fac.faction_id.clone().into());
-                    fac_map.insert("amount".into(), (fac.amount as i64).into());
-                    faction_arr.push(fac_map.into());
-                }
-                rewards_map.insert("faction".into(), faction_arr.into());
+            let mut items_arr = rhai::Array::new();
+            for item in &quest_def.rewards.items {
+                let mut item_map = rhai::Map::new();
+                item_map.insert(
+                    "item_template_id".into(),
+                    item.item_template_id.clone().into(),
+                );
+                item_map.insert("count".into(), (item.count as i64).into());
+                items_arr.push(item_map.into());
             }
+            rewards_map.insert("items".into(), items_arr.into());
+
+            let mut faction_arr = rhai::Array::new();
+            for fac in &quest_def.rewards.faction {
+                let mut fac_map = rhai::Map::new();
+                fac_map.insert("faction_id".into(), fac.faction_id.clone().into());
+                fac_map.insert("amount".into(), (fac.amount as i64).into());
+                faction_arr.push(fac_map.into());
+            }
+            rewards_map.insert("faction".into(), faction_arr.into());
         }
         scope.push("rewards", rewards_map);
 

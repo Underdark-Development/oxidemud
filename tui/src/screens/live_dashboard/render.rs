@@ -217,42 +217,41 @@ pub fn format_log_line(line: &str, filter_query: &str) -> Line<'static> {
         }
     } else if rest.len() >= 19
         && (rest.chars().nth(4) == Some('-') || rest.chars().nth(2) == Some(':'))
+        && let Some(space_idx) = rest.find(' ')
     {
-        if let Some(space_idx) = rest.find(' ') {
-            let ts = &rest[..space_idx];
-            split_highlight(
-                ts,
-                filter_query,
-                Style::default().fg(theme::FG_MUTED),
-                highlight_style,
-                &mut spans,
-            );
-            spans.push(Span::raw(" "));
-            rest = rest[space_idx + 1..].trim_start();
-        }
+        let ts = &rest[..space_idx];
+        split_highlight(
+            ts,
+            filter_query,
+            Style::default().fg(theme::FG_MUTED),
+            highlight_style,
+            &mut spans,
+        );
+        spans.push(Span::raw(" "));
+        rest = rest[space_idx + 1..].trim_start();
     }
 
     // 2. Check for bracketed tag [TAG]
-    if rest.starts_with('[') {
-        if let Some(close_bracket) = rest.find(']') {
-            let tag = &rest[..=close_bracket];
-            let tag_style = if is_error {
-                Style::default()
-                    .fg(theme::DANGER)
-                    .add_modifier(Modifier::BOLD)
-            } else if is_warn {
-                Style::default()
-                    .fg(theme::WARNING)
-                    .add_modifier(Modifier::BOLD)
-            } else {
-                Style::default()
-                    .fg(theme::PRIMARY)
-                    .add_modifier(Modifier::BOLD)
-            };
-            split_highlight(tag, filter_query, tag_style, highlight_style, &mut spans);
-            spans.push(Span::raw(" "));
-            rest = rest[close_bracket + 1..].trim_start();
-        }
+    if rest.starts_with('[')
+        && let Some(close_bracket) = rest.find(']')
+    {
+        let tag = &rest[..=close_bracket];
+        let tag_style = if is_error {
+            Style::default()
+                .fg(theme::DANGER)
+                .add_modifier(Modifier::BOLD)
+        } else if is_warn {
+            Style::default()
+                .fg(theme::WARNING)
+                .add_modifier(Modifier::BOLD)
+        } else {
+            Style::default()
+                .fg(theme::PRIMARY)
+                .add_modifier(Modifier::BOLD)
+        };
+        split_highlight(tag, filter_query, tag_style, highlight_style, &mut spans);
+        spans.push(Span::raw(" "));
+        rest = rest[close_bracket + 1..].trim_start();
     }
 
     // 3. Body text styling
@@ -397,30 +396,30 @@ pub(super) fn render_log_filter_prompt(
         }
     }
 
-    if let Some((ref msg, instant)) = toast {
-        if instant.elapsed().as_secs() < 4 {
-            let toast_bg = if toast_is_error {
-                theme::DANGER
-            } else {
-                theme::POSITIVE
-            };
-            let toast_fg = if toast_is_error { theme::FG } else { theme::BG };
-            let toast_text: String = format!(" {msg} ")
-                .chars()
-                .take(area.width as usize)
-                .collect();
-            let toast_style = Style::default()
-                .bg(toast_bg)
-                .fg(toast_fg)
-                .add_modifier(Modifier::BOLD);
-            for (i, ch) in toast_text.chars().enumerate() {
-                if let Some(cell) = buf.cell_mut((area.x + i as u16, area.y)) {
-                    cell.set_char(ch);
-                    cell.set_style(toast_style);
-                }
+    if let Some((msg, instant)) = toast
+        && instant.elapsed().as_secs() < 4
+    {
+        let toast_bg = if toast_is_error {
+            theme::DANGER
+        } else {
+            theme::POSITIVE
+        };
+        let toast_fg = if toast_is_error { theme::FG } else { theme::BG };
+        let toast_text: String = format!(" {msg} ")
+            .chars()
+            .take(area.width as usize)
+            .collect();
+        let toast_style = Style::default()
+            .bg(toast_bg)
+            .fg(toast_fg)
+            .add_modifier(Modifier::BOLD);
+        for (i, ch) in toast_text.chars().enumerate() {
+            if let Some(cell) = buf.cell_mut((area.x + i as u16, area.y)) {
+                cell.set_char(ch);
+                cell.set_style(toast_style);
             }
-            return;
         }
+        return;
     }
 
     let prompt_prefix = " > ";
@@ -476,11 +475,12 @@ pub(super) fn render_log_filter_prompt(
             }
             draw_x += 1;
         }
-        if cursor >= query.len() && draw_x < area.x + area.width {
-            if let Some(cell) = buf.cell_mut((draw_x, area.y)) {
-                cell.set_char('█');
-                cell.set_style(Style::default().fg(theme::PRIMARY).bg(theme::BG_DARK));
-            }
+        if cursor >= query.len()
+            && draw_x < area.x + area.width
+            && let Some(cell) = buf.cell_mut((draw_x, area.y))
+        {
+            cell.set_char('█');
+            cell.set_style(Style::default().fg(theme::PRIMARY).bg(theme::BG_DARK));
         }
 
         let line_info = format!(" [{filtered_count} / {raw_total} lines] ");
@@ -640,45 +640,43 @@ impl LiveDashboardScreen {
                 }
                 by += 1;
             }
-            if has_staging_banner {
-                if let Some(st) = self.telemetry.as_ref().map(|t| &t.staging) {
-                    let row = Rect::new(chunks[1].x, by, chunks[1].width, 1);
-                    for x in row.x..row.x + row.width {
-                        if let Some(cell) = buf.cell_mut((x, row.y)) {
-                            cell.set_char(' ');
-                            cell.set_style(Style::default().bg(theme::SURFACE));
-                        }
+            if has_staging_banner && let Some(st) = self.telemetry.as_ref().map(|t| &t.staging) {
+                let row = Rect::new(chunks[1].x, by, chunks[1].width, 1);
+                for x in row.x..row.x + row.width {
+                    if let Some(cell) = buf.cell_mut((x, row.y)) {
+                        cell.set_char(' ');
+                        cell.set_style(Style::default().bg(theme::SURFACE));
                     }
-                    let msg = if st.dirty {
-                        let cls = match st.classification.as_deref() {
-                            Some("restart_required") => "Restart Required",
-                            _ => "Hot-Safe",
-                        };
-                        format!(
-                            " ● Staged Content: +{} ~{} -{} ({cls}) ",
-                            st.added, st.modified, st.deleted
-                        )
-                    } else {
-                        " ⚠ Restart pending for committed structural changes ".to_string()
+                }
+                let msg = if st.dirty {
+                    let cls = match st.classification.as_deref() {
+                        Some("restart_required") => "Restart Required",
+                        _ => "Hot-Safe",
                     };
-                    let btn = Button::new("Review (P)", ButtonVariant::Warning);
-                    let btn_w = btn.width();
-                    let max_txt = row.width.saturating_sub(btn_w + 2) as usize;
-                    let disp: String = msg.chars().take(max_txt).collect();
-                    buf.set_string(
-                        row.x,
-                        row.y,
-                        disp,
-                        Style::default()
-                            .fg(theme::WARNING)
-                            .bg(theme::SURFACE)
-                            .add_modifier(Modifier::BOLD),
-                    );
-                    if row.width > btn_w + 1 {
-                        let bx = row.x + row.width - btn_w - 1;
-                        self.staging_review_btn_rect =
-                            btn.render(buf, bx, row.y, ButtonState::Inactive);
-                    }
+                    format!(
+                        " ● Staged Content: +{} ~{} -{} ({cls}) ",
+                        st.added, st.modified, st.deleted
+                    )
+                } else {
+                    " ⚠ Restart pending for committed structural changes ".to_string()
+                };
+                let btn = Button::new("Review (P)", ButtonVariant::Warning);
+                let btn_w = btn.width();
+                let max_txt = row.width.saturating_sub(btn_w + 2) as usize;
+                let disp: String = msg.chars().take(max_txt).collect();
+                buf.set_string(
+                    row.x,
+                    row.y,
+                    disp,
+                    Style::default()
+                        .fg(theme::WARNING)
+                        .bg(theme::SURFACE)
+                        .add_modifier(Modifier::BOLD),
+                );
+                if row.width > btn_w + 1 {
+                    let bx = row.x + row.width - btn_w - 1;
+                    self.staging_review_btn_rect =
+                        btn.render(buf, bx, row.y, ButtonState::Inactive);
                 }
             }
         }

@@ -166,15 +166,23 @@ fn test_validate_room_exits_invalid_destinations() {
     let inspector = make_test_inspector(vec![room1], "room1");
     let errors = inspector.validate_entity();
     assert_eq!(errors.len(), 3, "expected 3 errors, got: {:?}", errors);
-    assert!(errors
-        .iter()
-        .any(|e| e.contains("exit.north") && e.contains("does not exist in area 'starting_vale'")));
-    assert!(errors
-        .iter()
-        .any(|e| e.contains("exit.east") && e.contains("does not exist in area 'starting_vale'")));
-    assert!(errors
-        .iter()
-        .any(|e| e.contains("exit.south") && e.contains("references unknown area 'missing_area'")));
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.contains("exit.north")
+                && e.contains("does not exist in area 'starting_vale'"))
+    );
+    assert!(
+        errors.iter().any(
+            |e| e.contains("exit.east") && e.contains("does not exist in area 'starting_vale'")
+        )
+    );
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.contains("exit.south")
+                && e.contains("references unknown area 'missing_area'"))
+    );
 }
 
 #[test]
@@ -586,7 +594,7 @@ fn test_object_array_summary_navigation_and_collapsible_header() {
         inspector.row_metadata.get(header_row_idx + 1),
         Some(dynamic_form::RowMeta::ObjectArrayItem {
             index: 0,
-            ref summary,
+            summary,
             ..
         }) if summary == "mirror → other_area:gate"
     ));
@@ -961,12 +969,16 @@ fn test_area_spawns_record_modal_multiselect_and_summary() {
 
     let area_after = inspector.registry.areas.get("vale").unwrap();
     assert_eq!(area_after.spawns.len(), 1);
-    assert!(area_after.spawns[0]
-        .allowed_classes
-        .contains(&"mage".to_string()));
-    assert!(area_after.spawns[0]
-        .allowed_classes
-        .contains(&"warrior".to_string()));
+    assert!(
+        area_after.spawns[0]
+            .allowed_classes
+            .contains(&"mage".to_string())
+    );
+    assert!(
+        area_after.spawns[0]
+            .allowed_classes
+            .contains(&"warrior".to_string())
+    );
 
     let updated_row = &inspector.table.rows[spawn_row_idx];
     assert!(updated_row[1].contains("mage") && updated_row[1].contains("warrior"));
@@ -1447,17 +1459,21 @@ fn test_sectioned_form_collapsing_empty_toggle_and_widgets() {
         m,
         dynamic_form::RowMeta::SectionHeader { id, collapsed: true, .. } if id == "identity"
     )));
-    assert!(!inspector
-        .row_metadata
-        .iter()
-        .any(|m| matches!(m, dynamic_form::RowMeta::Scalar { field, .. } if field == "id")));
+    assert!(
+        !inspector
+            .row_metadata
+            .iter()
+            .any(|m| matches!(m, dynamic_form::RowMeta::Scalar { field, .. } if field == "id"))
+    );
 
     // Press Right re-expands Identity
     inspector.handle_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
-    assert!(inspector
-        .row_metadata
-        .iter()
-        .any(|m| matches!(m, dynamic_form::RowMeta::Scalar { field, .. } if field == "id")));
+    assert!(
+        inspector
+            .row_metadata
+            .iter()
+            .any(|m| matches!(m, dynamic_form::RowMeta::Scalar { field, .. } if field == "id"))
+    );
 
     // Humanized labels + boolean ☑ widget + exit section humanized prefix removal
     let north_row = inspector

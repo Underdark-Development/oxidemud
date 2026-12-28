@@ -28,71 +28,66 @@ pub fn process_combat_pulse_results(
             _ if o.target_is_controlled => Some(o.target),
             _ => None,
         };
-        if let Some(t) = target_recipient {
-            if !involved_players.contains(&t) {
-                involved_players.push(t);
-            }
+        if let Some(t) = target_recipient
+            && !involved_players.contains(&t)
+        {
+            involved_players.push(t);
         }
     }
 
     // Process kills (quest progress, faction standing, XP award, progress save)
     for outcome in &outcomes {
         if let CombatOutcomeKind::Killed {
-            ref mob_template_id,
-            ..
+            mob_template_id, ..
         } = &outcome.kind
+            && outcome.attacker_is_player
         {
-            if outcome.attacker_is_player {
-                // Determine all conscious, non-dead players in the room to credit kill hooks and XP
-                let players_to_award: Vec<Entity> =
-                    oxide_core::eligible_group_members_in_room(world, outcome.attacker)
-                        .into_iter()
-                        .filter(|&ent| {
-                            world
-                                .query_one::<&oxide_core::Player>(ent)
-                                .is_ok_and(|mut q| q.get().is_some())
-                        })
-                        .collect();
+            // Determine all conscious, non-dead players in the room to credit kill hooks and XP
+            let players_to_award: Vec<Entity> =
+                oxide_core::eligible_group_members_in_room(world, outcome.attacker)
+                    .into_iter()
+                    .filter(|&ent| {
+                        world
+                            .query_one::<&oxide_core::Player>(ent)
+                            .is_ok_and(|mut q| q.get().is_some())
+                    })
+                    .collect();
 
-                if let Some(templates) = crate::get_templates() {
-                    if let Some(ref mob_id) = mob_template_id {
-                        for (player, msg) in oxide_core::resolve_npc_kill_hooks(
-                            world,
-                            outcome.attacker,
-                            mob_id,
-                            &templates,
-                        ) {
-                            if let Some(tx) = registry.sender(player) {
-                                let _ = tx.send(format!("{msg}\r\n").into_bytes());
-                            }
+            if let Some(templates) = crate::get_templates()
+                && let Some(mob_id) = mob_template_id
+            {
+                for (player, msg) in
+                    oxide_core::resolve_npc_kill_hooks(world, outcome.attacker, mob_id, &templates)
+                {
+                    if let Some(tx) = registry.sender(player) {
+                        let _ = tx.send(format!("{msg}\r\n").into_bytes());
+                    }
+                }
+            }
+
+            for player in players_to_award {
+                let msgs = crate::award_xp(world, player);
+                for msg in &msgs {
+                    if let Some(tx) = registry.sender(player) {
+                        let _ = tx.send(format!("{msg}\r\n").into_bytes());
+                    }
+                }
+                let mut saved = false;
+                if let Some(db) = db
+                    && let Ok(db_guard) = db.try_lock()
+                {
+                    match save_player_progress(world, player, &db_guard) {
+                        Ok(()) => {
+                            let _ = world.remove_one::<oxide_core::Dirty>(player);
+                            saved = true;
+                        }
+                        Err(e) => {
+                            tracing::error!(?player, error = %e, "Failed to save combat kill progress");
                         }
                     }
                 }
-
-                for player in players_to_award {
-                    let msgs = crate::award_xp(world, player);
-                    for msg in &msgs {
-                        if let Some(tx) = registry.sender(player) {
-                            let _ = tx.send(format!("{msg}\r\n").into_bytes());
-                        }
-                    }
-                    let mut saved = false;
-                    if let Some(ref db) = db {
-                        if let Ok(db_guard) = db.try_lock() {
-                            match save_player_progress(world, player, &db_guard) {
-                                Ok(()) => {
-                                    let _ = world.remove_one::<oxide_core::Dirty>(player);
-                                    saved = true;
-                                }
-                                Err(e) => {
-                                    tracing::error!(?player, error = %e, "Failed to save combat kill progress");
-                                }
-                            }
-                        }
-                    }
-                    if !saved {
-                        let _ = world.insert(player, (oxide_core::Dirty,));
-                    }
+                if !saved {
+                    let _ = world.insert(player, (oxide_core::Dirty,));
                 }
             }
         }
@@ -142,60 +137,68 @@ pub fn dispatch_combat_outcomes(
                 is_crit,
                 ..
             } => {
-                if outcome.attacker_is_controlled {
-                    if let Some(tx) = registry.sender(outcome.attacker) {
-                        let line = if is_crit {
-                            format!(
-                                "CRITICAL HIT! You {verb_first} {}{self_inst} for {damage} damage!\r\n",
-                                outcome.target_name
-                            )
-                        } else {
-                            format!(
-                                "You {verb_first} {}{self_inst} for {damage} damage.\r\n",
-                                outcome.target_name
-                            )
-                        };
-                        let _ = tx.send(line.into_bytes());
-                    }
+                if outcome.attacker_is_controlled
+                    && let Some(tx) = registry.sender(outcome.attacker)
+                {
+                    let line = if is_crit {
+                        format!(
+                            "CRITICAL HIT! You {verb_first} {}{self_inst} for {damage} damage!\r\n",
+                            outcome.target_name
+                        )
+                    } else {
+                        format!(
+                            "You {verb_first} {}{self_inst} for {damage} damage.\r\n",
+                            outcome.target_name
+                        )
+                    };
+                    let _ = tx.send(line.into_bytes());
                 }
-                if outcome.target_is_controlled {
-                    if let Some(tx) = registry.sender(outcome.target) {
-                        let line = if is_crit {
-                            format!(
-                                "{} critically {verb_third} you{other_inst} for {damage} damage!\r\n",
-                                outcome.attacker_name
-                            )
-                        } else {
-                            format!(
-                                "{} {verb_third} you{other_inst} for {damage} damage.\r\n",
-                                outcome.attacker_name
-                            )
-                        };
-                        let _ = tx.send(line.into_bytes());
-                        if unconscious {
-                            let mut msg = "You fall unconscious!\r\n".to_string();
-                            let mut room_msg =
-                                format!("{} falls unconscious!\r\n", outcome.target_name);
-                            if let Ok(mut q) = world.query_one::<&Health>(outcome.target) {
-                                if let Some(hp) = q.get() {
-                                    if hp.is_incapacitated() {
-                                        msg = "You are incapacitated and will slowly die, if not aided.\r\n".to_string();
-                                        room_msg = format!("{} is incapacitated and will slowly die, if not aided.\r\n", outcome.target_name);
-                                    } else if hp.is_mortally_wounded() {
-                                        msg = "You are mortally wounded and will slowly die, if not aided.\r\n".to_string();
-                                        room_msg = format!("{} is mortally wounded and will slowly die, if not aided.\r\n", outcome.target_name);
-                                    }
-                                }
+                if outcome.target_is_controlled
+                    && let Some(tx) = registry.sender(outcome.target)
+                {
+                    let line = if is_crit {
+                        format!(
+                            "{} critically {verb_third} you{other_inst} for {damage} damage!\r\n",
+                            outcome.attacker_name
+                        )
+                    } else {
+                        format!(
+                            "{} {verb_third} you{other_inst} for {damage} damage.\r\n",
+                            outcome.attacker_name
+                        )
+                    };
+                    let _ = tx.send(line.into_bytes());
+                    if unconscious {
+                        let mut msg = "You fall unconscious!\r\n".to_string();
+                        let mut room_msg =
+                            format!("{} falls unconscious!\r\n", outcome.target_name);
+                        if let Ok(mut q) = world.query_one::<&Health>(outcome.target)
+                            && let Some(hp) = q.get()
+                        {
+                            if hp.is_incapacitated() {
+                                msg =
+                                    "You are incapacitated and will slowly die, if not aided.\r\n"
+                                        .to_string();
+                                room_msg = format!(
+                                    "{} is incapacitated and will slowly die, if not aided.\r\n",
+                                    outcome.target_name
+                                );
+                            } else if hp.is_mortally_wounded() {
+                                msg = "You are mortally wounded and will slowly die, if not aided.\r\n".to_string();
+                                room_msg = format!(
+                                    "{} is mortally wounded and will slowly die, if not aided.\r\n",
+                                    outcome.target_name
+                                );
                             }
-                            let _ = tx.send(msg.into_bytes());
-
-                            registry.broadcast_to_room_except(
-                                world,
-                                outcome.room,
-                                &room_msg,
-                                &[outcome.target],
-                            );
                         }
+                        let _ = tx.send(msg.into_bytes());
+
+                        registry.broadcast_to_room_except(
+                            world,
+                            outcome.room,
+                            &room_msg,
+                            &[outcome.target],
+                        );
                     }
                 }
                 let bystander_hit = if is_crit {
@@ -217,18 +220,16 @@ pub fn dispatch_combat_outcomes(
                 );
             }
             CombatOutcomeKind::Miss => {
-                if outcome.attacker_is_controlled {
-                    if let Some(tx) = registry.sender(outcome.attacker) {
-                        let _ =
-                            tx.send(format!("You miss {}.\r\n", outcome.target_name).into_bytes());
-                    }
+                if outcome.attacker_is_controlled
+                    && let Some(tx) = registry.sender(outcome.attacker)
+                {
+                    let _ = tx.send(format!("You miss {}.\r\n", outcome.target_name).into_bytes());
                 }
-                if outcome.target_is_controlled {
-                    if let Some(tx) = registry.sender(outcome.target) {
-                        let _ = tx.send(
-                            format!("{} misses you.\r\n", outcome.attacker_name).into_bytes(),
-                        );
-                    }
+                if outcome.target_is_controlled
+                    && let Some(tx) = registry.sender(outcome.target)
+                {
+                    let _ =
+                        tx.send(format!("{} misses you.\r\n", outcome.attacker_name).into_bytes());
                 }
             }
             CombatOutcomeKind::Killed {
@@ -241,58 +242,57 @@ pub fn dispatch_combat_outcomes(
                 switched_original,
                 ..
             } => {
-                if outcome.attacker_is_controlled {
-                    if let Some(tx) = registry.sender(outcome.attacker) {
-                        let line = if is_crit {
-                            format!(
-                                "CRITICAL HIT! You {verb_first} {}{self_inst} for {damage} damage!\r\n",
-                                outcome.target_name
-                            )
-                        } else {
-                            format!(
-                                "You {verb_first} {}{self_inst} for {damage} damage.\r\n",
-                                outcome.target_name
-                            )
-                        };
-                        let _ = tx.send(line.into_bytes());
-                        let kill_line = if outcome.attacker_is_player {
-                            format!(
-                                "You kill {}! You gain {} experience.\r\n",
-                                outcome.target_name, xp_gained
-                            )
-                        } else {
-                            format!("You kill {}!\r\n", outcome.target_name)
-                        };
-                        let _ = tx.send(kill_line.into_bytes());
-                    }
+                if outcome.attacker_is_controlled
+                    && let Some(tx) = registry.sender(outcome.attacker)
+                {
+                    let line = if is_crit {
+                        format!(
+                            "CRITICAL HIT! You {verb_first} {}{self_inst} for {damage} damage!\r\n",
+                            outcome.target_name
+                        )
+                    } else {
+                        format!(
+                            "You {verb_first} {}{self_inst} for {damage} damage.\r\n",
+                            outcome.target_name
+                        )
+                    };
+                    let _ = tx.send(line.into_bytes());
+                    let kill_line = if outcome.attacker_is_player {
+                        format!(
+                            "You kill {}! You gain {} experience.\r\n",
+                            outcome.target_name, xp_gained
+                        )
+                    } else {
+                        format!("You kill {}!\r\n", outcome.target_name)
+                    };
+                    let _ = tx.send(kill_line.into_bytes());
                 }
-                if outcome.target_is_controlled {
-                    if let Some(tx) = registry.sender(outcome.target) {
-                        let line = if is_crit {
-                            format!(
-                                "{} critically {verb_third} you{other_inst} for {damage} damage!\r\n",
-                                outcome.attacker_name
-                            )
-                        } else {
-                            format!(
-                                "{} {verb_third} you{other_inst} for {damage} damage.\r\n",
-                                outcome.attacker_name
-                            )
-                        };
-                        let _ = tx.send(line.into_bytes());
-                        if switched_original.is_some() {
-                            let _ = tx.send(
+                if outcome.target_is_controlled
+                    && let Some(tx) = registry.sender(outcome.target)
+                {
+                    let line = if is_crit {
+                        format!(
+                            "{} critically {verb_third} you{other_inst} for {damage} damage!\r\n",
+                            outcome.attacker_name
+                        )
+                    } else {
+                        format!(
+                            "{} {verb_third} you{other_inst} for {damage} damage.\r\n",
+                            outcome.attacker_name
+                        )
+                    };
+                    let _ = tx.send(line.into_bytes());
+                    if switched_original.is_some() {
+                        let _ = tx.send(
                                 b"Your possessed body has been slain! You return to your original form.\r\n"
                                     .to_vec(),
                             );
-                        } else {
-                            let _ = tx.send(
-                                format!("You have been slain by {}!\r\n", outcome.attacker_name)
-                                    .into_bytes(),
-                            );
-                            let _ =
-                                tx.send(b"Alas, you are dead! You are a ghost now...\r\n".to_vec());
-                        }
+                    } else {
+                        let _ = tx.send(
+                            format!("You have been slain by {}!\r\n", outcome.attacker_name)
+                                .into_bytes(),
+                        );
+                        let _ = tx.send(b"Alas, you are dead! You are a ghost now...\r\n".to_vec());
                     }
                 }
                 if let Some(orig) = switched_original {
@@ -313,18 +313,17 @@ pub fn dispatch_combat_outcomes(
                 );
 
                 // Loot spawning for NPC kills
-                if let Some(corpse_ent) = corpse {
-                    if let Some(ref mob_tmpl_id) = mob_template_id {
-                        if let Some(templates) = crate::get_templates() {
-                            oxide_core::spawn_corpse_loot(
-                                world,
-                                corpse_ent,
-                                mob_tmpl_id,
-                                mob_level,
-                                &templates,
-                            );
-                        }
-                    }
+                if let Some(corpse_ent) = corpse
+                    && let Some(ref mob_tmpl_id) = mob_template_id
+                    && let Some(templates) = crate::get_templates()
+                {
+                    oxide_core::spawn_corpse_loot(
+                        world,
+                        corpse_ent,
+                        mob_tmpl_id,
+                        mob_level,
+                        &templates,
+                    );
                 }
             }
             CombatOutcomeKind::FleeSuccess {
@@ -332,26 +331,25 @@ pub fn dispatch_combat_outcomes(
                 moved,
                 direction,
             } => {
-                if outcome.attacker_is_controlled {
-                    if let Some(tx) = registry.sender(outcome.attacker) {
-                        if moved {
-                            let _ = tx.send("You flee from combat!\r\n".to_string().into_bytes());
-                        } else {
-                            let _ = tx.send(
-                                "You flee from combat, but there is nowhere to go!\r\n"
-                                    .to_string()
-                                    .into_bytes(),
-                            );
-                        }
-                    }
-                }
-                if outcome.target_is_controlled {
-                    if let Some(tx) = registry.sender(outcome.target) {
+                if outcome.attacker_is_controlled
+                    && let Some(tx) = registry.sender(outcome.attacker)
+                {
+                    if moved {
+                        let _ = tx.send("You flee from combat!\r\n".to_string().into_bytes());
+                    } else {
                         let _ = tx.send(
-                            format!("{} flees from combat!\r\n", outcome.attacker_name)
+                            "You flee from combat, but there is nowhere to go!\r\n"
+                                .to_string()
                                 .into_bytes(),
                         );
                     }
+                }
+                if outcome.target_is_controlled
+                    && let Some(tx) = registry.sender(outcome.target)
+                {
+                    let _ = tx.send(
+                        format!("{} flees from combat!\r\n", outcome.attacker_name).into_bytes(),
+                    );
                 }
                 if moved {
                     let leave_msg = match direction {
@@ -378,20 +376,20 @@ pub fn dispatch_combat_outcomes(
                 }
             }
             CombatOutcomeKind::FleeFail { attempts } => {
-                if outcome.attacker_is_controlled {
-                    if let Some(tx) = registry.sender(outcome.attacker) {
-                        let _ = tx.send(
-                            format!("You failed to flee! (Attempt {})\r\n", attempts).into_bytes(),
-                        );
-                    }
+                if outcome.attacker_is_controlled
+                    && let Some(tx) = registry.sender(outcome.attacker)
+                {
+                    let _ = tx.send(
+                        format!("You failed to flee! (Attempt {})\r\n", attempts).into_bytes(),
+                    );
                 }
-                if outcome.target_is_controlled {
-                    if let Some(tx) = registry.sender(outcome.target) {
-                        let _ = tx.send(
-                            format!("{} attempts to flee, but fails!\r\n", outcome.attacker_name)
-                                .into_bytes(),
-                        );
-                    }
+                if outcome.target_is_controlled
+                    && let Some(tx) = registry.sender(outcome.target)
+                {
+                    let _ = tx.send(
+                        format!("{} attempts to flee, but fails!\r\n", outcome.attacker_name)
+                            .into_bytes(),
+                    );
                 }
                 registry.broadcast_to_room_except(
                     world,
@@ -411,8 +409,8 @@ mod tests {
         FactionDef, MobTemplate, QuestDef, QuestObjective, QuestRewards, TemplateRegistry,
     };
     use oxide_core::{
-        accept_quest, handle_group_accept, handle_group_invite, DamageType, DbId, Experience,
-        FactionStanding, Health, Level, Name, Player, PlayerState, Position, QuestLog,
+        DamageType, DbId, Experience, FactionStanding, Health, Level, Name, Player, PlayerState,
+        Position, QuestLog, accept_quest, handle_group_accept, handle_group_invite,
     };
     use std::collections::HashMap;
 

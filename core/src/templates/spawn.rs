@@ -118,16 +118,16 @@ impl MobTemplate {
                 .and_then(|r| r.unarmed_attack.as_ref())
                 .map(crate::components::UnarmedAttack::from_def)
                 .unwrap_or_default();
-            if let Some(ref damage) = self.damage {
-                if let Ok(weapon_dice) = damage.parse::<crate::dice::DiceRoll>() {
-                    base.damage_dice = weapon_dice;
-                    base.speed = 2.5;
-                }
+            if let Some(ref damage) = self.damage
+                && let Ok(weapon_dice) = damage.parse::<crate::dice::DiceRoll>()
+            {
+                base.damage_dice = weapon_dice;
+                base.speed = 2.5;
             }
-            if let Some(ref damage_type) = self.damage_type {
-                if let Ok(dt) = crate::components::DamageType::from_str(damage_type) {
-                    base.damage_type = dt;
-                }
+            if let Some(ref damage_type) = self.damage_type
+                && let Ok(dt) = crate::components::DamageType::from_str(damage_type)
+            {
+                base.damage_type = dt;
             }
             base
         };
@@ -146,12 +146,11 @@ impl MobTemplate {
                         })
                     });
 
-                if let Some(slot) = slot {
-                    if let Ok(mut q) = world.query_one::<&mut crate::components::Equipment>(npc) {
-                        if let Some(eq) = q.get() {
-                            eq.equip(slot, item);
-                        }
-                    }
+                if let Some(slot) = slot
+                    && let Ok(mut q) = world.query_one::<&mut crate::components::Equipment>(npc)
+                    && let Some(eq) = q.get()
+                {
+                    eq.equip(slot, item);
                 }
             }
         }
@@ -193,31 +192,30 @@ impl super::defs::ItemTemplate {
             );
         }
 
-        if let Some(weapon_def) = &self.weapon {
-            if let Ok(weapon_dice) = weapon_def.damage.0.parse::<crate::dice::DiceRoll>() {
-                if let Ok(dt) = crate::components::DamageType::from_str(&weapon_def.damage_type) {
-                    let range = match weapon_def.range.to_lowercase().as_str() {
-                        "ranged" => crate::components::WeaponRange::Ranged,
-                        "reach" => crate::components::WeaponRange::Reach,
-                        "thrown" => crate::components::WeaponRange::Thrown,
-                        _ => crate::components::WeaponRange::Melee,
-                    };
-                    let hands = match weapon_def.hands.to_lowercase().as_str() {
-                        "twohand" | "twohanded" | "two_hand" | "two_handed" => {
-                            crate::components::WeaponHands::TwoHand
-                        }
-                        _ => crate::components::WeaponHands::OneHand,
-                    };
-                    let weapon = crate::components::Weapon {
-                        damage_dice: weapon_dice,
-                        damage_type: dt,
-                        speed: weapon_def.speed,
-                        range,
-                        hands,
-                    };
-                    let _ = world.insert(item, (weapon,));
+        if let Some(weapon_def) = &self.weapon
+            && let Ok(weapon_dice) = weapon_def.damage.0.parse::<crate::dice::DiceRoll>()
+            && let Ok(dt) = crate::components::DamageType::from_str(&weapon_def.damage_type)
+        {
+            let range = match weapon_def.range.to_lowercase().as_str() {
+                "ranged" => crate::components::WeaponRange::Ranged,
+                "reach" => crate::components::WeaponRange::Reach,
+                "thrown" => crate::components::WeaponRange::Thrown,
+                _ => crate::components::WeaponRange::Melee,
+            };
+            let hands = match weapon_def.hands.to_lowercase().as_str() {
+                "twohand" | "twohanded" | "two_hand" | "two_handed" => {
+                    crate::components::WeaponHands::TwoHand
                 }
-            }
+                _ => crate::components::WeaponHands::OneHand,
+            };
+            let weapon = crate::components::Weapon {
+                damage_dice: weapon_dice,
+                damage_type: dt,
+                speed: weapon_def.speed,
+                range,
+                hands,
+            };
+            let _ = world.insert(item, (weapon,));
         }
 
         if let Some(ref set) = self.set {
@@ -335,11 +333,11 @@ pub fn spawn_class_starting_items(
             continue;
         };
         let item_ent = item_tpl.spawn(world);
-        if let Ok(mut q) = world.query_one::<&mut crate::components::Inventory>(target) {
-            if let Some(inv) = q.get() {
-                inv.0.push(item_ent);
-                granted.push(item_tpl.name.clone());
-            }
+        if let Ok(mut q) = world.query_one::<&mut crate::components::Inventory>(target)
+            && let Some(inv) = q.get()
+        {
+            inv.0.push(item_ent);
+            granted.push(item_tpl.name.clone());
         }
     }
     if !granted.is_empty() {

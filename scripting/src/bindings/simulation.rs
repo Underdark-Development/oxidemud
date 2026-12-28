@@ -1,6 +1,6 @@
 use crate::context::{
-    current_script_context, get_test_var, set_test_var, update_current_script_context,
-    CURRENT_TEST_VARS,
+    CURRENT_TEST_VARS, current_script_context, get_test_var, set_test_var,
+    update_current_script_context,
 };
 use oxide_core::{Entity, HitContext};
 use rhai::{Engine, NativeCallContext};

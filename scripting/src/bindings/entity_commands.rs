@@ -124,11 +124,11 @@ pub fn register(engine: &mut Engine) {
         "register_entity_command",
         |entity: Entity, command_name: String, script: String, help_text: String| {
             with_current_world(|w| {
-                if let Ok(mut q) = w.query_one::<&mut oxide_core::EntityCommands>(entity) {
-                    if let Some(ec) = q.get() {
-                        ec.add(command_name, script, help_text);
-                        return;
-                    }
+                if let Ok(mut q) = w.query_one::<&mut oxide_core::EntityCommands>(entity)
+                    && let Some(ec) = q.get()
+                {
+                    ec.add(command_name, script, help_text);
+                    return;
                 }
                 let mut ec = oxide_core::EntityCommands::new();
                 ec.add(command_name, script, help_text);

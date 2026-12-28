@@ -49,34 +49,34 @@ pub fn run_ai_pulse(world: &mut World) {
         // Gating NPC actions based on active PlayerState (resting, sleeping, stunned, casting)
         let mut should_stand = false;
         let mut skip_pulse = false;
-        if let Ok(mut q_state) = world.query_one::<&PlayerState>(entity) {
-            if let Some(state) = q_state.get() {
-                match state {
-                    PlayerState::Dead
-                    | PlayerState::Stunned { .. }
-                    | PlayerState::Resting(crate::RestState::Sleeping)
-                    | PlayerState::Resting(crate::RestState::Unconscious)
-                    | PlayerState::Resting(crate::RestState::Dead) => {
-                        skip_pulse = true;
-                    }
-                    PlayerState::Casting { .. } => {
-                        skip_pulse = true;
-                    }
-                    PlayerState::Resting(crate::RestState::Sitting)
-                    | PlayerState::Resting(crate::RestState::Resting) => {
-                        let in_combat = world
-                            .query_one::<&crate::CombatState>(entity)
-                            .ok()
-                            .and_then(|mut q| q.get().cloned())
-                            .is_some_and(|cs| cs.is_in_combat());
-                        if in_combat {
-                            should_stand = true;
-                        } else {
-                            skip_pulse = true;
-                        }
-                    }
-                    PlayerState::Resting(crate::RestState::Standing) => {}
+        if let Ok(mut q_state) = world.query_one::<&PlayerState>(entity)
+            && let Some(state) = q_state.get()
+        {
+            match state {
+                PlayerState::Dead
+                | PlayerState::Stunned { .. }
+                | PlayerState::Resting(crate::RestState::Sleeping)
+                | PlayerState::Resting(crate::RestState::Unconscious)
+                | PlayerState::Resting(crate::RestState::Dead) => {
+                    skip_pulse = true;
                 }
+                PlayerState::Casting { .. } => {
+                    skip_pulse = true;
+                }
+                PlayerState::Resting(crate::RestState::Sitting)
+                | PlayerState::Resting(crate::RestState::Resting) => {
+                    let in_combat = world
+                        .query_one::<&crate::CombatState>(entity)
+                        .ok()
+                        .and_then(|mut q| q.get().cloned())
+                        .is_some_and(|cs| cs.is_in_combat());
+                    if in_combat {
+                        should_stand = true;
+                    } else {
+                        skip_pulse = true;
+                    }
+                }
+                PlayerState::Resting(crate::RestState::Standing) => {}
             }
         }
 
@@ -97,15 +97,12 @@ pub fn run_ai_pulse(world: &mut World) {
             .query_one::<&Npc>(entity)
             .ok()
             .and_then(|mut q| q.get().cloned())
+            && let Some(ref script_path) = npc.script
+            && let Some(bridge) = crate::scripting::get_scripting_bridge()
+            && bridge.execute_mob_ai(script_path, entity, world).is_ok()
         {
-            if let Some(ref script_path) = npc.script {
-                if let Some(bridge) = crate::scripting::get_scripting_bridge() {
-                    if bridge.execute_mob_ai(script_path, entity, world).is_ok() {
-                        // If the script successfully executed, it takes over this pulse.
-                        continue;
-                    }
-                }
-            }
+            // If the script successfully executed, it takes over this pulse.
+            continue;
         }
 
         let state = match world
@@ -176,20 +173,20 @@ fn tick_ai(
     // In combat — handle combat-specific logic
     if combat_state.is_in_combat() {
         // Check flee threshold when engaged (capped at 3 attempts per engagement)
-        if matches!(combat_state, CombatState::Engaged { .. }) && npc.flee_attempts < 3 {
-            if let Some(health) = world
+        if matches!(combat_state, CombatState::Engaged { .. })
+            && npc.flee_attempts < 3
+            && let Some(health) = world
                 .query_one::<&Health>(entity)
                 .ok()
                 .and_then(|mut q| q.get().cloned())
-            {
-                if health.max > 0 && (health.current as f32 / health.max as f32) < 0.25 {
-                    npc.flee_attempts = npc.flee_attempts.saturating_add(1);
-                    try_flee(world, entity);
-                    return AiState::Flee {
-                        attempts: npc.flee_attempts,
-                    };
-                }
-            }
+            && health.max > 0
+            && (health.current as f32 / health.max as f32) < 0.25
+        {
+            npc.flee_attempts = npc.flee_attempts.saturating_add(1);
+            try_flee(world, entity);
+            return AiState::Flee {
+                attempts: npc.flee_attempts,
+            };
         }
         return state;
     }
@@ -584,30 +581,29 @@ fn check_aggro(world: &mut World, entity: Entity, npc: &Npc) -> bool {
             .ok()
             .and_then(|mut q| q.get().cloned());
 
-        if let Some(fac) = faction_member {
-            if world
+        if let Some(fac) = faction_member
+            && world
                 .query_one::<&crate::Player>(target)
                 .is_ok_and(|mut q| q.get().is_some())
-            {
-                let standing = world
-                    .query_one::<&crate::components::FactionStanding>(target)
-                    .ok()
-                    .and_then(|mut q| q.get().map(|fs| fs.standing(&fac.faction_id)))
-                    .unwrap_or(0);
-                if standing < fac.aggro_below {
-                    let stance = crate::systems::stance::get_active_stance(world, entity);
-                    crate::systems::combat::transition_combat_state(
-                        world,
-                        entity,
-                        CombatState::Engaged {
-                            target,
-                            round_started: std::time::Instant::now(),
-                            stance,
-                        },
-                    );
-                    emit_aggro_messages(world, entity, target, room);
-                    return true;
-                }
+        {
+            let standing = world
+                .query_one::<&crate::components::FactionStanding>(target)
+                .ok()
+                .and_then(|mut q| q.get().map(|fs| fs.standing(&fac.faction_id)))
+                .unwrap_or(0);
+            if standing < fac.aggro_below {
+                let stance = crate::systems::stance::get_active_stance(world, entity);
+                crate::systems::combat::transition_combat_state(
+                    world,
+                    entity,
+                    CombatState::Engaged {
+                        target,
+                        round_started: std::time::Instant::now(),
+                        stance,
+                    },
+                );
+                emit_aggro_messages(world, entity, target, room);
+                return true;
             }
         }
 

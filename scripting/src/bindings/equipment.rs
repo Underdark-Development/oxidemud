@@ -61,18 +61,15 @@ pub fn register(engine: &mut Engine) {
                 } else {
                     false
                 };
-                if !added_inv {
-                    if let Some(room) = w
+                if !added_inv
+                    && let Some(room) = w
                         .query_one::<&oxide_core::Position>(target)
                         .ok()
                         .and_then(|mut q| q.get().map(|p| p.room))
-                    {
-                        if let Ok(mut q) = w.query_one::<&mut oxide_core::FloorItems>(room) {
-                            if let Some(floor) = q.get() {
-                                floor.0.push(item);
-                            }
-                        }
-                    }
+                    && let Ok(mut q) = w.query_one::<&mut oxide_core::FloorItems>(room)
+                    && let Some(floor) = q.get()
+                {
+                    floor.0.push(item);
                 }
                 let _ = w.insert(target, (oxide_core::Dirty,));
                 Dynamic::from(item)

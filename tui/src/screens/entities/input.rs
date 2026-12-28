@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use super::super::{
-    entity_inspector::EntityInspectorScreen, has_action_modifier, Screen, ScreenAction,
+    Screen, ScreenAction, entity_inspector::EntityInspectorScreen, has_action_modifier,
 };
 use super::crud::{
     clean_remote_path, construct_fallback_path, find_room_area, normalize_category,
@@ -60,31 +60,30 @@ impl EntitiesScreen {
                 if let Some(data) = self.tree.selected_data() {
                     if !data.id.is_empty() && !is_folder_category(&data.category) {
                         self.open_detail(data.category.clone(), data.id.clone());
-                    } else if let Some(idx) = self.tree.selected {
-                        if let Some((_, node)) = self.tree.flatten().get(idx) {
-                            if !node.is_leaf() {
-                                self.tree.toggle_selected();
-                            }
-                        }
+                    } else if let Some(idx) = self.tree.selected
+                        && let Some((_, node)) = self.tree.flatten().get(idx)
+                        && !node.is_leaf()
+                    {
+                        self.tree.toggle_selected();
                     }
                 }
             }
             KeyCode::Right => {
-                if let Some(idx) = self.tree.selected {
-                    if let Some((_, node)) = self.tree.flatten().get(idx) {
-                        if !node.is_leaf() && node.collapsed {
-                            self.tree.toggle_selected();
-                        }
-                    }
+                if let Some(idx) = self.tree.selected
+                    && let Some((_, node)) = self.tree.flatten().get(idx)
+                    && !node.is_leaf()
+                    && node.collapsed
+                {
+                    self.tree.toggle_selected();
                 }
             }
             KeyCode::Left => {
-                if let Some(idx) = self.tree.selected {
-                    if let Some((_, node)) = self.tree.flatten().get(idx) {
-                        if !node.is_leaf() && !node.collapsed {
-                            self.tree.toggle_selected();
-                        }
-                    }
+                if let Some(idx) = self.tree.selected
+                    && let Some((_, node)) = self.tree.flatten().get(idx)
+                    && !node.is_leaf()
+                    && !node.collapsed
+                {
+                    self.tree.toggle_selected();
                 }
             }
             KeyCode::Char('n') if key.modifiers == KeyModifiers::CONTROL => {
@@ -158,10 +157,11 @@ impl EntitiesScreen {
     fn dispatch_context_action(&mut self, action: &str) {
         match action {
             "open" => {
-                if let Some(data) = self.tree.selected_data().cloned() {
-                    if !data.id.is_empty() && !is_folder_category(&data.category) {
-                        self.open_detail(data.category, data.id);
-                    }
+                if let Some(data) = self.tree.selected_data().cloned()
+                    && !data.id.is_empty()
+                    && !is_folder_category(&data.category)
+                {
+                    self.open_detail(data.category, data.id);
                 }
             }
             "duplicate" => {
@@ -185,20 +185,22 @@ impl EntitiesScreen {
                 let row_in_tree = mouse.row.saturating_sub(area.y) as usize;
                 let idx = row_in_tree.saturating_add(self.tree.scroll.offset);
                 if idx < self.tree.flatten().len() {
-                    if let Some((t, last_idx)) = self.last_click {
-                        if last_idx == idx && t.elapsed() < Duration::from_millis(400) {
-                            self.last_click = None;
-                            self.tree.selected = Some(idx);
-                            self.tree.toggle_selected();
-                            return;
-                        }
+                    if let Some((t, last_idx)) = self.last_click
+                        && last_idx == idx
+                        && t.elapsed() < Duration::from_millis(400)
+                    {
+                        self.last_click = None;
+                        self.tree.selected = Some(idx);
+                        self.tree.toggle_selected();
+                        return;
                     }
                     self.last_click = Some((Instant::now(), idx));
                     self.tree.selected = Some(idx);
-                    if let Some(data) = self.tree.selected_data() {
-                        if !data.id.is_empty() && !is_folder_category(&data.category) {
-                            self.open_detail(data.category.clone(), data.id.clone());
-                        }
+                    if let Some(data) = self.tree.selected_data()
+                        && !data.id.is_empty()
+                        && !is_folder_category(&data.category)
+                    {
+                        self.open_detail(data.category.clone(), data.id.clone());
                     }
                 }
             }
@@ -329,24 +331,24 @@ impl EntitiesScreen {
         }
 
         if key.code == KeyCode::Esc {
-            if let Some(ref mut detail) = self.detail {
-                if detail.is_editing() {
-                    detail.handle_key(key);
-                    return true;
-                }
+            if let Some(ref mut detail) = self.detail
+                && detail.is_editing()
+            {
+                detail.handle_key(key);
+                return true;
             }
-            if let Some(mut detail) = self.detail.take() {
-                if detail.dirty {
-                    detail.apply_changes(&mut self.working_registry);
-                    if crate::screens::entity_inspector::is_raw_content_category(&detail.category) {
-                        self.unsaved_raw_files.insert(
-                            detail.category.clone(),
-                            detail.raw_editor.to_string_content(),
-                        );
-                    }
-                    self.unsaved
-                        .insert((detail.category.clone(), detail.template_id.clone()));
+            if let Some(mut detail) = self.detail.take()
+                && detail.dirty
+            {
+                detail.apply_changes(&mut self.working_registry);
+                if crate::screens::entity_inspector::is_raw_content_category(&detail.category) {
+                    self.unsaved_raw_files.insert(
+                        detail.category.clone(),
+                        detail.raw_editor.to_string_content(),
+                    );
                 }
+                self.unsaved
+                    .insert((detail.category.clone(), detail.template_id.clone()));
             }
             self.focus = Focus::Tree;
             self.rebuild_tree();
@@ -602,10 +604,10 @@ impl EntitiesScreen {
                 Ok(true)
             }
             CommandAction::SaveEntity => {
-                if let Some(ref mut detail) = self.detail {
-                    if detail.is_editing() {
-                        detail.commit_edit();
-                    }
+                if let Some(ref mut detail) = self.detail
+                    && detail.is_editing()
+                {
+                    detail.commit_edit();
                 }
                 let detail_open = self.detail.is_some();
                 if !detail_open {
@@ -682,15 +684,14 @@ impl EntitiesScreen {
                     } else {
                         id.clone()
                     };
-                    if !self.file_map.contains_key(&cat)
-                        || !self.file_map[&cat].contains_key(&lookup_key)
+                    if (!self.file_map.contains_key(&cat)
+                        || !self.file_map[&cat].contains_key(&lookup_key))
+                        && let Ok(path) = inspector.resolve_save_path()
                     {
-                        if let Ok(path) = inspector.resolve_save_path() {
-                            self.file_map
-                                .entry(cat.clone())
-                                .or_default()
-                                .insert(lookup_key, path);
-                        }
+                        self.file_map
+                            .entry(cat.clone())
+                            .or_default()
+                            .insert(lookup_key, path);
                     }
                     self.unsaved.remove(&(cat.clone(), id));
                     self.unsaved_raw_files.remove(&cat);
@@ -808,19 +809,19 @@ impl EntitiesScreen {
                     self.unsaved.remove(&(cat.clone(), old_id.clone()));
                     self.draft_data.remove(&(cat.clone(), old_id.clone()));
                     self.drafts_dirty = true;
-                    if let Ok(new_path) = detail.resolve_save_path() {
-                        if let Some(cat_map) = self.file_map.get_mut(&cat) {
-                            let (old_lookup, new_lookup) = if cat == "rooms" {
-                                let area_id = find_room_area(&self.registry, &new_id)
-                                    .or_else(|| find_room_area(&self.working_registry, &new_id))
-                                    .unwrap_or("");
-                                (format!("{area_id}:{old_id}"), format!("{area_id}:{new_id}"))
-                            } else {
-                                (old_id.clone(), new_id.clone())
-                            };
-                            cat_map.remove(&old_lookup);
-                            cat_map.insert(new_lookup, new_path);
-                        }
+                    if let Ok(new_path) = detail.resolve_save_path()
+                        && let Some(cat_map) = self.file_map.get_mut(&cat)
+                    {
+                        let (old_lookup, new_lookup) = if cat == "rooms" {
+                            let area_id = find_room_area(&self.registry, &new_id)
+                                .or_else(|| find_room_area(&self.working_registry, &new_id))
+                                .unwrap_or("");
+                            (format!("{area_id}:{old_id}"), format!("{area_id}:{new_id}"))
+                        } else {
+                            (old_id.clone(), new_id.clone())
+                        };
+                        cat_map.remove(&old_lookup);
+                        cat_map.insert(new_lookup, new_path);
                     }
                 }
 
@@ -854,10 +855,10 @@ impl EntitiesScreen {
                 Ok(true)
             }
             CommandAction::EditEntity => {
-                if let Some(data) = self.tree.selected_data().cloned() {
-                    if !data.id.is_empty() {
-                        self.open_detail(data.category.clone(), data.id.clone());
-                    }
+                if let Some(data) = self.tree.selected_data().cloned()
+                    && !data.id.is_empty()
+                {
+                    self.open_detail(data.category.clone(), data.id.clone());
                 }
                 Ok(true)
             }
@@ -1003,10 +1004,10 @@ impl EntitiesScreen {
                 Ok(true)
             }
             CommandAction::SaveAllEntities => {
-                if let Some(ref mut detail) = self.detail {
-                    if detail.is_editing() {
-                        detail.commit_edit();
-                    }
+                if let Some(ref mut detail) = self.detail
+                    && detail.is_editing()
+                {
+                    detail.commit_edit();
                 }
                 self.sync_detail_changes();
 
@@ -1109,15 +1110,14 @@ impl EntitiesScreen {
                             } else {
                                 id.clone()
                             };
-                            if !self.file_map.contains_key(cat)
-                                || !self.file_map[cat].contains_key(&lookup_key)
+                            if (!self.file_map.contains_key(cat)
+                                || !self.file_map[cat].contains_key(&lookup_key))
+                                && let Ok(path) = inspector.resolve_save_path()
                             {
-                                if let Ok(path) = inspector.resolve_save_path() {
-                                    self.file_map
-                                        .entry(cat.clone())
-                                        .or_default()
-                                        .insert(lookup_key, path);
-                                }
+                                self.file_map
+                                    .entry(cat.clone())
+                                    .or_default()
+                                    .insert(lookup_key, path);
                             }
                         }
                         Err(e) => {

@@ -489,34 +489,25 @@ pub fn prune_old_logs(retention_days: u32, log_dir: &Path) {
 
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.is_file() {
-            if let Some(filename) = path.file_name().and_then(|f| f.to_str()) {
-                if (filename.starts_with("oxide_server_log_") || filename.starts_with("oxidemud_"))
-                    && filename.ends_with(".log")
-                {
-                    if let Ok(metadata) = entry.metadata() {
-                        if let Ok(modified) = metadata.modified() {
-                            if let Ok(age) = now.duration_since(modified) {
-                                if age >= max_age {
-                                    match std::fs::remove_file(&path) {
-                                        Ok(()) => {
-                                            tracing::info!(
-                                                "Pruned expired server log: {}",
-                                                path.display()
-                                            );
-                                        }
-                                        Err(e) => {
-                                            tracing::warn!(
-                                                path = %path.display(),
-                                                error = %e,
-                                                "Failed to prune expired server log"
-                                            );
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+        if path.is_file()
+            && let Some(filename) = path.file_name().and_then(|f| f.to_str())
+            && (filename.starts_with("oxide_server_log_") || filename.starts_with("oxidemud_"))
+            && filename.ends_with(".log")
+            && let Ok(metadata) = entry.metadata()
+            && let Ok(modified) = metadata.modified()
+            && let Ok(age) = now.duration_since(modified)
+            && age >= max_age
+        {
+            match std::fs::remove_file(&path) {
+                Ok(()) => {
+                    tracing::info!("Pruned expired server log: {}", path.display());
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        path = %path.display(),
+                        error = %e,
+                        "Failed to prune expired server log"
+                    );
                 }
             }
         }
@@ -600,17 +591,21 @@ max_clients = 64
         )
         .unwrap();
         let validation = validate_file(&path).expect("unknown key should still validate");
-        assert!(validation
-            .warnings
-            .iter()
-            .any(|w| w.contains("extra_bogus")));
+        assert!(
+            validation
+                .warnings
+                .iter()
+                .any(|w| w.contains("extra_bogus"))
+        );
 
         std::fs::write(&path, "server_name = \"Legacy\"\nmax_clients = 32\n").unwrap();
         let legacy_val = validate_file(&path).expect("legacy keys should warn, not fail");
-        assert!(legacy_val
-            .warnings
-            .iter()
-            .any(|w| w.contains("deprecated key `server_name`")));
+        assert!(
+            legacy_val
+                .warnings
+                .iter()
+                .any(|w| w.contains("deprecated key `server_name`"))
+        );
 
         std::fs::write(
             &path,

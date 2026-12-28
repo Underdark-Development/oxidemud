@@ -1,5 +1,5 @@
 pub use oxide_core::content::{
-    load_registry as load_templates, load_registry_from_memory, room_path, FileMap,
+    FileMap, load_registry as load_templates, load_registry_from_memory, room_path,
 };
 
 /// Formats an entity reference for display: returns just `category` when the

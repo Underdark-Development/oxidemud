@@ -1,10 +1,10 @@
 use axum::{
+    Router,
     extract::{ConnectInfo, DefaultBodyLimit, Request},
     http::{HeaderMap, StatusCode},
     middleware::{self, Next},
     response::Response,
     routing::{get, post},
-    Router,
 };
 use std::net::SocketAddr;
 use tokio::sync::watch;
@@ -49,13 +49,13 @@ use rest::{
 use sim_rpc::{MAX_CONCURRENT_SIMS, SIM_SEMAPHORE};
 #[cfg(test)]
 use ws_rpc::{
-    build_parse_error_response, handle_request, ERR_CONFIRM_REQUIRED, ERR_FORBIDDEN,
-    ERR_METHOD_NOT_FOUND, ERR_PARSE,
+    ERR_CONFIRM_REQUIRED, ERR_FORBIDDEN, ERR_METHOD_NOT_FOUND, ERR_PARSE,
+    build_parse_error_response, handle_request,
 };
 use ws_rpc::{
-    require_admin, rpc_error, ws_rpc_handler, ERR_CONTENT_NOT_CONFIGURED, ERR_CONTENT_VALIDATION,
-    ERR_INTERNAL, ERR_INVALID_PARAMS, ERR_SIM_BUSY, MAX_CONTENT_BYTES, MAX_PATH_DEPTH,
-    MAX_PATH_LEN,
+    ERR_CONTENT_NOT_CONFIGURED, ERR_CONTENT_VALIDATION, ERR_INTERNAL, ERR_INVALID_PARAMS,
+    ERR_SIM_BUSY, MAX_CONTENT_BYTES, MAX_PATH_DEPTH, MAX_PATH_LEN, require_admin, rpc_error,
+    ws_rpc_handler,
 };
 use ws_spade::ws_spade_handler;
 

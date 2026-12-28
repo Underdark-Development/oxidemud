@@ -250,14 +250,14 @@ pub fn load_registry_from_memory(files: &[(String, String)]) -> ContentLoad {
                         message: e,
                     }),
                 }
-            } else if parts.len() >= 4 && parts[parts.len() - 2] == "rooms" {
-                if let Some(area_sub) = norm_path
+            } else if parts.len() >= 4
+                && parts[parts.len() - 2] == "rooms"
+                && let Some(area_sub) = norm_path
                     .strip_prefix("areas/")
                     .and_then(|s| s.rsplit_once("/rooms/").map(|(a, _)| a))
-                {
-                    let dotted_area = area_sub.split("/areas/").collect::<Vec<_>>().join(".");
-                    pending_rooms.push((dotted_area, rel_path.as_str(), content.as_str()));
-                }
+            {
+                let dotted_area = area_sub.split("/areas/").collect::<Vec<_>>().join(".");
+                pending_rooms.push((dotted_area, rel_path.as_str(), content.as_str()));
             }
         } else {
             let cat = first;
@@ -706,42 +706,42 @@ fn load_areas_recursive(
 
                     // Load rooms from <dir>/<area_id>/rooms/*.toml
                     let rooms_dir = path.join("rooms");
-                    if rooms_dir.exists() {
-                        if let Ok(room_entries) = fs::read_dir(&rooms_dir) {
-                            for room_entry in room_entries.flatten() {
-                                let room_path = room_entry.path();
-                                if room_path.extension().is_some_and(|ext| ext == "toml") {
-                                    match fs::read_to_string(&room_path) {
-                                        Ok(room_content) => {
-                                            match crate::content_version::parse_versioned_toml::<
-                                                RoomTemplate,
-                                            >(
-                                                "rooms", &room_content
-                                            ) {
-                                                Ok(room) => {
-                                                    let room_id = room.id.clone();
-                                                    if !room_id.is_empty() {
-                                                        area.rooms.insert(room_id.clone(), room);
-                                                        // Use composite key to avoid collisions
-                                                        room_path_map.insert(
-                                                            format!("{area_id}:{room_id}"),
-                                                            room_path,
-                                                        );
-                                                    }
+                    if rooms_dir.exists()
+                        && let Ok(room_entries) = fs::read_dir(&rooms_dir)
+                    {
+                        for room_entry in room_entries.flatten() {
+                            let room_path = room_entry.path();
+                            if room_path.extension().is_some_and(|ext| ext == "toml") {
+                                match fs::read_to_string(&room_path) {
+                                    Ok(room_content) => {
+                                        match crate::content_version::parse_versioned_toml::<
+                                            RoomTemplate,
+                                        >(
+                                            "rooms", &room_content
+                                        ) {
+                                            Ok(room) => {
+                                                let room_id = room.id.clone();
+                                                if !room_id.is_empty() {
+                                                    area.rooms.insert(room_id.clone(), room);
+                                                    // Use composite key to avoid collisions
+                                                    room_path_map.insert(
+                                                        format!("{area_id}:{room_id}"),
+                                                        room_path,
+                                                    );
                                                 }
-                                                Err(e) => errors.push(ContentLoadError {
-                                                    category: "rooms".to_string(),
-                                                    path: room_path.clone(),
-                                                    message: e,
-                                                }),
                                             }
+                                            Err(e) => errors.push(ContentLoadError {
+                                                category: "rooms".to_string(),
+                                                path: room_path.clone(),
+                                                message: e,
+                                            }),
                                         }
-                                        Err(e) => errors.push(ContentLoadError {
-                                            category: "rooms".to_string(),
-                                            path: room_path.clone(),
-                                            message: format!("read error: {e}"),
-                                        }),
                                     }
+                                    Err(e) => errors.push(ContentLoadError {
+                                        category: "rooms".to_string(),
+                                        path: room_path.clone(),
+                                        message: format!("read error: {e}"),
+                                    }),
                                 }
                             }
                         }
@@ -877,10 +877,11 @@ pub fn assert_within_content_dir(content_dir: &Path, resolved_path: &Path) -> Re
                         resolved_path.display()
                     ));
                 }
-                if !missing && accumulated.exists() {
-                    if let Ok(canon) = accumulated.canonicalize() {
-                        accumulated = canon;
-                    }
+                if !missing
+                    && accumulated.exists()
+                    && let Ok(canon) = accumulated.canonicalize()
+                {
+                    accumulated = canon;
                 }
             }
             std::path::Component::CurDir => {}
@@ -904,10 +905,10 @@ pub fn assert_within_content_dir(content_dir: &Path, resolved_path: &Path) -> Re
                                     ));
                                 }
                                 accumulated = canon;
-                            } else if meta.is_dir() {
-                                if let Ok(canon) = accumulated.canonicalize() {
-                                    accumulated = canon;
-                                }
+                            } else if meta.is_dir()
+                                && let Ok(canon) = accumulated.canonicalize()
+                            {
+                                accumulated = canon;
                             }
                         }
                         Err(_) => {

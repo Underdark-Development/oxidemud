@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::Instant;
 
-use super::{entity_inspector::EntityInspectorScreen, EntityContext, Screen};
+use super::{EntityContext, Screen, entity_inspector::EntityInspectorScreen};
 use crate::components::{Button, CommandAction, ContextMenu, Modal, ScrollState, Tree};
 use crate::content::{self, FileMap};
 use crate::theme;
@@ -293,13 +293,13 @@ impl Screen for EntitiesScreen {
         {
             cmds.push(("Save".to_string(), CommandAction::SaveEntity));
         }
-        if let Some(detail) = &self.detail {
-            if let Some((_field, script_path)) = detail.get_first_script() {
-                cmds.push((
-                    "Open Script".to_string(),
-                    CommandAction::OpenScript(Some(script_path.to_string_lossy().to_string())),
-                ));
-            }
+        if let Some(detail) = &self.detail
+            && let Some((_field, script_path)) = detail.get_first_script()
+        {
+            cmds.push((
+                "Open Script".to_string(),
+                CommandAction::OpenScript(Some(script_path.to_string_lossy().to_string())),
+            ));
         }
         cmds.push(("Duplicate".to_string(), CommandAction::DuplicateEntity));
         cmds

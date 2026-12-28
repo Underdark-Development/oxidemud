@@ -106,8 +106,8 @@ pub fn handle_faction_kill(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::templates::{FactionDef, FactionRank, MobTemplate};
     use crate::FactionStanding;
+    use crate::templates::{FactionDef, FactionRank, MobTemplate};
     use std::collections::HashMap;
 
     fn create_test_registry() -> TemplateRegistry {

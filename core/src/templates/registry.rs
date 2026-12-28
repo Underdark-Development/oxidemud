@@ -426,27 +426,27 @@ impl TemplateRegistry {
         // Validate items
         for (id, item) in &self.items {
             // Set membership
-            if let Some(set) = &item.set {
-                if !self.sets.contains_key(&set.id) {
-                    errors.push(ValidationError {
-                        template_type: "item",
-                        template_id: id.clone(),
-                        field: "set.id".into(),
-                        message: format!("references unknown set: {}", set.id),
-                    });
-                }
+            if let Some(set) = &item.set
+                && !self.sets.contains_key(&set.id)
+            {
+                errors.push(ValidationError {
+                    template_type: "item",
+                    template_id: id.clone(),
+                    field: "set.id".into(),
+                    message: format!("references unknown set: {}", set.id),
+                });
             }
 
             // Skill requirement
-            if let Some(req) = &item.requires_skill {
-                if !self.skills.contains_key(&req.id) {
-                    errors.push(ValidationError {
-                        template_type: "item",
-                        template_id: id.clone(),
-                        field: "requires_skill.id".into(),
-                        message: format!("references unknown skill: {}", req.id),
-                    });
-                }
+            if let Some(req) = &item.requires_skill
+                && !self.skills.contains_key(&req.id)
+            {
+                errors.push(ValidationError {
+                    template_type: "item",
+                    template_id: id.clone(),
+                    field: "requires_skill.id".into(),
+                    message: format!("references unknown skill: {}", req.id),
+                });
             }
 
             // Allowed classes
@@ -538,15 +538,15 @@ impl TemplateRegistry {
             }
 
             // Armor validation
-            if let Some(ref a) = item.armor {
-                if a.base < 0 {
-                    errors.push(ValidationError {
-                        template_type: "item",
-                        template_id: id.clone(),
-                        field: "armor.base".into(),
-                        message: format!("armor base ({}) cannot be negative", a.base),
-                    });
-                }
+            if let Some(ref a) = item.armor
+                && a.base < 0
+            {
+                errors.push(ValidationError {
+                    template_type: "item",
+                    template_id: id.clone(),
+                    field: "armor.base".into(),
+                    message: format!("armor base ({}) cannot be negative", a.base),
+                });
             }
 
             // Allowed races
@@ -562,31 +562,29 @@ impl TemplateRegistry {
             }
 
             // Consumable depleted_template
-            if let Some(ref c) = item.consumable {
-                if let Some(ref dep_id) = c.depleted_template {
-                    if !self.items.contains_key(dep_id) {
-                        errors.push(ValidationError {
-                            template_type: "item",
-                            template_id: id.clone(),
-                            field: "consumable.depleted_template".into(),
-                            message: format!("references unknown item: {dep_id}"),
-                        });
-                    }
-                }
+            if let Some(ref c) = item.consumable
+                && let Some(ref dep_id) = c.depleted_template
+                && !self.items.contains_key(dep_id)
+            {
+                errors.push(ValidationError {
+                    template_type: "item",
+                    template_id: id.clone(),
+                    field: "consumable.depleted_template".into(),
+                    message: format!("references unknown item: {dep_id}"),
+                });
             }
 
             // Container key_template_id
-            if let Some(ref cont) = item.container {
-                if let Some(ref key_id) = cont.key_template_id {
-                    if !self.items.contains_key(key_id) {
-                        errors.push(ValidationError {
-                            template_type: "item",
-                            template_id: id.clone(),
-                            field: "container.key_template_id".into(),
-                            message: format!("references unknown item: {key_id}"),
-                        });
-                    }
-                }
+            if let Some(ref cont) = item.container
+                && let Some(ref key_id) = cont.key_template_id
+                && !self.items.contains_key(key_id)
+            {
+                errors.push(ValidationError {
+                    template_type: "item",
+                    template_id: id.clone(),
+                    field: "container.key_template_id".into(),
+                    message: format!("references unknown item: {key_id}"),
+                });
             }
 
             // Item triggers cast skill reference
@@ -623,27 +621,27 @@ impl TemplateRegistry {
                     });
                 }
             }
-            if let Some(ref req_id) = skill.requires_skill {
-                if !req_id.is_empty() && !self.skills.contains_key(req_id) {
-                    errors.push(ValidationError {
-                        template_type: "skill",
-                        template_id: id.clone(),
-                        field: "requires_skill".into(),
-                        message: format!("references unknown skill: {req_id}"),
-                    });
-                }
+            if let Some(ref req_id) = skill.requires_skill
+                && !req_id.is_empty()
+                && !self.skills.contains_key(req_id)
+            {
+                errors.push(ValidationError {
+                    template_type: "skill",
+                    template_id: id.clone(),
+                    field: "requires_skill".into(),
+                    message: format!("references unknown skill: {req_id}"),
+                });
             }
             if let Some(EffectTemplate::Buff { stat, .. } | EffectTemplate::Debuff { stat, .. }) =
                 &skill.effect
+                && !is_valid_stat_name(stat)
             {
-                if !is_valid_stat_name(stat) {
-                    errors.push(ValidationError {
-                        template_type: "skill",
-                        template_id: id.clone(),
-                        field: "effect.stat".into(),
-                        message: format_invalid_stat_msg(stat),
-                    });
-                }
+                errors.push(ValidationError {
+                    template_type: "skill",
+                    template_id: id.clone(),
+                    field: "effect.stat".into(),
+                    message: format_invalid_stat_msg(stat),
+                });
             }
             for (class_id, &lvl) in &skill.class_levels {
                 if !self.classes.contains_key(class_id) {
@@ -715,18 +713,18 @@ impl TemplateRegistry {
                         field: format!("entries[{idx}].starting_rank"),
                         message: "starting_rank must be at least 1".into(),
                     });
-                } else if let Some(s) = skill {
-                    if entry.starting_rank > s.max_rank {
-                        errors.push(ValidationError {
-                            template_type: "skill_group",
-                            template_id: id.clone(),
-                            field: format!("entries[{idx}].starting_rank"),
-                            message: format!(
-                                "starting_rank {} exceeds skill '{}' max_rank {}",
-                                entry.starting_rank, entry.skill_id, s.max_rank
-                            ),
-                        });
-                    }
+                } else if let Some(s) = skill
+                    && entry.starting_rank > s.max_rank
+                {
+                    errors.push(ValidationError {
+                        template_type: "skill_group",
+                        template_id: id.clone(),
+                        field: format!("entries[{idx}].starting_rank"),
+                        message: format!(
+                            "starting_rank {} exceeds skill '{}' max_rank {}",
+                            entry.starting_rank, entry.skill_id, s.max_rank
+                        ),
+                    });
                 }
                 for (class_id, &lvl) in &entry.class_levels {
                     if !self.classes.contains_key(class_id) {
@@ -781,17 +779,17 @@ impl TemplateRegistry {
         }
 
         for (id, affix) in &self.affixes {
-            if affix.element.is_none() {
-                if let Some(ref s) = affix.stat {
-                    if !s.is_empty() && !is_valid_stat_name(s) {
-                        errors.push(ValidationError {
-                            template_type: "affix",
-                            template_id: id.clone(),
-                            field: "stat".into(),
-                            message: format_invalid_stat_msg(s),
-                        });
-                    }
-                }
+            if affix.element.is_none()
+                && let Some(ref s) = affix.stat
+                && !s.is_empty()
+                && !is_valid_stat_name(s)
+            {
+                errors.push(ValidationError {
+                    template_type: "affix",
+                    template_id: id.clone(),
+                    field: "stat".into(),
+                    message: format_invalid_stat_msg(s),
+                });
             }
         }
 
@@ -841,18 +839,18 @@ impl TemplateRegistry {
                         });
                     }
                     Some(item) => {
-                        if let Some(ref item_eq) = item.equipment {
-                            if !item_eq.slot.eq_ignore_ascii_case(&eq_entry.slot) {
-                                errors.push(ValidationError {
-                                    template_type: "mob",
-                                    template_id: id.clone(),
-                                    field: "equipment".into(),
-                                    message: format!(
-                                        "item '{}' is equipped in slot '{}', but item slot is '{}'",
-                                        eq_entry.template_id, eq_entry.slot, item_eq.slot
-                                    ),
-                                });
-                            }
+                        if let Some(ref item_eq) = item.equipment
+                            && !item_eq.slot.eq_ignore_ascii_case(&eq_entry.slot)
+                        {
+                            errors.push(ValidationError {
+                                template_type: "mob",
+                                template_id: id.clone(),
+                                field: "equipment".into(),
+                                message: format!(
+                                    "item '{}' is equipped in slot '{}', but item slot is '{}'",
+                                    eq_entry.template_id, eq_entry.slot, item_eq.slot
+                                ),
+                            });
                         }
                         if eq_entry.slot.eq_ignore_ascii_case("weapon")
                             && item.weapon.as_ref().is_some_and(|w| {
@@ -888,26 +886,26 @@ impl TemplateRegistry {
                 }
             }
 
-            if let Some(ref race_id) = mob.race {
-                if !self.races.contains_key(race_id) {
-                    errors.push(ValidationError {
-                        template_type: "mob",
-                        template_id: id.clone(),
-                        field: "race".into(),
-                        message: format!("references unknown race: {race_id}"),
-                    });
-                }
+            if let Some(ref race_id) = mob.race
+                && !self.races.contains_key(race_id)
+            {
+                errors.push(ValidationError {
+                    template_type: "mob",
+                    template_id: id.clone(),
+                    field: "race".into(),
+                    message: format!("references unknown race: {race_id}"),
+                });
             }
 
-            if let Some(ref shop_id) = mob.shop {
-                if !self.shops.contains_key(shop_id) {
-                    errors.push(ValidationError {
-                        template_type: "mob",
-                        template_id: id.clone(),
-                        field: "shop".into(),
-                        message: format!("references unknown shop: {shop_id}"),
-                    });
-                }
+            if let Some(ref shop_id) = mob.shop
+                && !self.shops.contains_key(shop_id)
+            {
+                errors.push(ValidationError {
+                    template_type: "mob",
+                    template_id: id.clone(),
+                    field: "shop".into(),
+                    message: format!("references unknown shop: {shop_id}"),
+                });
             }
 
             for (idx, sk) in mob.skills.iter().enumerate() {
@@ -921,15 +919,15 @@ impl TemplateRegistry {
                 }
             }
 
-            if let Some(ref fac_id) = mob.faction {
-                if !self.factions.contains_key(fac_id) {
-                    errors.push(ValidationError {
-                        template_type: "mob",
-                        template_id: id.clone(),
-                        field: "faction".into(),
-                        message: format!("references unknown faction: {fac_id}"),
-                    });
-                }
+            if let Some(ref fac_id) = mob.faction
+                && !self.factions.contains_key(fac_id)
+            {
+                errors.push(ValidationError {
+                    template_type: "mob",
+                    template_id: id.clone(),
+                    field: "faction".into(),
+                    message: format!("references unknown faction: {fac_id}"),
+                });
             }
         }
 
@@ -1138,15 +1136,15 @@ impl TemplateRegistry {
 
         // Validate deities
         for (id, deity) in &self.deities {
-            if let Some(align) = &deity.alignment {
-                if !crate::components::Alignment::is_valid(align) {
-                    errors.push(ValidationError {
-                        template_type: "deity",
-                        template_id: id.clone(),
-                        field: "alignment".into(),
-                        message: format!("invalid alignment: {align}"),
-                    });
-                }
+            if let Some(align) = &deity.alignment
+                && !crate::components::Alignment::is_valid(align)
+            {
+                errors.push(ValidationError {
+                    template_type: "deity",
+                    template_id: id.clone(),
+                    field: "alignment".into(),
+                    message: format!("invalid alignment: {align}"),
+                });
             }
             for race_id in &deity.allowed_races {
                 if !self.races.contains_key(race_id) {
@@ -1182,25 +1180,25 @@ impl TemplateRegistry {
 
         // Validate quests
         for (id, quest) in &self.quests {
-            if let Some(giver) = &quest.giver_npc {
-                if !self.mobs.contains_key(giver) {
-                    errors.push(ValidationError {
-                        template_type: "quest",
-                        template_id: id.clone(),
-                        field: "giver_npc".into(),
-                        message: format!("references unknown mob: {giver}"),
-                    });
-                }
+            if let Some(giver) = &quest.giver_npc
+                && !self.mobs.contains_key(giver)
+            {
+                errors.push(ValidationError {
+                    template_type: "quest",
+                    template_id: id.clone(),
+                    field: "giver_npc".into(),
+                    message: format!("references unknown mob: {giver}"),
+                });
             }
-            if let Some(turn_in) = &quest.turn_in_npc {
-                if !self.mobs.contains_key(turn_in) {
-                    errors.push(ValidationError {
-                        template_type: "quest",
-                        template_id: id.clone(),
-                        field: "turn_in_npc".into(),
-                        message: format!("references unknown mob: {turn_in}"),
-                    });
-                }
+            if let Some(turn_in) = &quest.turn_in_npc
+                && !self.mobs.contains_key(turn_in)
+            {
+                errors.push(ValidationError {
+                    template_type: "quest",
+                    template_id: id.clone(),
+                    field: "turn_in_npc".into(),
+                    message: format!("references unknown mob: {turn_in}"),
+                });
             }
             for prereq in &quest.prerequisites {
                 if !self.quests.contains_key(prereq) {
@@ -1254,12 +1252,11 @@ impl TemplateRegistry {
                     }
                     QuestObjective::Explore { room } => {
                         let mut valid = false;
-                        if let Some((area_id, room_id)) = room.split_once(':') {
-                            if let Some(area) = self.areas.get(area_id) {
-                                if area.rooms.contains_key(room_id) {
-                                    valid = true;
-                                }
-                            }
+                        if let Some((area_id, room_id)) = room.split_once(':')
+                            && let Some(area) = self.areas.get(area_id)
+                            && area.rooms.contains_key(room_id)
+                        {
+                            valid = true;
                         }
                         if !valid {
                             errors.push(ValidationError {
@@ -2683,21 +2680,29 @@ effects = [{ effect_type = "stat", stat = "constitution", amount = 2 }]
         reg.skills.insert("bad_buff".into(), bad_skill);
 
         let errors = reg.validate();
-        assert!(errors
-            .iter()
-            .any(|e| e.template_type == "set" && e.message.contains("did you mean 'ac'?")));
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.template_type == "set" && e.message.contains("did you mean 'ac'?"))
+        );
         assert!(errors
             .iter()
             .any(|e| e.template_type == "affix" && e.message.contains("unknown stat 'defense'")));
-        assert!(errors
-            .iter()
-            .any(|e| e.template_type == "passive" && e.template_id == "bad_passive"));
-        assert!(!errors
-            .iter()
-            .any(|e| e.template_type == "passive" && e.template_id == "good_passive"));
-        assert!(errors
-            .iter()
-            .any(|e| e.template_type == "skill" && e.message.contains("did you mean 'ac'?")));
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.template_type == "passive" && e.template_id == "bad_passive")
+        );
+        assert!(
+            !errors
+                .iter()
+                .any(|e| e.template_type == "passive" && e.template_id == "good_passive")
+        );
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.template_type == "skill" && e.message.contains("did you mean 'ac'?"))
+        );
     }
 
     #[test]
@@ -2822,21 +2827,29 @@ effects = [{ effect_type = "stat", stat = "constitution", amount = 2 }]
         reg.mobs.insert("guard".into(), mob);
 
         let errors = reg.validate();
-        assert!(errors
-            .iter()
-            .any(|e| e.template_type == "skill" && e.field == "requires_skill"));
-        assert!(errors
-            .iter()
-            .any(|e| e.template_type == "class" && e.field == "skill_pool"));
-        assert!(errors
-            .iter()
-            .any(|e| e.template_type == "class" && e.field == "starting_items"));
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.template_type == "skill" && e.field == "requires_skill")
+        );
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.template_type == "class" && e.field == "skill_pool")
+        );
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.template_type == "class" && e.field == "starting_items")
+        );
         assert!(errors.iter().any(|e| e.template_type == "mob"
             && e.field == "equipment"
             && e.message.contains("two-handed")));
-        assert!(errors
-            .iter()
-            .any(|e| e.template_type == "mob" && e.field == "wander_rooms"));
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.template_type == "mob" && e.field == "wander_rooms")
+        );
         assert!(errors.iter().any(|e| e.template_type == "mob"
             && e.field == "patrol_route"
             && e.message.contains("non-adjacent")));
@@ -2925,10 +2938,11 @@ effects = [{ effect_type = "stat", stat = "constitution", amount = 2 }]
             .unwrap()
             .exits
             .insert("west".into(), ExitTemplate::Simple("square".into()));
-        assert!(reg
-            .validate_warnings()
-            .iter()
-            .any(|w| w.message.contains("returns via 'northeast'")));
+        assert!(
+            reg.validate_warnings()
+                .iter()
+                .any(|w| w.message.contains("returns via 'northeast'"))
+        );
 
         reg.areas
             .get_mut("vale")
@@ -3057,20 +3071,30 @@ effects = [{ effect_type = "stat", stat = "constitution", amount = 2 }]
         );
 
         let errors = reg.validate();
-        assert!(errors
-            .iter()
-            .any(|e| e.template_type == "item" && e.field == "triggers[0].cast"));
-        assert!(errors
-            .iter()
-            .any(|e| e.template_type == "mob" && e.field == "skills[0].id"));
-        assert!(errors
-            .iter()
-            .any(|e| e.template_type == "mob" && e.field == "faction"));
-        assert!(errors
-            .iter()
-            .any(|e| e.template_type == "quest" && e.field == "rewards.faction[0].faction_id"));
-        assert!(errors
-            .iter()
-            .any(|e| e.template_type == "faction" && e.field == "relationships"));
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.template_type == "item" && e.field == "triggers[0].cast")
+        );
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.template_type == "mob" && e.field == "skills[0].id")
+        );
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.template_type == "mob" && e.field == "faction")
+        );
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.template_type == "quest" && e.field == "rewards.faction[0].faction_id")
+        );
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.template_type == "faction" && e.field == "relationships")
+        );
     }
 }

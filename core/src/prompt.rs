@@ -203,15 +203,15 @@ pub fn build_vars(world: &World, entity: Entity) -> PromptVars {
             })
             .map(|ws| {
                 let mut parts = Vec::new();
-                if let Some(b) = &ws.base {
-                    if !b.eq_ignore_ascii_case("clear") {
-                        let mut c = b.chars();
-                        let cap = match c.next() {
-                            None => String::new(),
-                            Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
-                        };
-                        parts.push(cap);
-                    }
+                if let Some(b) = &ws.base
+                    && !b.eq_ignore_ascii_case("clear")
+                {
+                    let mut c = b.chars();
+                    let cap = match c.next() {
+                        None => String::new(),
+                        Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
+                    };
+                    parts.push(cap);
                 }
                 if let Some(m) = &ws.modifier {
                     let mut c = m.chars();

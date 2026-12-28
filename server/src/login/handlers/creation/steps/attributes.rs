@@ -1,9 +1,9 @@
 use oxide_core::templates::{SkillResolveError, TemplateRegistry};
 
+use super::super::super::super::LoginFlow;
 use super::super::super::super::state::{
     CharacterCreateSubstate, CharacterSelectSubstate, LoginState,
 };
-use super::super::super::super::LoginFlow;
 use super::super::helpers::*;
 use super::*;
 
@@ -969,39 +969,39 @@ pub fn handle_skill_group_customize_state(
             .chain(class.allowed_groups.iter())
             .cloned()
             .collect();
-        if let Ok(group_id) = templates.resolve_skill_group(target, Some(&allowed_groups)) {
-            if let Some(g) = templates.get_skill_group(&group_id) {
-                let mut lines = vec![
-                    format!("{{bold}}{{cyan}}{}{{/}} ({})", g.name, g.id),
-                    format!("  {}", g.description),
-                ];
-                let mut entries: Vec<_> = g.entries.iter().collect();
-                entries.sort_by_key(|e| (e.unlock_level_for_class(&class_id), e.skill_id.as_str()));
-                for entry in entries {
-                    let sname = templates
-                        .get_skill(&entry.skill_id)
-                        .map(|s| s.name.as_str())
-                        .unwrap_or(&entry.skill_id);
-                    let lvl = entry.unlock_level_for_class(&class_id);
-                    lines.push(format!("    L{lvl:<2}  {sname}"));
-                }
-                return lines;
+        if let Ok(group_id) = templates.resolve_skill_group(target, Some(&allowed_groups))
+            && let Some(g) = templates.get_skill_group(&group_id)
+        {
+            let mut lines = vec![
+                format!("{{bold}}{{cyan}}{}{{/}} ({})", g.name, g.id),
+                format!("  {}", g.description),
+            ];
+            let mut entries: Vec<_> = g.entries.iter().collect();
+            entries.sort_by_key(|e| (e.unlock_level_for_class(&class_id), e.skill_id.as_str()));
+            for entry in entries {
+                let sname = templates
+                    .get_skill(&entry.skill_id)
+                    .map(|s| s.name.as_str())
+                    .unwrap_or(&entry.skill_id);
+                let lvl = entry.unlock_level_for_class(&class_id);
+                lines.push(format!("    L{lvl:<2}  {sname}"));
             }
+            return lines;
         }
         let standalone_ids: Vec<String> =
             oxide_core::class_available_standalone_skills(templates, &class_id)
                 .into_iter()
                 .map(|s| s.id.clone())
                 .collect();
-        if let Ok(skill_id) = templates.resolve_skill(target, Some(&standalone_ids)) {
-            if let Some(s) = templates.get_skill(&skill_id) {
-                let lvl = s.unlock_level_for_class(&class_id);
-                let cost = s.cp_cost_for_class(&class_id).unwrap_or(0);
-                return vec![
-                    format!("{{bold}}{{cyan}}{}{{/}} (L{lvl}, {cost} CP)", s.name),
-                    format!("  {}", s.description),
-                ];
-            }
+        if let Ok(skill_id) = templates.resolve_skill(target, Some(&standalone_ids))
+            && let Some(s) = templates.get_skill(&skill_id)
+        {
+            let lvl = s.unlock_level_for_class(&class_id);
+            let cost = s.cp_cost_for_class(&class_id).unwrap_or(0);
+            return vec![
+                format!("{{bold}}{{cyan}}{}{{/}} (L{lvl}, {cost} CP)", s.name),
+                format!("  {}", s.description),
+            ];
         }
         return vec![format!(
             "{{red}}No allowed group or skill found matching '{}'.{{/}}",

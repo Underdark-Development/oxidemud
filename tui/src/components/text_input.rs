@@ -425,11 +425,9 @@ impl TextInput {
         if self.text.is_empty() && !self.placeholder.is_empty() {
             let ph: String = self.placeholder.chars().take(max_chars).collect();
             buf.set_string(area.x, area.y, &ph, placeholder_style);
-            if focused {
-                if let Some(cell) = buf.cell_mut((area.x, area.y)) {
-                    cell.set_bg(theme::PRIMARY);
-                    cell.set_fg(theme::BG);
-                }
+            if focused && let Some(cell) = buf.cell_mut((area.x, area.y)) {
+                cell.set_bg(theme::PRIMARY);
+                cell.set_fg(theme::BG);
             }
             return;
         }

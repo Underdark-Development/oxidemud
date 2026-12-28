@@ -8,7 +8,7 @@ use ratatui::{
 };
 
 use crate::components::{Button, DropdownAction, DropdownList, Modal, ModalKeyAction, TextInput};
-use crate::screens::{has_action_modifier, ScreenAction};
+use crate::screens::{ScreenAction, has_action_modifier};
 use crate::theme::{ButtonVariant, DialogTone};
 
 use super::layout::{normalize_dir, reverse_dir, split_room_ref};
@@ -601,10 +601,10 @@ impl MapViewScreen {
                         if point_in_rect(col, row, rect) {
                             let same_row = self.inspector_index == idx;
                             self.inspector_index = idx;
-                            if same_row {
-                                if let Some(entry) = self.inspector_entries().get(idx).cloned() {
-                                    self.activate_inspector_entry(&entry);
-                                }
+                            if same_row
+                                && let Some(entry) = self.inspector_entries().get(idx).cloned()
+                            {
+                                self.activate_inspector_entry(&entry);
                             }
                             return;
                         }
@@ -801,43 +801,40 @@ impl MapViewScreen {
 
         // Follow an explicit up/down exit ONLY if `follow_exits` is true, selected_room is
         // currently on active_z, and its destination is in the matching direction (or in another area).
-        if follow_exits {
-            if let Some((ref area_id, ref room_id)) = self.selected_room.clone() {
-                let selected_on_active_z = self
-                    .layout
-                    .as_ref()
-                    .and_then(|l| l.rooms.get(room_id))
-                    .is_some_and(|p| p.coord.2 == self.active_z);
-                if selected_on_active_z {
-                    if let Some(room) = self
-                        .registry
-                        .areas
-                        .get(area_id)
-                        .and_then(|a| a.rooms.get(room_id))
-                    {
-                        for (raw_dir, exit_tpl) in &room.exits {
-                            if normalize_dir(raw_dir) == target_dir {
-                                let (ta, tr) = split_room_ref(exit_tpl.dest(), area_id);
-                                let dest_exists = self
-                                    .registry
-                                    .areas
-                                    .get(&ta)
-                                    .and_then(|a| a.rooms.get(&tr))
-                                    .is_some();
-                                let matches_dir = ta != *area_id
-                                    || self
-                                        .layout
-                                        .as_ref()
-                                        .and_then(|l| l.rooms.get(&tr))
-                                        .is_some_and(|p| {
-                                            (delta < 0 && p.coord.2 < self.active_z)
-                                                || (delta > 0 && p.coord.2 > self.active_z)
-                                        });
-                                if dest_exists && matches_dir {
-                                    self.focus_room(&format!("{ta}:{tr}"));
-                                    return;
-                                }
-                            }
+        if follow_exits && let Some((ref area_id, ref room_id)) = self.selected_room.clone() {
+            let selected_on_active_z = self
+                .layout
+                .as_ref()
+                .and_then(|l| l.rooms.get(room_id))
+                .is_some_and(|p| p.coord.2 == self.active_z);
+            if selected_on_active_z
+                && let Some(room) = self
+                    .registry
+                    .areas
+                    .get(area_id)
+                    .and_then(|a| a.rooms.get(room_id))
+            {
+                for (raw_dir, exit_tpl) in &room.exits {
+                    if normalize_dir(raw_dir) == target_dir {
+                        let (ta, tr) = split_room_ref(exit_tpl.dest(), area_id);
+                        let dest_exists = self
+                            .registry
+                            .areas
+                            .get(&ta)
+                            .and_then(|a| a.rooms.get(&tr))
+                            .is_some();
+                        let matches_dir = ta != *area_id
+                            || self
+                                .layout
+                                .as_ref()
+                                .and_then(|l| l.rooms.get(&tr))
+                                .is_some_and(|p| {
+                                    (delta < 0 && p.coord.2 < self.active_z)
+                                        || (delta > 0 && p.coord.2 > self.active_z)
+                                });
+                        if dest_exists && matches_dir {
+                            self.focus_room(&format!("{ta}:{tr}"));
+                            return;
                         }
                     }
                 }
@@ -848,12 +845,11 @@ impl MapViewScreen {
     }
 
     pub(super) fn jump_to_floor(&mut self, z: i32) {
-        if let Some(ref layout) = self.layout {
-            if let Some((_, ref rid)) = self.selected_room {
-                if let Some(placed) = layout.rooms.get(rid) {
-                    self.last_xy = (placed.coord.0, placed.coord.1);
-                }
-            }
+        if let Some(ref layout) = self.layout
+            && let Some((_, ref rid)) = self.selected_room
+            && let Some(placed) = layout.rooms.get(rid)
+        {
+            self.last_xy = (placed.coord.0, placed.coord.1);
         }
 
         self.active_z = z.clamp(-99, 99);

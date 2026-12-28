@@ -6,7 +6,7 @@
 
 use rmcp::handler::server::wrapper::Parameters;
 
-use crate::context::{rpc_call_error_string, HandlerContext};
+use crate::context::{HandlerContext, rpc_call_error_string};
 use crate::params::*;
 
 pub async fn validate(ctx: &HandlerContext<'_>) -> String {
@@ -61,25 +61,25 @@ pub async fn get_stats(ctx: &HandlerContext<'_>) -> String {
     let r = &registry;
     let room_count: usize = r.areas.values().map(|a| a.rooms.len()).sum();
     format!(
-            "Areas: {}\nRooms: {}\nItems: {}\nMobs: {}\nRaces: {}\nClasses: {}\nSkills: {}\nSkill Groups: {}\nQuests: {}\nFactions: {}\nRecipes: {}\nShops: {}\nDeities: {}\nStances: {}\nSets: {}\nAffixes: {}\nPassives: {}",
-            r.areas.len(),
-            room_count,
-            r.items.len(),
-            r.mobs.len(),
-            r.races.len(),
-            r.classes.len(),
-            r.skills.len(),
-            r.skill_groups.len(),
-            r.quests.len(),
-            r.factions.len(),
-            r.recipes.len(),
-            r.shops.len(),
-            r.deities.len(),
-            r.stances.len(),
-            r.sets.len(),
-            r.affixes.len(),
-            r.passives.len(),
-        )
+        "Areas: {}\nRooms: {}\nItems: {}\nMobs: {}\nRaces: {}\nClasses: {}\nSkills: {}\nSkill Groups: {}\nQuests: {}\nFactions: {}\nRecipes: {}\nShops: {}\nDeities: {}\nStances: {}\nSets: {}\nAffixes: {}\nPassives: {}",
+        r.areas.len(),
+        room_count,
+        r.items.len(),
+        r.mobs.len(),
+        r.races.len(),
+        r.classes.len(),
+        r.skills.len(),
+        r.skill_groups.len(),
+        r.quests.len(),
+        r.factions.len(),
+        r.recipes.len(),
+        r.shops.len(),
+        r.deities.len(),
+        r.stances.len(),
+        r.sets.len(),
+        r.affixes.len(),
+        r.passives.len(),
+    )
 }
 
 pub async fn search(ctx: &HandlerContext<'_>, params: Parameters<SearchParams>) -> String {

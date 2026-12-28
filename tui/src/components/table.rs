@@ -219,10 +219,10 @@ impl Table {
     }
 
     pub fn set_cell(&mut self, row: usize, col: usize, value: String) {
-        if let Some(r) = self.rows.get_mut(row) {
-            if let Some(c) = r.get_mut(col) {
-                *c = value;
-            }
+        if let Some(r) = self.rows.get_mut(row)
+            && let Some(c) = r.get_mut(col)
+        {
+            *c = value;
         }
     }
 
@@ -401,15 +401,16 @@ impl Table {
                 "  "
             };
 
-            if has_error && is_hovered {
-                if let Some(ref err) = err_info {
-                    active_tooltip = Some((
-                        area.x + 2,
-                        body.y + i as u16,
-                        err.message.clone(),
-                        err.is_toml,
-                    ));
-                }
+            if has_error
+                && is_hovered
+                && let Some(ref err) = err_info
+            {
+                active_tooltip = Some((
+                    area.x + 2,
+                    body.y + i as u16,
+                    err.message.clone(),
+                    err.is_toml,
+                ));
             }
 
             rows.push(

@@ -6,9 +6,9 @@ use ratatui::{
     widgets::{Block, BorderType, Borders, Clear, Widget},
 };
 
+use crate::components::Button;
 use crate::components::button::is_safe_button_label;
 use crate::components::modal::dim_backdrop;
-use crate::components::Button;
 use crate::screens::has_action_modifier;
 use crate::theme::{self, ButtonState, ButtonVariant, DialogTone};
 
