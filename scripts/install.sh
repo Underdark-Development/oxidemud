@@ -621,7 +621,7 @@ if [ "$INSTALL_GAME_SERVICE" = "false" ]; then
     echo -e "\nManual Launch Commands (game service not installed):"
     echo -e "  To start the game server manually:"
     echo -e "    ${GREEN}$BIN_DIR/oxide-server --base-dir $INSTALL_DIR${NC}"
-    echo -e "  To run the offline MCP CLI (local content/ editing or migrate-content):"
+    echo -e "  To run the offline MCP CLI (local content/ editing or legacy stdio fallback):"
     echo -e "    ${GREEN}$BIN_DIR/oxide-mcp $INSTALL_DIR/content${NC}"
 fi
 

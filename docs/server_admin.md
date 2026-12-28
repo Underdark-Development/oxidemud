@@ -144,7 +144,7 @@ start_season = "spring"
 start_hour = 6
 ```
 
-- **Legacy aliases:** `server_name`, `server_url`, and `server_version` still parse with deprecation warnings; run `oxide-mcp migrate-content --write --config server.toml` to upgrade.
+- **Legacy aliases:** `server_name`, `server_url`, and `server_version` still parse with deprecation warnings; run `oxide-server --migrate-content --write` (with `--base-dir <dir>` if non-default) to upgrade.
 - **Fallback defaults:** If `server.toml` is missing or omits fields, `default_prompt` falls back to `"<%hhp %hmhp> "` and `api.bind_addr` falls back to `"127.0.0.1:8080"`.
 - **Reserved names:** Edit `content/reserved_names.toml` to customize blocked character names and staff prefixes.
 - Changes to `server.toml` require a server restart to take effect. Run `oxide-server --validate-content` before restarting.

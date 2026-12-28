@@ -559,7 +559,7 @@ fn check_config_table(raw: &str) -> Result<Vec<String>, String> {
     for key in table.keys() {
         if let Some((_, modern)) = LEGACY_CONFIG_ALIASES.iter().find(|(old, _)| *old == key) {
             warnings.push(format!(
-                "deprecated key `{key}` — use `{modern}` (or run `oxide-mcp migrate-content --write --config server.toml`)"
+                "deprecated key `{key}` — use `{modern}` (or run `oxide-server --migrate-content --write`)"
             ));
         } else if !KNOWN_CONFIG_KEYS.contains(&key.as_str()) {
             warnings.push(format!("unknown top-level key `{key}` will be ignored"));

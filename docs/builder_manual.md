@@ -71,7 +71,7 @@ content/
 
 ### Template Versioning
 
-All TOML template files accept an optional top-level `format_version` integer (currently `1`; omitted defaults to legacy `0`). Files targeting a newer version than the running engine fail preflight and startup validation. Run `oxide-mcp migrate-content [--write] content` (or `just migrate-content`) to stamp or upgrade templates cleanly while preserving comments.
+All TOML template files accept an optional top-level `format_version` integer (currently `1`; omitted defaults to legacy `0`). Files targeting a newer version than the running engine fail preflight and startup validation. Run `oxide-server --migrate-content [--write]` (or `just migrate-content [--write]`) to stamp or upgrade templates cleanly while preserving comments.
 
 ### Room Key Notation
 

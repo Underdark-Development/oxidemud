@@ -57,6 +57,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::process::exit(validate::run_preflight(&content_path, &config_path));
     }
 
+    // Content migration mode: upgrade content tree + server.toml to current
+    // format_version (dry-run by default), print report, exit.
+    if config.migrate_content {
+        std::process::exit(validate::run_migrate_content(
+            &content_path,
+            &config_path,
+            config.migrate_write,
+        ));
+    }
+
     oxide_server::config::init(&config_path);
     oxide_server::load_motd(Some(&config.motd_path()));
     oxide_server::load_banner(Some(&config.banner_path()));

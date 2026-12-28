@@ -68,9 +68,9 @@ install-mcp version="":
         cargo install --git "file://$(pwd)" --rev "$sha" --locked --force oxide-mcp
     fi
 
-# Migrate content/*.toml (and optional --config server.toml) to current format_version
-migrate-content *args="content":
-    cargo run -p oxide-mcp -- migrate-content {{ args }}
+# Migrate content/*.toml and server.toml to current format_version (dry-run by default; pass --write to apply)
+migrate-content *args="":
+    cargo run -p oxide-bin -- --migrate-content {{ args }}
 
 # ─── Connect ────────────────────────────────────────────────────────
 

@@ -17,6 +17,9 @@ OPTIONS:
     -H, --host <address>          Bind host address [default: 127.0.0.1]
     -p, --port <port>             Bind TCP port [default: 4000]
         --validate-content        Validate content tree + server.toml, print report, exit
+        --migrate-content         Migrate content tree + server.toml to current format_version
+                                  (dry-run by default; pass --write to apply in place), exit
+        --write                   Apply changes in place when used with --migrate-content
 
 Values may be passed as a following argument (--base-dir /path) or with an
 equals sign (--base-dir=/path).",
@@ -32,6 +35,10 @@ pub struct Config {
     pub port: u16,
     /// Preflight mode: validate server.toml + content tree, print report, exit.
     pub validate_content: bool,
+    /// Migration mode: upgrade content tree + server.toml to current format_version, print report, exit.
+    pub migrate_content: bool,
+    /// Apply migrations in place when `migrate_content` is enabled (otherwise dry-run).
+    pub migrate_write: bool,
 }
 
 impl Config {
@@ -69,6 +76,8 @@ impl Config {
         let mut host = "127.0.0.1".to_string();
         let mut port = 4000u16;
         let mut validate_content = false;
+        let mut migrate_content = false;
+        let mut migrate_write = false;
 
         let mut i = 1;
         while i < args.len() {
@@ -122,6 +131,14 @@ impl Config {
                     validate_content = true;
                     i += 1;
                 }
+                "--migrate-content" => {
+                    migrate_content = true;
+                    i += 1;
+                }
+                "--write" => {
+                    migrate_write = true;
+                    i += 1;
+                }
                 "-B" | "--base-dir" => {
                     let v = take_value!();
                     base_dir = PathBuf::from(v);
@@ -145,11 +162,26 @@ impl Config {
             }
         }
 
+        if migrate_write && !migrate_content {
+            eprintln!("Error: '--write' can only be used with '--migrate-content'.");
+            print_help();
+            std::process::exit(2);
+        }
+        if validate_content && migrate_content {
+            eprintln!(
+                "Error: '--validate-content' and '--migrate-content' cannot be used together."
+            );
+            print_help();
+            std::process::exit(2);
+        }
+
         Config {
             base_dir,
             host,
             port,
             validate_content,
+            migrate_content,
+            migrate_write,
         }
     }
 

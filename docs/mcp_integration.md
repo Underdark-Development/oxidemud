@@ -48,7 +48,6 @@ For local development against `oxide-server` running on loopback, use `http://12
 The standalone `oxide-mcp` binary remains available for:
 
 - **Offline Mode:** Direct atomic TOML editing and local gameplay simulation against a local `content/` directory without running `oxide-server`.
-- **`migrate-content` CLI:** Comment-preserving TOML and `server.toml` version upgrades.
 - **Legacy Stdio Fallback (`--ws` / `--online`):** Bridges stdio-only MCP clients over `/ws/rpc` for older clients that do not yet support Streamable HTTP.
 
 ---
@@ -238,22 +237,6 @@ Most modern MCP clients (Antigravity, Claude Code, Cursor, OpenCode) should conn
 ```
 
 The `--url` (or `--ws`; legacy `http://`/`https://` URLs are auto-normalized to `ws://`/`wss://.../ws/rpc`) and `--key` flags connect the MCP server to a running OxideMUD instance for online-only tools. When omitted, `oxide-mcp` checks `OXIDE_WS_URL`/`OXIDE_API_URL`/`OXIDE_API_KEY` and `mcp_config.toml` (`./mcp_config.toml`, then `content/mcp_config.toml`), falling back to Offline Mode only when no valid online config is present.
-
----
-
-## Content Versioning & Migration CLI
-
-`oxide-mcp` also provides a comment-preserving migration subcommand for operators upgrading content trees or `server.toml`:
-
-```bash
-# Preview pending migrations (dry-run by default)
-oxide-mcp migrate-content --config server.toml content
-
-# Apply upgrades in place (refuses to downgrade newer versions)
-oxide-mcp migrate-content --write --config server.toml content
-```
-
-When working from the source repository, `just migrate-content [--write --config server.toml]` wraps the same command.
 
 ---
 
