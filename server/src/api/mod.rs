@@ -240,7 +240,7 @@ pub async fn start_api_server(
 
     let rest_routes = Router::new()
         .route("/api/players", get(list_players_for_user))
-        .route("/api/character/:name", get(get_character_state))
+        .route("/api/character/{name}", get(get_character_state))
         .route("/api/imm/put_item", post(imm_put_item))
         .route("/api/imm/teleport", post(imm_teleport))
         .route("/api/imm/force_command", post(imm_force_command))

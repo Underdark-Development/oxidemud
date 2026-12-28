@@ -1,10 +1,7 @@
-use argon2::password_hash::SaltString;
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
-use rand_core::OsRng;
 
 pub fn hash_password(password: &str) -> Result<String, argon2::password_hash::Error> {
-    let salt = SaltString::generate(&mut OsRng);
-    let hash = Argon2::default().hash_password(password.as_bytes(), &salt)?;
+    let hash = Argon2::default().hash_password(password.as_bytes())?;
     Ok(hash.to_string())
 }
 
@@ -24,6 +21,14 @@ mod tests {
         let hash = hash_password("hunter2").unwrap();
         assert!(verify_password("hunter2", &hash).unwrap());
         assert!(!verify_password("wrong", &hash).unwrap());
+    }
+
+    #[test]
+    fn test_verifies_legacy_argon2_v05_hash() {
+        const LEGACY_V05_HASH: &str =
+            "$argon2id$v=19$m=19456,t=2,p=1$6DL/MKks/nD4ygiBfJpNwg$NqInd5LLRDn96+vY8zNZgWNXSEqKC2WPfdBwm6la9YY";
+        assert!(verify_password("hunter2", LEGACY_V05_HASH).unwrap());
+        assert!(!verify_password("wrong", LEGACY_V05_HASH).unwrap());
     }
 
     #[test]

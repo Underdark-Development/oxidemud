@@ -531,7 +531,7 @@ pub(super) async fn ws_spade_handler(
             // Send existing log backlog so Spade immediately displays current server console logs
             for line in history {
                 let msg = serde_json::json!({ "log": line }).to_string();
-                if socket.send(AxumWsMessage::Text(msg)).await.is_err() {
+                if socket.send(AxumWsMessage::Text(msg.into())).await.is_err() {
                     return;
                 }
             }
@@ -563,7 +563,7 @@ pub(super) async fn ws_spade_handler(
                         match recv_res {
                             Ok(log_line) => {
                                 let msg = serde_json::json!({ "log": log_line }).to_string();
-                                if socket.send(AxumWsMessage::Text(msg)).await.is_err() {
+                                if socket.send(AxumWsMessage::Text(msg.into())).await.is_err() {
                                     break;
                                 }
                             }
@@ -579,7 +579,7 @@ pub(super) async fn ws_spade_handler(
                         }
                     }
                     _ = ws_ping_interval.tick() => {
-                        if socket.send(AxumWsMessage::Ping(Vec::new())).await.is_err() {
+                        if socket.send(AxumWsMessage::Ping(Vec::new().into())).await.is_err() {
                             break;
                         }
                     }
@@ -731,7 +731,7 @@ pub(super) async fn ws_spade_handler(
                             "logs": []
                         });
 
-                        if socket.send(AxumWsMessage::Text(telemetry.to_string())).await.is_err() {
+                        if socket.send(AxumWsMessage::Text(telemetry.to_string().into())).await.is_err() {
                             break;
                         }
                     }

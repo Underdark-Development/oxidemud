@@ -9,17 +9,16 @@ license.workspace = true
 oxide-core = { path = "../core" }
 oxide-scripting = { path = "../scripting" }
 oxide-ws-rpc = { path = "../ws-rpc" }
-ratatui = { version = "0.29", default-features = false, features = ["crossterm"] }
+ratatui = { version = "0.30", default-features = false, features = ["crossterm", "layout-cache"] }
 tokio = { version = "1", features = ["macros", "rt", "time", "sync"] }
 color-eyre = "0.6"
 tracing = "0.1"
 tracing-subscriber = "0.3"
 serde = { version = "1", features = ["derive"] }
-toml = "0.8"
-dirs = "6"
+toml = "1.2"
+dirs = "7"
 clap = { version = "4", features = ["derive"] }
-tokio-tungstenite = { version = "0.26", features = ["rustls-tls-native-roots"] }
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"] }
 serde_json = "1"
 http = "1"
 futures-util = "0.3"

@@ -57,6 +57,8 @@ impl RpcClient {
                 .headers_mut()
                 .insert(http::header::AUTHORIZATION, value);
         }
+        // Keep `ring` to avoid pulling `aws-lc-sys`/CMake into the musl cross-build.
+        #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
         let (ws_stream, _response) = tokio::time::timeout(
             Duration::from_secs(10),

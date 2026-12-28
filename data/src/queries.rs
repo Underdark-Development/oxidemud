@@ -232,8 +232,8 @@ pub fn is_unique_constraint_error(err: &rusqlite::Error) -> bool {
         err,
         rusqlite::Error::SqliteFailure(f, _)
             if f.code == rusqlite::ErrorCode::ConstraintViolation
-                && (f.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE
-                    || f.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_PRIMARYKEY)
+                && (f.extended_code.get() == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE
+                    || f.extended_code.get() == rusqlite::ffi::SQLITE_CONSTRAINT_PRIMARYKEY)
     )
 }
 
@@ -2229,12 +2229,9 @@ mod tests {
     // ── Account queries ────────────────────────────────────
 
     fn hash_password(password: &str) -> String {
-        use argon2::password_hash::SaltString;
         use argon2::{Argon2, PasswordHasher};
-        use rand_core::OsRng;
-        let salt = SaltString::generate(&mut OsRng);
         Argon2::default()
-            .hash_password(password.as_bytes(), &salt)
+            .hash_password(password.as_bytes())
             .unwrap()
             .to_string()
     }

@@ -352,8 +352,8 @@ pub(crate) fn snapshots_equal(current: &str, baseline: &str) -> bool {
         return true;
     }
     match (
-        current.parse::<toml::Value>(),
-        baseline.parse::<toml::Value>(),
+        toml::from_str::<toml::Table>(current),
+        toml::from_str::<toml::Table>(baseline),
     ) {
         (Ok(a), Ok(b)) => a == b,
         _ => false,

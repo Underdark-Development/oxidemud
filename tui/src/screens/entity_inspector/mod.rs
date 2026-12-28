@@ -273,7 +273,9 @@ impl EntityInspectorScreen {
             self.row_metadata.clear();
         } else {
             match self.serialize_registry_data() {
-                Ok(toml_str) => match toml_str.parse::<toml::Value>() {
+                Ok(toml_str) => match toml::from_str::<toml::Table>(&toml_str)
+                    .map(toml::Value::Table)
+                {
                     Ok(toml_val) => {
                         let opts = dynamic_form::FormViewOptions {
                             show_empty_fields: self.show_empty_fields,

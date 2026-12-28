@@ -9,6 +9,6 @@ license.workspace = true
 fastrand = "2"
 hecs = "0.10"
 serde = { version = "1", features = ["derive"] }
-toml = "0.8"
-toml_edit = "0.22"
+toml = "1.2"
+toml_edit = "0.25"
 tracing = "0.1"

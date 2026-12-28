@@ -66,7 +66,11 @@ pub fn compute_memory_snapshot(
 }
 
 pub fn sample_memory_now() -> MemorySnapshot {
-    let mut sys = System::new();
+    let Ok(mut sys) = System::new() else {
+        USABLE_HEADROOM_BYTES.store(u64::MAX, Ordering::Relaxed);
+        MEMORY_PRESSURE.store(false, Ordering::Relaxed);
+        return compute_memory_snapshot(0, 0, None, None);
+    };
     sys.refresh_memory();
     let (cg_total, cg_free) = sys
         .cgroup_limits()
@@ -146,7 +150,12 @@ pub fn spawn_memory_sampler() {
     tokio::spawn(async {
         let mut interval = tokio::time::interval(Duration::from_secs(1));
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        let mut sys = System::new();
+        let Ok(mut sys) = System::new() else {
+            tracing::warn!(
+                "Failed to initialize sysinfo::System; memory pressure sampling disabled"
+            );
+            return;
+        };
         loop {
             interval.tick().await;
             sys.refresh_memory();

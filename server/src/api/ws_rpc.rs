@@ -73,7 +73,7 @@ async fn dispatch_loop(mut socket: WebSocket, user: AuthedUser) {
     loop {
         tokio::select! {
             Some(out) = resp_rx.recv() => {
-                if socket.send(AxumWsMessage::Text(out)).await.is_err() {
+                if socket.send(AxumWsMessage::Text(out.into())).await.is_err() {
                     break;
                 }
             }
@@ -97,7 +97,7 @@ async fn dispatch_loop(mut socket: WebSocket, user: AuthedUser) {
                                         ),
                                     );
                                     if let Ok(out) = serde_json::to_string(&busy) {
-                                        if socket.send(AxumWsMessage::Text(out)).await.is_err() {
+                                        if socket.send(AxumWsMessage::Text(out.into())).await.is_err() {
                                             break;
                                         }
                                     }
@@ -120,7 +120,7 @@ async fn dispatch_loop(mut socket: WebSocket, user: AuthedUser) {
                                 );
                                 let response = build_parse_error_response();
                                 if let Ok(out) = serde_json::to_string(&response) {
-                                    if socket.send(AxumWsMessage::Text(out)).await.is_err() {
+                                    if socket.send(AxumWsMessage::Text(out.into())).await.is_err() {
                                         break;
                                     }
                                 }
@@ -132,7 +132,7 @@ async fn dispatch_loop(mut socket: WebSocket, user: AuthedUser) {
                 }
             }
             _ = ping_interval.tick() => {
-                if socket.send(AxumWsMessage::Ping(Vec::new())).await.is_err() {
+                if socket.send(AxumWsMessage::Ping(Vec::new().into())).await.is_err() {
                     break;
                 }
             }

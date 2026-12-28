@@ -15,10 +15,9 @@ oxide-server = { path = "../server" }
 oxide-data = { path = "../data" }
 oxide-scripting = { path = "../scripting" }
 tokio = { version = "1", features = ["net", "io-util", "macros", "sync", "rt-multi-thread", "signal", "io-std"] }
-toml = "0.8"
+toml = "1.2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 chrono = "0.4"
-tracing-appender = "0.2"
 uuid = { version = "1", features = ["v4"] }
-rusqlite = { version = "0.40", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }

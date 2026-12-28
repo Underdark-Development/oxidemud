@@ -420,7 +420,12 @@ impl Server {
         {
             let mut metrics_shutdown = shutdown.clone();
             tokio::spawn(async move {
-                let mut sys = sysinfo::System::new();
+                let Ok(mut sys) = sysinfo::System::new() else {
+                    tracing::warn!(
+                        "Failed to initialize sysinfo::System; process telemetry disabled"
+                    );
+                    return;
+                };
                 let pid = sysinfo::get_current_pid().ok();
                 let mut interval = tokio::time::interval(std::time::Duration::from_secs(1));
                 interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -435,7 +440,7 @@ impl Server {
                 // Prime CPU counters before the first measured interval tick.
                 sys.refresh_memory();
                 if let Some(p) = pid {
-                    sys.refresh_process(p);
+                    sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[p]), true);
                 }
 
                 loop {
@@ -445,7 +450,7 @@ impl Server {
                             sys.refresh_memory();
                             let total_mem = sys.total_memory();
                             let (used_mem, raw_cpu) = if let Some(p) = pid {
-                                sys.refresh_process(p);
+                                sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[p]), true);
                                 sys.process(p)
                                     .map(|proc_| (proc_.memory(), proc_.cpu_usage()))
                                     .unwrap_or_else(|| (sys.used_memory(), 0.0))
