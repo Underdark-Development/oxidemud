@@ -2921,6 +2921,9 @@ mod tests {
                 description: "Warm light".to_string(),
                 duration_secs: 60,
                 cooldown_secs: 300,
+                restore_hp_percent: 0.25,
+                restore_stamina_percent: 0.50,
+                ..Default::default()
             }),
             params: HashMap::new(),
         };

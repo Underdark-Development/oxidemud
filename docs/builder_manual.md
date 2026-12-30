@@ -666,7 +666,7 @@ min_level = 3
 Stored in `content/deities/<deity_id>.toml`.
 
 - Fields: `id`, `name`, `description`, `alignment`, `symbol`, `favored_weapon`, `tenets`, `domains`, `allowed_races`, `allowed_classes`, `allowed_alignments`, `params`.
-- `[prayer_effect]`: `buff_id`, `duration_secs`, `cooldown_secs`, `description`.
+- `[prayer_effect]`: `buff_id`, `duration_secs`, `cooldown_secs`, `description`, plus optional restoration and flavor fields: `restore_hp_percent`, `restore_mana_percent`, `restore_stamina_percent` (`0.0`–`1.0`), `restore_hp_flat`, `restore_mana_flat`, `restore_stamina_flat`, and `messages`.
 
 ---
 

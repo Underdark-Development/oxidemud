@@ -1,0 +1,28 @@
+id = "divine_magic"
+name = "Divine Magic"
+kind = "spell_school"
+description = "Sacred prayers of healing, blessing, judgment, and sanctuary."
+
+[class_costs]
+cleric = 6
+paladin = 6
+
+[[entries]]
+skill_id = "heal_light_wounds"
+level = 1
+starting_rank = 1
+
+[[entries]]
+skill_id = "holy_smite"
+level = 2
+starting_rank = 1
+
+[[entries]]
+skill_id = "divine_blessing"
+level = 2
+starting_rank = 1
+
+[[entries]]
+skill_id = "sanctuary_recall"
+level = 5
+starting_rank = 1

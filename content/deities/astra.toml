@@ -12,4 +12,10 @@ allowed_alignments = ["lawful_good", "neutral_good", "chaotic_good", "lawful_neu
 buff_id = "star_blessing"
 duration_secs = 60
 cooldown_secs = 10
+restore_mana_percent = 0.25
+restore_stamina_percent = 0.25
+messages = [
+    "Starlight clears your mind and replenishes your mana.",
+    "Starlight fills your limbs with light energy.",
+]
 description = "Grants the guidance of the stars, increasing vision and accuracy."

@@ -16,3 +16,6 @@ use_while_fighting = true
 use_while_sitting = false
 targeting = { type = "single", value = { range = 1 } }
 params = { optional_target = "true" }
+
+[class_costs]
+warrior = 3

@@ -543,12 +543,26 @@ impl Serialize for DeityPolicy {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PrayerEffect {
     pub buff_id: String,
     pub duration_secs: u64,
     pub cooldown_secs: u64,
     pub description: String,
+    #[serde(default)]
+    pub restore_hp_percent: f32,
+    #[serde(default)]
+    pub restore_mana_percent: f32,
+    #[serde(default)]
+    pub restore_stamina_percent: f32,
+    #[serde(default)]
+    pub restore_hp_flat: i32,
+    #[serde(default)]
+    pub restore_mana_flat: u16,
+    #[serde(default)]
+    pub restore_stamina_flat: u16,
+    #[serde(default)]
+    pub messages: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

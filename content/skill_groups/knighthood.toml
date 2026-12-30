@@ -1,0 +1,17 @@
+id = "knighthood"
+name = "Knighthood"
+kind = "skill_group"
+description = "Defensive sword-and-shield training sworn to the sacred orders."
+
+[class_costs]
+paladin = 5
+
+[[entries]]
+skill_id = "parry"
+level = 1
+starting_rank = 1
+
+[[entries]]
+skill_id = "shield_bash"
+level = 2
+starting_rank = 1

@@ -217,12 +217,12 @@ Custom skill and spell behaviors can be authored in Rhai scripts — see the [Sc
 - **Skill Gates:** Checked on equip **and** every 5s maintenance tick; items failing a requirement are auto-unequipped back to inventory and set bonuses recalculate.
 - **`stance [name]`** — Switches combat stance and expires any effects tied to stance changes:
 
-| Stance      | Modifiers                                     | Source            |
-| ----------- | --------------------------------------------- | ----------------- |
-| `defensive` | `+2 AC`, `-2 attack` (built-in also `-1 dmg`) | Template (lvl 1)  |
-| `offensive` | `+2 damage`, `-2 AC` (alias `aggressive`)     | Template (lvl 1)  |
-| `evasive`   | `+3 AC`, `-1 attack`                          | Template (lvl 3)  |
-| `berserk`   | `-4 AC`, `+2 attack`, `+4 damage`             | Built-in fallback |
+| Stance      | Modifiers                                                            | Source            |
+| ----------- | -------------------------------------------------------------------- | ----------------- |
+| `defensive` | `+2 AC`, `-2 attack` (built-in also `-1 dmg`)                        | Template (lvl 1)  |
+| `offensive` | `+2 damage`, `-2 AC` (built-in also `+1 attack`, alias `aggressive`) | Template (lvl 1)  |
+| `evasive`   | `+3 AC`, `-1 attack`                                                 | Template (lvl 3)  |
+| `berserk`   | `-4 AC`, `+2 attack`, `+4 damage`                                    | Built-in fallback |
 
 ---
 

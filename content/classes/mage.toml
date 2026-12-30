@@ -2,22 +2,12 @@ id = "mage"
 name = "Mage"
 description = "A student of the arcane arts, bending reality through force of will."
 hit_die = 6
-starting_skill_slots = 4
 allowed_races = ["human", "elf"]
 allowed_alignments = []
-auto_skills = ["meditation"]
-skill_pool = [
-    "magic_missile",
-    "frost_bolt",
-    "fireball",
-    "chain_lightning",
-    "identify",
-    "enchant",
-    "invisibility",
-    "detect_invis",
-    "weaken",
-    "sanctuary_recall",
-]
+base_groups = ["basics", "mage_basics"]
+default_groups = ["evocation", "arcane_utility", "divination"]
+allowed_groups = ["evocation", "arcane_utility", "divination"]
+creation_points = 40
 starting_items = ["cloth_robe", "torch", "healing_salve"]
 
 bab = "poor"

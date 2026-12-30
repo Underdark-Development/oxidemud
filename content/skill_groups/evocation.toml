@@ -1,0 +1,27 @@
+id = "evocation"
+name = "Evocation"
+kind = "spell_school"
+description = "Destructive elemental and arcane offensive spells."
+
+[class_costs]
+mage = 6
+
+[[entries]]
+skill_id = "magic_missile"
+level = 1
+starting_rank = 1
+
+[[entries]]
+skill_id = "frost_bolt"
+level = 1
+starting_rank = 1
+
+[[entries]]
+skill_id = "fireball"
+level = 3
+starting_rank = 1
+
+[[entries]]
+skill_id = "chain_lightning"
+level = 3
+starting_rank = 1

@@ -1,0 +1,9 @@
+id = "paladin_basics"
+name = "Paladin Basics"
+kind = "skill_group"
+description = "Sacred vows and protective blessings granted to every paladin."
+
+[[entries]]
+skill_id = "divine_blessing"
+level = 1
+starting_rank = 40

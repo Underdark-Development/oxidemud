@@ -2,12 +2,13 @@ id = "rogue"
 name = "Rogue"
 description = "A cunning opportunist who thrives in shadows, striking unseen before vanishing again."
 hit_die = 8
-starting_skill_slots = 4
 allowed_races = ["human", "orc", "elf", "halfling"]
 allowed_alignments = []
 deity_policy = "any"
-auto_skills = ["sneak"]
-skill_pool = ["hide", "backstab", "ambidexterity", "poison_strike", "detect_hidden"]
+base_groups = ["basics", "rogue_basics"]
+default_groups = ["shadowcraft", "skirmisher"]
+allowed_groups = ["shadowcraft", "skirmisher"]
+creation_points = 40
 starting_items = ["ragged_leather_vest", "rusted_dagger", "torch"]
 
 bab = "medium"

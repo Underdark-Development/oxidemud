@@ -390,13 +390,19 @@ pub fn spawn_game_loop(
                                                                 }
                                                         if block_reason.is_none()
                                                             && let Some(t) = pending.target {
+                                                                let caster_is_player = w
+                                                                    .query_one::<&oxide_core::Player>(entity)
+                                                                    .is_ok_and(|mut q| q.get().is_some())
+                                                                    || w.query_one::<&oxide_core::Switched>(entity)
+                                                                        .is_ok_and(|mut q| q.get().is_some());
                                                                 if w.query_one::<&oxide_core::Switched>(entity)
                                                                     .ok()
                                                                     .and_then(|mut q| q.get().map(|s| s.original_entity))
                                                                     == Some(t)
                                                                 {
                                                                     block_reason = Some("You cannot attack your own body.");
-                                                                } else if !is_imm_plus
+                                                                } else if caster_is_player
+                                                                    && !is_imm_plus
                                                                     && !oxide_core::game_rules().combat.pvp_enabled
                                                                     && w.query_one::<&oxide_core::Player>(t)
                                                                         .is_ok_and(|mut q| q.get().is_some())

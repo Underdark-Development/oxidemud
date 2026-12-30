@@ -15,3 +15,6 @@ use_while_sitting = false
 must_train = true
 trainer_types = ["magic"]
 targeting = { type = "room" }
+
+[class_costs]
+mage = 4

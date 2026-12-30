@@ -1,0 +1,22 @@
+id = "martial_arts"
+name = "Martial Arts"
+kind = "skill_group"
+description = "Front-line melee strikes, parrying, and shield techniques."
+
+[class_costs]
+warrior = 6
+
+[[entries]]
+skill_id = "power_attack"
+level = 1
+starting_rank = 1
+
+[[entries]]
+skill_id = "parry"
+level = 1
+starting_rank = 1
+
+[[entries]]
+skill_id = "shield_bash"
+level = 2
+starting_rank = 1

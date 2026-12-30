@@ -12,4 +12,6 @@ allowed_alignments = ["neutral_good", "true_neutral", "neutral_evil", "chaotic_n
 buff_id = "moon_veil"
 duration_secs = 60
 cooldown_secs = 10
+restore_mana_percent = 0.33
+messages = ["Moonlight replenishes your magical energy."]
 description = "Veils the target in silver moonlight, restoring mana."

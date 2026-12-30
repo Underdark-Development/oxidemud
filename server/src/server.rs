@@ -1965,19 +1965,7 @@ fn character_xp_params(
     templates: Option<&TemplateRegistry>,
     rules: &oxide_core::GameRules,
 ) -> (u16, f64) {
-    let cp = world
-        .query_one::<&oxide_core::LearnedGroups>(entity)
-        .ok()
-        .and_then(|mut q| q.get().map(|lg| lg.creation_points))
-        .filter(|&c| c > 0)
-        .unwrap_or(rules.progression.base_creation_points);
-    let race_xp_mult = world
-        .query_one::<&oxide_core::Race>(entity)
-        .ok()
-        .and_then(|mut q| q.get().map(|r| r.0.clone()))
-        .and_then(|rid| templates.and_then(|t| t.get_race(&rid).map(|r| r.xp_multiplier)))
-        .unwrap_or(1.0);
-    (cp, race_xp_mult)
+    oxide_core::Experience::character_xp_params(world, entity, templates, rules)
 }
 
 fn roll_level_resource_gain(

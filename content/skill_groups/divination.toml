@@ -1,0 +1,23 @@
+id = "divination"
+name = "Divination"
+kind = "spell_school"
+description = "Spells that reveal concealed threats, weaken foes, and summon sanctuary."
+
+[class_costs]
+mage = 5
+cleric = 5
+
+[[entries]]
+skill_id = "detect_invis"
+level = 3
+starting_rank = 1
+
+[[entries]]
+skill_id = "weaken"
+level = 3
+starting_rank = 1
+
+[[entries]]
+skill_id = "sanctuary_recall"
+level = 5
+starting_rank = 1

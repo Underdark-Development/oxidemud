@@ -80,6 +80,11 @@ pub fn build_vars(world: &World, entity: Entity) -> PromptVars {
         .ok()
         .and_then(|mut q| q.get().cloned());
 
+    let see_hidden = crate::effective_access_level(world, entity) >= crate::AccessLevel::Immortal
+        || world
+            .query_one::<&crate::HolyLight>(crate::resolve_original_entity(world, entity))
+            .is_ok_and(|mut q| q.get().is_some());
+
     let (room_name, exits_str) = if let Some(ref p) = pos {
         let room_name = world
             .query_one::<&Room>(p.room)
@@ -94,6 +99,7 @@ pub fn build_vars(world: &World, entity: Entity) -> PromptVars {
                     exits
                         .0
                         .iter()
+                        .filter(|e| see_hidden || !e.is_hidden())
                         .map(|e| e.direction.short_name())
                         .collect::<Vec<_>>()
                         .join(" ")
@@ -107,6 +113,13 @@ pub fn build_vars(world: &World, entity: Entity) -> PromptVars {
 
     let lvl = level.map(|l| l.0).unwrap_or(1);
     let xp_val = xp.map(|x| x.0).unwrap_or(0);
+    let rules = crate::game_rules();
+    let templates = crate::templates::get_global_templates();
+    let (cp, race_mult) =
+        Experience::character_xp_params(world, entity, templates.as_deref(), &rules);
+    let xp_next = Experience(xp_val)
+        .to_next_level_for_character(lvl, cp, race_mult, &rules)
+        .to_string();
 
     PromptVars {
         hp: hp
@@ -135,9 +148,7 @@ pub fn build_vars(world: &World, entity: Entity) -> PromptVars {
             .unwrap_or_else(|| "?".to_string()),
         level: lvl.to_string(),
         xp: xp_val.to_string(),
-        xp_next: Experience::for_level(lvl + 1)
-            .saturating_sub(xp_val)
-            .to_string(),
+        xp_next,
         name: name
             .as_ref()
             .map(|n| n.0.clone())
@@ -314,5 +325,58 @@ mod tests {
 
         assert_eq!(render_prompt("<%t>", &vars), "<Dawn>");
         assert_eq!(render_prompt("<%w>", &vars), "<Rain, Fog>");
+    }
+
+    #[test]
+    fn test_build_vars_filters_hidden_exits_and_uses_build_scaled_xp() {
+        let _guard = crate::rules::global_rules_test_lock();
+        let prev = crate::game_rules();
+        let mut rules = (*prev).clone();
+        rules.progression.xp_mode = "build_scaled".to_string();
+        rules.progression.base_xp_per_level = 1000;
+        rules.progression.base_creation_points = 40;
+        rules.progression.creation_point_xp_step_percent = 0.05;
+        crate::set_game_rules(std::sync::Arc::new(rules));
+
+        let mut world = World::new();
+        let dest = world.spawn((Room::new("Secret", ""),));
+        let mut secret_exit = crate::Exit::new(crate::Direction::East, dest);
+        secret_exit.flags |= crate::EXIT_HIDDEN;
+        let visible_exit = crate::Exit::new(crate::Direction::North, dest);
+        let room = world.spawn((
+            Room::new("Hall", ""),
+            RoomExits(vec![visible_exit, secret_exit]),
+        ));
+
+        let mut lg = crate::LearnedGroups::new();
+        lg.creation_points = 44; // +4 CP -> +20% XP -> 1200/level
+        let mortal = world.spawn((
+            Name::new("Mortal"),
+            Position::new(room),
+            Level(2),
+            Experience(200),
+            lg,
+            crate::AccessLevel::Player,
+        ));
+        let m_vars = build_vars(&world, mortal);
+        assert_eq!(m_vars.exits, "n");
+        assert_eq!(m_vars.xp_next, "1000");
+
+        let imm = world.spawn((
+            Name::new("Imm"),
+            Position::new(room),
+            Level(50),
+            Experience(0),
+            crate::AccessLevel::Immortal,
+        ));
+        let i_vars = build_vars(&world, imm);
+        assert_eq!(i_vars.exits, "n e");
+        assert_eq!(i_vars.xp_next, "0");
+
+        world.insert(mortal, (crate::HolyLight,)).unwrap();
+        let hl_vars = build_vars(&world, mortal);
+        assert_eq!(hl_vars.exits, "n e");
+
+        crate::set_game_rules(prev);
     }
 }

@@ -15,3 +15,6 @@ must_train = true
 trainer_types = ["magic"]
 use_while_fighting = false
 use_while_sitting = true
+
+[class_costs]
+mage = 4

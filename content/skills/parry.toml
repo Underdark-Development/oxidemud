@@ -10,3 +10,7 @@ use_while_fighting = true
 use_while_sitting = false
 must_train = true
 trainer_types = ["combat"]
+
+[class_costs]
+warrior = 2
+paladin = 2

@@ -63,6 +63,7 @@ pub enum TargetAction {
     Follow,
     Teleport,
     BeneficialSkill,
+    Resurrect,
     Hostile,
     StaffAction,
 }
@@ -323,6 +324,26 @@ pub fn check_targetable(
                 return Err(TargetDenyReason::NotVisible);
             }
         }
+        TargetAction::Resurrect => {
+            // Living healers may resurrect ghosts without `detect_ghost`, while
+            // still respecting blindness, invisibility, and hidden stealth.
+            let state = stealth_state(world, target);
+            let (blind, detect_invis, detect_hidden) = match actor {
+                Some(obs) => (
+                    !actor_has_holylight && entity_has_effect_flag(world, obs, "blind"),
+                    entity_has_effect_flag(world, obs, "detect_invis"),
+                    entity_has_effect_flag(world, obs, "detect_hidden"),
+                ),
+                None => (false, false, false),
+            };
+            let fighting = actor.is_some_and(|obs| is_fighting_pair(world, obs, target));
+            let can_see = !blind
+                && (!state.invisible || actor_has_holylight || detect_invis || fighting)
+                && (!state.hidden || actor_has_holylight || detect_hidden || fighting);
+            if !can_see {
+                return Err(TargetDenyReason::NotVisible);
+            }
+        }
         TargetAction::StaffAction => {
             let target_access = effective_access_level(world, target);
             if target_access >= actor_access {
@@ -363,6 +384,20 @@ pub fn check_targetable(
                 if no_portal || not_teleportable {
                     return Err(TargetDenyReason::NoPortal);
                 }
+            }
+        }
+        TargetAction::Resurrect => {
+            let is_self = actor.is_some_and(|a| {
+                a == target
+                    || resolve_original_entity(world, a) == resolve_original_entity(world, target)
+            });
+            if !is_self
+                && !is_imm_plus
+                && world
+                    .query_one::<&Player>(target)
+                    .is_ok_and(|mut q| q.get().is_some_and(|p| p.no_resurrect))
+            {
+                return Err(TargetDenyReason::NoResurrect);
             }
         }
         TargetAction::Hostile => {
@@ -679,5 +714,113 @@ mod tests {
         assert!(entity_has_effect_flag(&world, target, "invisible"));
         assert!(break_stealth_on_combat(&mut world, target));
         assert!(!entity_has_effect_flag(&world, target, "invisible"));
+    }
+
+    #[test]
+    fn test_resurrect_targetability_enforces_no_resurrect_wizin_and_void() {
+        let mut world = World::new();
+        let safe_room = world.spawn((Room::new("Temple", ""), RoomFlags(ROOM_SAFE)));
+        let void_room = world.spawn((Room::new("Void", ""), crate::VoidRoom));
+
+        let healer = world.spawn((
+            Name::new("Healer"),
+            AccessLevel::Player,
+            Position::new(safe_room),
+        ));
+        let mut ghost_player = Player::new(1);
+        ghost_player.no_resurrect = true;
+        let ghost = world.spawn((
+            Name::new("Ghost"),
+            ghost_player,
+            AccessLevel::Player,
+            PlayerState::Dead,
+            Position::new(safe_room),
+        ));
+
+        // Mortal blocked by no_resurrect
+        assert_eq!(
+            check_targetable(
+                &world,
+                Some(healer),
+                AccessLevel::Player,
+                false,
+                ghost,
+                TargetAction::Resurrect
+            ),
+            Err(TargetDenyReason::NoResurrect)
+        );
+        // Self-resurrect bypasses no_resurrect
+        assert!(
+            check_targetable(
+                &world,
+                Some(ghost),
+                AccessLevel::Player,
+                false,
+                ghost,
+                TargetAction::Resurrect
+            )
+            .is_ok()
+        );
+        // Immortal+ bypasses no_resurrect
+        assert!(
+            check_targetable(
+                &world,
+                Some(healer),
+                AccessLevel::Immortal,
+                false,
+                ghost,
+                TargetAction::Resurrect
+            )
+            .is_ok()
+        );
+        // Living healer without detect_ghost can resurrect a consenting ghost
+        let mut ok_ghost_player = Player::new(2);
+        ok_ghost_player.no_resurrect = false;
+        let ok_ghost = world.spawn((
+            Name::new("Consenting"),
+            ok_ghost_player,
+            AccessLevel::Player,
+            PlayerState::Dead,
+            Position::new(safe_room),
+        ));
+        assert!(
+            check_targetable(
+                &world,
+                Some(healer),
+                AccessLevel::Player,
+                false,
+                ok_ghost,
+                TargetAction::Resurrect
+            )
+            .is_ok()
+        );
+        // Void isolation blocks mortals
+        world.insert(ok_ghost, (Position::new(void_room),)).unwrap();
+        assert_eq!(
+            check_targetable(
+                &world,
+                Some(healer),
+                AccessLevel::Player,
+                false,
+                ok_ghost,
+                TargetAction::Resurrect
+            ),
+            Err(TargetDenyReason::VoidIsolated)
+        );
+        // Wizin beats HolyLight for under-ranked actors
+        world
+            .insert(ok_ghost, (Position::new(safe_room), Wizin(3)))
+            .unwrap();
+        assert_eq!(
+            check_targetable(
+                &world,
+                Some(healer),
+                AccessLevel::Player,
+                true,
+                ok_ghost,
+                TargetAction::Resurrect
+            ),
+            Err(TargetDenyReason::NotVisible)
+        );
     }
 }

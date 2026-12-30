@@ -1219,12 +1219,100 @@ fn on_trigger() {
 
     let mut q_inv = world.query_one::<&Inventory>(actor).unwrap();
     assert!(q_inv.get().unwrap().0.contains(&sword));
+    drop(q_inv);
 
     let mut q_state = world.query_one::<&PlayerState>(ghost).unwrap();
     assert!(matches!(
         q_state.get().unwrap(),
         PlayerState::Resting(RestState::Standing)
     ));
+    drop(q_state);
+
+    // Verify `interrupt_cast` transitions Casting -> Standing (not stuck in Casting)
+    // and `revive_ghost` rejects `no_resurrect = true` for mortal actors via check_targetable.
+    let mut blocked_player = Player::new(2);
+    blocked_player.no_resurrect = true;
+    let blocked_ghost = world.spawn((
+        blocked_player,
+        PlayerState::Dead,
+        Health {
+            current: 1,
+            max: 100,
+        },
+        Level(1),
+        Experience(0),
+        Position { room },
+    ));
+    let casting_npc = world.spawn((
+        Position { room },
+        PlayerState::Casting { remaining_ms: 2000 },
+        PendingCast {
+            skill_id: "fireball".to_string(),
+            target: Some(actor),
+            args: String::new(),
+            is_dynamic_spell: false,
+        },
+    ));
+    std::fs::write(
+        temp_dir.join("phase1_interrupt_and_no_rez.rhai"),
+        r#"
+fn on_trigger() {
+    assert(interrupt_cast(target));
+    true
+}
+"#,
+    )
+    .unwrap();
+    assert!(
+        engine
+            .execute_trigger(
+                "phase1_interrupt_and_no_rez.rhai",
+                room,
+                Some(actor),
+                Some(casting_npc),
+                &mut world,
+            )
+            .unwrap()
+    );
+    assert!(matches!(
+        world
+            .query_one::<&PlayerState>(casting_npc)
+            .unwrap()
+            .get()
+            .unwrap(),
+        PlayerState::Resting(RestState::Standing)
+    ));
+    assert!(
+        world
+            .query_one::<&PendingCast>(casting_npc)
+            .unwrap()
+            .get()
+            .is_none()
+    );
+
+    std::fs::write(
+        temp_dir.join("phase1_revive_blocked.rhai"),
+        r#"
+fn on_trigger() {
+    assert(is_player_ghost(target));
+    assert(!revive_ghost(target, self, 0.5, 0.5));
+    assert(is_player_ghost(target));
+    true
+}
+"#,
+    )
+    .unwrap();
+    assert!(
+        engine
+            .execute_trigger(
+                "phase1_revive_blocked.rhai",
+                room,
+                Some(actor),
+                Some(blocked_ghost),
+                &mut world,
+            )
+            .unwrap()
+    );
 
     if let Some(prev) = prev_templates {
         oxide_core::templates::register_global_templates(prev);

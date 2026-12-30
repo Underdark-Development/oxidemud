@@ -14,3 +14,6 @@ must_train = true
 trainer_types = ["combat", "physical"]
 use_while_fighting = true
 use_while_sitting = false
+
+[class_costs]
+rogue = 3

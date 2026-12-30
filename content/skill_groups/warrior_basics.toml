@@ -1,0 +1,9 @@
+id = "warrior_basics"
+name = "Warrior Basics"
+kind = "skill_group"
+description = "Core martial discipline taught to every warrior."
+
+[[entries]]
+skill_id = "tactics"
+level = 1
+starting_rank = 40

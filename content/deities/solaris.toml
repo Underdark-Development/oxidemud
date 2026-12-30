@@ -12,4 +12,10 @@ allowed_alignments = ["lawful_good", "neutral_good", "lawful_neutral"]
 buff_id = "sun_blessing"
 duration_secs = 60
 cooldown_secs = 10
+restore_hp_percent = 0.25
+restore_stamina_percent = 0.50
+messages = [
+    "Your wounds are knit by Solaris' light.",
+    "You feel a surge of solar stamina.",
+]
 description = "Grants the blessing of Solaris, restoring health and stamina."

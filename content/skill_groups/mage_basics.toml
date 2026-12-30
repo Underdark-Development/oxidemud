@@ -1,0 +1,9 @@
+id = "mage_basics"
+name = "Mage Basics"
+kind = "skill_group"
+description = "Arcane meditation taught to every apprentice mage."
+
+[[entries]]
+skill_id = "meditation"
+level = 1
+starting_rank = 40

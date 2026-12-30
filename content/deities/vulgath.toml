@@ -12,4 +12,10 @@ allowed_alignments = ["lawful_neutral", "true_neutral", "chaotic_neutral", "lawf
 buff_id = "shadow_veil"
 duration_secs = 60
 cooldown_secs = 10
+restore_hp_percent = 0.17
+restore_mana_percent = 0.17
+messages = [
+    "Sinuous shadows envelope you, drawing away pain.",
+    "Sinuous shadows seep into your mind, replenishing your mana.",
+]
 description = "Shrouds the target in decay and shadow, granting minor health regen."

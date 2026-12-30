@@ -1,0 +1,9 @@
+id = "cleric_basics"
+name = "Cleric Basics"
+kind = "skill_group"
+description = "Foundational healing prayers granted to every cleric."
+
+[[entries]]
+skill_id = "heal_light_wounds"
+level = 1
+starting_rank = 40

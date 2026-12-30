@@ -1028,24 +1028,6 @@ pub fn run_combat_pulse(world: &mut World) -> Vec<CombatOutcome> {
                         .query_one::<&crate::Switched>(target)
                         .is_ok_and(|mut q| q.get().is_some());
 
-                // Interrupt active spellcasting on taking damage
-                let was_casting = world
-                    .query_one::<&PlayerState>(target)
-                    .is_ok_and(|mut q| matches!(q.get(), Some(PlayerState::Casting { .. })));
-                if was_casting {
-                    let _ = world.insert(
-                        target,
-                        (
-                            PlayerState::Resting(crate::RestState::Standing),
-                            crate::Dirty,
-                        ),
-                    );
-                    let _ = world.remove_one::<crate::PendingCast>(target);
-                    if let Some(bridge) = crate::scripting::get_message_bridge() {
-                        bridge.send_to_entity(target, "Your spellcasting is interrupted!");
-                    }
-                }
-
                 // Auto-engage non-friendly NPCs that aren't already in combat
                 let is_npc = world
                     .query_one::<&Npc>(target)
@@ -1566,22 +1548,35 @@ pub(crate) fn apply_damage_with_triggers(
         }
         (final_damage, false, true, 0, None)
     } else {
-        // Interrupt active spellcasting on taking damage
-        let was_casting = crate::game_rules().combat.interrupt_casting_on_damage
+        // Interrupt active spellcasting on taking damage (players and NPCs/mobs alike)
+        if crate::game_rules().combat.interrupt_casting_on_damage
             && world
                 .query_one::<&PlayerState>(target)
-                .is_ok_and(|mut q| matches!(q.get(), Some(PlayerState::Casting { .. })));
-        if was_casting {
-            let _ = world.insert(
+                .is_ok_and(|mut q| matches!(q.get(), Some(PlayerState::Casting { .. })))
+            && crate::systems::player_state::try_transition_player_state(
+                world,
                 target,
-                (
-                    PlayerState::Resting(crate::RestState::Standing),
-                    crate::Dirty,
-                ),
-            );
-            let _ = world.remove_one::<crate::PendingCast>(target);
-            if let Some(bridge) = crate::scripting::get_message_bridge() {
-                bridge.send_to_entity(target, "Your spellcasting is interrupted!");
+                crate::systems::player_state::PlayerStateTrigger::Interrupt,
+            )
+            .is_ok()
+            && let Some(bridge) = crate::scripting::get_message_bridge()
+        {
+            bridge.send_to_entity(target, "Your spellcasting is interrupted!");
+            if let Some(room) = world
+                .query_one::<&Position>(target)
+                .ok()
+                .and_then(|mut q| q.get().map(|p| p.room))
+            {
+                let target_name = world
+                    .query_one::<&Name>(target)
+                    .ok()
+                    .and_then(|mut q| q.get().map(|n| n.to_string()))
+                    .unwrap_or_else(|| "Something".to_owned());
+                bridge.echo_to_room_except(
+                    room,
+                    &format!("{target_name}'s spellcasting is interrupted!\r\n"),
+                    &[target],
+                );
             }
         }
 
@@ -3174,14 +3169,66 @@ mod tests {
         // Pulse 1 (t=0): swings 1 time (remaining timer stored as 0.0 + 2.0 = 2.0 < 3.0)
         let o1 = run_combat_pulse(&mut world);
         assert_eq!(o1.iter().filter(|o| o.attacker == attacker).count(), 1);
-        // Pulse 2 (t=2s): timer=2.0 < 3.0 -> skips swing!
+        // Pulse 2 (t=2s): timer=2.0 < 3.0 -> skips swing! Casting must NOT be interrupted without a hit.
+        world
+            .insert(
+                target,
+                (
+                    PlayerState::Casting { remaining_ms: 2000 },
+                    crate::PendingCast {
+                        skill_id: "fireball".into(),
+                        target: None,
+                        args: String::new(),
+                        is_dynamic_spell: false,
+                    },
+                ),
+            )
+            .unwrap();
         let o2 = run_combat_pulse(&mut world);
         assert_eq!(o2.iter().filter(|o| o.attacker == attacker).count(), 0);
+        assert_eq!(
+            *world
+                .query_one::<&PlayerState>(target)
+                .unwrap()
+                .get()
+                .unwrap(),
+            PlayerState::Casting { remaining_ms: 2000 }
+        );
         // Pulse 3 (t=4s): timer=4.0 >= 3.0 -> swings 1 time!
         let o3 = run_combat_pulse(&mut world);
         assert_eq!(o3.iter().filter(|o| o.attacker == attacker).count(), 1);
 
-        // Taking damage interrupts Casting and clears PendingCast
+        // Ensure target is casting again before explicit damage checks
+        world
+            .insert(
+                target,
+                (
+                    PlayerState::Casting { remaining_ms: 2000 },
+                    crate::PendingCast {
+                        skill_id: "fireball".into(),
+                        target: None,
+                        args: String::new(),
+                        is_dynamic_spell: false,
+                    },
+                ),
+            )
+            .unwrap();
+
+        // Immune (0 damage) hit must NOT interrupt casting
+        let mut imm_map = std::collections::HashMap::new();
+        imm_map.insert(DamageType::Fire, 0.0);
+        world.insert(target, (Resistance(imm_map),)).unwrap();
+        apply_damage(&mut world, attacker, target, 10, DamageType::Fire);
+        assert_eq!(
+            *world
+                .query_one::<&PlayerState>(target)
+                .unwrap()
+                .get()
+                .unwrap(),
+            PlayerState::Casting { remaining_ms: 2000 }
+        );
+
+        // Taking > 0 damage interrupts Casting and clears PendingCast
         apply_damage(&mut world, attacker, target, 10, DamageType::Slash);
         assert_eq!(
             *world
@@ -3198,5 +3245,109 @@ mod tests {
                 .get()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn test_cast_interruption_respects_rule_flag_for_players_and_npcs() {
+        let _guard = crate::rules::global_rules_test_lock();
+        let prev = crate::game_rules();
+
+        let mut no_interrupt = (*prev).clone();
+        no_interrupt.combat.interrupt_casting_on_damage = false;
+        crate::set_game_rules(std::sync::Arc::new(no_interrupt));
+
+        let mut world = World::new();
+        let room = world.spawn(());
+        let attacker = world.spawn((
+            Position::new(room),
+            Health::new(100),
+            Attributes::default(),
+            Level(5),
+            Name::new("Attacker"),
+        ));
+        let npc_caster = world.spawn((
+            Position::new(room),
+            Health::new(200),
+            Attributes::default(),
+            Level(3),
+            Name::new("Cultist"),
+            Npc::new("cultist"),
+            PlayerState::Casting { remaining_ms: 2000 },
+            crate::PendingCast {
+                skill_id: "fireball".into(),
+                target: Some(attacker),
+                args: String::new(),
+                is_dynamic_spell: false,
+            },
+        ));
+        let player_caster = world.spawn((
+            Position::new(room),
+            Health::new(200),
+            Attributes::default(),
+            Level(3),
+            Name::new("Wizard"),
+            Player::new(1),
+            PlayerState::Casting { remaining_ms: 2000 },
+            crate::PendingCast {
+                skill_id: "fireball".into(),
+                target: Some(attacker),
+                args: String::new(),
+                is_dynamic_spell: false,
+            },
+        ));
+
+        apply_damage(&mut world, attacker, npc_caster, 5, DamageType::Slash);
+        apply_damage(&mut world, attacker, player_caster, 5, DamageType::Slash);
+        assert!(matches!(
+            world.query_one::<&PlayerState>(npc_caster).unwrap().get(),
+            Some(PlayerState::Casting { .. })
+        ));
+        assert!(matches!(
+            world
+                .query_one::<&PlayerState>(player_caster)
+                .unwrap()
+                .get(),
+            Some(PlayerState::Casting { .. })
+        ));
+
+        // Re-enable rule: both NPC and player casters are interrupted
+        let mut with_interrupt = (*prev).clone();
+        with_interrupt.combat.interrupt_casting_on_damage = true;
+        crate::set_game_rules(std::sync::Arc::new(with_interrupt));
+
+        apply_damage(&mut world, attacker, npc_caster, 5, DamageType::Slash);
+        apply_damage(&mut world, attacker, player_caster, 5, DamageType::Slash);
+        assert_eq!(
+            *world
+                .query_one::<&PlayerState>(npc_caster)
+                .unwrap()
+                .get()
+                .unwrap(),
+            PlayerState::Resting(crate::RestState::Standing)
+        );
+        assert!(
+            world
+                .query_one::<&crate::PendingCast>(npc_caster)
+                .unwrap()
+                .get()
+                .is_none()
+        );
+        assert_eq!(
+            *world
+                .query_one::<&PlayerState>(player_caster)
+                .unwrap()
+                .get()
+                .unwrap(),
+            PlayerState::Resting(crate::RestState::Standing)
+        );
+        assert!(
+            world
+                .query_one::<&crate::PendingCast>(player_caster)
+                .unwrap()
+                .get()
+                .is_none()
+        );
+
+        crate::set_game_rules(prev);
     }
 }

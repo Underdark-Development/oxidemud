@@ -554,8 +554,17 @@ pub async fn get_deity(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) ->
                 .as_ref()
                 .map(|pe| {
                     format!(
-                        "buff={}, duration={}s, cooldown={}s, {}",
-                        pe.buff_id, pe.duration_secs, pe.cooldown_secs, pe.description
+                        "buff={}, duration={}s, cooldown={}s, restore_hp={:.0}%+{}/mana={:.0}%+{}/stamina={:.0}%+{}, {}",
+                        pe.buff_id,
+                        pe.duration_secs,
+                        pe.cooldown_secs,
+                        pe.restore_hp_percent * 100.0,
+                        pe.restore_hp_flat,
+                        pe.restore_mana_percent * 100.0,
+                        pe.restore_mana_flat,
+                        pe.restore_stamina_percent * 100.0,
+                        pe.restore_stamina_flat,
+                        pe.description
                     )
                 })
                 .unwrap_or_else(|| "none".to_string());

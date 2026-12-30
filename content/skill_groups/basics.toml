@@ -1,0 +1,9 @@
+id = "basics"
+name = "Basics"
+kind = "skill_group"
+description = "Foundational adventuring abilities granted to every character."
+
+[[entries]]
+skill_id = "recall"
+level = 1
+starting_rank = 50

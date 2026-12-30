@@ -44,8 +44,7 @@ pub fn rest_multiplier(rest_state: &crate::RestState) -> f32 {
         crate::RestState::Sitting => r.rest_mult_sitting,
         crate::RestState::Resting => r.rest_mult_resting,
         crate::RestState::Sleeping => r.rest_mult_sleeping,
-        crate::RestState::Unconscious => r.rest_mult_unconscious,
-        crate::RestState::Dead => 0.0,
+        crate::RestState::Unconscious | crate::RestState::Dead => 0.0,
     }
 }
 
@@ -139,7 +138,7 @@ mod tests {
         assert!((rest_multiplier(&RestState::Sitting) - 2.0).abs() < f32::EPSILON);
         assert!((rest_multiplier(&RestState::Resting) - 3.0).abs() < f32::EPSILON);
         assert!((rest_multiplier(&RestState::Sleeping) - 5.0).abs() < f32::EPSILON);
-        assert!((rest_multiplier(&RestState::Unconscious) - 0.5).abs() < f32::EPSILON);
+        assert!((rest_multiplier(&RestState::Unconscious) - 0.0).abs() < f32::EPSILON);
         assert!((rest_multiplier(&RestState::Dead) - 0.0).abs() < f32::EPSILON);
     }
 }

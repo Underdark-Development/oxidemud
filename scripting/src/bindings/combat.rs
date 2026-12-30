@@ -97,20 +97,20 @@ pub fn register(engine: &mut Engine) {
 
     engine.register_fn("interrupt_cast", |target: Entity| -> bool {
         with_current_world(|w| {
-            let had_pending = w.remove_one::<oxide_core::PendingCast>(target).is_ok();
             let was_casting = w
                 .query_one::<&PlayerState>(target)
                 .ok()
                 .and_then(|mut q| q.get().map(|ps| matches!(ps, PlayerState::Casting { .. })))
                 .unwrap_or(false);
-            if was_casting {
-                let _ = oxide_core::try_transition_player_state(
+            let transitioned = was_casting
+                && oxide_core::try_transition_player_state(
                     w,
                     target,
-                    oxide_core::PlayerStateTrigger::Stand,
-                );
-            }
-            had_pending || was_casting
+                    oxide_core::PlayerStateTrigger::Interrupt,
+                )
+                .is_ok();
+            let had_pending = w.remove_one::<oxide_core::PendingCast>(target).is_ok();
+            transitioned || had_pending
         })
         .unwrap_or(false)
     });
@@ -149,13 +149,26 @@ pub fn register(engine: &mut Engine) {
     engine.register_fn(
         "revive_ghost",
         |ghost: Entity, room: Entity, xp_refund_pct: f64, hp_pct: f64| -> bool {
+            let actor_opt = crate::context::current_script_context().and_then(|c| c.actor);
             with_current_world(|w| {
-                let no_rez = w
-                    .query_one::<&oxide_core::Player>(ghost)
-                    .ok()
-                    .and_then(|mut q| q.get().map(|p| p.no_resurrect))
-                    .unwrap_or(false);
-                if no_rez {
+                let actor_access = actor_opt
+                    .map(|a| oxide_core::effective_access_level(w, a))
+                    .unwrap_or(oxide_core::AccessLevel::Player);
+                let actor_holylight = actor_opt.is_some_and(|a| {
+                    let orig = oxide_core::resolve_original_entity(w, a);
+                    w.query_one::<&oxide_core::HolyLight>(orig)
+                        .is_ok_and(|mut q| q.get().is_some())
+                });
+                if oxide_core::check_targetable(
+                    w,
+                    actor_opt,
+                    actor_access,
+                    actor_holylight,
+                    ghost,
+                    oxide_core::TargetAction::Resurrect,
+                )
+                .is_err()
+                {
                     return false;
                 }
                 let corpse_opt = {

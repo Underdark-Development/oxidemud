@@ -962,7 +962,7 @@ impl TemplateRegistry {
         // Validate areas and their rooms
         for (area_id, area) in &self.areas {
             for (room_id, room) in &area.rooms {
-                for exit_tpl in room.exits.values() {
+                for (dir, exit_tpl) in &room.exits {
                     let dest = exit_tpl.dest();
                     if let Some((target_area, target_room)) = dest.split_once(':') {
                         if !self.areas.contains_key(target_area) {
@@ -990,6 +990,20 @@ impl TemplateRegistry {
                             message: format!(
                                 "references unknown room '{dest}' in area '{area_id}'"
                             ),
+                        });
+                    }
+                    if let ExitTemplate::Detailed {
+                        key_id: Some(key_id),
+                        ..
+                    } = exit_tpl
+                        && !key_id.trim().is_empty()
+                        && !self.items.contains_key(key_id)
+                    {
+                        errors.push(ValidationError {
+                            template_type: "area",
+                            template_id: area_id.clone(),
+                            field: format!("rooms.{room_id}.exits.{dir}.key_id"),
+                            message: format!("references unknown item: {key_id}"),
                         });
                     }
                 }
@@ -1163,6 +1177,39 @@ impl TemplateRegistry {
                         template_id: id.clone(),
                         field: "allowed_classes".into(),
                         message: format!("references unknown class: {class_id}"),
+                    });
+                }
+            }
+            if let Some(effect) = &deity.prayer_effect {
+                for (field, val) in [
+                    (
+                        "prayer_effect.restore_hp_percent",
+                        effect.restore_hp_percent,
+                    ),
+                    (
+                        "prayer_effect.restore_mana_percent",
+                        effect.restore_mana_percent,
+                    ),
+                    (
+                        "prayer_effect.restore_stamina_percent",
+                        effect.restore_stamina_percent,
+                    ),
+                ] {
+                    if !val.is_finite() || !(0.0..=1.0).contains(&val) {
+                        errors.push(ValidationError {
+                            template_type: "deity",
+                            template_id: id.clone(),
+                            field: field.into(),
+                            message: format!("must be between 0.0 and 1.0 (got {val})"),
+                        });
+                    }
+                }
+                if effect.restore_hp_flat < 0 {
+                    errors.push(ValidationError {
+                        template_type: "deity",
+                        template_id: id.clone(),
+                        field: "prayer_effect.restore_hp_flat".into(),
+                        message: format!("must be non-negative (got {})", effect.restore_hp_flat),
                     });
                 }
             }
@@ -3096,5 +3143,108 @@ effects = [{ effect_type = "stat", stat = "constitution", amount = 2 }]
                 .iter()
                 .any(|e| e.template_type == "faction" && e.field == "relationships")
         );
+    }
+
+    #[test]
+    fn test_validate_exit_key_id_checks_item_templates() {
+        let mut reg = TemplateRegistry::new();
+        reg.items.insert(
+            "real_key".into(),
+            ItemTemplate {
+                id: "real_key".into(),
+                name: "Real Key".into(),
+                description: String::new(),
+                item_type: "key".into(),
+                ..Default::default()
+            },
+        );
+        let mut room_a = RoomTemplate {
+            id: "a".into(),
+            area: "vale".into(),
+            name: "Room A".into(),
+            description: String::new(),
+            exits: HashMap::new(),
+            portals: vec![],
+            flags: vec![],
+            content: RoomContent::default(),
+            allow_revive: false,
+            no_weather: false,
+            exclude_weather: vec![],
+            additional_weather: HashMap::new(),
+            z: None,
+            sector: None,
+            script: None,
+            params: HashMap::new(),
+        };
+        room_a.exits.insert(
+            "north".into(),
+            ExitTemplate::Detailed {
+                dest: "b".into(),
+                door: true,
+                closed: true,
+                locked: true,
+                key_id: Some("real_key".into()),
+                distance: None,
+                hidden: false,
+            },
+        );
+        room_a.exits.insert(
+            "south".into(),
+            ExitTemplate::Detailed {
+                dest: "b".into(),
+                door: true,
+                closed: true,
+                locked: true,
+                key_id: Some("missing_key".into()),
+                distance: None,
+                hidden: false,
+            },
+        );
+        let room_b = RoomTemplate {
+            id: "b".into(),
+            area: "vale".into(),
+            name: "Room B".into(),
+            description: String::new(),
+            exits: HashMap::new(),
+            portals: vec![],
+            flags: vec![],
+            content: RoomContent::default(),
+            allow_revive: false,
+            no_weather: false,
+            exclude_weather: vec![],
+            additional_weather: HashMap::new(),
+            z: None,
+            sector: None,
+            script: None,
+            params: HashMap::new(),
+        };
+        let mut rooms = HashMap::new();
+        rooms.insert("a".into(), room_a);
+        rooms.insert("b".into(), room_b);
+        reg.areas.insert(
+            "vale".into(),
+            AreaTemplate {
+                id: "vale".into(),
+                name: "Vale".into(),
+                description: String::new(),
+                level_range: None,
+                flags: vec![],
+                weather_zone: None,
+                no_weather: false,
+                weather_matrix: HashMap::new(),
+                reset_interval: None,
+                credits: None,
+                spawns: vec![],
+                rooms,
+            },
+        );
+
+        let errs = reg.validate();
+        assert!(errs.iter().any(|e| {
+            e.template_type == "area"
+                && e.field == "rooms.a.exits.south.key_id"
+                && e.message.contains("missing_key")
+        }));
+        assert!(!errs.iter().any(|e| e.field == "rooms.a.exits.north.key_id"));
     }
 }

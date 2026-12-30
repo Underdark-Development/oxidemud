@@ -2,11 +2,12 @@ id = "warrior"
 name = "Warrior"
 description = "A stalwart fighter skilled in the art of battle."
 hit_die = 10
-starting_skill_slots = 3
 allowed_races = ["human", "orc", "dwarf"]
 allowed_alignments = []
-auto_skills = ["tactics"]
-skill_pool = ["shield_bash", "power_attack", "parry", "ambidexterity"]
+base_groups = ["basics", "warrior_basics"]
+default_groups = ["martial_arts", "skirmisher"]
+allowed_groups = ["martial_arts", "skirmisher"]
+creation_points = 40
 starting_items = ["leather_vest", "wooden_cudgel"]
 
 bab = "full"

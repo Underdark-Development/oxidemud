@@ -380,9 +380,6 @@ rest_mult_resting = 3.0
 # Regeneration rate multiplier while sleeping.
 rest_mult_sleeping = 5.0
 
-# Regeneration rate multiplier while unconscious.
-rest_mult_unconscious = 0.5
-
 # Regeneration rate multiplier while actively engaged in combat.
 rest_mult_in_combat = 0.25
 
@@ -772,7 +769,6 @@ pub struct RegenRules {
     pub rest_mult_sitting: f32,
     pub rest_mult_resting: f32,
     pub rest_mult_sleeping: f32,
-    pub rest_mult_unconscious: f32,
     pub rest_mult_in_combat: f32,
 }
 
@@ -794,7 +790,6 @@ impl Default for RegenRules {
             rest_mult_sitting: 2.0,
             rest_mult_resting: 3.0,
             rest_mult_sleeping: 5.0,
-            rest_mult_unconscious: 0.5,
             rest_mult_in_combat: 0.25,
         }
     }
@@ -1259,7 +1254,6 @@ impl GameRules {
             ("regen.rest_mult_sitting", r.rest_mult_sitting),
             ("regen.rest_mult_resting", r.rest_mult_resting),
             ("regen.rest_mult_sleeping", r.rest_mult_sleeping),
-            ("regen.rest_mult_unconscious", r.rest_mult_unconscious),
             ("regen.rest_mult_in_combat", r.rest_mult_in_combat),
         ] {
             if val < 0.0 || !val.is_finite() {
@@ -1408,6 +1402,14 @@ pub fn builtin_recall_skill() -> &'static SkillDef {
         s.must_train = true;
         s
     })
+}
+
+#[cfg(test)]
+pub(crate) fn global_rules_test_lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
+    LOCK.get_or_init(|| std::sync::Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
 }
 
 #[cfg(test)]

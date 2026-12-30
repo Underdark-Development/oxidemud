@@ -1,0 +1,9 @@
+id = "ranger_basics"
+name = "Ranger Basics"
+kind = "skill_group"
+description = "Precision marksmanship taught to every ranger."
+
+[[entries]]
+skill_id = "aimed_shot"
+level = 1
+starting_rank = 40

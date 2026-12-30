@@ -653,26 +653,14 @@ pub fn cmd_score(
         .and_then(|mut q| q.get().map(|d| d.0.trim().to_string()))
         .filter(|s| !s.is_empty());
 
-    let xp_next = core::Experience::for_next_level(level.0);
-    let xp_to_next = {
+    let (xp_next, xp_to_next) = {
         let rules = core::game_rules();
-        let cp = world
-            .query_one::<&core::LearnedGroups>(entity)
-            .ok()
-            .and_then(|mut q| q.get().map(|lg| lg.creation_points))
-            .filter(|&c| c > 0)
-            .unwrap_or(rules.progression.base_creation_points);
-        let race_mult = world
-            .query_one::<&core::Race>(entity)
-            .ok()
-            .and_then(|mut q| q.get().map(|r| r.0.clone()))
-            .and_then(|rid| {
-                templates
-                    .as_ref()
-                    .and_then(|t| t.get_race(&rid).map(|r| r.xp_multiplier))
-            })
-            .unwrap_or(1.0);
-        xp.to_next_level_for_character(level.0, cp, race_mult, &rules)
+        let (cp, race_mult) =
+            core::Experience::character_xp_params(world, entity, templates.as_deref(), &rules);
+        (
+            core::Experience::for_next_level_for_character(level.0, cp, race_mult, &rules),
+            xp.to_next_level_for_character(level.0, cp, race_mult, &rules),
+        )
     };
 
     let mut badges = Vec::new();

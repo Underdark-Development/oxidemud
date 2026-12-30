@@ -1,0 +1,27 @@
+id = "shadowcraft"
+name = "Shadowcraft"
+kind = "skill_group"
+description = "Ambush, concealment, venoms, and spotting hidden foes."
+
+[class_costs]
+rogue = 6
+
+[[entries]]
+skill_id = "hide"
+level = 1
+starting_rank = 1
+
+[[entries]]
+skill_id = "detect_hidden"
+level = 2
+starting_rank = 1
+
+[[entries]]
+skill_id = "backstab"
+level = 2
+starting_rank = 1
+
+[[entries]]
+skill_id = "poison_strike"
+level = 3
+starting_rank = 1

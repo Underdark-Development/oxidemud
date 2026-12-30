@@ -12,4 +12,6 @@ allowed_alignments = ["lawful_good", "neutral_good", "chaotic_good", "lawful_neu
 buff_id = "temporal_alignment"
 duration_secs = 60
 cooldown_secs = 10
+restore_stamina_percent = 0.50
+messages = ["You feel a moment of stillness, and your stamina is restored."]
 description = "Aligns the target with time, restoring stamina."

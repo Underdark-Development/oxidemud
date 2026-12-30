@@ -70,85 +70,51 @@ pub fn apply_prayer_effect(
     effect: &PrayerEffect,
 ) -> Vec<String> {
     let mut messages = Vec::new();
+    let mut restored_any = false;
 
-    if deity_id == "solaris" {
-        if let Ok(mut q) = world.query_one::<&mut Health>(entity)
-            && let Some(h) = q.get()
-        {
-            let restore = h.max / 4;
-            h.current = (h.current + restore).min(h.max);
-            messages.push("Your wounds are knit by Solaris' light.".to_string());
+    if (effect.restore_hp_percent > 0.0 || effect.restore_hp_flat > 0)
+        && let Ok(mut q) = world.query_one::<&mut Health>(entity)
+        && let Some(h) = q.get()
+    {
+        let pct = effect.restore_hp_percent.clamp(0.0, 1.0);
+        let pct_restore = (h.max as f32 * pct).round() as i32;
+        let total = pct_restore.saturating_add(effect.restore_hp_flat.max(0));
+        if total > 0 {
+            h.current = h.current.saturating_add(total).min(h.max);
+            restored_any = true;
         }
-        if let Ok(mut q) = world.query_one::<&mut Stamina>(entity)
-            && let Some(s) = q.get()
-        {
-            let restore = s.max / 2;
-            s.current = (s.current + restore).min(s.max);
-            messages.push("You feel a surge of solar stamina.".to_string());
+    }
+
+    if (effect.restore_mana_percent > 0.0 || effect.restore_mana_flat > 0)
+        && let Ok(mut q) = world.query_one::<&mut Mana>(entity)
+        && let Some(m) = q.get()
+    {
+        let pct = effect.restore_mana_percent.clamp(0.0, 1.0);
+        let pct_restore = (m.max as f32 * pct).round() as u16;
+        let total = pct_restore.saturating_add(effect.restore_mana_flat);
+        if total > 0 {
+            m.current = m.current.saturating_add(total).min(m.max);
+            restored_any = true;
         }
-    } else if deity_id == "luna" {
-        if let Ok(mut q) = world.query_one::<&mut Mana>(entity)
-            && let Some(m) = q.get()
-        {
-            let restore = m.max / 3;
-            m.current = (m.current + restore).min(m.max);
-            messages.push("Moonlight replenishes your magical energy.".to_string());
+    }
+
+    if (effect.restore_stamina_percent > 0.0 || effect.restore_stamina_flat > 0)
+        && let Ok(mut q) = world.query_one::<&mut Stamina>(entity)
+        && let Some(s) = q.get()
+    {
+        let pct = effect.restore_stamina_percent.clamp(0.0, 1.0);
+        let pct_restore = (s.max as f32 * pct).round() as u16;
+        let total = pct_restore.saturating_add(effect.restore_stamina_flat);
+        if total > 0 {
+            s.current = s.current.saturating_add(total).min(s.max);
+            restored_any = true;
         }
-    } else if deity_id == "astra" {
-        if let Ok(mut q) = world.query_one::<&mut Mana>(entity)
-            && let Some(m) = q.get()
-        {
-            let restore = m.max / 4;
-            m.current = (m.current + restore).min(m.max);
-            messages.push("Starlight clears your mind and replenishes your mana.".to_string());
-        }
-        if let Ok(mut q) = world.query_one::<&mut Stamina>(entity)
-            && let Some(s) = q.get()
-        {
-            let restore = s.max / 4;
-            s.current = (s.current + restore).min(s.max);
-            messages.push("Starlight fills your limbs with light energy.".to_string());
-        }
-    } else if deity_id == "kronos" {
-        if let Ok(mut q) = world.query_one::<&mut Stamina>(entity)
-            && let Some(s) = q.get()
-        {
-            let restore = s.max / 2;
-            s.current = (s.current + restore).min(s.max);
-            messages
-                .push("You feel a moment of stillness, and your stamina is restored.".to_string());
-        }
-    } else if deity_id == "vulgath" {
-        if let Ok(mut q) = world.query_one::<&mut Health>(entity)
-            && let Some(h) = q.get()
-        {
-            let restore = h.max / 6;
-            h.current = (h.current + restore).min(h.max);
-            messages.push("Sinuous shadows envelope you, drawing away pain.".to_string());
-        }
-        if let Ok(mut q) = world.query_one::<&mut Mana>(entity)
-            && let Some(m) = q.get()
-        {
-            let restore = m.max / 6;
-            m.current = (m.current + restore).min(m.max);
-            messages
-                .push("Sinuous shadows seep into your mind, replenishing your mana.".to_string());
-        }
-    } else if deity_id == "karrgath" {
-        if let Ok(mut q) = world.query_one::<&mut Health>(entity)
-            && let Some(h) = q.get()
-        {
-            let restore = h.max / 8;
-            h.current = (h.current + restore).min(h.max);
-            messages.push("A surge of iron fury knit your minor wounds.".to_string());
-        }
-        if let Ok(mut q) = world.query_one::<&mut Stamina>(entity)
-            && let Some(s) = q.get()
-        {
-            let restore = s.max / 3;
-            s.current = (s.current + restore).min(s.max);
-            messages.push("A surge of war-fury restores your stamina.".to_string());
-        }
+    }
+
+    if !effect.messages.is_empty() {
+        messages.extend(effect.messages.iter().cloned());
+    } else if restored_any {
+        messages.push("A divine warmth washes over you.".to_string());
     }
 
     let mut script_effects = world
@@ -251,6 +217,9 @@ mod tests {
                 description: "Light warms you.".to_string(),
                 duration_secs: 60,
                 cooldown_secs: 300,
+                restore_hp_percent: 0.25,
+                restore_stamina_percent: 0.50,
+                ..Default::default()
             }),
             params: HashMap::new(),
         }
@@ -331,8 +300,15 @@ mod tests {
             description: "Solaris shines.".to_string(),
             duration_secs: 60,
             cooldown_secs: 300,
+            restore_hp_percent: 0.25,
+            restore_stamina_percent: 0.50,
+            messages: vec![
+                "Your wounds are knit by Solaris' light.".to_string(),
+                "You feel a surge of solar stamina.".to_string(),
+            ],
+            ..Default::default()
         };
-        let msgs = apply_prayer_effect(&mut world, entity, "solaris", &effect);
+        let msgs = apply_prayer_effect(&mut world, entity, "custom_deity", &effect);
         assert_eq!(msgs.len(), 2);
 
         let hp = world
@@ -358,7 +334,7 @@ mod tests {
             .effects
             .clone();
         assert_eq!(effects.len(), 1);
-        assert_eq!(effects[0].source, "prayer:solaris");
+        assert_eq!(effects[0].source, "prayer:custom_deity");
         assert_eq!(effects[0].display_name, "solar_blessing");
         assert_eq!(effects[0].remaining_secs, 60);
     }

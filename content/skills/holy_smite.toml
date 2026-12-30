@@ -15,3 +15,7 @@ must_train = true
 trainer_types = ["magic"]
 use_while_fighting = true
 use_while_sitting = false
+
+[class_costs]
+cleric = 3
+paladin = 3

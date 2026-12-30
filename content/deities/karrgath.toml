@@ -13,4 +13,10 @@ allowed_alignments = ["lawful_good", "neutral_good", "chaotic_good", "lawful_neu
 buff_id = "blood_fury"
 duration_secs = 60
 cooldown_secs = 10
+restore_hp_percent = 0.125
+restore_stamina_percent = 0.33
+messages = [
+    "A surge of iron fury knit your minor wounds.",
+    "A surge of war-fury restores your stamina.",
+]
 description = "Incites a blood fury, boosting attack power."

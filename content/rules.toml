@@ -363,9 +363,6 @@ rest_mult_resting = 3.0
 # Regeneration rate multiplier while sleeping.
 rest_mult_sleeping = 5.0
 
-# Regeneration rate multiplier while unconscious.
-rest_mult_unconscious = 0.5
-
 # Regeneration rate multiplier while actively engaged in combat.
 rest_mult_in_combat = 0.25
 

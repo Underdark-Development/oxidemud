@@ -182,6 +182,9 @@ pub fn init_test_templates() -> std::sync::MutexGuard<'static, ()> {
             duration_secs: 60,
             cooldown_secs: 2,
             description: "Solar blessing".into(),
+            restore_hp_percent: 0.25,
+            restore_stamina_percent: 0.50,
+            ..Default::default()
         }),
         params: std::collections::HashMap::new(),
     };

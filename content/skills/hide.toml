@@ -13,3 +13,7 @@ must_train = false
 trainer_types = ["physical"]
 use_while_fighting = false
 use_while_sitting = false
+
+[class_costs]
+rogue = 2
+ranger = 2

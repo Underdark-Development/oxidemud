@@ -1,0 +1,22 @@
+id = "arcane_utility"
+name = "Arcane Utility"
+kind = "spell_school"
+description = "Identification, concealment, and item enchantment magic."
+
+[class_costs]
+mage = 5
+
+[[entries]]
+skill_id = "identify"
+level = 3
+starting_rank = 1
+
+[[entries]]
+skill_id = "invisibility"
+level = 4
+starting_rank = 1
+
+[[entries]]
+skill_id = "enchant"
+level = 5
+starting_rank = 1

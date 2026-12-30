@@ -18,3 +18,8 @@ use_while_sitting = true
 [effect]
 type = "teleport"
 room = "starting_vale:temple_of_light"
+
+[class_costs]
+cleric = 3
+mage = 3
+paladin = 3

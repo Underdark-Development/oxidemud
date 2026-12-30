@@ -1,0 +1,12 @@
+id = "vigilance"
+name = "Vigilance"
+kind = "skill_group"
+description = "Keen perception trained to uncover lurking threats."
+
+[class_costs]
+cleric = 3
+
+[[entries]]
+skill_id = "detect_hidden"
+level = 2
+starting_rank = 1

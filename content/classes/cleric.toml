@@ -2,19 +2,13 @@ id = "cleric"
 name = "Cleric"
 description = "A devoted servant of the divine who mends wounds, wards allies, and smites foes."
 hit_die = 8
-starting_skill_slots = 3
 allowed_races = ["human", "elf", "dwarf", "halfling"]
 allowed_alignments = []
 deity_policy = "required"
-auto_skills = ["heal_light_wounds"]
-skill_pool = [
-    "holy_smite",
-    "divine_blessing",
-    "weaken",
-    "detect_invis",
-    "detect_hidden",
-    "sanctuary_recall",
-]
+base_groups = ["basics", "cleric_basics"]
+default_groups = ["divine_magic", "divination", "vigilance"]
+allowed_groups = ["divine_magic", "divination", "vigilance"]
+creation_points = 40
 starting_items = ["acolyte_robe", "iron_mace", "healing_salve"]
 
 bab = "medium"

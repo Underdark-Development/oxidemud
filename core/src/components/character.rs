@@ -695,6 +695,29 @@ impl Experience {
         }
         Self::for_next_level_for_character(level, cp, race_xp_mult, rules).saturating_sub(self.0)
     }
+
+    /// Resolve `(creation_points, race_xp_multiplier)` for `entity`, matching
+    /// `award_xp`, `score`, and prompt `%X`.
+    pub fn character_xp_params(
+        world: &crate::World,
+        entity: Entity,
+        templates: Option<&crate::templates::TemplateRegistry>,
+        rules: &crate::GameRules,
+    ) -> (u16, f64) {
+        let cp = world
+            .query_one::<&crate::LearnedGroups>(entity)
+            .ok()
+            .and_then(|mut q| q.get().map(|lg| lg.creation_points))
+            .filter(|&c| c > 0)
+            .unwrap_or(rules.progression.base_creation_points);
+        let race_xp_mult = world
+            .query_one::<&Race>(entity)
+            .ok()
+            .and_then(|mut q| q.get().map(|r| r.0.clone()))
+            .and_then(|rid| templates.and_then(|t| t.get_race(&rid).map(|r| r.xp_multiplier)))
+            .unwrap_or(1.0);
+        (cp, race_xp_mult)
+    }
 }
 
 #[derive(

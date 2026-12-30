@@ -1,0 +1,14 @@
+id = "skirmisher"
+name = "Skirmisher"
+kind = "skill_group"
+description = "Two-weapon fighting techniques for agile combatants."
+
+[class_costs]
+warrior = 4
+ranger = 3
+rogue = 3
+
+[[entries]]
+skill_id = "ambidexterity"
+level = 2
+starting_rank = 1

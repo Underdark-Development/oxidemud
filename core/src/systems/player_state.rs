@@ -14,6 +14,7 @@ pub enum PlayerStateTrigger {
     Die,
     Stun { duration_ms: u64 },
     Cast { duration_ms: u64 },
+    Interrupt,
     TickDecay { elapsed_ms: u64 },
 }
 
@@ -31,6 +32,7 @@ pub fn transition_player_state(
         PlayerState::Stunned { remaining_ms } => match trigger {
             PlayerStateTrigger::Die => Ok(PlayerState::Dead),
             PlayerStateTrigger::Knockout => Ok(PlayerState::Resting(RestState::Unconscious)),
+            PlayerStateTrigger::Interrupt => Ok(PlayerState::Resting(RestState::Standing)),
             PlayerStateTrigger::TickDecay { elapsed_ms } => {
                 if elapsed_ms >= *remaining_ms {
                     Ok(PlayerState::Resting(RestState::Standing))
@@ -48,6 +50,7 @@ pub fn transition_player_state(
             PlayerStateTrigger::Stun { duration_ms } => Ok(PlayerState::Stunned {
                 remaining_ms: duration_ms,
             }),
+            PlayerStateTrigger::Interrupt => Ok(PlayerState::Resting(RestState::Standing)),
             PlayerStateTrigger::TickDecay { elapsed_ms } => {
                 if elapsed_ms >= *remaining_ms {
                     Ok(PlayerState::Resting(RestState::Standing))
@@ -159,7 +162,14 @@ pub fn try_transition_player_state(
         {
             let _ = world.remove_one::<crate::PendingCast>(entity);
         }
-        let _ = world.insert(entity, (new_state.clone(), crate::Dirty));
+        let is_player = world
+            .query_one::<&crate::Player>(entity)
+            .is_ok_and(|mut q| q.get().is_some());
+        if is_player {
+            let _ = world.insert(entity, (new_state.clone(), crate::Dirty));
+        } else {
+            let _ = world.insert(entity, (new_state.clone(),));
+        }
     }
 
     Ok(new_state)

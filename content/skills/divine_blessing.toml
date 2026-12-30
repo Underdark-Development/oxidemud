@@ -19,3 +19,6 @@ type = "buff"
 stat = "ac"
 amount = 3
 duration = 120
+
+[class_costs]
+cleric = 2

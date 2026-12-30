@@ -1,0 +1,22 @@
+id = "woodland_lore"
+name = "Woodland Lore"
+kind = "skill_group"
+description = "Tracking, camouflage, and field awareness in wild terrain."
+
+[class_costs]
+ranger = 5
+
+[[entries]]
+skill_id = "hide"
+level = 1
+starting_rank = 1
+
+[[entries]]
+skill_id = "sneak"
+level = 1
+starting_rank = 1
+
+[[entries]]
+skill_id = "detect_hidden"
+level = 2
+starting_rank = 1

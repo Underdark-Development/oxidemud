@@ -121,8 +121,8 @@ Core engine systems never hardcode skill or spell IDs. Instead, scripting integr
 - **ECS & Resource Pools:** Components cover spatial rooms/exits/portals, characters, items/equipment/durability/containers/consumables, and resource pools. `Health`, `Mana`, and `Stamina` are fully wired; `Energy` and `Psi` are **partial** (core components + regen/skill-use/score/simulators only — not created on characters, persisted in SQLite, or configured in `rules.toml`).
 - **Combat, Death & Recovery:** Handles hit rolls, AC, damage types, resistances, weapon styles/speeds, unarmed definitions, stances, BAB/saves, PvP/safe-room gating, combat durability wear & repair, and corpse decay/looting. Death mode is configurable (`ghost` vs. `temple_respawn`) with XP refund tiers, reclaim grace, resurrection sickness, durability penalties, and optional ghost speech garbling.
 - **Progression, Races, Classes & Skills:** Supports `build_scaled` or `curve` XP, separate `TrainPoints`/`PracticePoints` (or unified pool), ROM-style skill/spell groups with improve-by-use, unified `SkillDef` abilities, multi-classing, and prestige gates. Race `languages` is currently **metadata-only**.
-- **Visibility, Targetability & The Void:** Centralized in [`core/src/targeting.rs`](core/src/targeting.rs). `Wizin` (0–4) evaluates before `HolyLight` and composes with stealth, invisibility, blindness, and ghost state; `no_follow` and `no_portal` opt-outs are enforced (`no_resurrect` is **stored only**). `system:void` is an always-resident spawn/recall fallback and isolation room bypassed only by `Immortal+`.
-- **Economy, Crafting & World Systems:** Four-tier currency, NPC shops (haggling, restock, faction pricing), and gold banking; crafting/recipes; quests (`Kill`, `Gather`, `Deliver`, `Explore`, `Talk` — no `Escort`); factions; groups & formations; deities & prayer; independent clock & per-area weather; channels, socials, aliases, and reports; zones/areas, resets, and doors (exit `key_id` is **not yet cross-validated** against item templates).
+- **Visibility, Targetability & The Void:** Centralized in [`core/src/targeting.rs`](core/src/targeting.rs). `Wizin` (0–4) evaluates before `HolyLight` and composes with stealth, invisibility, blindness, and ghost state; `no_follow`, `no_portal`, and `no_resurrect` opt-outs are enforced (`TargetAction::Resurrect` → `TargetDenyReason::NoResurrect`, bypassed by self and `Immortal+`). `system:void` is an always-resident spawn/recall fallback and isolation room bypassed only by `Immortal+`.
+- **Economy, Crafting & World Systems:** Four-tier currency, NPC shops (haggling, restock, faction pricing), and gold banking; crafting/recipes; quests (`Kill`, `Gather`, `Deliver`, `Explore`, `Talk` — no `Escort`); factions; groups & formations; deities & prayer; independent clock & per-area weather; channels, socials, aliases, and reports; zones/areas, resets, and doors (exit `key_id` cross-validated against item templates).
 - **Spade Builder TUI:** Offline Builder and Online Builder/Live Dashboard are implemented (auto-reconnect with exponential backoff, persistent unsaved drafts, studio bridge, staging controls, immortal command bar, and switchable sparkline). Client Mode is planned.
 
 ---
@@ -164,8 +164,6 @@ Core engine systems never hardcode skill or spell IDs. Instead, scripting integr
 ### Partial
 
 - **Resource Pools:** `Energy` and `Psi` are core-only (missing char creation, SQLite persistence, and `rules.toml` config).
-- **Player Toggles:** `no_resurrect` is stored/toggled but not enforced by `reclaim`/`revive`/resurrection paths.
-- **Door Validation:** Exit `key_id` is not cross-validated against item templates.
 - **Race Languages:** Template field only; no proficiency or translation mechanic.
 - **Staff Commands:** Missing `ban`/`unban`, `freeze`/`unfreeze`, `@restore`, `@clone`, and `wizlock`.
 - **API/WS TLS:** Config and non-loopback guard exist; native TLS/ACME/dev-cert serving is not wired.
@@ -181,7 +179,7 @@ Core engine systems never hardcode skill or spell IDs. Instead, scripting integr
 
 ### Roadmap
 
-1. **Close Partial Gaps:** Wire `Energy`/`Psi` persistence and config, enforce `no_resurrect`, validate exit `key_id`, and implement remaining staff moderation/admin commands (`ban`/`unban`, `freeze`/`unfreeze`, `@restore`, `@clone`, `wizlock`).
+1. **Close Partial Gaps:** Wire `Energy`/`Psi` persistence and config, and implement remaining staff moderation/admin commands (`ban`/`unban`, `freeze`/`unfreeze`, `@restore`, `@clone`, `wizlock`).
 2. **Transport Security & Protocol Expansion (Phase 6):** Native TLS/ACME serving, `/ws/play` game session wiring, MTTS 256-color, GMCP, MXP, MCCP, and MSSP.
 3. **Spade Client Mode & Profiling:** Standalone player MUD client mode plus Live Dashboard subsystem profiling.
 4. **Post-1.0:** Versioned template compatibility window for breaking v2+ schemas, and the offline `lpc-to-oxide` mudlib importer.

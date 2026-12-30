@@ -1,0 +1,9 @@
+id = "rogue_basics"
+name = "Rogue Basics"
+kind = "skill_group"
+description = "Basic stealth and quiet footwork taught to every rogue."
+
+[[entries]]
+skill_id = "sneak"
+level = 1
+starting_rank = 40
