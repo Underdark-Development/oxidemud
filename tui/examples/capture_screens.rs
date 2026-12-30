@@ -862,7 +862,7 @@ fn capture_live_dashboard(out_dir: &Path) {
         pulse_drift_ms: 2.4,
         pulse_drift_peak_ms: 14.8,
         realm_name: "Aethelgard".into(),
-        realm_version: "0.14.0".into(),
+        realm_version: env!("CARGO_PKG_VERSION").into(),
         max_clients: 200,
         peak_players: 42,
         total_accounts: 318,
@@ -879,6 +879,36 @@ fn capture_live_dashboard(out_dir: &Path) {
             total_entities: 312,
         },
         content: content_counts,
+        active_combats: vec![spade::network::ActiveCombatInfo {
+            attacker: "Lyra".into(),
+            target: "Goblin Raider".into(),
+            room: "starting_vale:forest_crossing".into(),
+            attacker_hp_pct: 39,
+            target_hp_pct: 52,
+        }],
+        area_stats: vec![
+            spade::network::AreaLiveStats {
+                area: "starting_vale".into(),
+                players: 2,
+                mobs: 18,
+                in_combat: 1,
+                weather: "Clear".into(),
+            },
+            spade::network::AreaLiveStats {
+                area: "ironhold".into(),
+                players: 1,
+                mobs: 14,
+                in_combat: 0,
+                weather: "Light Rain".into(),
+            },
+            spade::network::AreaLiveStats {
+                area: "sewers".into(),
+                players: 1,
+                mobs: 16,
+                in_combat: 0,
+                weather: "None".into(),
+            },
+        ],
         game_time: "Day 14 of Frostfall, 19:42 (Dusk)".into(),
         players,
         logs: sample_logs.clone(),
@@ -898,6 +928,10 @@ fn capture_live_dashboard(out_dir: &Path) {
             3, 2, 2, 1, 2, 2, 3, 4, 2, 2, 1, 2, 3, 5, 3, 2, 2, 1, 2, 3, 2, 4, 7, 4, 2, 2, 1, 2, 3,
             2, 2, 2, 1, 2, 3, 2, 4, 3, 2, 2, 1, 2, 3, 2, 2, 3, 2, 1, 2, 3, 2, 2,
         ];
+        dash.cmd_rate_history = vec![
+            92, 105, 118, 124, 130, 142, 138, 151, 146, 139, 148, 155, 146,
+        ];
+        dash.cpu_history = vec![24, 28, 31, 35, 29, 33, 38, 41, 36, 34, 35, 32, 34];
         dash.telemetry = Some(telemetry);
         dash.logs = VecDeque::from(sample_logs);
     }
