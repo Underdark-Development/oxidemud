@@ -1032,7 +1032,21 @@ pub struct ScriptHookEntry {
     pub script: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MobFactionEntry {
+    pub faction_id: String,
+    #[serde(default)]
+    pub standing: i32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MobKillFactionImpact {
+    pub faction_id: String,
+    pub amount: i32,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(from = "MobTemplateRaw")]
 pub struct MobTemplate {
     pub id: String,
     pub name: String,
@@ -1079,9 +1093,17 @@ pub struct MobTemplate {
     #[serde(default)]
     pub aggro_race: Vec<String>,
     #[serde(default)]
-    pub faction: Option<String>,
+    pub factions: Vec<MobFactionEntry>,
     #[serde(default)]
-    pub faction_standing: i32,
+    pub aggro_factions: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub faction_aggro_threshold: Option<i32>,
+    #[serde(default)]
+    pub kill_impacts_faction: bool,
+    #[serde(default = "default_true")]
+    pub kill_faction_propagate: bool,
+    #[serde(default)]
+    pub kill_faction_impacts: Vec<MobKillFactionImpact>,
     #[serde(default)]
     pub trainer_types: Vec<String>,
     #[serde(default)]
@@ -1098,6 +1120,170 @@ pub struct MobTemplate {
     pub scripts: Vec<ScriptHookEntry>,
     #[serde(default)]
     pub params: HashMap<String, String>,
+}
+
+/// Intermediate deserialization shape that accepts both the new multi-faction
+/// schema and legacy single-field `faction` / `faction_standing` TOML files.
+#[derive(Deserialize)]
+struct MobTemplateRaw {
+    id: String,
+    name: String,
+    description: String,
+    #[serde(default)]
+    short_desc: String,
+    #[serde(default)]
+    level: u8,
+    #[serde(default)]
+    attributes: RaceAttributes,
+    health: HealthBounds,
+    #[serde(default)]
+    armor: i32,
+    #[serde(default)]
+    damage: Option<String>,
+    #[serde(default)]
+    damage_type: Option<String>,
+    #[serde(default)]
+    unarmed_attack: Option<UnarmedAttackDef>,
+    #[serde(default)]
+    race: Option<String>,
+    #[serde(default = "default_size")]
+    size: String,
+    #[serde(default)]
+    equipment: Vec<MobEquipmentEntry>,
+    #[serde(default)]
+    xp_value: u64,
+    #[serde(default)]
+    loot: LootTable,
+    #[serde(default = "default_ai_mode")]
+    ai_mode: String,
+    #[serde(default)]
+    patrol_route: Vec<String>,
+    #[serde(default)]
+    wander_rooms: Vec<String>,
+    #[serde(default)]
+    wander_area: bool,
+    #[serde(default)]
+    aggro_range: u32,
+    #[serde(default)]
+    aggro_players: bool,
+    #[serde(default)]
+    aggro_mobs: bool,
+    #[serde(default)]
+    aggro_race: Vec<String>,
+    #[serde(default)]
+    factions: Vec<MobFactionEntry>,
+    #[serde(default)]
+    faction: Option<String>,
+    #[serde(default)]
+    faction_standing: i32,
+    #[serde(default)]
+    aggro_factions: Vec<String>,
+    #[serde(default)]
+    faction_aggro_threshold: Option<i32>,
+    #[serde(default)]
+    kill_impacts_faction: Option<bool>,
+    #[serde(default = "default_true")]
+    kill_faction_propagate: bool,
+    #[serde(default)]
+    kill_faction_impacts: Vec<MobKillFactionImpact>,
+    #[serde(default)]
+    trainer_types: Vec<String>,
+    #[serde(default)]
+    languages: Vec<String>,
+    #[serde(default)]
+    skills: Vec<MobSkillEntry>,
+    #[serde(default)]
+    shop: Option<String>,
+    #[serde(default)]
+    friendly: bool,
+    #[serde(default)]
+    banker: bool,
+    #[serde(default)]
+    scripts: Vec<ScriptHookEntry>,
+    #[serde(default)]
+    params: HashMap<String, String>,
+}
+
+impl From<MobTemplateRaw> for MobTemplate {
+    fn from(raw: MobTemplateRaw) -> Self {
+        let mut factions = raw.factions;
+        let legacy_migrated = if factions.is_empty()
+            && let Some(fid) = raw.faction
+            && !fid.trim().is_empty()
+        {
+            factions.push(MobFactionEntry {
+                faction_id: fid,
+                standing: raw.faction_standing,
+            });
+            true
+        } else {
+            false
+        };
+        let kill_impacts_faction = raw.kill_impacts_faction.unwrap_or(legacy_migrated);
+
+        MobTemplate {
+            id: raw.id,
+            name: raw.name,
+            description: raw.description,
+            short_desc: raw.short_desc,
+            level: raw.level,
+            attributes: raw.attributes,
+            health: raw.health,
+            armor: raw.armor,
+            damage: raw.damage,
+            damage_type: raw.damage_type,
+            unarmed_attack: raw.unarmed_attack,
+            race: raw.race,
+            size: raw.size,
+            equipment: raw.equipment,
+            xp_value: raw.xp_value,
+            loot: raw.loot,
+            ai_mode: raw.ai_mode,
+            patrol_route: raw.patrol_route,
+            wander_rooms: raw.wander_rooms,
+            wander_area: raw.wander_area,
+            aggro_range: raw.aggro_range,
+            aggro_players: raw.aggro_players,
+            aggro_mobs: raw.aggro_mobs,
+            aggro_race: raw.aggro_race,
+            factions,
+            aggro_factions: raw.aggro_factions,
+            faction_aggro_threshold: raw.faction_aggro_threshold,
+            kill_impacts_faction,
+            kill_faction_propagate: raw.kill_faction_propagate,
+            kill_faction_impacts: raw.kill_faction_impacts,
+            trainer_types: raw.trainer_types,
+            languages: raw.languages,
+            skills: raw.skills,
+            shop: raw.shop,
+            friendly: raw.friendly,
+            banker: raw.banker,
+            scripts: raw.scripts,
+            params: raw.params,
+        }
+    }
+}
+
+impl MobTemplate {
+    /// Returns all faction entries this mob is aligned with (`standing >= 0`).
+    pub fn aligned_factions(&self) -> impl Iterator<Item = &MobFactionEntry> {
+        self.factions.iter().filter(|e| e.standing >= 0)
+    }
+
+    /// Returns the primary aligned faction ID (highest `standing >= 0`, first on tie).
+    pub fn primary_faction(&self) -> Option<&str> {
+        let mut best: Option<&MobFactionEntry> = None;
+        for entry in self.aligned_factions() {
+            if best.is_none_or(|b| entry.standing > b.standing) {
+                best = Some(entry);
+            }
+        }
+        best.map(|e| e.faction_id.as_str())
+    }
+}
+
+fn default_true() -> bool {
+    true
 }
 
 fn default_size() -> String {

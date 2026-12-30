@@ -7,8 +7,9 @@
 //! normal app flow and must not gain production responsibilities.
 
 use crate::components::{
-    Badge, BadgeKind, Button, ButtonRow, CatalogContext, Chip, ContextMenu, Dialog, HintBar,
-    InputFilter, LogStream, RecordModal, RowBadges, ScrollState, Table, Tabs, TabsStyle,
+    Badge, BadgeKind, Button, ButtonRow, CatalogContext, Chip, CollectionAction, CollectionList,
+    CollectionRow, ContextMenu, Dialog, DropdownList, FormField, HintBar, InputFilter, LogStream,
+    MetricStrip, MetricTile, RecordModal, RowBadges, ScrollState, Table, Tabs, TabsStyle,
     TextEditorModal, TextInput, TooltipPopup, Tree, TreeNode,
 };
 use crate::screens::{Screen, has_action_modifier};
@@ -24,7 +25,7 @@ use ratatui::{
 
 const SECTION_PAD: u16 = 2;
 const ROW_GAP: u16 = 1;
-const ROW_HEIGHTS: [u16; 9] = [12u16, 12, 16, 12, 14, 14, 33, 24, 16];
+const ROW_HEIGHTS: [u16; 10] = [12u16, 12, 16, 12, 14, 14, 33, 24, 16, 16];
 
 pub struct DesignPrototypeScreen {
     scroll: ScrollState,
@@ -164,6 +165,7 @@ impl Screen for DesignPrototypeScreen {
         let c06 = full_cell(6);
         let c07 = full_cell(7);
         let c08 = full_cell(8);
+        let c09 = full_cell(9);
 
         Self::draw_cell(area, buf, c00, |b, r| self.render_buttons(b, r));
         Self::draw_cell(area, buf, c10, |b, r| self.render_status(b, r));
@@ -182,6 +184,7 @@ impl Screen for DesignPrototypeScreen {
         Self::draw_cell(area, buf, c06, |b, r| self.render_dialogs(b, r));
         Self::draw_cell(area, buf, c07, |b, r| self.render_record_modal(b, r));
         Self::draw_cell(area, buf, c08, |b, r| self.render_text_editor_modal(b, r));
+        Self::draw_cell(area, buf, c09, |b, r| self.render_cms_components(b, r));
 
         self.render_help_bar(buf, area);
     }
@@ -668,6 +671,83 @@ impl DesignPrototypeScreen {
     // -----------------------------------------------------------------------
     // Row 6 — Dialogs (full width)
     // -----------------------------------------------------------------------
+
+    fn render_cms_components(&self, buf: &mut Buffer, area: Rect) {
+        Self::section(
+            buf,
+            area,
+            "CMS Components (FormField, MetricStrip, CollectionList, Searchable Dropdown)",
+        );
+        if area.width < 40 || area.height < 12 {
+            return;
+        }
+        let tiles = vec![
+            MetricTile::new("Total", "24", None),
+            MetricTile::new("Modified", "2", Some(theme::WARNING)),
+            MetricTile::new("Valid", "24", Some(theme::POSITIVE)),
+        ];
+        MetricStrip::new(&tiles).render(Rect::new(area.x + 1, area.y + 2, 46, 2), buf);
+
+        FormField::new("Display Name").focused(true).render_scalar(
+            Rect::new(area.x + 1, area.y + 5, 24, 2),
+            buf,
+            "Village Square",
+            "(unset)",
+            false,
+        );
+        FormField::new("Description")
+            .action_chip("✎ Edit", ButtonVariant::Default)
+            .render_prose_preview(
+                Rect::new(area.x + 1, area.y + 8, 46, 5),
+                buf,
+                "The {yellow bold}cobblestone square{/} opens around an ancient marble fountain.",
+                3,
+                true,
+            );
+
+        let header_actions = [CollectionAction {
+            id: "add",
+            label: "+ Add Exit",
+            variant: ButtonVariant::Default,
+        }];
+        let rows = vec![CollectionRow {
+            primary: "north".into(),
+            secondary: Some("→ market_stall".into()),
+            chips: vec![
+                ("door".into(), ButtonVariant::Neutral),
+                ("locked".into(), ButtonVariant::Destructive),
+            ],
+            actions: vec![CollectionAction {
+                id: "edit",
+                label: "✎",
+                variant: ButtonVariant::Default,
+            }],
+            error: None,
+        }];
+        CollectionList::new("Exits", 1, &rows)
+            .header_actions(&header_actions)
+            .selected(Some(0))
+            .render(
+                Rect::new(area.x + 50, area.y + 2, area.width.saturating_sub(52), 5),
+                buf,
+            );
+
+        let mut dd = DropdownList::new(
+            vec![
+                "copper_coin".into(),
+                "iron_key".into(),
+                "healing_potion".into(),
+            ],
+            1,
+            Rect::new(area.x + 50, area.y + 8, 28, 1),
+        )
+        .with_labels(vec![
+            Some("Copper Coin".into()),
+            Some("Heavy Iron Key".into()),
+            Some("Healing Potion".into()),
+        ]);
+        dd.render(area, buf, None);
+    }
 
     fn render_logs(&self, buf: &mut Buffer, area: Rect, _mouse_pos: Option<(u16, u16)>) {
         Self::section(buf, area, "LogStream + Scrollbar");

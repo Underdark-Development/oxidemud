@@ -300,6 +300,8 @@ pub struct Npc {
     pub aggro_players: bool,
     pub aggro_mobs: bool,
     pub aggro_race: Vec<String>,
+    pub aggro_factions: Vec<String>,
+    pub faction_aggro_threshold: Option<i32>,
     pub script: Option<String>,
     pub spawn_room: Option<Entity>,
     pub flee_attempts: u8,
@@ -314,6 +316,8 @@ impl Npc {
             aggro_players: false,
             aggro_mobs: false,
             aggro_race: Vec::new(),
+            aggro_factions: Vec::new(),
+            faction_aggro_threshold: None,
             script: None,
             spawn_room: None,
             flee_attempts: 0,
@@ -334,10 +338,22 @@ impl Npc {
             aggro_players,
             aggro_mobs,
             aggro_race,
+            aggro_factions: Vec::new(),
+            faction_aggro_threshold: None,
             script: None,
             spawn_room: None,
             flee_attempts: 0,
         }
+    }
+
+    pub fn with_aggro_factions(mut self, aggro_factions: Vec<String>) -> Self {
+        self.aggro_factions = aggro_factions;
+        self
+    }
+
+    pub fn with_faction_aggro_threshold(mut self, threshold: Option<i32>) -> Self {
+        self.faction_aggro_threshold = threshold;
+        self
     }
 
     pub fn with_ai_mode(mut self, ai_mode: impl Into<String>) -> Self {

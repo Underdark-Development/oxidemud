@@ -190,6 +190,8 @@ impl EntityInspectorScreen {
             }
             "mobs" => {
                 if let Some(mob) = self.registry.mobs.get(&self.template_id) {
+                    // "aggressive" is kept as a backwards-compatible legacy alias for "aggro"
+                    // (matching `oxide_core`), though Spade's dropdown only offers "aggro".
                     let valid_modes = ["idle", "wander", "patrol", "aggro", "aggressive"];
                     if !mob.ai_mode.is_empty() && !valid_modes.contains(&mob.ai_mode.as_str()) {
                         errors.push(format!("ai_mode: invalid AI mode '{}'", mob.ai_mode));
@@ -220,6 +222,46 @@ impl EntityInspectorScreen {
                     for room_id in &mob.patrol_route {
                         if !room_exists(room_id) {
                             errors.push(format!("patrol_route: room '{room_id}' does not exist"));
+                        }
+                    }
+                    for room_id in &mob.wander_rooms {
+                        if !room_exists(room_id) {
+                            errors.push(format!("wander_rooms: room '{room_id}' does not exist"));
+                        }
+                    }
+                    let mut seen_factions = std::collections::HashSet::new();
+                    for (i, entry) in mob.factions.iter().enumerate() {
+                        if !entry.faction_id.is_empty()
+                            && !self.registry.factions.contains_key(&entry.faction_id)
+                        {
+                            errors.push(format!(
+                                "factions[{i}].faction_id: faction '{}' does not exist",
+                                entry.faction_id
+                            ));
+                        }
+                        if !entry.faction_id.is_empty()
+                            && !seen_factions.insert(entry.faction_id.as_str())
+                        {
+                            errors.push(format!(
+                                "factions[{i}].faction_id: duplicate faction '{}'",
+                                entry.faction_id
+                            ));
+                        }
+                    }
+                    for fac_id in &mob.aggro_factions {
+                        if !fac_id.is_empty() && !self.registry.factions.contains_key(fac_id) {
+                            errors
+                                .push(format!("aggro_factions: faction '{fac_id}' does not exist"));
+                        }
+                    }
+                    for (i, impact) in mob.kill_faction_impacts.iter().enumerate() {
+                        if !impact.faction_id.is_empty()
+                            && !self.registry.factions.contains_key(&impact.faction_id)
+                        {
+                            errors.push(format!(
+                                "kill_faction_impacts[{i}].faction_id: faction '{}' does not exist",
+                                impact.faction_id
+                            ));
                         }
                     }
                 }
@@ -281,6 +323,56 @@ impl EntityInspectorScreen {
         }
     }
 
+    /// Returns `(canonical_id, optional_display_name)` pairs for searchable content-pointer dropdowns.
+    pub(super) fn get_dropdown_items(&self, field: &str) -> Option<Vec<(String, Option<String>)>> {
+        let opts = self.get_dropdown_options(field)?;
+        let clean = field.trim().trim_start_matches("  ");
+        let last_seg = clean.rsplit('.').next().unwrap_or(clean);
+        let base_seg = last_seg.split('[').next().unwrap_or(last_seg);
+
+        let labeled: Vec<(String, Option<String>)> = opts
+            .into_iter()
+            .map(|id| {
+                let name = match base_seg {
+                    "giver_npc" | "turn_in_npc" | "mob" => {
+                        self.registry.mobs.get(&id).map(|m| m.name.clone())
+                    }
+                    "depleted_template" | "key_template_id" | "key_id" | "item"
+                    | "starting_items" => self.registry.items.get(&id).map(|i| i.name.clone()),
+                    "cast" | "skill" | "skills" | "auto_skills" | "skill_pool" => {
+                        self.registry.skills.get(&id).map(|s| s.name.clone())
+                    }
+                    "requires_quest" | "prerequisites" => {
+                        self.registry.quests.get(&id).map(|q| q.name.clone())
+                    }
+                    "requires_faction" | "faction" | "aggro_factions" => {
+                        self.registry.factions.get(&id).map(|f| f.name.clone())
+                    }
+                    "requires_race" | "race" | "allowed_races" | "aggro_race" => {
+                        self.registry.races.get(&id).map(|r| r.name.clone())
+                    }
+                    "class" | "allowed_classes" => {
+                        self.registry.classes.get(&id).map(|c| c.name.clone())
+                    }
+                    "area" => self.registry.areas.get(&id).map(|a| a.name.clone()),
+                    "shop" => self.registry.shops.get(&id).map(|s| s.name.clone()),
+                    "deity" => self.registry.deities.get(&id).map(|d| d.name.clone()),
+                    "stance" => self.registry.stances.get(&id).map(|s| s.name.clone()),
+                    "set" => self.registry.sets.get(&id).map(|s| s.name.clone()),
+                    "racial_abilities" => self.registry.passives.get(&id).map(|p| p.name.clone()),
+                    "wander_rooms" => self.registry.areas.iter().find_map(|(area_id, area)| {
+                        area.rooms
+                            .get(&id)
+                            .map(|r| format!("{} ({area_id})", r.name))
+                    }),
+                    _ => None,
+                };
+                (id, name)
+            })
+            .collect();
+        Some(labeled)
+    }
+
     pub(super) fn get_dropdown_options(&self, field: &str) -> Option<Vec<String>> {
         let clean = field.trim().trim_start_matches("  ");
         let last_seg = clean.rsplit('.').next().unwrap_or(clean);
@@ -333,7 +425,7 @@ impl EntityInspectorScreen {
                     .collect(),
             ),
             "ai_mode" => Some(
-                vec!["idle", "wander", "patrol", "aggro", "aggressive"]
+                vec!["idle", "wander", "patrol", "aggro"]
                     .into_iter()
                     .map(String::from)
                     .collect(),
@@ -523,6 +615,17 @@ impl EntityInspectorScreen {
                 opts.sort();
                 Some(opts)
             }
+            "wander_rooms" => {
+                let mut opts: Vec<String> = self
+                    .registry
+                    .areas
+                    .values()
+                    .flat_map(|a| a.rooms.keys().cloned())
+                    .collect();
+                opts.sort();
+                opts.dedup();
+                Some(opts)
+            }
             "class" | "allowed_classes" => {
                 let mut opts: Vec<String> = self.registry.classes.keys().cloned().collect();
                 opts.sort();
@@ -549,7 +652,7 @@ impl EntityInspectorScreen {
                 opts.sort();
                 opts
             }),
-            "faction" => {
+            "faction" | "aggro_factions" => {
                 let mut opts: Vec<String> = self.registry.factions.keys().cloned().collect();
                 opts.sort();
                 Some(opts)

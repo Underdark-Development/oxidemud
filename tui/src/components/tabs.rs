@@ -14,6 +14,8 @@ pub enum TabsStyle {
     /// Equal-width horizontal tabs with active underline on row + 1 (when height >= 2).
     #[default]
     Underline,
+    /// Content-sized horizontal tabs with active underline on row + 1 (when height >= 2).
+    CompactUnderline,
     /// Compact horizontal chip pills suitable for single-row filter bars.
     Chips,
 }
@@ -57,6 +59,20 @@ impl<T> Tabs<T> {
                         Rect::new(x, area.y, w, 1)
                     })
                     .collect()
+            }
+            TabsStyle::CompactUnderline => {
+                let mut rects = Vec::with_capacity(self.titles.len());
+                let mut x = area.x;
+                for title in &self.titles {
+                    let w = title.chars().count() as u16 + 2;
+                    if x >= area.x + area.width {
+                        break;
+                    }
+                    let clipped_w = w.min((area.x + area.width).saturating_sub(x));
+                    rects.push(Rect::new(x, area.y, clipped_w, 1));
+                    x = x.saturating_add(clipped_w + 2);
+                }
+                rects
             }
             TabsStyle::Chips => {
                 let mut rects = Vec::with_capacity(self.titles.len());
@@ -122,7 +138,7 @@ impl<T> Widget for &Tabs<T> {
 
         let rects = self.tab_rects(area);
         match self.variant {
-            TabsStyle::Underline => {
+            TabsStyle::Underline | TabsStyle::CompactUnderline => {
                 for (i, (title, tab_area)) in self.titles.iter().zip(rects.iter()).enumerate() {
                     if tab_area.width == 0 {
                         continue;
@@ -136,10 +152,14 @@ impl<T> Widget for &Tabs<T> {
                         Style::default().fg(theme::FG_MUTED)
                     };
 
-                    let padding = tab_area
-                        .width
-                        .saturating_sub(title.chars().count() as u16 + 2)
-                        / 2;
+                    let padding = if self.variant == TabsStyle::CompactUnderline {
+                        0
+                    } else {
+                        tab_area
+                            .width
+                            .saturating_sub(title.chars().count() as u16 + 2)
+                            / 2
+                    };
                     let padded = format!(" {}{} ", " ".repeat(padding as usize), title);
 
                     let line = Line::from(Span::styled(padded, style));

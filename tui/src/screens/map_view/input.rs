@@ -1053,60 +1053,7 @@ pub(super) fn fuzzy_score(query: &str, name: &str, id: &str, area: &str) -> Opti
 }
 
 fn score_field(q: &str, candidate: &str) -> Option<i32> {
-    let cand = candidate.to_ascii_lowercase();
-    if cand == q {
-        return Some(10_000);
-    }
-    if cand.starts_with(q) {
-        let len_diff = (cand.len().saturating_sub(q.len())) as i32;
-        return Some(5_000 - len_diff.min(500));
-    }
-    if let Some(pos) = cand.find(q) {
-        return Some(2_500 - (pos as i32).min(500));
-    }
-
-    // Word-boundary / ordered subsequence fuzzy match (e.g. "rwt" -> "Ruined Watchtower")
-    let q_chars: Vec<char> = q.chars().collect();
-    let c_chars: Vec<char> = cand.chars().collect();
-    let mut qi = 0usize;
-    let mut first_pos = None;
-    let mut last_pos = 0usize;
-    let mut boundary_hits = 0i32;
-    let mut consecutive_hits = 0i32;
-    let mut prev_match_idx: Option<usize> = None;
-
-    for (ci, &ch) in c_chars.iter().enumerate() {
-        if qi >= q_chars.len() {
-            break;
-        }
-        if ch == q_chars[qi] {
-            if first_pos.is_none() {
-                first_pos = Some(ci);
-            }
-            last_pos = ci;
-            let is_boundary = ci == 0 || matches!(c_chars[ci - 1], ' ' | '_' | '-' | ':');
-            if is_boundary {
-                boundary_hits += 1;
-            }
-            if prev_match_idx.is_some_and(|p| p + 1 == ci) {
-                consecutive_hits += 1;
-            }
-            prev_match_idx = Some(ci);
-            qi += 1;
-        }
-    }
-
-    if qi < q_chars.len() {
-        return None;
-    }
-
-    let span = last_pos.saturating_sub(first_pos.unwrap_or(0)) as i32;
-    let base = if boundary_hits >= 2 || boundary_hits as usize == q_chars.len() {
-        1_200
-    } else {
-        400
-    };
-    Some((base + boundary_hits * 120 + consecutive_hits * 60 - span * 4).max(50))
+    crate::components::fuzzy::fuzzy_match_score(q, candidate)
 }
 
 pub(super) fn refilter_quick_jump(qj: &mut QuickJumpModal) {

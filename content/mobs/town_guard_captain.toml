@@ -15,8 +15,7 @@ aggro_range = 1
 aggro_players = false
 aggro_mobs = false
 aggro_race = []
-faction = "town_guard"
-faction_standing = 0
+kill_impacts_faction = true
 trainer_types = []
 languages = ["common"]
 friendly = false
@@ -92,3 +91,7 @@ level = 95
 
 [loot]
 entries = []
+
+[[factions]]
+faction_id = "town_guard"
+standing = 0

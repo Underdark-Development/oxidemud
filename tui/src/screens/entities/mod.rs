@@ -15,6 +15,7 @@ use crate::content::{self, FileMap};
 use crate::theme;
 use oxide_core::format::RichText;
 
+mod collection_view;
 mod crud;
 mod input;
 mod render;
@@ -22,6 +23,8 @@ mod tree_builder;
 
 #[cfg(test)]
 mod tests;
+
+pub use collection_view::{CollectionDashboardState, CollectionTarget, UnsavedCollectionItem};
 
 pub(crate) use crud::{clean_remote_path, remove_from_registry};
 pub use crud::{entity_exists_in_registry, insert_draft_into_registry};
@@ -92,6 +95,11 @@ pub struct EntitiesScreen {
     pub(super) drafts_dirty: bool,
     pub(super) context_menu: Option<ContextMenu>,
     pub(super) overlay_modal: Modal,
+    pub(super) collection_dashboard: CollectionDashboardState,
+    pub(super) show_collection: bool,
+    pub(super) sidebar_new_rect: Option<Rect>,
+    pub(super) sidebar_search_rect: Option<Rect>,
+    pub(super) sidebar_sync_rect: Option<Rect>,
 }
 
 impl EntitiesScreen {
@@ -130,6 +138,11 @@ impl EntitiesScreen {
             context_menu: None,
             overlay_modal: Modal::new("")
                 .with_buttons(vec![Button::new("Close", theme::ButtonVariant::Neutral)]),
+            collection_dashboard: CollectionDashboardState::new(),
+            show_collection: false,
+            sidebar_new_rect: None,
+            sidebar_search_rect: None,
+            sidebar_sync_rect: None,
         };
         screen.rebuild_tree();
         screen
@@ -147,6 +160,27 @@ impl EntitiesScreen {
             }
             RemoteSyncState::Error(_) => (" SYNC ERROR ".to_string(), theme::DANGER),
         }
+    }
+
+    pub(super) fn total_entity_count(&self) -> usize {
+        let r = &self.working_registry;
+        let rooms: usize = r.areas.values().map(|a| a.rooms.len()).sum();
+        r.areas.len()
+            + rooms
+            + r.items.len()
+            + r.mobs.len()
+            + r.quests.len()
+            + r.factions.len()
+            + r.recipes.len()
+            + r.shops.len()
+            + r.deities.len()
+            + r.races.len()
+            + r.classes.len()
+            + r.skills.len()
+            + r.stances.len()
+            + r.sets.len()
+            + r.affixes.len()
+            + r.passives.len()
     }
 
     pub fn registry(&self) -> &TemplateRegistry {
@@ -220,7 +254,9 @@ impl Screen for EntitiesScreen {
 
     fn is_editing(&self) -> bool {
         self.search_focus
-            || (self.focus == Focus::Detail && self.detail.as_ref().is_some_and(|d| d.is_editing()))
+            || (self.focus == Focus::Detail
+                && !self.show_collection
+                && self.detail.as_ref().is_some_and(|d| d.is_editing()))
     }
 
     fn unsaved_count(&self) -> usize {

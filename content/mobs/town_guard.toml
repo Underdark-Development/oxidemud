@@ -13,8 +13,7 @@ ai_mode = "idle"
 aggro_range = 1
 aggro_players = false
 aggro_race = []
-faction = "town_guard"
-faction_standing = 0
+kill_impacts_faction = true
 trainer_types = ["combat"]
 languages = ["common"]
 friendly = false
@@ -83,3 +82,7 @@ level = 75
 [[skills]]
 id = "shield_bash"
 level = 75
+
+[[factions]]
+faction_id = "town_guard"
+standing = 0

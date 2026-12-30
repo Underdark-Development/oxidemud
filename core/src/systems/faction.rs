@@ -12,6 +12,19 @@ pub fn adjust_faction_standing(
     adjust_standing_recursive(world, player, faction_id, delta, templates, true)
 }
 
+/// Adjust player's standing with a faction, optionally propagating 1 level deep
+/// through faction relationships.
+pub fn adjust_faction_standing_with_propagation(
+    world: &mut World,
+    player: Entity,
+    faction_id: &str,
+    delta: i32,
+    templates: &TemplateRegistry,
+    propagate: bool,
+) -> Vec<String> {
+    adjust_standing_recursive(world, player, faction_id, delta, templates, propagate)
+}
+
 fn adjust_standing_recursive(
     world: &mut World,
     player: Entity,
@@ -90,17 +103,41 @@ pub fn handle_faction_kill(
         None => return Vec::new(),
     };
 
-    let faction_id = match &mob_tmpl.faction {
-        Some(f) => f,
-        None => return Vec::new(),
-    };
-
-    if !templates.factions.contains_key(faction_id) {
+    if !mob_tmpl.kill_impacts_faction {
         return Vec::new();
     }
 
-    let _ = player;
-    adjust_faction_standing(world, player, faction_id, -10, templates)
+    let propagate = mob_tmpl.kill_faction_propagate;
+    let mut msgs = Vec::new();
+    if !mob_tmpl.kill_faction_impacts.is_empty() {
+        for impact in &mob_tmpl.kill_faction_impacts {
+            if templates.factions.contains_key(&impact.faction_id) {
+                msgs.extend(adjust_faction_standing_with_propagation(
+                    world,
+                    player,
+                    &impact.faction_id,
+                    impact.amount,
+                    templates,
+                    propagate,
+                ));
+            }
+        }
+    } else {
+        for entry in mob_tmpl.aligned_factions() {
+            if templates.factions.contains_key(&entry.faction_id) {
+                msgs.extend(adjust_faction_standing_with_propagation(
+                    world,
+                    player,
+                    &entry.faction_id,
+                    -10,
+                    templates,
+                    propagate,
+                ));
+            }
+        }
+    }
+
+    msgs
 }
 
 #[cfg(test)]
@@ -289,5 +326,61 @@ mod tests {
             .cloned()
             .unwrap();
         assert_eq!(fs2.standing("town_guard"), -610);
+    }
+
+    #[test]
+    fn test_handle_faction_kill_explicit_impacts_and_propagate_toggle() {
+        let mut world = World::new();
+        let player = world.spawn((FactionStanding::new(),));
+        let mut registry = create_test_registry();
+
+        // Disabled kill_impacts_faction -> no change
+        let mut disabled_mob = registry.mobs.get("guard").unwrap().clone();
+        disabled_mob.id = "neutral_guard".into();
+        disabled_mob.kill_impacts_faction = false;
+        registry.mobs.insert(disabled_mob.id.clone(), disabled_mob);
+        assert!(handle_faction_kill(&mut world, player, "neutral_guard", &registry).is_empty());
+
+        // Explicit impacts with kill_faction_propagate = false -> direct only, no rival/ally shift
+        let mut direct_mob = registry.mobs.get("guard").unwrap().clone();
+        direct_mob.id = "direct_guard".into();
+        direct_mob.kill_impacts_faction = true;
+        direct_mob.kill_faction_propagate = false;
+        direct_mob.kill_faction_impacts = vec![crate::templates::MobKillFactionImpact {
+            faction_id: "town_guard".into(),
+            amount: -40,
+        }];
+        registry.mobs.insert(direct_mob.id.clone(), direct_mob);
+        handle_faction_kill(&mut world, player, "direct_guard", &registry);
+        let fs = world
+            .query_one::<&FactionStanding>(player)
+            .unwrap()
+            .get()
+            .cloned()
+            .unwrap();
+        assert_eq!(fs.standing("town_guard"), -40);
+        assert_eq!(fs.standing("outlaws"), 0);
+        assert_eq!(fs.standing("merchants"), 0);
+
+        // Explicit impacts with kill_faction_propagate = true -> propagates to rivals & allies
+        let mut prop_mob = registry.mobs.get("guard").unwrap().clone();
+        prop_mob.id = "prop_guard".into();
+        prop_mob.kill_impacts_faction = true;
+        prop_mob.kill_faction_propagate = true;
+        prop_mob.kill_faction_impacts = vec![crate::templates::MobKillFactionImpact {
+            faction_id: "town_guard".into(),
+            amount: -20,
+        }];
+        registry.mobs.insert(prop_mob.id.clone(), prop_mob);
+        handle_faction_kill(&mut world, player, "prop_guard", &registry);
+        let fs2 = world
+            .query_one::<&FactionStanding>(player)
+            .unwrap()
+            .get()
+            .cloned()
+            .unwrap();
+        assert_eq!(fs2.standing("town_guard"), -60);
+        assert_eq!(fs2.standing("outlaws"), -980); // -1000 + (-20 * -1.0)
+        assert_eq!(fs2.standing("merchants"), 90); // 100 + (-20 * 0.5)
     }
 }

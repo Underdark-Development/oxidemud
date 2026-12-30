@@ -8,8 +8,7 @@ race = "halfling"
 size = "small"
 xp_value = 0
 ai_mode = "idle"
-faction = "sewer_syndicate"
-faction_standing = 0
+kill_impacts_faction = true
 trainer_types = ["physical", "social"]
 languages = ["common"]
 friendly = true
@@ -53,3 +52,7 @@ level = 70
 [[skills]]
 id = "backstab"
 level = 65
+
+[[factions]]
+faction_id = "sewer_syndicate"
+standing = 0

@@ -434,7 +434,7 @@ mod tests {
                 aggro_below: -500,
             },
         );
-        let mut mob: MobTemplate = toml::from_str(
+        let mob: MobTemplate = toml::from_str(
             r#"
 id = "bandit"
 name = "Bandit"
@@ -446,7 +446,6 @@ faction = "bandits"
 "#,
         )
         .unwrap();
-        mob.faction = Some("bandits".to_string());
         reg.mobs.insert("bandit".to_string(), mob);
         reg.quests.insert(
             "bandit_hunt".to_string(),

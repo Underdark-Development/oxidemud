@@ -8,8 +8,7 @@ race = "human"
 size = "medium"
 xp_value = 0
 ai_mode = "idle"
-faction = "order_of_light"
-faction_standing = 0
+kill_impacts_faction = true
 trainer_types = ["magic", "lore"]
 languages = ["common"]
 friendly = true
@@ -53,3 +52,7 @@ level = 80
 [[skills]]
 id = "divine_blessing"
 level = 85
+
+[[factions]]
+faction_id = "order_of_light"
+standing = 0

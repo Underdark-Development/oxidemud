@@ -4,92 +4,143 @@ use ratatui::{
 };
 
 use super::super::{ScreenAction, has_action_modifier};
+use super::document_model::{FocusTarget, move_horizontal, move_vertical, next_inline_editable};
 use super::*;
-use crate::components::{BadgeKind, CommandAction, Dialog, DropdownAction, TextInput};
+use crate::components::fuzzy::fuzzy_match_item;
+use crate::components::{CommandAction, Dialog, DropdownAction, TextEditorAction, TextInput};
 
 impl EntityInspectorScreen {
-    pub(super) fn start_edit(&mut self, row: usize) {
+    pub(super) fn start_edit_focused(&mut self) {
+        self.follow_focus = true;
         self.reset_cursor_blink();
-        if row >= self.table.rows.len() {
+        let Some(target) = self.current_focus_target().cloned() else {
             return;
-        }
-
-        let meta = match self.row_metadata.get(row).cloned() {
-            Some(m) => m,
-            None => return,
         };
 
-        if let dynamic_form::RowMeta::SectionHeader {
-            id, filled_fields, ..
-        } = &meta
-        {
-            self.toggle_section(id, *filled_fields == 0);
-            self.table.selected = Some(row.min(self.table.rows.len().saturating_sub(1)));
-            return;
-        }
-        if let dynamic_form::RowMeta::Scalar { field, value } = &meta {
-            let lower = value.trim().to_lowercase();
-            if lower == "true" || lower == "false" {
-                let new_val = if lower == "true" { "false" } else { "true" };
-                let _ = self.update_registry(field, new_val);
+        match target {
+            FocusTarget::SectionHeader {
+                section_id,
+                is_empty,
+            } => {
+                self.toggle_section(&section_id, is_empty);
+            }
+            FocusTarget::Bool { field, checked } => {
+                let new_val = if checked { "false" } else { "true" };
+                let _ = self.update_registry(&field, new_val);
                 self.recompute_dirty();
                 self.load_table();
-                self.table.selected = Some(row);
-                return;
             }
-        }
-        match &meta {
-            dynamic_form::RowMeta::ArrayHeader { field, count, .. } => {
-                if *count > 0 {
-                    if self.collapsed_arrays.contains(field) {
-                        self.collapsed_arrays.remove(field);
-                    } else {
-                        self.collapsed_arrays.insert(field.clone());
-                    }
-                    self.load_table();
-                    self.table.selected = Some(row.min(self.table.rows.len().saturating_sub(1)));
-                } else {
-                    self.add_and_open_record_modal(field);
-                }
-                return;
-            }
-            dynamic_form::RowMeta::ObjectArrayItem {
-                array_field, index, ..
+            FocusTarget::Scalar {
+                field,
+                value,
+                is_select,
+                ..
             } => {
-                self.open_record_modal(array_field, *index, None);
-                return;
+                if is_select {
+                    let anchor = self
+                        .placed_targets
+                        .get(self.focus_idx)
+                        .map(|pt| pt.value_rect)
+                        .unwrap_or_default();
+                    let dropdown = self.build_dropdown(&field, &value, anchor);
+                    self.edit_mode = EditMode::Dropdown {
+                        field,
+                        dropdown,
+                        original: value,
+                    };
+                } else if Self::is_multiline_field(&field, &value) {
+                    let title = format!("Edit {}", dynamic_form::humanize_key(&field));
+                    self.edit_mode = EditMode::Multiline {
+                        field,
+                        modal: Box::new(TextEditorModal::new(title, value.clone())),
+                        original: value,
+                    };
+                } else {
+                    let filter = Self::detect_number_filter(&field, &value);
+                    self.edit_mode = EditMode::Inline {
+                        field,
+                        input: TextInput::new()
+                            .with_filter(filter)
+                            .with_text(value.clone()),
+                        original: value,
+                    };
+                }
             }
-            dynamic_form::RowMeta::PrimitiveArray { field, values } => {
-                if let Some(mut options) = self.get_dropdown_options(field) {
-                    let selected: std::collections::HashSet<String> =
-                        values.iter().cloned().collect();
+            FocusTarget::Prose { field, value } => {
+                let title = format!("Edit {}", dynamic_form::humanize_key(&field));
+                self.edit_mode = EditMode::Multiline {
+                    field,
+                    modal: Box::new(TextEditorModal::new(title, value.clone())),
+                    original: value,
+                };
+            }
+            FocusTarget::ChipField { field, values } => {
+                if let Some(items) = self.get_dropdown_items(&field) {
+                    let mut options = Vec::with_capacity(items.len());
+                    let mut labels = Vec::with_capacity(items.len());
+                    for (id, name) in items {
+                        options.push(id);
+                        labels.push(name);
+                    }
+                    let selected: HashSet<String> = values.iter().cloned().collect();
                     for s in &selected {
                         if !options.contains(s) {
                             options.push(s.clone());
+                            labels.push(None);
                         }
                     }
                     self.edit_mode = EditMode::MultiSelect {
-                        row,
+                        field,
                         selection: 0,
                         options,
+                        labels,
                         selected,
-                        original: values.join(", "),
+                        filter_input: TextInput::new().with_placeholder("type to filter..."),
                     };
                 } else {
-                    let title = format!("Edit {}", dynamic_form::humanize_key(field));
-                    let label = dynamic_form::humanize_key(field);
-                    let modal = RecordModal::for_tag_list(title, field, label, values.clone());
+                    let title = format!("Edit {}", dynamic_form::humanize_key(&field));
+                    let label = dynamic_form::humanize_key(&field);
+                    let modal = if field == "patrol_route" {
+                        RecordModal::for_ordered_list(
+                            title,
+                            &field,
+                            label,
+                            values,
+                            "Add room IDs in patrol order (comma-separated, Enter to add)...",
+                        )
+                    } else {
+                        RecordModal::for_tag_list(title, &field, label, values)
+                    };
                     self.edit_mode = EditMode::TagModal {
-                        field: field.clone(),
+                        field,
                         modal: Box::new(modal),
                     };
                 }
-                return;
             }
-            _ => {}
+            FocusTarget::ExitsHeader => {
+                self.open_exit_modal(None);
+            }
+            FocusTarget::ExitItem { direction } => {
+                self.open_exit_modal(Some(&direction));
+            }
+            FocusTarget::ArrayHeader { field, count } => {
+                if count > 0 {
+                    if self.collapsed_arrays.contains(&field) {
+                        self.collapsed_arrays.remove(&field);
+                    } else {
+                        self.collapsed_arrays.insert(field);
+                    }
+                    self.load_table();
+                } else {
+                    self.add_and_open_record_modal(&field);
+                }
+            }
+            FocusTarget::ArrayItem {
+                array_field, index, ..
+            } => {
+                self.open_record_modal(&array_field, index, None);
+            }
         }
-
-        self.edit_mode = self.detect_field_kind(row);
     }
 
     pub(super) fn add_and_open_record_modal(&mut self, prefix: &str) {
@@ -114,170 +165,179 @@ impl EntityInspectorScreen {
     }
 
     pub(super) fn cancel_edit(&mut self) {
-        if matches!(
-            self.edit_mode,
-            EditMode::RecordModal(_) | EditMode::TagModal { .. }
-        ) {
-            self.edit_mode = EditMode::Idle;
-            return;
-        }
-        let (row, original) = match &self.edit_mode {
-            EditMode::Idle | EditMode::RecordModal(_) | EditMode::TagModal { .. } => return,
-            EditMode::Inline { row, original, .. }
-            | EditMode::Multiline { row, original, .. }
-            | EditMode::Dropdown { row, original, .. }
-            | EditMode::MultiSelect { row, original, .. } => (*row, original.clone()),
-        };
         self.edit_mode = EditMode::Idle;
-        self.table.rows[row][1] = original;
     }
 
     pub(super) fn handle_key_idle(&mut self, key: KeyEvent) {
         if (key.modifiers.contains(KeyModifiers::CONTROL)
             || key.modifiers.contains(KeyModifiers::SUPER))
             && key.modifiers.contains(KeyModifiers::SHIFT)
+            && matches!(key.code, KeyCode::Char('d') | KeyCode::Char('D'))
         {
-            match key.code {
-                KeyCode::Char('d') | KeyCode::Char('D') => {
-                    self.duplicate_entity();
-                    return;
-                }
-                _ => {}
-            }
+            self.duplicate_entity();
+            return;
         }
 
         match key.code {
             KeyCode::Up if key.modifiers.contains(KeyModifiers::ALT) => {
-                if let Some(row) = self.table.selected
-                    && let Some((prefix, idx)) = self.get_array_info_at_row(row)
-                    && idx > 0
-                    && self.swap_array_entries(&prefix, idx, idx - 1).is_ok()
+                if let Some(FocusTarget::ArrayItem {
+                    array_field, index, ..
+                }) = self.current_focus_target().cloned()
+                    && index > 0
+                    && self
+                        .swap_array_entries(&array_field, index, index - 1)
+                        .is_ok()
                 {
                     self.recompute_dirty();
                     self.load_table();
-                    self.table.selected = Some(row.saturating_sub(1));
+                    self.focus_idx = self.focus_idx.saturating_sub(1);
                 }
             }
             KeyCode::Down if key.modifiers.contains(KeyModifiers::ALT) => {
-                if let Some(row) = self.table.selected
-                    && let Some((prefix, idx)) = self.get_array_info_at_row(row)
+                if let Some(FocusTarget::ArrayItem {
+                    array_field, index, ..
+                }) = self.current_focus_target().cloned()
                 {
-                    let total = self.get_array_len(&prefix);
-                    if idx + 1 < total && self.swap_array_entries(&prefix, idx, idx + 1).is_ok() {
+                    let total = self.get_array_len(&array_field);
+                    if index + 1 < total
+                        && self
+                            .swap_array_entries(&array_field, index, index + 1)
+                            .is_ok()
+                    {
                         self.recompute_dirty();
                         self.load_table();
-                        self.table.selected = Some(row + 1);
+                        if self.focus_idx + 1 < self.placed_targets.len() {
+                            self.focus_idx += 1;
+                        }
                     }
                 }
             }
             KeyCode::Up | KeyCode::Char('k') if !has_action_modifier(&key) => {
-                self.table.select_prev();
+                self.follow_focus = true;
+                if let Some(pt) = self.placed_targets.get(self.focus_idx) {
+                    self.preferred_x =
+                        Some(self.preferred_x.unwrap_or(pt.rect.x + pt.rect.width / 2));
+                }
+                self.focus_idx =
+                    move_vertical(&self.placed_targets, self.focus_idx, -1, self.preferred_x);
             }
             KeyCode::Down | KeyCode::Char('j') if !has_action_modifier(&key) => {
-                self.table.select_next();
+                self.follow_focus = true;
+                if let Some(pt) = self.placed_targets.get(self.focus_idx) {
+                    self.preferred_x =
+                        Some(self.preferred_x.unwrap_or(pt.rect.x + pt.rect.width / 2));
+                }
+                self.focus_idx =
+                    move_vertical(&self.placed_targets, self.focus_idx, 1, self.preferred_x);
             }
             KeyCode::Left | KeyCode::Char('h') if !has_action_modifier(&key) => {
-                if let Some(row) = self.table.selected {
-                    match self.row_metadata.get(row).cloned() {
-                        Some(dynamic_form::RowMeta::SectionHeader {
-                            id,
-                            collapsed,
-                            filled_fields,
-                            ..
-                        }) if !collapsed => {
-                            self.toggle_section(&id, filled_fields == 0);
-                            self.table.selected =
-                                Some(row.min(self.table.rows.len().saturating_sub(1)));
-                        }
-                        Some(dynamic_form::RowMeta::ArrayHeader {
-                            field,
-                            count,
-                            collapsed,
-                        }) if count > 0 && !collapsed => {
-                            self.collapsed_arrays.insert(field);
-                            self.load_table();
-                            self.table.selected =
-                                Some(row.min(self.table.rows.len().saturating_sub(1)));
-                        }
-                        _ => {}
+                if let Some(FocusTarget::SectionHeader {
+                    section_id,
+                    is_empty,
+                }) = self.current_focus_target().cloned()
+                {
+                    if !self.collapsed_sections.contains(&section_id) {
+                        self.toggle_section(&section_id, is_empty);
                     }
+                } else if let Some(FocusTarget::ArrayHeader { field, count }) =
+                    self.current_focus_target().cloned()
+                    && count > 0
+                    && !self.collapsed_arrays.contains(&field)
+                {
+                    self.collapsed_arrays.insert(field);
+                    self.load_table();
+                } else if let Some(next) = move_horizontal(&self.placed_targets, self.focus_idx, -1)
+                {
+                    self.focus_idx = next;
+                    self.preferred_x = None;
                 }
             }
             KeyCode::Right | KeyCode::Char('l') if !has_action_modifier(&key) => {
-                if let Some(row) = self.table.selected {
-                    match self.row_metadata.get(row).cloned() {
-                        Some(dynamic_form::RowMeta::SectionHeader {
-                            id,
-                            collapsed,
-                            filled_fields,
-                            ..
-                        }) if collapsed => {
-                            self.toggle_section(&id, filled_fields == 0);
-                            self.table.selected =
-                                Some(row.min(self.table.rows.len().saturating_sub(1)));
-                        }
-                        Some(dynamic_form::RowMeta::ArrayHeader {
-                            field,
-                            count,
-                            collapsed,
-                        }) if count > 0 && collapsed => {
-                            self.collapsed_arrays.remove(&field);
-                            self.load_table();
-                            self.table.selected =
-                                Some(row.min(self.table.rows.len().saturating_sub(1)));
-                        }
-                        _ => {}
+                if let Some(FocusTarget::SectionHeader {
+                    section_id,
+                    is_empty,
+                }) = self.current_focus_target().cloned()
+                {
+                    if self.collapsed_sections.contains(&section_id) || is_empty {
+                        self.toggle_section(&section_id, is_empty);
                     }
+                } else if let Some(FocusTarget::ArrayHeader { field, count }) =
+                    self.current_focus_target().cloned()
+                    && count > 0
+                    && self.collapsed_arrays.contains(&field)
+                {
+                    self.collapsed_arrays.remove(&field);
+                    self.load_table();
+                } else if let Some(next) = move_horizontal(&self.placed_targets, self.focus_idx, 1)
+                {
+                    self.focus_idx = next;
+                    self.preferred_x = None;
+                }
+            }
+            KeyCode::Char('[') if !has_action_modifier(&key) => {
+                let len = self.section_tabs.titles.len();
+                if len > 1 {
+                    let prev = if self.active_section_tab == 0 {
+                        len - 1
+                    } else {
+                        self.active_section_tab - 1
+                    };
+                    self.select_section_tab(prev);
+                }
+            }
+            KeyCode::Char(']') if !has_action_modifier(&key) => {
+                let len = self.section_tabs.titles.len();
+                if len > 1 {
+                    self.select_section_tab((self.active_section_tab + 1) % len);
+                }
+            }
+            KeyCode::Char(c) if ('1'..='9').contains(&c) && !has_action_modifier(&key) => {
+                let idx = (c as usize) - ('1' as usize);
+                if idx < self.section_tabs.titles.len() {
+                    self.select_section_tab(idx);
                 }
             }
             KeyCode::Home => {
-                self.table.select_first();
+                self.follow_focus = true;
+                self.focus_idx = 0;
+                self.doc_scroll.offset = 0;
+                self.preferred_x = None;
             }
             KeyCode::End => {
-                self.table.select_last();
-            }
-            KeyCode::PageUp => {
-                self.table.page_up();
-            }
-            KeyCode::PageDown => {
-                self.table.page_down();
-            }
-            KeyCode::Enter => {
-                if let Some(row) = self.table.selected {
-                    self.start_edit(row);
+                if !self.placed_targets.is_empty() {
+                    self.follow_focus = true;
+                    self.focus_idx = self.placed_targets.len() - 1;
+                    self.preferred_x = None;
                 }
             }
-            KeyCode::Tab => {
-                if let Some(row) = self.table.selected {
-                    self.start_edit(row);
+            KeyCode::PageUp => {
+                self.follow_focus = true;
+                self.focus_idx =
+                    move_vertical(&self.placed_targets, self.focus_idx, -6, self.preferred_x);
+            }
+            KeyCode::PageDown => {
+                self.follow_focus = true;
+                self.focus_idx =
+                    move_vertical(&self.placed_targets, self.focus_idx, 6, self.preferred_x);
+            }
+            KeyCode::Enter => self.start_edit_focused(),
+            KeyCode::Char('e') if !has_action_modifier(&key) => {
+                if matches!(
+                    self.current_focus_target(),
+                    Some(FocusTarget::ExitItem { .. } | FocusTarget::ArrayItem { .. })
+                ) {
+                    self.start_edit_focused();
                 }
             }
             KeyCode::Char(' ') if !has_action_modifier(&key) => {
-                if let Some(row) = self.table.selected {
-                    match self.row_metadata.get(row).cloned() {
-                        Some(dynamic_form::RowMeta::SectionHeader {
-                            id, filled_fields, ..
-                        }) => {
-                            self.toggle_section(&id, filled_fields == 0);
-                            self.table.selected =
-                                Some(row.min(self.table.rows.len().saturating_sub(1)));
-                        }
-                        Some(dynamic_form::RowMeta::ArrayHeader { .. })
-                        | Some(dynamic_form::RowMeta::PrimitiveArray { .. }) => {
-                            self.start_edit(row);
-                        }
-                        Some(dynamic_form::RowMeta::Scalar { field, value }) => {
-                            let lower = value.trim().to_lowercase();
-                            if lower == "true" || lower == "false" {
-                                let new_val = if lower == "true" { "false" } else { "true" };
-                                let _ = self.update_registry(&field, new_val);
-                                self.recompute_dirty();
-                                self.load_table();
-                                self.table.selected = Some(row);
-                            }
-                        }
-                        _ => {}
-                    }
+                self.start_edit_focused();
+            }
+            KeyCode::Char('s') if !has_action_modifier(&key) => {
+                self.open_script_for_focused();
+            }
+            KeyCode::Char('v') if !has_action_modifier(&key) => {
+                if matches!(self.category.as_str(), "rooms" | "mobs" | "items") {
+                    self.preview_requested = true;
                 }
             }
             KeyCode::Char('o') if !has_action_modifier(&key) => {
@@ -294,35 +354,45 @@ impl EntityInspectorScreen {
             KeyCode::Char('+') | KeyCode::Char('=') | KeyCode::Char('a')
                 if !has_action_modifier(&key) =>
             {
-                if let Some(row) = self.table.selected
-                    && let Some((prefix, _)) = self.get_array_info_at_row(row)
-                {
-                    self.add_and_open_record_modal(&prefix);
+                match self.current_focus_target().cloned() {
+                    Some(FocusTarget::ExitsHeader | FocusTarget::ExitItem { .. }) => {
+                        self.open_exit_modal(None);
+                    }
+                    Some(FocusTarget::ArrayHeader { field, .. }) => {
+                        self.add_and_open_record_modal(&field);
+                    }
+                    Some(FocusTarget::ArrayItem { array_field, .. }) => {
+                        self.add_and_open_record_modal(&array_field);
+                    }
+                    _ => {}
                 }
             }
-            KeyCode::Char('-') | KeyCode::Delete if !has_action_modifier(&key) => {
-                if let Some(row) = self.table.selected
-                    && let Some((prefix, idx)) = self.get_array_info_at_row(row)
-                    && matches!(
-                        self.row_metadata.get(row),
-                        Some(dynamic_form::RowMeta::ObjectArrayItem { .. })
-                    )
-                {
-                    match self.remove_array_entry(&prefix, idx) {
-                        Ok(_) => {
-                            self.recompute_dirty();
-                            self.load_table();
-                            if let Some(ref mut sel) = self.table.selected
-                                && *sel >= self.table.rows.len()
-                            {
-                                self.table.selected =
-                                    self.table.rows.len().checked_sub(1).or(Some(0));
-                            }
-                        }
-                        Err(e) => {
-                            tracing::error!("failed to remove array entry: {e}");
+            KeyCode::Char('-') | KeyCode::Delete | KeyCode::Backspace
+                if !has_action_modifier(&key) =>
+            {
+                match self.current_focus_target().cloned() {
+                    Some(FocusTarget::ExitItem { direction }) => {
+                        if self.remove_exit(&direction).is_ok()
+                            && self.focus_idx >= self.placed_targets.len()
+                            && !self.placed_targets.is_empty()
+                        {
+                            self.focus_idx = self.placed_targets.len() - 1;
                         }
                     }
+                    Some(FocusTarget::ArrayItem {
+                        array_field, index, ..
+                    }) => {
+                        if self.remove_array_entry(&array_field, index).is_ok() {
+                            self.recompute_dirty();
+                            self.load_table();
+                            if self.focus_idx >= self.placed_targets.len()
+                                && !self.placed_targets.is_empty()
+                            {
+                                self.focus_idx = self.placed_targets.len() - 1;
+                            }
+                        }
+                    }
+                    _ => {}
                 }
             }
             KeyCode::Char('D') if !has_action_modifier(&key) => {
@@ -339,6 +409,51 @@ impl EntityInspectorScreen {
                     ),
                     &["Cancel".to_string(), "Delete".to_string()],
                 ));
+            }
+            _ => {}
+        }
+    }
+
+    fn open_script_for_focused(&mut self) {
+        let Some(target) = self.current_focus_target().cloned() else {
+            return;
+        };
+        match target {
+            FocusTarget::Scalar {
+                field,
+                value,
+                is_script: true,
+                ..
+            } => {
+                let script_path = if value.trim().is_empty() {
+                    let rel = format!("{}/{}.rhai", self.category, self.template_id);
+                    let _ = self.update_registry(&field, &rel);
+                    self.recompute_dirty();
+                    self.load_table();
+                    self.resolve_script_path(&rel)
+                } else {
+                    self.resolve_script_path(&value)
+                };
+                self.pending_action = ScreenAction::LoadScript(script_path);
+            }
+            FocusTarget::ArrayItem {
+                array_field,
+                index,
+                has_script: true,
+                script_val,
+            } => {
+                let val = script_val.unwrap_or_default();
+                let script_path = if val.trim().is_empty() {
+                    let rel = format!("{}/{}.rhai", self.category, self.template_id);
+                    let field = format!("{array_field}[{index}].script");
+                    let _ = self.update_registry(&field, &rel);
+                    self.recompute_dirty();
+                    self.load_table();
+                    self.resolve_script_path(&rel)
+                } else {
+                    self.resolve_script_path(&val)
+                };
+                self.pending_action = ScreenAction::LoadScript(script_path);
             }
             _ => {}
         }
@@ -411,206 +526,150 @@ impl EntityInspectorScreen {
 
     pub(super) fn handle_mouse_idle(&mut self, mouse: MouseEvent, area: Rect) {
         match mouse.kind {
-            MouseEventKind::ScrollUp => self.table.scroll_up(),
-            MouseEventKind::ScrollDown => self.table.scroll_down(),
+            MouseEventKind::ScrollUp => {
+                self.follow_focus = false;
+                self.doc_scroll.offset = self.doc_scroll.offset.saturating_sub(2);
+            }
+            MouseEventKind::ScrollDown => {
+                self.follow_focus = false;
+                let max_scroll = self
+                    .doc_scroll
+                    .total_lines
+                    .saturating_sub(self.doc_scroll.visible_lines);
+                self.doc_scroll.offset = (self.doc_scroll.offset + 2).min(max_scroll);
+            }
             MouseEventKind::Down(MouseButton::Left) => {
-                let filter_rows = usize::from(self.filter_bar_visible());
-                if mouse.row < area.y + 2 + filter_rows as u16 {
+                let canvas = self.last_canvas_area;
+                if mouse.row < canvas.y
+                    || mouse.row >= canvas.y + canvas.height
+                    || mouse.column < canvas.x
+                    || mouse.column >= canvas.x + canvas.width
+                {
                     return;
                 }
-                let row = (mouse.row as usize)
-                    .saturating_sub(area.y as usize)
-                    .saturating_sub(2 + filter_rows)
-                    .saturating_add(self.table.scroll.offset);
-                if row < self.table.rows.len() {
-                    let field = self.table.rows[row][0].clone();
+                let pad_x = 2u16.min(canvas.width / 8);
+                let vx = mouse.column.saturating_sub(canvas.x + pad_x);
+                let vy = mouse.row.saturating_sub(canvas.y) + self.doc_scroll.offset as u16;
 
-                    // Route clicks on action badges trailing a cell's text.
-                    // Mirror the table render rect so a clipped badge is not clickable.
-                    let render_rect = Rect::new(
-                        area.x,
-                        area.y + 1 + filter_rows as u16,
-                        area.width.saturating_sub(1),
-                        area.height.saturating_sub(2 + filter_rows as u16),
-                    );
-                    let x = mouse.column;
-                    for span in self.table.badge_spans(row, render_rect) {
-                        if x < span.x0 || x >= span.x1 {
-                            continue;
-                        }
-                        match span.kind {
-                            BadgeKind::OpenScript => {
-                                let (field, val) =
-                                    if let Some(dynamic_form::RowMeta::ObjectArrayItem {
-                                        array_field,
-                                        index,
-                                        script_val,
-                                        ..
-                                    }) = self.row_metadata.get(row)
-                                    {
-                                        (
-                                            format!("{array_field}[{index}].script"),
-                                            script_val.clone().unwrap_or_default(),
-                                        )
-                                    } else {
-                                        let canonical = self
-                                            .row_metadata
-                                            .get(row)
-                                            .map(|m| m.field_name().to_string())
-                                            .unwrap_or_else(|| {
-                                                self.table
-                                                    .rows
-                                                    .get(row)
-                                                    .map(|r| r[0].trim().to_string())
-                                                    .unwrap_or_default()
-                                            });
-                                        (
-                                            canonical,
-                                            self.table
-                                                .rows
-                                                .get(row)
-                                                .map(|r| r[1].trim().to_string())
-                                                .unwrap_or_default(),
-                                        )
-                                    };
+                // 1. Check action chips on placed targets first.
+                let clicked_action = self.placed_targets.iter().enumerate().find_map(|(i, pt)| {
+                    pt.action_rects.iter().find_map(|&(id, r)| {
+                        (vx >= r.x && vx < r.x + r.width && vy >= r.y && vy < r.y + r.height)
+                            .then_some((i, id))
+                    })
+                });
+                if let Some((idx, action_id)) = clicked_action {
+                    self.follow_focus = true;
+                    self.focus_idx = idx;
+                    self.dispatch_target_action(action_id);
+                    return;
+                }
 
-                                let script_path = if val.is_empty() {
-                                    let rel =
-                                        format!("{}/{}.rhai", self.category, self.template_id);
-                                    let _ = self.update_registry(&field, &rel);
-                                    self.recompute_dirty();
-                                    self.load_table();
-                                    self.resolve_script_path(&rel)
-                                } else {
-                                    self.resolve_script_path(&val)
-                                };
-                                self.pending_action = ScreenAction::LoadScript(script_path);
-                                return;
-                            }
-                            BadgeKind::Edit => {
-                                if let Some((prefix, idx)) = self.get_array_info_at_row(row) {
-                                    self.open_record_modal(&prefix, idx, None);
-                                    return;
-                                }
-                            }
-                            BadgeKind::AddEntry => {
-                                let prefix = if let Some(dynamic_form::RowMeta::ArrayHeader {
-                                    field,
-                                    ..
-                                }) = self.row_metadata.get(row)
-                                {
-                                    field.clone()
-                                } else {
-                                    field.trim().trim_end_matches("[]").to_string()
-                                };
-                                self.add_and_open_record_modal(&prefix);
-                                return;
-                            }
-                            BadgeKind::Clear => {
-                                let prefix = if let Some(dynamic_form::RowMeta::ArrayHeader {
-                                    field,
-                                    ..
-                                }) = self.row_metadata.get(row)
-                                {
-                                    field.clone()
-                                } else {
-                                    field.trim().trim_end_matches("[]").to_string()
-                                };
-                                if let Err(e) = self.clear_array(&prefix) {
-                                    tracing::error!("clear array error: {e}");
-                                } else {
-                                    self.recompute_dirty();
-                                    self.load_table();
-                                }
-                                self.table.selected = Some(row);
-                                return;
-                            }
-                            BadgeKind::MoveUp => {
-                                if let Some((prefix, idx)) = self.get_array_info_at_row(row) {
-                                    if idx > 0
-                                        && self.swap_array_entries(&prefix, idx, idx - 1).is_ok()
-                                    {
-                                        self.recompute_dirty();
-                                        self.load_table();
-                                        self.table.selected = Some(row.saturating_sub(1));
-                                    }
-                                    return;
-                                }
-                            }
-                            BadgeKind::MoveDown => {
-                                if let Some((prefix, idx)) = self.get_array_info_at_row(row) {
-                                    if self.swap_array_entries(&prefix, idx, idx + 1).is_ok() {
-                                        self.recompute_dirty();
-                                        self.load_table();
-                                        self.table.selected = Some(row + 1);
-                                    }
-                                    return;
-                                }
-                            }
-                            BadgeKind::Remove => {
-                                if let Some((prefix, idx)) = self.get_array_info_at_row(row) {
-                                    if let Err(e) = self.remove_array_entry(&prefix, idx) {
-                                        tracing::error!("remove array entry error: {e}");
-                                    } else {
-                                        self.recompute_dirty();
-                                        self.load_table();
-                                    }
-                                    self.table.selected = Some(row.saturating_sub(1));
-                                    return;
-                                }
-                            }
-                        }
-                        return;
+                // 2. Hit-test target body.
+                if let Some(idx) = self.placed_targets.iter().position(|pt| {
+                    vx >= pt.rect.x
+                        && vx < pt.rect.x + pt.rect.width
+                        && vy >= pt.rect.y
+                        && vy < pt.rect.y + pt.rect.height
+                }) {
+                    self.follow_focus = true;
+                    self.focus_idx = idx;
+                    self.preferred_x = None;
+                    let on_value = {
+                        let pt = &self.placed_targets[idx];
+                        vx >= pt.value_rect.x
+                            && vx < pt.value_rect.x + pt.value_rect.width
+                            && vy >= pt.value_rect.y
+                            && vy < pt.value_rect.y + pt.value_rect.height
+                    };
+                    if on_value {
+                        self.start_edit_focused();
                     }
+                }
+                let _ = area;
+            }
+            _ => {}
+        }
+    }
 
-                    if let Some(meta) = self.row_metadata.get(row).cloned() {
-                        match meta {
-                            dynamic_form::RowMeta::SectionHeader {
-                                id, filled_fields, ..
-                            } => {
-                                self.toggle_section(&id, filled_fields == 0);
-                                self.table.selected =
-                                    Some(row.min(self.table.rows.len().saturating_sub(1)));
-                                return;
-                            }
-                            dynamic_form::RowMeta::ArrayHeader { field, count, .. }
-                                if count > 0 =>
-                            {
-                                if self.collapsed_arrays.contains(&field) {
-                                    self.collapsed_arrays.remove(&field);
-                                } else {
-                                    self.collapsed_arrays.insert(field);
-                                }
-                                self.load_table();
-                                self.table.selected =
-                                    Some(row.min(self.table.rows.len().saturating_sub(1)));
-                                return;
-                            }
-                            _ => {}
-                        }
+    fn dispatch_target_action(&mut self, action_id: &str) {
+        let Some(target) = self.current_focus_target().cloned() else {
+            return;
+        };
+        match action_id {
+            "open_script" => self.open_script_for_focused(),
+            "edit_prose" | "edit_chips" => self.start_edit_focused(),
+            "add" => match target {
+                FocusTarget::ExitsHeader | FocusTarget::ExitItem { .. } => {
+                    self.open_exit_modal(None);
+                }
+                FocusTarget::ArrayHeader { field, .. } => {
+                    self.add_and_open_record_modal(&field);
+                }
+                FocusTarget::ArrayItem { array_field, .. } => {
+                    self.add_and_open_record_modal(&array_field);
+                }
+                _ => {}
+            },
+            "clear" => {
+                if let FocusTarget::ArrayHeader { field, .. } = target
+                    && self.clear_array(&field).is_ok()
+                {
+                    self.recompute_dirty();
+                    self.load_table();
+                }
+            }
+            "edit" => match target {
+                FocusTarget::ExitItem { direction } => self.open_exit_modal(Some(&direction)),
+                FocusTarget::ArrayItem {
+                    array_field, index, ..
+                } => self.open_record_modal(&array_field, index, None),
+                _ => {}
+            },
+            "remove" => match target {
+                FocusTarget::ExitItem { direction } => {
+                    let _ = self.remove_exit(&direction);
+                }
+                FocusTarget::ArrayItem {
+                    array_field, index, ..
+                } => {
+                    if self.remove_array_entry(&array_field, index).is_ok() {
+                        self.recompute_dirty();
+                        self.load_table();
                     }
-
-                    let was_already_selected = self.table.selected == Some(row);
-                    self.table.selected = Some(row);
-
-                    let clicked_value_col = mouse.column >= self.table.col_x(1, render_rect);
-                    if clicked_value_col {
-                        if let Some(dynamic_form::RowMeta::Scalar { field, value }) =
-                            self.row_metadata.get(row).cloned()
-                        {
-                            let lower = value.trim().to_lowercase();
-                            if lower == "true" || lower == "false" {
-                                let new_val = if lower == "true" { "false" } else { "true" };
-                                let _ = self.update_registry(&field, new_val);
-                                self.recompute_dirty();
-                                self.load_table();
-                                self.table.selected = Some(row);
-                                return;
-                            }
+                }
+                _ => {}
+            },
+            "move_up" => {
+                if let FocusTarget::ArrayItem {
+                    array_field, index, ..
+                } = target
+                    && index > 0
+                    && self
+                        .swap_array_entries(&array_field, index, index - 1)
+                        .is_ok()
+                {
+                    self.recompute_dirty();
+                    self.load_table();
+                    self.focus_idx = self.focus_idx.saturating_sub(1);
+                }
+            }
+            "move_down" => {
+                if let FocusTarget::ArrayItem {
+                    array_field, index, ..
+                } = target
+                {
+                    let total = self.get_array_len(&array_field);
+                    if index + 1 < total
+                        && self
+                            .swap_array_entries(&array_field, index, index + 1)
+                            .is_ok()
+                    {
+                        self.recompute_dirty();
+                        self.load_table();
+                        if self.focus_idx + 1 < self.placed_targets.len() {
+                            self.focus_idx += 1;
                         }
-                        self.start_edit(row);
-                    } else if was_already_selected {
-                        self.start_edit(row);
                     }
                 }
             }
@@ -622,17 +681,25 @@ impl EntityInspectorScreen {
         self.reset_cursor_blink();
         match key.code {
             KeyCode::Esc => self.cancel_edit(),
-            KeyCode::Enter | KeyCode::Tab => self.commit_edit(),
+            KeyCode::Enter => self.commit_edit(),
+            KeyCode::Tab | KeyCode::BackTab => {
+                let forward = !matches!(key.code, KeyCode::BackTab)
+                    && !key.modifiers.contains(KeyModifiers::SHIFT);
+                let cur_idx = self.focus_idx;
+                self.commit_edit();
+                if let Some(next_idx) = next_inline_editable(&self.placed_targets, cur_idx, forward)
+                {
+                    self.focus_idx = next_idx;
+                    self.start_edit_focused();
+                }
+            }
             KeyCode::Char('c')
                 if key
                     .modifiers
                     .intersects(KeyModifiers::CONTROL | KeyModifiers::SUPER) => {}
             _ => {
-                if let EditMode::Inline { row, input, .. } = &mut self.edit_mode
-                    && input.handle_key(key)
-                    && let Some(cell) = self.table.rows.get_mut(*row).and_then(|r| r.get_mut(1))
-                {
-                    *cell = input.text.clone();
+                if let EditMode::Inline { input, .. } = &mut self.edit_mode {
+                    input.handle_key(key);
                 }
             }
         }
@@ -671,68 +738,128 @@ impl EntityInspectorScreen {
         }
     }
 
+    fn multiselect_filtered_indices(
+        options: &[String],
+        labels: &[Option<String>],
+        query: &str,
+    ) -> Vec<usize> {
+        let q = query.trim();
+        let searchable = options.len() > 8 || labels.iter().any(|l| l.is_some());
+        if searchable && !q.is_empty() {
+            let mut scored: Vec<(i32, usize)> = options
+                .iter()
+                .enumerate()
+                .filter_map(|(i, opt)| {
+                    let lbl = labels.get(i).and_then(|l| l.as_deref());
+                    fuzzy_match_item(q, opt, lbl).map(|s| (s, i))
+                })
+                .collect();
+            scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+            scored.into_iter().map(|(_, i)| i).collect()
+        } else {
+            (0..options.len()).collect()
+        }
+    }
+
     pub(super) fn handle_key_multiselect(&mut self, key: KeyEvent) {
         match key.code {
-            KeyCode::Esc => self.cancel_edit(),
+            KeyCode::Esc => {
+                if let EditMode::MultiSelect { filter_input, .. } = &mut self.edit_mode
+                    && !filter_input.text.is_empty()
+                {
+                    filter_input.clear();
+                    return;
+                }
+                self.cancel_edit();
+            }
             KeyCode::Enter => self.commit_edit(),
             KeyCode::Char(' ') => {
                 if let EditMode::MultiSelect {
                     selection,
                     options,
+                    labels,
                     selected,
+                    filter_input,
                     ..
                 } = &mut self.edit_mode
-                    && let Some(opt) = options.get(*selection)
                 {
-                    if selected.contains(opt) {
-                        selected.remove(opt);
-                    } else {
-                        selected.insert(opt.clone());
+                    let filtered =
+                        Self::multiselect_filtered_indices(options, labels, &filter_input.text);
+                    if let Some(&canon) = filtered.get(*selection)
+                        && let Some(opt) = options.get(canon)
+                    {
+                        if selected.contains(opt) {
+                            selected.remove(opt);
+                        } else {
+                            selected.insert(opt.clone());
+                        }
                     }
                 }
             }
-            KeyCode::Up | KeyCode::Char('k') => {
+            KeyCode::Up => {
                 if let EditMode::MultiSelect { selection, .. } = &mut self.edit_mode {
                     *selection = selection.saturating_sub(1);
                 }
             }
-            KeyCode::Down | KeyCode::Char('j') => {
+            KeyCode::Down => {
                 if let EditMode::MultiSelect {
-                    selection, options, ..
+                    selection,
+                    options,
+                    labels,
+                    filter_input,
+                    ..
                 } = &mut self.edit_mode
                 {
-                    let max = options.len().saturating_sub(1);
-                    *selection = (*selection + 1).min(max);
+                    let flen =
+                        Self::multiselect_filtered_indices(options, labels, &filter_input.text)
+                            .len();
+                    if flen > 0 {
+                        *selection = (*selection + 1).min(flen - 1);
+                    }
                 }
             }
-            KeyCode::Char(c) if c.is_ascii_alphanumeric() => {
+            _ => {
                 if let EditMode::MultiSelect {
-                    selection, options, ..
+                    selection,
+                    options,
+                    labels,
+                    filter_input,
+                    ..
                 } = &mut self.edit_mode
-                    && let Some(pos) = options
-                        .iter()
-                        .position(|o| o.starts_with(c))
-                        .filter(|&p| p != *selection)
                 {
-                    *selection = pos;
+                    let searchable = options.len() > 8 || labels.iter().any(|l| l.is_some());
+                    if searchable {
+                        let prev = filter_input.text.clone();
+                        filter_input.handle_key(key);
+                        if filter_input.text != prev {
+                            *selection = 0;
+                        }
+                    } else if let KeyCode::Char('k') = key.code {
+                        *selection = selection.saturating_sub(1);
+                    } else if let KeyCode::Char('j') = key.code {
+                        let max = options.len().saturating_sub(1);
+                        *selection = (*selection + 1).min(max);
+                    }
                 }
             }
-            _ => {}
         }
     }
 
     pub(super) fn handle_mouse_multiselect(&mut self, mouse: MouseEvent, area: Rect) {
-        let rect = match self.dropdown_rect {
-            Some(r) => r,
-            None => return,
+        let Some(rect) = self.dropdown_rect else {
+            return;
         };
-
-        let col = mouse.column;
-        let row = mouse.row;
+        let (col, row) = (mouse.column, mouse.row);
+        let search_extra = match &self.edit_mode {
+            EditMode::MultiSelect {
+                options, labels, ..
+            } => u16::from(options.len() > 8 || labels.iter().any(|l| l.is_some())),
+            _ => 0,
+        };
         let inside_inner = col > rect.x
-            && col < rect.x + rect.width - 1
-            && row > rect.y
-            && row < rect.y + rect.height - 1;
+            && col < rect.x + rect.width.saturating_sub(1)
+            && row >= rect.y + 1 + search_extra
+            && row < rect.y + rect.height.saturating_sub(1);
 
         match mouse.kind {
             MouseEventKind::Down(MouseButton::Left) => {
@@ -740,14 +867,19 @@ impl EntityInspectorScreen {
                     if let EditMode::MultiSelect {
                         selection,
                         options,
+                        labels,
                         selected,
+                        filter_input,
                         ..
                     } = &mut self.edit_mode
                     {
-                        let clicked_idx = self.dropdown_scroll + (row - (rect.y + 1)) as usize;
-                        if clicked_idx < options.len() {
-                            *selection = clicked_idx;
-                            let opt = options[clicked_idx].clone();
+                        let filtered =
+                            Self::multiselect_filtered_indices(options, labels, &filter_input.text);
+                        let clicked_pos =
+                            self.dropdown_scroll + (row - (rect.y + 1 + search_extra)) as usize;
+                        if let Some(&canon_idx) = filtered.get(clicked_pos) {
+                            *selection = clicked_pos;
+                            let opt = options[canon_idx].clone();
                             if selected.contains(&opt) {
                                 selected.remove(&opt);
                             } else {
@@ -769,11 +901,19 @@ impl EntityInspectorScreen {
             }
             MouseEventKind::ScrollDown => {
                 if let EditMode::MultiSelect {
-                    selection, options, ..
+                    selection,
+                    options,
+                    labels,
+                    filter_input,
+                    ..
                 } = &mut self.edit_mode
                 {
-                    let max = options.len().saturating_sub(1);
-                    *selection = (*selection + 1).min(max);
+                    let flen =
+                        Self::multiselect_filtered_indices(options, labels, &filter_input.text)
+                            .len();
+                    if flen > 0 {
+                        *selection = (*selection + 1).min(flen - 1);
+                    }
                 }
             }
             _ => {}
@@ -784,10 +924,8 @@ impl EntityInspectorScreen {
         if let Some(ref mut dialog) = self.delete_dialog {
             if let Some(btn) = dialog.handle_key(key) {
                 if btn == 0 {
-                    // Cancel
                     self.delete_dialog = None;
                 } else if btn == 1 {
-                    // Confirm delete (convention: button[1] = destructive action)
                     self.delete_dialog = None;
                     if let Err(e) = self.delete_from_disk() {
                         tracing::error!(
@@ -802,22 +940,23 @@ impl EntityInspectorScreen {
             return true;
         }
 
-        if let EditMode::Multiline {
-            row, ref mut modal, ..
-        } = self.edit_mode
-        {
+        if let EditMode::Multiline { ref mut modal, .. } = self.edit_mode {
             match modal.handle_key(key) {
                 TextEditorAction::Save(new_text) => {
-                    if row < self.table.rows.len() {
-                        self.table.rows[row][1] = new_text;
+                    if let EditMode::Multiline { modal, .. } = &mut self.edit_mode {
+                        modal.text = new_text;
                     }
                     self.commit_edit();
                 }
-                TextEditorAction::Cancel => {
-                    self.cancel_edit();
-                }
+                TextEditorAction::Cancel => self.cancel_edit(),
                 TextEditorAction::Handled => {}
             }
+            return true;
+        }
+
+        if let EditMode::ExitModal { ref mut modal, .. } = self.edit_mode {
+            let res = modal.handle_key(key);
+            self.finish_exit_modal(res);
             return true;
         }
 
@@ -878,11 +1017,40 @@ impl EntityInspectorScreen {
         match self.edit_mode {
             EditMode::Idle => self.handle_key_idle(key),
             EditMode::Inline { .. } => self.handle_key_inline(key),
-            EditMode::Multiline { .. } | EditMode::TagModal { .. } | EditMode::RecordModal(_) => {}
             EditMode::Dropdown { .. } => self.handle_key_dropdown(key),
             EditMode::MultiSelect { .. } => self.handle_key_multiselect(key),
+            EditMode::Multiline { .. }
+            | EditMode::TagModal { .. }
+            | EditMode::ExitModal { .. }
+            | EditMode::RecordModal(_) => {}
         }
         true
+    }
+
+    fn finish_exit_modal(&mut self, res: Option<bool>) {
+        match res {
+            Some(true) => {
+                if let EditMode::ExitModal {
+                    old_direction,
+                    modal,
+                    ..
+                } = std::mem::replace(&mut self.edit_mode, EditMode::Idle)
+                {
+                    let (new_dir, exit_tpl) = modal.to_exit_template();
+                    if !new_dir.is_empty() && !exit_tpl.dest().is_empty() {
+                        let _ = self.upsert_exit(old_direction.as_deref(), &new_dir, &exit_tpl);
+                    }
+                }
+            }
+            Some(false) => {
+                if let EditMode::ExitModal { prev_dirty, .. } =
+                    std::mem::replace(&mut self.edit_mode, EditMode::Idle)
+                {
+                    self.dirty = prev_dirty;
+                }
+            }
+            None => {}
+        }
     }
 
     fn finish_record_modal(&mut self, res: Option<bool>) {
@@ -912,7 +1080,7 @@ impl EntityInspectorScreen {
         }
     }
 
-    pub fn handle_mouse_overlay(&mut self, mouse: MouseEvent, _viewport: Rect) {
+    pub fn handle_mouse_overlay(&mut self, mouse: MouseEvent, viewport: Rect) {
         if let Some(ref mut dialog) = self.delete_dialog {
             if let Some(btn) = dialog.handle_mouse(mouse) {
                 if btn == 0 {
@@ -932,6 +1100,12 @@ impl EntityInspectorScreen {
             return;
         }
 
+        if let EditMode::ExitModal { ref mut modal, .. } = self.edit_mode {
+            let res = modal.handle_mouse(mouse);
+            self.finish_exit_modal(res);
+            return;
+        }
+
         if let EditMode::RecordModal(ref mut state) = self.edit_mode {
             let res = state.modal.handle_mouse(mouse);
             self.finish_record_modal(res);
@@ -947,28 +1121,23 @@ impl EntityInspectorScreen {
             return;
         }
 
-        if let EditMode::Multiline {
-            row, ref mut modal, ..
-        } = self.edit_mode
-        {
+        if let EditMode::Multiline { ref mut modal, .. } = self.edit_mode {
             match modal.handle_mouse(mouse) {
                 TextEditorAction::Save(new_text) => {
-                    if row < self.table.rows.len() {
-                        self.table.rows[row][1] = new_text;
+                    if let EditMode::Multiline { modal, .. } = &mut self.edit_mode {
+                        modal.text = new_text;
                     }
                     self.commit_edit();
                 }
-                TextEditorAction::Cancel => {
-                    self.cancel_edit();
-                }
+                TextEditorAction::Cancel => self.cancel_edit(),
                 TextEditorAction::Handled => {}
             }
             return;
         }
 
         match self.edit_mode {
-            EditMode::Dropdown { .. } => self.handle_mouse_dropdown(mouse, _viewport),
-            EditMode::MultiSelect { .. } => self.handle_mouse_multiselect(mouse, _viewport),
+            EditMode::Dropdown { .. } => self.handle_mouse_dropdown(mouse, viewport),
+            EditMode::MultiSelect { .. } => self.handle_mouse_multiselect(mouse, viewport),
             _ => {}
         }
     }
@@ -977,33 +1146,51 @@ impl EntityInspectorScreen {
         if self.delete_dialog.is_some()
             || matches!(
                 self.edit_mode,
-                EditMode::RecordModal(_) | EditMode::TagModal { .. } | EditMode::Multiline { .. }
+                EditMode::ExitModal { .. }
+                    | EditMode::RecordModal(_)
+                    | EditMode::TagModal { .. }
+                    | EditMode::Multiline { .. }
             )
         {
             self.handle_mouse_overlay(mouse, area);
             return;
         }
 
+        let hit = |r_opt: Option<Rect>| -> bool {
+            r_opt.is_some_and(|r| {
+                mouse.column >= r.x
+                    && mouse.column < r.x + r.width
+                    && mouse.row >= r.y
+                    && mouse.row < r.y + r.height
+            })
+        };
+
         let mut blur_filter = false;
         if matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left)) {
-            if self.filter_bar_visible() && mouse.row == area.y + 1 {
+            if hit(self.header_rects.filter_rect) {
                 self.commit_inline_and_blur_filter();
                 self.filter_active = true;
                 return;
             }
             blur_filter = self.filter_active;
 
-            if let Some(rect) = self.show_empty_chip_rect
-                && mouse.column >= rect.x
-                && mouse.column < rect.x + rect.width
-                && mouse.row == rect.y
-            {
+            if hit(self.header_rects.save_rect) {
+                self.commit_inline_and_blur_filter();
+                self.save_requested = true;
+                return;
+            }
+            if hit(self.header_rects.preview_rect) {
+                self.commit_inline_and_blur_filter();
+                self.preview_requested = true;
+                return;
+            }
+            if hit(self.header_rects.empty_rect) {
                 self.commit_inline_and_blur_filter();
                 self.show_empty_fields = !self.show_empty_fields;
                 self.load_table();
                 return;
             }
-            if let Some(rect) = self.mode_tabs_rect
+            if let Some(rect) = self.header_rects.mode_tabs_rect
                 && let Some(tab_idx) = self.mode_tabs.hit_test(rect, mouse.column, mouse.row)
                 && let Some(&target_mode) = self.mode_tabs.data.get(tab_idx)
             {
@@ -1013,55 +1200,59 @@ impl EntityInspectorScreen {
                 }
                 return;
             }
+            if let Some(rect) = self.header_rects.section_tabs_rect
+                && let Some(tab_idx) = self.section_tabs.hit_test(rect, mouse.column, mouse.row)
+            {
+                self.commit_inline_and_blur_filter();
+                self.select_section_tab(tab_idx);
+                return;
+            }
         }
 
         if self.view_mode == ViewMode::RawToml {
             if blur_filter {
                 self.filter_active = false;
             }
-            let inner_area = Rect::new(
+            let raw_area = Rect::new(
                 area.x,
-                area.y + 1,
+                area.y + 2,
                 area.width,
-                area.height.saturating_sub(1),
+                area.height.saturating_sub(2),
             );
-            self.raw_editor.handle_mouse(mouse, inner_area);
+            self.raw_editor.handle_mouse(mouse, raw_area);
             return;
         }
 
         match self.edit_mode {
             EditMode::Idle => self.handle_mouse_idle(mouse, area),
-            EditMode::Inline { row: edit_row, .. } => match mouse.kind {
+            EditMode::Inline { .. } => match mouse.kind {
                 MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
                     self.commit_edit();
                     self.handle_mouse_idle(mouse, area);
                 }
                 MouseEventKind::Down(MouseButton::Left) => {
-                    let filter_rows = usize::from(self.filter_bar_visible());
-                    let render_rect = Rect::new(
-                        area.x,
-                        area.y + 1 + filter_rows as u16,
-                        area.width.saturating_sub(1),
-                        area.height.saturating_sub(2 + filter_rows as u16),
-                    );
-                    let clicked_row = (mouse.row as usize)
-                        .saturating_sub(area.y as usize)
-                        .saturating_sub(2 + filter_rows)
-                        .saturating_add(self.table.scroll.offset);
-                    let val_x = self.table.col_x(1, render_rect) + 1;
-                    if mouse.row >= area.y + 2 + filter_rows as u16
-                        && clicked_row == edit_row
-                        && mouse.column >= val_x
-                    {
-                        if let EditMode::Inline { input, .. } = &mut self.edit_mode {
-                            let rel = mouse.column.saturating_sub(val_x) as usize;
-                            let target = input
+                    let canvas = self.last_canvas_area;
+                    let pad_x = 2u16.min(canvas.width / 8);
+                    let vx = mouse.column.saturating_sub(canvas.x + pad_x);
+                    let vy = mouse.row.saturating_sub(canvas.y) + self.doc_scroll.offset as u16;
+                    let same_field = self.placed_targets.get(self.focus_idx).is_some_and(|pt| {
+                        mouse.row >= canvas.y
+                            && vx >= pt.value_rect.x
+                            && vx < pt.value_rect.x + pt.value_rect.width
+                            && vy >= pt.value_rect.y
+                            && vy < pt.value_rect.y + pt.value_rect.height
+                    });
+                    if same_field {
+                        if let Some(pt) = self.placed_targets.get(self.focus_idx)
+                            && let EditMode::Inline { input, .. } = &mut self.edit_mode
+                        {
+                            let rel = vx.saturating_sub(pt.value_rect.x + 1) as usize;
+                            input.cursor = input
                                 .text
                                 .char_indices()
                                 .nth(rel)
                                 .map(|(i, _)| i)
                                 .unwrap_or(input.text.len());
-                            input.cursor = target;
                             self.reset_cursor_blink();
                         }
                     } else {

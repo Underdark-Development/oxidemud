@@ -10,8 +10,7 @@ xp_value = 110
 ai_mode = "idle"
 aggro_range = 4
 aggro_players = true
-faction = "sewer_syndicate"
-faction_standing = 0
+kill_impacts_faction = true
 languages = ["common"]
 friendly = false
 
@@ -61,3 +60,7 @@ chance = 18
 [[loot.entries]]
 item = "silver_watch_badge"
 chance = 35
+
+[[factions]]
+faction_id = "sewer_syndicate"
+standing = 0

@@ -3035,7 +3035,14 @@ pub fn cmd_mob(
                         "size" => mob.size = value_clone,
                         "ai" | "ai_mode" => mob.ai_mode = value_clone,
                         "race" => mob.race = Some(value_clone),
-                        "faction" => mob.faction = Some(value_clone),
+                        "faction" => {
+                            if !mob.factions.iter().any(|f| f.faction_id == value_clone) {
+                                mob.factions.push(oxide_core::templates::MobFactionEntry {
+                                    faction_id: value_clone,
+                                    standing: 0,
+                                });
+                            }
+                        }
                         "friendly" => {
                             if let Ok(f) = value_clone.parse::<bool>() {
                                 mob.friendly = f;

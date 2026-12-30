@@ -11,8 +11,7 @@ ai_mode = "idle"
 aggro_range = 0
 aggro_players = false
 aggro_race = []
-faction = "town_guard"
-faction_standing = 0
+kill_impacts_faction = true
 languages = ["common"]
 skills = []
 shop = "elias_wares"
@@ -49,3 +48,7 @@ slot = "feet"
 
 [loot]
 entries = []
+
+[[factions]]
+faction_id = "town_guard"
+standing = 0

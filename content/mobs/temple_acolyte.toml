@@ -8,8 +8,7 @@ ai_mode = "idle"
 race = "human"
 size = "medium"
 xp_value = 0
-faction = "order_of_light"
-faction_standing = 0
+kill_impacts_faction = true
 languages = ["common"]
 trainer_types = ["magic"]
 friendly = true
@@ -64,3 +63,7 @@ level = 30
 [[skills]]
 id = "enchant"
 level = 30
+
+[[factions]]
+faction_id = "order_of_light"
+standing = 0

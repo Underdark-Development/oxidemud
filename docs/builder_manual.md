@@ -270,8 +270,11 @@ aggro_players = true
 aggro_mobs = false
 aggro_race = []
 
-faction = "midgaard_guards"
-faction_standing = 0
+kill_impacts_faction = true
+
+[[factions]]
+faction_id = "midgaard_guards"
+standing = 0
 trainer_types = ["attributes", "combat", "weapon"]
 languages = ["common", "dwarvish"]
 
@@ -322,42 +325,46 @@ chance = 25
 
 #### Mob Schema Fields
 
-| Field              | Type    | Default    | Description                                                                             |
-| ------------------ | ------- | ---------- | --------------------------------------------------------------------------------------- |
-| `id`               | String  | —          | Unique identifier for the mob template.                                                 |
-| `name`             | String  | —          | Display name seen in room descriptions.                                                 |
-| `description`      | String  | —          | Full description on `look` (supports color tags).                                       |
-| `short_desc`       | String  | —          | Brief description shown in room entity list. Falls back to `name`.                      |
-| `level`            | Integer | `0`        | NPC level; affects hit/damage and XP calculations.                                      |
-| `race`             | String  | —          | Race template ID.                                                                       |
-| `size`             | String  | `"medium"` | Size category: `tiny`, `small`, `medium`, `large`, `huge`.                              |
-| `armor`            | Integer | `0`        | Base armor class value.                                                                 |
-| `damage`           | String  | —          | Legacy fallback unarmed damage dice when `[unarmed_attack]` is omitted.                 |
-| `damage_type`      | String  | —          | Legacy fallback unarmed damage type when `[unarmed_attack]` is omitted.                 |
-| `xp_value`         | Integer | `0`        | XP awarded when killed.                                                                 |
-| `shop`             | String  | —          | Shop template ID if this NPC is a vendor.                                               |
-| `faction`          | String  | —          | Faction template ID this NPC belongs to.                                                |
-| `faction_standing` | Integer | `0`        | Starting faction standing.                                                              |
-| `friendly`         | Bool    | `false`    | If true, never aggroes players.                                                         |
-| `banker`           | Bool    | `false`    | If true, offers `balance`, `deposit`, and `withdraw` services.                          |
-| `ai_mode`          | String  | `"idle"`   | AI behavior: `idle`, `wander`, `patrol`, `aggro` (alias `aggressive`).                  |
-| `patrol_route`     | Array   | `[]`       | Bare same-area room IDs for patrol waypoints (consecutive steps must be adjacent).      |
-| `wander_rooms`     | Array   | `[]`       | Bare same-area room IDs to wander (empty = any in area).                                |
-| `wander_area`      | Bool    | `false`    | If true, wanders anywhere in the current area.                                          |
-| `aggro_range`      | Integer | `0`        | Room-distance to detect targets (`0` = same room only).                                 |
-| `aggro_players`    | Bool    | `false`    | If true, aggroes on player characters.                                                  |
-| `aggro_mobs`       | Bool    | `false`    | If true, aggroes on other NPCs.                                                         |
-| `aggro_race`       | Array   | `[]`       | Only aggro specific races (empty = all races).                                          |
-| `trainer_types`    | Array   | `[]`       | Training categories: `attributes`, `combat`, `weapon`, `magic`, `crafting`.             |
-| `languages`        | Array   | `[]`       | Languages stored on the template (metadata only; no translation system yet).            |
-| `scripts`          | Array   | `[]`       | Script hooks (AI pulse uses `event = "ai"`).                                            |
-| `health`           | Section | —          | `{ current, max }` starting hit points.                                                 |
-| `attributes`       | Section | —          | `{ strength, dexterity, intelligence, wisdom, constitution, charisma }` (default `10`). |
-| `unarmed_attack`   | Section | —          | Natural weapon stats (see callout above).                                               |
-| `equipment`        | Array   | `[]`       | `{ template_id, slot }` (validated against item slot and two-handed/shield conflicts).  |
-| `loot`             | Section | —          | `[[loot.entries]]` with `item`, `chance` (default `100`), `count` (`{ min, max }`).     |
-| `skills`           | Array   | `[]`       | `{ id, level }`.                                                                        |
-| `params`           | Table   | `{}`       | Optional string key-value parameters passed to attached scripts.                        |
+| Field                     | Type    | Default    | Description                                                                                                                                                                  |
+| ------------------------- | ------- | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`                      | String  | —          | Unique identifier for the mob template.                                                                                                                                      |
+| `name`                    | String  | —          | Display name seen in room descriptions.                                                                                                                                      |
+| `description`             | String  | —          | Full description on `look` (supports color tags).                                                                                                                            |
+| `short_desc`              | String  | —          | Brief description shown in room entity list. Falls back to `name`.                                                                                                           |
+| `level`                   | Integer | `0`        | NPC level; affects hit/damage and XP calculations.                                                                                                                           |
+| `race`                    | String  | —          | Race template ID.                                                                                                                                                            |
+| `size`                    | String  | `"medium"` | Size category: `tiny`, `small`, `medium`, `large`, `huge`.                                                                                                                   |
+| `armor`                   | Integer | `0`        | Base armor class value.                                                                                                                                                      |
+| `damage`                  | String  | —          | Legacy fallback unarmed damage dice when `[unarmed_attack]` is omitted.                                                                                                      |
+| `damage_type`             | String  | —          | Legacy fallback unarmed damage type when `[unarmed_attack]` is omitted.                                                                                                      |
+| `xp_value`                | Integer | `0`        | XP awarded when killed.                                                                                                                                                      |
+| `shop`                    | String  | —          | Shop template ID if this NPC is a vendor.                                                                                                                                    |
+| `factions`                | Array   | `[]`       | `[[factions]]` entries with `faction_id` and `standing`. Standing `>= 0` counts as faction membership (highest `>= 0` is primary for shops and corpses); `< 0` is hostile.   |
+| `aggro_factions`          | Array   | `[]`       | Explicit faction IDs this NPC aggros against (gated by `aggro_players`/`aggro_mobs`). When non-empty, narrows targeting to matching faction members.                         |
+| `faction_aggro_threshold` | Integer | —          | Optional standing threshold against this NPC's own aligned faction(s). When unset, always aggros `aggro_factions` members; when set, only aggros those below this threshold. |
+| `kill_impacts_faction`    | Bool    | `false`    | If true, killing this NPC adjusts the killer's faction standing (using `kill_faction_impacts`, or `-10` on aligned factions when empty).                                     |
+| `kill_faction_propagate`  | Bool    | `true`     | If true, kill faction adjustments propagate 1 level deep through faction relationships.                                                                                      |
+| `kill_faction_impacts`    | Array   | `[]`       | `[[kill_faction_impacts]]` entries with `faction_id` and signed `amount` applied when `kill_impacts_faction = true`.                                                         |
+| `friendly`                | Bool    | `false`    | If true, never aggroes players.                                                                                                                                              |
+| `banker`                  | Bool    | `false`    | If true, offers `balance`, `deposit`, and `withdraw` services.                                                                                                               |
+| `ai_mode`                 | String  | `"idle"`   | AI behavior: `idle`, `wander`, `patrol`, `aggro` (alias `aggressive`).                                                                                                       |
+| `patrol_route`            | Array   | `[]`       | Bare same-area room IDs for patrol waypoints (consecutive steps must be adjacent).                                                                                           |
+| `wander_rooms`            | Array   | `[]`       | Bare same-area room IDs to wander (empty = any in area).                                                                                                                     |
+| `wander_area`             | Bool    | `false`    | If true, wanders anywhere in the current area.                                                                                                                               |
+| `aggro_range`             | Integer | `0`        | Room-distance to detect targets (`0` = same room only).                                                                                                                      |
+| `aggro_players`           | Bool    | `false`    | If true, aggroes on player characters.                                                                                                                                       |
+| `aggro_mobs`              | Bool    | `false`    | If true, aggroes on other NPCs.                                                                                                                                              |
+| `aggro_race`              | Array   | `[]`       | Only aggro specific races (empty = all races).                                                                                                                               |
+| `trainer_types`           | Array   | `[]`       | Training categories: `attributes`, `combat`, `weapon`, `magic`, `crafting`.                                                                                                  |
+| `languages`               | Array   | `[]`       | Languages stored on the template (metadata only; no translation system yet).                                                                                                 |
+| `scripts`                 | Array   | `[]`       | Script hooks (AI pulse uses `event = "ai"`).                                                                                                                                 |
+| `health`                  | Section | —          | `{ current, max }` starting hit points.                                                                                                                                      |
+| `attributes`              | Section | —          | `{ strength, dexterity, intelligence, wisdom, constitution, charisma }` (default `10`).                                                                                      |
+| `unarmed_attack`          | Section | —          | Natural weapon stats (see callout above).                                                                                                                                    |
+| `equipment`               | Array   | `[]`       | `{ template_id, slot }` (validated against item slot and two-handed/shield conflicts).                                                                                       |
+| `loot`                    | Section | —          | `[[loot.entries]]` with `item`, `chance` (default `100`), `count` (`{ min, max }`).                                                                                          |
+| `skills`                  | Array   | `[]`       | `{ id, level }`.                                                                                                                                                             |
+| `params`                  | Table   | `{}`       | Optional string key-value parameters passed to attached scripts.                                                                                                             |
 
 > **Note on `treasure_class`:** While `treasure_class` is accepted in loot entry parsing, entries without an `item` template ID are currently skipped during loot rolls.
 
@@ -718,7 +725,7 @@ Stored in `content/factions/<faction_id>.toml`.
 
 ### Shops
 
-Stored in `content/shops/<shop_id>.toml`. Attached to an NPC via the mob's `shop` field. The mob's `faction` selects the active `price_mods` rank tier.
+Stored in `content/shops/<shop_id>.toml`. Attached to an NPC via the mob's `shop` field. The mob's primary aligned faction (`standing >= 0`) selects the active `price_mods` rank tier.
 
 ```toml
 id = "elias_wares"

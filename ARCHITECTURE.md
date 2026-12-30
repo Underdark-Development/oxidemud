@@ -131,7 +131,7 @@ Core engine systems never hardcode skill or spell IDs. Instead, scripting integr
 
 [`tui/src/theme.rs`](tui/src/theme.rs) is the single source of truth for Spade's 256-indexed dark-gray palette and style helpers; [`docs/spade_manual.md`](docs/spade_manual.md) covers user-facing screens and keybindings.
 
-- **Visual Language:** Opencode-inspired rounded borders (`╭─╮`), chip-style buttons (safe default focus on dialogs), inline bold titles, and filled `PRIMARY` selection everywhere. Components use semantic tokens only; raw colors are restricted to syntax highlighters and MUD `CoreColor` previews.
+- **Visual Language:** Opencode-inspired surface hierarchy (`BG` → `BG_DARK` → `PANEL` → `SURFACE`), borderless CMS canvas with left accent rails (`▎`), hairline dividers, rounded borders (`╭─╮`) reserved for floating overlays, chip-style buttons (safe default focus on dialogs), inline bold titles, and filled `PRIMARY` selection. Shared components include `FormField`, `CollectionList`, `MetricStrip`, fuzzy-searchable `DropdownList` (via `components::fuzzy`), `Tabs`, `Checkbox`, `Chip`, `RecordModal`, and `TextEditorModal`. Components use semantic tokens only; raw colors are restricted to syntax highlighters and MUD `CoreColor` previews.
 - **Interaction Invariants:** Keyboard-first, mouse-optional (hover never steals keyboard focus). Strict **Navigate vs. Edit** separation ensures bare shortcuts never fire while editing text. Modals and overlays dim the backdrop and capture 100% of input.
 - **App Shell:** Top menu bar (`World / View / Help`), 5 core screens (`F1 Entities`, `F2 Map`, `F3 Validation`, `F4 Scripts`, `F5 Live Dashboard`) plus toggleable `Spade Logs` overlay, per-screen `HintBar`, and a 2-row bottom status bar.
 

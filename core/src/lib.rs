@@ -66,7 +66,9 @@ pub use systems::combat::{
     scale_kill_xp_by_level_diff, spawn_corpse_loot, transition_combat_state,
 };
 pub use systems::crafting::{can_craft_recipe, craft_recipe};
-pub use systems::faction::{adjust_faction_standing, handle_faction_kill};
+pub use systems::faction::{
+    adjust_faction_standing, adjust_faction_standing_with_propagation, handle_faction_kill,
+};
 pub use systems::group::{
     eligible_group_members_in_room, handle_group_accept, handle_group_disband,
     handle_group_formation, handle_group_invite, handle_group_kick, handle_group_leader,

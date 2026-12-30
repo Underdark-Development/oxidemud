@@ -10,8 +10,7 @@ xp_value = 180
 ai_mode = "idle"
 aggro_range = 3
 aggro_players = true
-faction = "sewer_syndicate"
-faction_standing = 0
+kill_impacts_faction = true
 languages = ["common"]
 friendly = false
 
@@ -65,3 +64,7 @@ chance = 100
 [[loot.entries]]
 item = "poison_dagger"
 chance = 20
+
+[[factions]]
+faction_id = "sewer_syndicate"
+standing = 0

@@ -8,8 +8,7 @@ race = "human"
 size = "medium"
 xp_value = 0
 ai_mode = "idle"
-faction = "sewer_syndicate"
-faction_standing = 0
+kill_impacts_faction = true
 languages = ["common"]
 shop = "rat_market"
 friendly = true
@@ -37,3 +36,7 @@ slot = "back"
 [[equipment]]
 template_id = "leather_boots"
 slot = "feet"
+
+[[factions]]
+faction_id = "sewer_syndicate"
+standing = 0

@@ -8,8 +8,7 @@ ai_mode = "idle"
 race = "human"
 size = "medium"
 xp_value = 0
-faction = "town_guard"
-faction_standing = 0
+kill_impacts_faction = true
 languages = ["common"]
 trainer_types = []
 friendly = true
@@ -46,3 +45,7 @@ slot = "finger"
 [[equipment]]
 template_id = "polished_leather_shoes"
 slot = "feet"
+
+[[factions]]
+faction_id = "town_guard"
+standing = 0

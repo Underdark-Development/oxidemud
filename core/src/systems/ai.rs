@@ -512,6 +512,14 @@ fn check_aggro(world: &mut World, entity: Entity, npc: &Npc) -> bool {
             .collect()
     };
 
+    let attacker_friendly = world
+        .query_one::<&Friendly>(entity)
+        .is_ok_and(|mut q| q.get().is_some());
+    let attacker_member = world
+        .query_one::<&crate::components::FactionMember>(entity)
+        .ok()
+        .and_then(|mut q| q.get().cloned());
+
     for target in targets {
         let is_conscious = world
             .query_one::<&Health>(target)
@@ -552,15 +560,26 @@ fn check_aggro(world: &mut World, entity: Entity, npc: &Npc) -> bool {
             continue;
         }
 
-        // Aggro unfriendly NPCs
-        if npc.aggro_mobs
-            && world
-                .query_one::<&Npc>(target)
-                .is_ok_and(|mut q| q.get().is_some())
-            && !world
-                .query_one::<&Friendly>(target)
-                .is_ok_and(|mut q| q.get().is_some())
-        {
+        let is_player = world
+            .query_one::<&crate::Player>(target)
+            .is_ok_and(|mut q| q.get().is_some());
+        let is_npc = world
+            .query_one::<&Npc>(target)
+            .is_ok_and(|mut q| q.get().is_some());
+        let target_friendly = world
+            .query_one::<&Friendly>(target)
+            .is_ok_and(|mut q| q.get().is_some());
+
+        let target_fs = world
+            .query_one::<&crate::components::FactionStanding>(target)
+            .ok()
+            .and_then(|mut q| q.get().cloned());
+        let target_member = world
+            .query_one::<&crate::components::FactionMember>(target)
+            .ok()
+            .and_then(|mut q| q.get().cloned());
+
+        let engage = |world: &mut World, entity: Entity, target: Entity, room: Entity| {
             let stance = crate::systems::stance::get_active_stance(world, entity);
             crate::systems::combat::transition_combat_state(
                 world,
@@ -572,47 +591,76 @@ fn check_aggro(world: &mut World, entity: Entity, npc: &Npc) -> bool {
                 },
             );
             emit_aggro_messages(world, entity, target, room);
+        };
+
+        // 1. Overt faction hostility (FactionDef.aggro_below) against any of
+        //    this mob's aligned factions.
+        if let Some(ref fac) = attacker_member
+            && ((is_player && !attacker_friendly) || (is_npc && npc.aggro_mobs && !target_friendly))
+            && fac.memberships.iter().any(|(fac_id, aggro_below)| {
+                let standing = target_fs
+                    .as_ref()
+                    .map(|fs| fs.standing(fac_id))
+                    .unwrap_or(0);
+                standing < *aggro_below
+            })
+        {
+            engage(world, entity, target, room);
             return true;
         }
 
-        // Faction-based Aggro (takes precedence over level-based aggro)
-        let faction_member = world
-            .query_one::<&crate::components::FactionMember>(entity)
-            .ok()
-            .and_then(|mut q| q.get().cloned());
-
-        if let Some(fac) = faction_member
-            && world
-                .query_one::<&crate::Player>(target)
-                .is_ok_and(|mut q| q.get().is_some())
-        {
-            let standing = world
-                .query_one::<&crate::components::FactionStanding>(target)
-                .ok()
-                .and_then(|mut q| q.get().map(|fs| fs.standing(&fac.faction_id)))
-                .unwrap_or(0);
-            if standing < fac.aggro_below {
-                let stance = crate::systems::stance::get_active_stance(world, entity);
-                crate::systems::combat::transition_combat_state(
-                    world,
-                    entity,
-                    CombatState::Engaged {
-                        target,
-                        round_started: std::time::Instant::now(),
-                        stance,
-                    },
-                );
-                emit_aggro_messages(world, entity, target, room);
-                return true;
+        // 2. Explicit `aggro_factions` (gated by `aggro_players` / `aggro_mobs`).
+        //    When non-empty, it narrows targeting instead of falling through to
+        //    indiscriminate weak-player / all-mob aggro.
+        if !npc.aggro_factions.is_empty() {
+            let allowed = (is_player && npc.aggro_players && !attacker_friendly)
+                || (is_npc && npc.aggro_mobs && !target_friendly);
+            if allowed {
+                let matches_faction = npc.aggro_factions.iter().any(|fid| {
+                    if is_player {
+                        target_fs
+                            .as_ref()
+                            .and_then(|fs| fs.standings.get(fid))
+                            .is_some_and(|&s| s > 0)
+                    } else {
+                        target_member.as_ref().is_some_and(|m| m.is_member_of(fid))
+                    }
+                });
+                if matches_faction {
+                    let threshold_ok = match npc.faction_aggro_threshold {
+                        None => true,
+                        Some(threshold) => {
+                            if let Some(ref fac) = attacker_member
+                                && !fac.memberships.is_empty()
+                            {
+                                fac.memberships.iter().any(|(own_fac, _)| {
+                                    let standing = target_fs
+                                        .as_ref()
+                                        .map(|fs| fs.standing(own_fac))
+                                        .unwrap_or(0);
+                                    standing < threshold
+                                })
+                            } else {
+                                0 < threshold
+                            }
+                        }
+                    };
+                    if threshold_ok {
+                        engage(world, entity, target, room);
+                        return true;
+                    }
+                }
             }
+            continue;
         }
 
-        // Aggro weak players
-        if npc.aggro_players
-            && world
-                .query_one::<&crate::Player>(target)
-                .is_ok_and(|mut q| q.get().is_some())
-        {
+        // 3. Indiscriminate fallback (only when `aggro_factions` is empty).
+        if npc.aggro_mobs && is_npc && !target_friendly {
+            engage(world, entity, target, room);
+            return true;
+        }
+
+        if npc.aggro_players && !attacker_friendly && is_player {
             let target_level = world
                 .query_one::<&Level>(target)
                 .ok()
@@ -626,17 +674,7 @@ fn check_aggro(world: &mut World, entity: Entity, npc: &Npc) -> bool {
                 .unwrap_or(Level(1));
 
             if target_level.0 <= npc_level.0.saturating_add(3) {
-                let stance = crate::systems::stance::get_active_stance(world, entity);
-                crate::systems::combat::transition_combat_state(
-                    world,
-                    entity,
-                    CombatState::Engaged {
-                        target,
-                        round_started: std::time::Instant::now(),
-                        stance,
-                    },
-                );
-                emit_aggro_messages(world, entity, target, room);
+                engage(world, entity, target, room);
                 return true;
             }
         }
@@ -1398,5 +1436,134 @@ mod tests {
             world.query_one::<&CombatState>(mob).unwrap().get().unwrap(),
             CombatState::Engaged { .. }
         ));
+    }
+
+    #[test]
+    fn test_aggro_factions_narrowing_and_threshold() {
+        use crate::components::{FactionMember, FactionStanding};
+
+        let mut world = World::new();
+        let room = world.spawn(());
+
+        let guard_npc = Npc::new_with_aggro("guard", 0, true, true, vec![])
+            .with_aggro_factions(vec!["syndicate".into()])
+            .with_faction_aggro_threshold(Some(0));
+        let guard = world.spawn((
+            Position::new(room),
+            Health::new(100),
+            guard_npc.clone(),
+            Level(10),
+            Name::new("Guard"),
+            FactionMember::new("town_guard", -500),
+            PlayerState::Resting(crate::RestState::Standing),
+        ));
+
+        // Neutral mob (not in syndicate) must NOT be aggroed when aggro_factions narrows targeting.
+        let _neutral_mob = world.spawn((
+            Position::new(room),
+            Health::new(50),
+            Npc::new("deer"),
+            Level(1),
+            Name::new("Deer"),
+            PlayerState::Resting(crate::RestState::Standing),
+        ));
+        assert!(!check_aggro(&mut world, guard, &guard_npc));
+
+        // Syndicate player with positive town_guard standing (>= threshold 0) is spared.
+        let mut spared_fs = FactionStanding::new();
+        spared_fs.set_standing("syndicate", 200);
+        spared_fs.set_standing("town_guard", 50);
+        let spared = world.spawn((
+            crate::Player::new(1),
+            Position::new(room),
+            Health::new(50),
+            Level(1),
+            Name::new("DoubleAgent"),
+            spared_fs,
+            PlayerState::Resting(crate::RestState::Standing),
+        ));
+        assert!(!check_aggro(&mut world, guard, &guard_npc));
+        let _ = world.despawn(spared);
+
+        // Syndicate mob with negative standing against guard's faction IS aggroed.
+        let mut enemy_fs = FactionStanding::new();
+        enemy_fs.set_standing("syndicate", 100);
+        enemy_fs.set_standing("town_guard", -100);
+        let _enemy_mob = world.spawn((
+            Position::new(room),
+            Health::new(50),
+            Npc::new("cutthroat"),
+            Level(5),
+            Name::new("Cutthroat"),
+            FactionMember::new("syndicate", -500),
+            enemy_fs,
+            PlayerState::Resting(crate::RestState::Standing),
+        ));
+        assert!(check_aggro(&mut world, guard, &guard_npc));
+    }
+
+    #[test]
+    fn test_friendly_suppresses_player_faction_aggro() {
+        use crate::components::{FactionMember, FactionStanding};
+
+        let mut world = World::new();
+        let room = world.spawn(());
+        let npc = Npc::new_with_aggro("friendly_guard", 0, true, false, vec![])
+            .with_aggro_factions(vec!["syndicate".into()]);
+        let guard = world.spawn((
+            Position::new(room),
+            Health::new(100),
+            npc.clone(),
+            Level(10),
+            Name::new("Friendly Guard"),
+            Friendly,
+            FactionMember::new("town_guard", -500),
+            PlayerState::Resting(crate::RestState::Standing),
+        ));
+        let mut fs = FactionStanding::new();
+        fs.set_standing("syndicate", 500);
+        fs.set_standing("town_guard", -1000);
+        let _player = world.spawn((
+            crate::Player::new(2),
+            Position::new(room),
+            Health::new(50),
+            Level(1),
+            Name::new("Rogue"),
+            fs,
+            PlayerState::Resting(crate::RestState::Standing),
+        ));
+        assert!(!check_aggro(&mut world, guard, &npc));
+    }
+
+    #[test]
+    fn test_aggro_factions_without_threshold_always_aggros_members() {
+        use crate::components::{FactionMember, FactionStanding};
+
+        let mut world = World::new();
+        let room = world.spawn(());
+        let npc = Npc::new_with_aggro("zealot", 0, true, false, vec![])
+            .with_aggro_factions(vec!["syndicate".into()]);
+        let zealot = world.spawn((
+            Position::new(room),
+            Health::new(100),
+            npc.clone(),
+            Level(5),
+            Name::new("Zealot"),
+            FactionMember::new("town_guard", -500),
+            PlayerState::Resting(crate::RestState::Standing),
+        ));
+        let mut fs = FactionStanding::new();
+        fs.set_standing("syndicate", 10);
+        fs.set_standing("town_guard", 500);
+        let _player = world.spawn((
+            crate::Player::new(3),
+            Position::new(room),
+            Health::new(50),
+            Level(50),
+            Name::new("HighLvl"),
+            fs,
+            PlayerState::Resting(crate::RestState::Standing),
+        ));
+        assert!(check_aggro(&mut world, zealot, &npc));
     }
 }

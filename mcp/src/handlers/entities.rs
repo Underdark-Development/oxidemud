@@ -70,6 +70,37 @@ pub async fn get_mob(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -> S
                     .collect();
                 out.push_str(&format!("\nequipment: {}", eq_list.join(", ")));
             }
+            if !mob.factions.is_empty() {
+                let fac_list: Vec<String> = mob
+                    .factions
+                    .iter()
+                    .map(|f| format!("{} ({:+})", f.faction_id, f.standing))
+                    .collect();
+                out.push_str(&format!("\nfactions: {}", fac_list.join(", ")));
+            }
+            if !mob.aggro_factions.is_empty() {
+                out.push_str(&format!(
+                    "\naggro_factions: {}",
+                    mob.aggro_factions.join(", ")
+                ));
+            }
+            if let Some(threshold) = mob.faction_aggro_threshold {
+                out.push_str(&format!("\nfaction_aggro_threshold: {threshold}"));
+            }
+            if mob.kill_impacts_faction {
+                out.push_str(&format!(
+                    "\nkill_impacts_faction: true (propagate: {})",
+                    mob.kill_faction_propagate
+                ));
+                if !mob.kill_faction_impacts.is_empty() {
+                    let imp_list: Vec<String> = mob
+                        .kill_faction_impacts
+                        .iter()
+                        .map(|i| format!("{} ({:+})", i.faction_id, i.amount))
+                        .collect();
+                    out.push_str(&format!("\nkill_faction_impacts: {}", imp_list.join(", ")));
+                }
+            }
             if mob.friendly {
                 out.push_str("\nfriendly: true");
             }
@@ -125,8 +156,12 @@ pub async fn create_mob(
         aggro_players: false,
         aggro_mobs: false,
         aggro_race: Vec::new(),
-        faction: None,
-        faction_standing: 0,
+        factions: Vec::new(),
+        aggro_factions: Vec::new(),
+        faction_aggro_threshold: None,
+        kill_impacts_faction: false,
+        kill_faction_propagate: true,
+        kill_faction_impacts: Vec::new(),
         trainer_types: Vec::new(),
         languages: Vec::new(),
         shop: None,

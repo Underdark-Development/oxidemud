@@ -1,278 +1,1129 @@
-use ratatui::{buffer::Buffer, layout::Rect, widgets::Widget};
+use ratatui::{
+    buffer::Buffer,
+    layout::Rect,
+    style::{Color, Modifier, Style},
+    widgets::Widget,
+};
 use unicode_width::UnicodeWidthStr;
 
+use super::document_model::{FocusTarget, FormBlock, PlacedTarget};
 use super::*;
 use crate::components::dropdown::{
     dropdown_item_style, highlight_dropdown_row, render_dropdown_box,
 };
-use crate::components::{Checkbox, ScrollState};
-use crate::theme;
+use crate::components::fuzzy::fuzzy_match_item;
+use crate::components::{
+    Checkbox, Chip, CollectionAction, CollectionList, CollectionRow, FieldStatus, FormField,
+};
+use crate::theme::{self, ButtonVariant};
+
+const EXIT_HEADER_ACTIONS: &[CollectionAction] = &[CollectionAction {
+    id: "add",
+    label: "+ Add Exit",
+    variant: ButtonVariant::Default,
+}];
+
+fn array_header_actions(count: usize) -> Vec<CollectionAction> {
+    let mut actions = vec![CollectionAction {
+        id: "add",
+        label: "+ Add",
+        variant: ButtonVariant::Default,
+    }];
+    if count > 0 {
+        actions.push(CollectionAction {
+            id: "clear",
+            label: "Clear",
+            variant: ButtonVariant::Warning,
+        });
+    }
+    actions
+}
+
+fn fill_row(buf: &mut Buffer, x: u16, y: u16, width: u16, bg: Color) {
+    for col in x..x + width {
+        if let Some(cell) = buf.cell_mut((col, y)) {
+            cell.set_char(' ');
+            cell.set_bg(bg);
+        }
+    }
+}
+
+fn category_badge_label(cat: &str) -> &'static str {
+    match cat {
+        "rooms" => "ROOM",
+        "areas" => "AREA",
+        "items" => "ITEM",
+        "mobs" => "MOB",
+        "quests" => "QUEST",
+        "factions" => "FACTION",
+        "recipes" => "RECIPE",
+        "shops" => "SHOP",
+        "deities" => "DEITY",
+        "races" => "RACE",
+        "classes" => "CLASS",
+        "skills" => "SKILL",
+        "stances" => "STANCE",
+        "sets" => "SET",
+        "affixes" => "AFFIX",
+        "passives" => "PASSIVE",
+        "rules" => "RULES",
+        "socials" => "SOCIALS",
+        "weather" => "WEATHER",
+        "reserved_names" => "NAMES",
+        "motd" => "MOTD",
+        "banner" => "BANNER",
+        _ => "ENTITY",
+    }
+}
+
+fn category_badge_variant(cat: &str) -> ButtonVariant {
+    match cat {
+        "mobs" | "quests" => ButtonVariant::Warning,
+        "items" | "recipes" | "shops" => ButtonVariant::Default,
+        _ => ButtonVariant::Default,
+    }
+}
 
 impl EntityInspectorScreen {
     pub fn render_body(&mut self, area: Rect, buf: &mut Buffer, mouse_pos: Option<(u16, u16)>) {
-        if area.width < 3 || area.height < 2 {
+        self.last_body_area = area;
+        self.header_rects = HeaderHitRects::default();
+        self.dropdown_rect = None;
+        if area.width < 6 || area.height < 3 {
             return;
         }
-
-        self.dropdown_rect = None;
 
         let val_errors = self.validate_entity();
-        let err_suffix = if let Some(err) = val_errors.first() {
-            format!("  │  ⚠ {}", err)
-        } else {
-            String::new()
-        };
-        let dirty_suffix = if self.dirty || self.raw_editor.dirty {
-            " *"
-        } else {
-            ""
-        };
-        let info = format!(
-            " {} > {}{}{}",
-            self.category, self.template_id, dirty_suffix, err_suffix
-        );
-        let header_style = if val_errors.is_empty() {
-            theme::text()
-                .fg(theme::PRIMARY)
-                .add_modifier(ratatui::style::Modifier::BOLD)
-        } else {
-            theme::text()
-                .fg(theme::WARNING)
-                .add_modifier(ratatui::style::Modifier::BOLD)
-        };
-        buf.set_string(area.x, area.y, &info, header_style);
+        self.recompute_field_errors(&val_errors);
 
-        // Render Tabs (Chips) for Form and Raw TOML
-        self.mode_tabs.select(match self.view_mode {
-            ViewMode::Structured => 0,
-            ViewMode::RawToml => 1,
-        });
-        let probe_rects = self
-            .mode_tabs
-            .tab_rects(Rect::new(area.x, area.y, area.width, 1));
-        let tabs_w: u16 = probe_rects.iter().map(|r| r.width).sum::<u16>()
-            + probe_rects.len().saturating_sub(1) as u16;
-        let tabs_x = (area.x + area.width).saturating_sub(tabs_w + 1);
-        if tabs_x > area.x + (info.chars().count() as u16) + 2 {
-            let tabs_area = Rect::new(tabs_x, area.y, tabs_w, 1);
-            (&self.mode_tabs).render(tabs_area, buf);
-            self.mode_tabs_rect = Some(tabs_area);
-        } else {
-            self.mode_tabs_rect = None;
-        }
+        // 1. Sticky Document Header (Row 0 on BG_DARK + Row 1 hairline)
+        self.render_document_header(area, buf, &val_errors);
 
-        self.show_empty_chip_rect = None;
-        if self.view_mode == ViewMode::Structured && !is_raw_content_category(&self.category) {
-            let chip_label = if self.show_empty_fields {
-                " Hide empty (o) "
-            } else {
-                " Show empty (o) "
-            };
-            let chip_w = UnicodeWidthStr::width(chip_label) as u16;
-            let right_limit = self
-                .mode_tabs_rect
-                .map(|r| r.x.saturating_sub(1))
-                .unwrap_or_else(|| (area.x + area.width).saturating_sub(1));
-            let info_end = area.x + (info.chars().count() as u16) + 2;
-            if right_limit >= info_end + chip_w {
-                let chip_x = right_limit - chip_w;
-                let chip_style =
-                    theme::chip_style(theme::ButtonVariant::Default, self.show_empty_fields);
-                buf.set_string(chip_x, area.y, chip_label, chip_style);
-                self.show_empty_chip_rect = Some(Rect::new(chip_x, area.y, chip_w, 1));
-            }
-        }
-
-        let inner_area = Rect::new(
-            area.x,
-            area.y + 1,
-            area.width,
-            area.height.saturating_sub(1),
-        );
-
+        let mut content_y = area.y + 2;
         if self.view_mode == ViewMode::RawToml {
-            self.raw_editor.render(inner_area, buf, !self.muted);
+            let raw_area = Rect::new(
+                area.x,
+                content_y,
+                area.width,
+                area.height.saturating_sub(content_y - area.y),
+            );
+            self.raw_editor.render(raw_area, buf, !self.muted);
             return;
         }
 
-        self.table.row_errors.clear();
-
-        // 1. TOML Syntax / Schema Errors
-        if let Some(ref toml_err) = self.raw_editor.error {
-            let msg = toml_err.message.clone();
-            for row_idx in 0..self.table.rows.len() {
-                if let Some(meta) = self.row_metadata.get(row_idx) {
-                    if meta.is_decoration()
-                        || matches!(meta, dynamic_form::RowMeta::SectionHeader { .. })
-                    {
-                        continue;
-                    }
-                    let f_name = meta.field_name();
-                    if f_name.len() > 1 && msg.contains(f_name) {
-                        self.table.row_errors.insert(
-                            row_idx,
-                            crate::components::table::RowErrorInfo {
-                                message: msg.clone(),
-                                is_toml: true,
-                            },
-                        );
-                    }
-                }
-            }
+        // 2. Hybrid Section Tabs (`All` | section tabs, Underline style)
+        let show_tabs = !is_raw_content_category(&self.category) && self.doc.sections.len() > 1;
+        if show_tabs && content_y + 2 < area.y + area.height {
+            let tab_w = area.width.saturating_sub(2);
+            let tabs_area = Rect::new(area.x + 1, content_y, tab_w, 2);
+            (&self.section_tabs).render(tabs_area, buf);
+            self.header_rects.section_tabs_rect = Some(tabs_area);
+            content_y += 2;
         }
 
-        // 2. Semantic Validation Errors (TOML errors take precedence)
-        for err in &val_errors {
-            if let Some(colon_pos) = err.find(':') {
-                let err_field = &err[..colon_pos];
-                for row_idx in 0..self.table.rows.len() {
-                    let Some(meta) = self.row_metadata.get(row_idx) else {
-                        continue;
-                    };
-                    if row_matches_error_field(meta, err_field) {
-                        self.table.row_errors.entry(row_idx).or_insert_with(|| {
-                            crate::components::table::RowErrorInfo {
-                                message: err.clone(),
-                                is_toml: false,
-                            }
-                        });
-                    }
-                }
-            }
-        }
-
-        let filter_rows = u16::from(self.filter_bar_visible());
-        if filter_rows > 0 && area.height > 2 {
-            let filter_y = area.y + 1;
-            let bar_rect = Rect::new(area.x, filter_y, area.width, 1);
-            for x in bar_rect.x..bar_rect.right() {
-                if let Some(cell) = buf.cell_mut((x, filter_y)) {
-                    cell.set_bg(theme::BG_DARK);
-                }
-            }
+        // 3. Optional live field filter bar
+        let show_filter = self.filter_bar_visible();
+        if show_filter && content_y + 1 < area.y + area.height {
+            let filter_rect = Rect::new(area.x, content_y, area.width, 1);
+            fill_row(
+                buf,
+                filter_rect.x,
+                filter_rect.y,
+                filter_rect.width,
+                theme::BG_DARK,
+            );
             buf.set_string(
-                area.x,
-                filter_y,
-                " / ",
-                ratatui::style::Style::default()
+                filter_rect.x + 1,
+                filter_rect.y,
+                "/ ",
+                Style::default()
                     .fg(theme::PRIMARY)
                     .bg(theme::BG_DARK)
-                    .add_modifier(ratatui::style::Modifier::BOLD),
+                    .add_modifier(Modifier::BOLD),
             );
-            let input_rect = Rect::new(area.x + 3, filter_y, area.width.saturating_sub(4), 1);
+            let input_rect = Rect::new(
+                filter_rect.x + 3,
+                filter_rect.y,
+                filter_rect.width.saturating_sub(5),
+                1,
+            );
             self.filter_input.render(
                 buf,
                 input_rect,
                 self.filter_active && !self.muted,
                 theme::edit_cell(),
-                ratatui::style::Style::default()
-                    .fg(theme::FG_MUTED)
-                    .bg(theme::BG_DARK),
+                Style::default().fg(theme::FG_MUTED).bg(theme::BG_DARK),
+            );
+            self.header_rects.filter_rect = Some(filter_rect);
+            content_y += 1;
+        }
+
+        // 4. Borderless CMS Canvas
+        let canvas_area = Rect::new(
+            area.x,
+            content_y,
+            area.width.saturating_sub(1),
+            area.height.saturating_sub(content_y - area.y),
+        );
+        self.last_canvas_area = canvas_area;
+        let sb_area = Rect::new(
+            area.x + area.width.saturating_sub(1),
+            content_y,
+            1,
+            canvas_area.height,
+        );
+
+        if let Some(ref err) = self.load_error {
+            buf.set_stringn(
+                canvas_area.x + 2,
+                canvas_area.y + 1,
+                err,
+                canvas_area.width.saturating_sub(4) as usize,
+                Style::default().fg(theme::DANGER),
+            );
+            return;
+        }
+
+        // Layout visible sections into virtual coordinates.
+        let pad_x = 2u16.min(canvas_area.width / 8);
+        let inner_w = canvas_area.width.saturating_sub(pad_x * 2).max(12);
+        let active_sec_id: Option<String> = self
+            .section_tabs
+            .data
+            .get(self.active_section_tab)
+            .and_then(|o| o.clone());
+        let active_sec_ref = active_sec_id.as_deref();
+        let is_all_tab = active_sec_ref.is_none();
+
+        let (targets, total_h) = self.layout_document(inner_w, active_sec_ref, is_all_tab);
+        self.placed_targets = targets;
+        if !self.placed_targets.is_empty() {
+            self.focus_idx = self.focus_idx.min(self.placed_targets.len() - 1);
+        } else {
+            self.focus_idx = 0;
+        }
+
+        // Update scroll bounds and keep focused target visible only when following focus
+        // (so mouse-wheel scrolling stays put until the next keyboard/click navigation).
+        let vis_h = canvas_area.height as usize;
+        self.doc_scroll.visible_lines = vis_h;
+        self.doc_scroll.total_lines = total_h as usize;
+        if self.follow_focus
+            && let Some(pt) = self.placed_targets.get(self.focus_idx)
+        {
+            let top = pt.rect.y as usize;
+            let bot = (pt.rect.y + pt.rect.height) as usize;
+            if top < self.doc_scroll.offset {
+                self.doc_scroll.offset = top;
+            } else if vis_h > 0 && bot > self.doc_scroll.offset + vis_h {
+                self.doc_scroll.offset = bot.saturating_sub(vis_h);
+            }
+        }
+        let max_scroll = self.doc_scroll.total_lines.saturating_sub(vis_h);
+        if self.doc_scroll.offset > max_scroll {
+            self.doc_scroll.offset = max_scroll;
+        }
+
+        // Update hover state from mouse_pos
+        self.hovered_idx = match self.edit_mode {
+            EditMode::Dropdown { .. } | EditMode::MultiSelect { .. } => None,
+            _ => mouse_pos.and_then(|(col, row)| {
+                if col < canvas_area.x
+                    || col >= canvas_area.x + canvas_area.width
+                    || row < canvas_area.y
+                    || row >= canvas_area.y + canvas_area.height
+                {
+                    return None;
+                }
+                let vx = col.saturating_sub(canvas_area.x + pad_x);
+                let vy = row.saturating_sub(canvas_area.y) + self.doc_scroll.offset as u16;
+                self.placed_targets.iter().position(|pt| {
+                    vx >= pt.rect.x
+                        && vx < pt.rect.x + pt.rect.width
+                        && vy >= pt.rect.y
+                        && vy < pt.rect.y + pt.rect.height
+                })
+            }),
+        };
+
+        // Render visible document items into `buf`.
+        let scroll_y = self.doc_scroll.offset as u16;
+        let ox = canvas_area.x + pad_x;
+        let oy = canvas_area.y;
+        let vis_h = canvas_area.height;
+
+        self.render_document_items(
+            buf,
+            ox,
+            oy,
+            inner_w,
+            scroll_y,
+            vis_h,
+            total_h,
+            active_sec_ref,
+            is_all_tab,
+        );
+
+        if self.placed_targets.is_empty() && !self.filter_input.text.trim().is_empty() {
+            buf.set_stringn(
+                ox,
+                oy + 1,
+                format!("No fields matching \"{}\"", self.filter_input.text.trim()),
+                inner_w as usize,
+                Style::default().fg(theme::FG_MUTED),
             );
         }
 
-        let content_lines = area.height.saturating_sub(2 + filter_rows) as usize;
-        self.table.update_scroll(content_lines);
+        (&self.doc_scroll).render(sb_area, buf);
 
-        self.table.hovered = match self.edit_mode {
-            EditMode::Dropdown { .. }
-            | EditMode::MultiSelect { .. }
-            | EditMode::TagModal { .. }
-            | EditMode::RecordModal(_) => None,
-            _ => mouse_pos.and_then(|(col, row)| {
-                let table_top = area.y + 2 + filter_rows;
-                if row >= table_top
-                    && row < table_top + content_lines as u16
-                    && col >= area.x
-                    && col < area.x + area.width
-                {
-                    let line = (row - table_top) as usize;
-                    let idx = line + self.table.scroll.offset;
-                    (idx < self.table.rows.len()).then_some(idx)
-                } else {
-                    None
-                }
-            }),
-        };
-        self.scrollbar = ScrollState {
-            offset: self.table.scroll.offset,
-            visible_lines: self.table.scroll.visible_lines,
-            total_lines: self.table.scroll.total_lines,
-        };
+        // Floating Dropdown / MultiSelect overlays anchored to focused field
+        let mut multiselect_info = None;
+        if let EditMode::Dropdown {
+            ref mut dropdown, ..
+        } = self.edit_mode
+        {
+            if let Some(pt) = self.placed_targets.get(self.focus_idx) {
+                let screen_y = oy + pt.value_rect.y.saturating_sub(scroll_y);
+                let anchor = Rect::new(
+                    ox + pt.value_rect.x,
+                    screen_y,
+                    pt.value_rect.width.max(18),
+                    pt.value_rect.height.max(1),
+                );
+                dropdown.anchor = anchor;
+                dropdown.render(area, buf, mouse_pos);
+                self.dropdown_rect = dropdown.popup_rect;
+            }
+        } else if let EditMode::MultiSelect { selection, .. } = &self.edit_mode {
+            multiselect_info = Some(*selection);
+        } else {
+            self.dropdown_hovered = None;
+        }
 
-        self.table.muted = self.muted;
-        let table_area = Rect::new(
+        if let Some(selection) = multiselect_info {
+            self.render_multiselect(area, buf, ox, oy, scroll_y, selection, mouse_pos);
+        }
+    }
+
+    fn render_document_header(&mut self, area: Rect, buf: &mut Buffer, val_errors: &[String]) {
+        fill_row(buf, area.x, area.y, area.width, theme::BG_DARK);
+
+        let mut left_x = area.x + 1;
+        let max_x = area.x + area.width.saturating_sub(1);
+
+        // Entity type pill
+        let badge_txt = category_badge_label(&self.category);
+        let badge_chip = Chip::new(badge_txt)
+            .variant(category_badge_variant(&self.category))
+            .emphasized(true);
+        let badge_rect = badge_chip.render(buf, left_x, area.y);
+        left_x = badge_rect.x + badge_rect.width + 1;
+
+        // Right-aligned action controls rendered first to reserve exact width.
+        let mut right_x = max_x;
+
+        // Save chip
+        let save_chip = Chip::new("Save")
+            .variant(if self.dirty || self.raw_editor.dirty {
+                ButtonVariant::Default
+            } else {
+                ButtonVariant::Neutral
+            })
+            .emphasized(self.dirty || self.raw_editor.dirty);
+        let sw = save_chip.width();
+        if right_x.saturating_sub(left_x) > sw + 10 {
+            right_x -= sw;
+            self.header_rects.save_rect = Some(save_chip.render(buf, right_x, area.y));
+            right_x = right_x.saturating_sub(1);
+        }
+
+        // Editor | Raw TOML (Ctrl+E) Tabs
+        self.mode_tabs.select(match self.view_mode {
+            ViewMode::Structured => 0,
+            ViewMode::RawToml => 1,
+        });
+        let probe = self
+            .mode_tabs
+            .tab_rects(Rect::new(area.x, area.y, area.width, 1));
+        let tabs_w: u16 =
+            probe.iter().map(|r| r.width).sum::<u16>() + probe.len().saturating_sub(1) as u16;
+        if right_x.saturating_sub(left_x) > tabs_w + 10 {
+            right_x -= tabs_w;
+            let tabs_area = Rect::new(right_x, area.y, tabs_w, 1);
+            (&self.mode_tabs).render(tabs_area, buf);
+            self.header_rects.mode_tabs_rect = Some(tabs_area);
+            right_x = right_x.saturating_sub(1);
+        }
+
+        // Show empty (o) chip
+        if self.view_mode == ViewMode::Structured && !is_raw_content_category(&self.category) {
+            let lbl = if self.show_empty_fields {
+                "Hide empty (o)"
+            } else {
+                "Empty (o)"
+            };
+            let chip = Chip::new(lbl)
+                .variant(ButtonVariant::Default)
+                .active(self.show_empty_fields);
+            let cw = chip.width();
+            if right_x.saturating_sub(left_x) > cw + 14 {
+                right_x -= cw;
+                self.header_rects.empty_rect = Some(chip.render(buf, right_x, area.y));
+                right_x = right_x.saturating_sub(1);
+            }
+        }
+
+        // Preview chip for rooms, mobs, items
+        if matches!(self.category.as_str(), "rooms" | "mobs" | "items") {
+            let chip = Chip::new("Preview (v)").variant(ButtonVariant::Neutral);
+            let cw = chip.width();
+            if right_x.saturating_sub(left_x) > cw + 16 {
+                right_x -= cw;
+                self.header_rects.preview_rect = Some(chip.render(buf, right_x, area.y));
+                right_x = right_x.saturating_sub(1);
+            }
+        }
+
+        // Entity title, ID slug, status & validation pills within remaining left budget.
+        let avail = right_x.saturating_sub(left_x) as usize;
+        let title_style = Style::default()
+            .fg(theme::FG)
+            .bg(theme::BG_DARK)
+            .add_modifier(Modifier::BOLD);
+        buf.set_stringn(left_x, area.y, &self.display_name, avail, title_style);
+        left_x = left_x.saturating_add(
+            (UnicodeWidthStr::width(self.display_name.as_str()).min(avail)) as u16 + 1,
+        );
+
+        if self.display_name != self.template_id && left_x + 4 < right_x {
+            let id_txt = format!("({})", self.template_id);
+            let id_avail = right_x.saturating_sub(left_x) as usize;
+            buf.set_stringn(
+                left_x,
+                area.y,
+                &id_txt,
+                id_avail,
+                Style::default().fg(theme::FG_MUTED).bg(theme::BG_DARK),
+            );
+            left_x = left_x
+                .saturating_add((UnicodeWidthStr::width(id_txt.as_str()).min(id_avail)) as u16 + 1);
+        }
+
+        if self.is_draft && left_x + 8 < right_x {
+            let chip = Chip::new("Draft").variant(ButtonVariant::Warning);
+            if left_x + chip.width() <= right_x {
+                let r = chip.render(buf, left_x, area.y);
+                left_x = r.x + r.width + 1;
+            }
+        } else if (self.dirty || self.raw_editor.dirty) && left_x + 7 < right_x {
+            let chip = Chip::new("● Mod").variant(ButtonVariant::Warning);
+            if left_x + chip.width() <= right_x {
+                let r = chip.render(buf, left_x, area.y);
+                left_x = r.x + r.width + 1;
+            }
+        }
+
+        if !val_errors.is_empty() && left_x + 5 < right_x {
+            let label = format!("⚠ {}", val_errors.len());
+            let chip = Chip::new(&label).variant(ButtonVariant::Destructive);
+            if left_x + chip.width() <= right_x {
+                let r = chip.render(buf, left_x, area.y);
+                self.header_rects.validation_rect = Some(r);
+            }
+        }
+
+        // Row 1: hairline divider
+        let rule = "─".repeat(area.width as usize);
+        buf.set_string(
             area.x,
-            area.y + 1 + filter_rows,
-            area.width.saturating_sub(1),
-            area.height.saturating_sub(2 + filter_rows),
+            area.y + 1,
+            &rule,
+            Style::default().fg(theme::FG_FAINT),
         );
-        self.last_table_width = table_area.width;
-        self.rebuild_custom_lines();
-        self.table.render_table(table_area, buf);
+    }
 
-        let scrollbar_area = Rect::new(
-            area.x + area.width - 1,
-            area.y + 1 + filter_rows,
-            1,
-            area.height.saturating_sub(2 + filter_rows),
-        );
-        self.scrollbar.render(scrollbar_area, buf);
+    pub(super) fn layout_document(
+        &self,
+        width: u16,
+        active_sec_id: Option<&str>,
+        is_all_tab: bool,
+    ) -> (Vec<PlacedTarget>, u16) {
+        let mut placed = Vec::new();
+        let mut vy = 0u16;
+        let mut row_group = 0usize;
 
-        let cursor_visible = self.cursor_is_visible() && !self.muted;
-        let cell_x = self.table.col_x(1, table_area) + 1;
-        let cell_w = self.table.col_width(1, table_area).saturating_sub(2);
-        let scroll_offset = self.table.scroll.offset;
-        let visible_lines = self.table.scroll.visible_lines;
+        for sec in &self.doc.sections {
+            if let Some(target_id) = active_sec_id
+                && sec.id != target_id
+            {
+                continue;
+            }
 
-        let filter_visible = self.filter_bar_visible();
-        let multiselect_action = match &mut self.edit_mode {
-            EditMode::Inline { row, input, .. } => {
-                let visible_row = (*row).saturating_sub(scroll_offset);
-                if visible_row < visible_lines && *row >= scroll_offset {
-                    let y = table_area.y + 1 + visible_row as u16;
-                    if y < table_area.bottom() && cell_w > 0 && cell_x < table_area.right() {
-                        let cell_rect = Rect::new(
-                            cell_x,
-                            y,
-                            cell_w.min(table_area.right().saturating_sub(cell_x)),
-                            1,
-                        );
-                        input.render(
-                            buf,
-                            cell_rect,
-                            cursor_visible,
-                            theme::edit_cell(),
-                            ratatui::style::Style::default()
-                                .fg(theme::FG_MUTED)
-                                .bg(theme::BG_DARK),
-                        );
+            if is_all_tab {
+                // Section header row + hairline (both clickable to toggle)
+                let rect = Rect::new(0, vy, width, 2);
+                placed.push(PlacedTarget {
+                    target: FocusTarget::SectionHeader {
+                        section_id: sec.id.clone(),
+                        is_empty: sec.filled == 0,
+                    },
+                    row_group,
+                    col_idx: 0,
+                    rect,
+                    value_rect: rect,
+                    action_rects: Vec::new(),
+                });
+                row_group += 1;
+                vy += 2;
+                if sec.collapsed {
+                    continue;
+                }
+            } else {
+                // Single section tab: small top breathing room
+                vy += 1;
+            }
+
+            for block in &sec.blocks {
+                match block {
+                    FormBlock::FieldGrid(fields) => {
+                        let cols = if width >= 96 {
+                            3
+                        } else if width >= 54 {
+                            2
+                        } else {
+                            1
+                        };
+                        let col_gap = 2u16;
+                        for chunk in fields.chunks(cols) {
+                            let c_count = chunk.len() as u16;
+                            let cell_w =
+                                width.saturating_sub(col_gap * c_count.saturating_sub(1)) / c_count;
+                            let mut has_err_line = false;
+                            for (ci, f) in chunk.iter().enumerate() {
+                                let fx = (ci as u16) * (cell_w + col_gap);
+                                let fw = cell_w.min(width.saturating_sub(fx));
+                                if self.field_errors.contains_key(&f.field) {
+                                    has_err_line = true;
+                                }
+                                let rect = Rect::new(fx, vy, fw, 2);
+                                let value_rect = Rect::new(fx, vy + 1, fw, 1);
+                                placed.push(PlacedTarget {
+                                    target: FocusTarget::Scalar {
+                                        field: f.field.clone(),
+                                        value: f.value.clone(),
+                                        is_select: f.is_select,
+                                        is_script: f.is_script,
+                                    },
+                                    row_group,
+                                    col_idx: ci,
+                                    rect,
+                                    value_rect,
+                                    action_rects: Vec::new(),
+                                });
+                            }
+                            row_group += 1;
+                            vy += if has_err_line { 3 } else { 2 } + 1;
+                        }
+                    }
+                    FormBlock::Prose(p) => {
+                        let preview_h = if is_all_tab { 3u16 } else { 6u16 };
+                        let total_h = 1 + preview_h;
+                        let rect = Rect::new(0, vy, width, total_h);
+                        let value_rect = Rect::new(0, vy + 1, width, preview_h);
+                        placed.push(PlacedTarget {
+                            target: FocusTarget::Prose {
+                                field: p.field.clone(),
+                                value: p.value.clone(),
+                            },
+                            row_group,
+                            col_idx: 0,
+                            rect,
+                            value_rect,
+                            action_rects: Vec::new(),
+                        });
+                        row_group += 1;
+                        vy += total_h + 1;
+                    }
+                    FormBlock::ToggleGroup(bools) => {
+                        let mut x = 0u16;
+                        let mut col_idx = 0usize;
+                        for b in bools {
+                            let item_w =
+                                (UnicodeWidthStr::width(b.label.as_str()) as u16 + 5).min(width);
+                            if x > 0 && x + item_w > width {
+                                row_group += 1;
+                                vy += 1;
+                                x = 0;
+                                col_idx = 0;
+                            }
+                            let rect = Rect::new(x, vy, item_w, 1);
+                            placed.push(PlacedTarget {
+                                target: FocusTarget::Bool {
+                                    field: b.field.clone(),
+                                    checked: b.checked,
+                                },
+                                row_group,
+                                col_idx,
+                                rect,
+                                value_rect: rect,
+                                action_rects: Vec::new(),
+                            });
+                            x += item_w + 3;
+                            col_idx += 1;
+                        }
+                        row_group += 1;
+                        vy += 2;
+                    }
+                    FormBlock::ChipField(cf) => {
+                        let rect = Rect::new(0, vy, width, 2);
+                        let value_rect = Rect::new(0, vy + 1, width, 1);
+                        placed.push(PlacedTarget {
+                            target: FocusTarget::ChipField {
+                                field: cf.field.clone(),
+                                values: cf.values.clone(),
+                            },
+                            row_group,
+                            col_idx: 0,
+                            rect,
+                            value_rect,
+                            action_rects: Vec::new(),
+                        });
+                        row_group += 1;
+                        vy += 3;
+                    }
+                    FormBlock::ExitsCollection(exits) => {
+                        let hdr_rect = Rect::new(0, vy, width, 1);
+                        placed.push(PlacedTarget {
+                            target: FocusTarget::ExitsHeader,
+                            row_group,
+                            col_idx: 0,
+                            rect: hdr_rect,
+                            value_rect: hdr_rect,
+                            action_rects: Vec::new(),
+                        });
+                        row_group += 1;
+                        vy += 2; // header + hairline
+                        if exits.is_empty() {
+                            vy += 1; // empty hint line
+                        } else {
+                            for ex in exits {
+                                let r = Rect::new(0, vy, width, 1);
+                                placed.push(PlacedTarget {
+                                    target: FocusTarget::ExitItem {
+                                        direction: ex.direction.clone(),
+                                    },
+                                    row_group,
+                                    col_idx: 0,
+                                    rect: r,
+                                    value_rect: r,
+                                    action_rects: Vec::new(),
+                                });
+                                row_group += 1;
+                                vy += 1;
+                            }
+                        }
+                        vy += 1;
+                    }
+                    FormBlock::ObjectCollection(coll) => {
+                        let hdr_rect = Rect::new(0, vy, width, 1);
+                        placed.push(PlacedTarget {
+                            target: FocusTarget::ArrayHeader {
+                                field: coll.field.clone(),
+                                count: coll.count,
+                            },
+                            row_group,
+                            col_idx: 0,
+                            rect: hdr_rect,
+                            value_rect: hdr_rect,
+                            action_rects: Vec::new(),
+                        });
+                        row_group += 1;
+                        vy += 2; // header + hairline
+                        if coll.collapsed {
+                            // collapsed shows no rows
+                        } else if coll.items.is_empty() {
+                            vy += 1;
+                        } else {
+                            for item in &coll.items {
+                                let r = Rect::new(0, vy, width, 1);
+                                placed.push(PlacedTarget {
+                                    target: FocusTarget::ArrayItem {
+                                        array_field: coll.field.clone(),
+                                        index: item.index,
+                                        has_script: item.has_script,
+                                        script_val: item.script_val.clone(),
+                                    },
+                                    row_group,
+                                    col_idx: 0,
+                                    rect: r,
+                                    value_rect: r,
+                                    action_rects: Vec::new(),
+                                });
+                                row_group += 1;
+                                vy += 1;
+                            }
+                        }
+                        vy += 1;
                     }
                 }
-                None
             }
-            EditMode::Dropdown { row, dropdown, .. } => {
-                if !dropdown.options.is_empty() {
-                    let visible_row = (*row).saturating_sub(scroll_offset);
-                    let filter_rows = u16::from(filter_visible);
-                    let row_y = area.y + 1 + filter_rows + 1 + visible_row as u16;
-                    dropdown.anchor = Rect::new(cell_x, row_y, 18, 1);
-                    dropdown.render(area, buf, mouse_pos);
-                    self.dropdown_rect = dropdown.popup_rect;
-                }
-                None
-            }
-            EditMode::MultiSelect { row, selection, .. } => Some((*row, *selection)),
-            EditMode::Idle
-            | EditMode::Multiline { .. }
-            | EditMode::TagModal { .. }
-            | EditMode::RecordModal(_) => {
-                self.dropdown_hovered = None;
-                None
-            }
+        }
+
+        (placed, vy)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_document_items(
+        &mut self,
+        buf: &mut Buffer,
+        ox: u16,
+        oy: u16,
+        inner_w: u16,
+        scroll_y: u16,
+        vis_h: u16,
+        total_h: u16,
+        active_sec_id: Option<&str>,
+        is_all_tab: bool,
+    ) {
+        if total_h == 0 || inner_w == 0 || vis_h == 0 {
+            return;
+        }
+        let vis_end = scroll_y.saturating_add(vis_h);
+        let mut virt_buf = Buffer::empty(Rect::new(0, 0, inner_w, total_h));
+        for y in 0..total_h {
+            fill_row(&mut virt_buf, 0, y, inner_w, theme::BG);
+        }
+
+        let mut t_idx = 0usize;
+        let cursor_vis = self.cursor_is_visible() && !self.muted;
+        let inline_edit = match &self.edit_mode {
+            EditMode::Inline { field, input, .. } => Some((field.clone(), input.clone())),
+            _ => None,
         };
-        if let Some((row, selection)) = multiselect_action {
-            self.render_multiselect(area, buf, row, selection, mouse_pos);
+
+        for sec in &self.doc.sections {
+            if let Some(target_id) = active_sec_id
+                && sec.id != target_id
+            {
+                continue;
+            }
+
+            if is_all_tab {
+                if let Some(pt) = self.placed_targets.get(t_idx).cloned()
+                    && pt.rect.y + 2 > scroll_y
+                    && pt.rect.y < vis_end
+                {
+                    let is_focused = !self.muted && self.focus_idx == t_idx;
+                    let is_hovered = self.hovered_idx == Some(t_idx);
+                    let sy = pt.rect.y;
+                    let bg = if is_focused {
+                        theme::SURFACE
+                    } else if is_hovered {
+                        theme::PANEL
+                    } else {
+                        theme::BG
+                    };
+                    fill_row(&mut virt_buf, 0, sy, inner_w, bg);
+                    if is_focused {
+                        virt_buf.set_string(
+                            0,
+                            sy,
+                            "▎",
+                            Style::default()
+                                .fg(theme::PRIMARY)
+                                .bg(bg)
+                                .add_modifier(Modifier::BOLD),
+                        );
+                    }
+                    let arrow = if sec.collapsed { "▸" } else { "▾" };
+                    let title = format!("{arrow} {}", sec.title.to_uppercase());
+                    virt_buf.set_stringn(
+                        u16::from(is_focused),
+                        sy,
+                        &title,
+                        inner_w.saturating_sub(14) as usize,
+                        Style::default()
+                            .fg(theme::PRIMARY)
+                            .bg(bg)
+                            .add_modifier(Modifier::BOLD),
+                    );
+                    let count_str = if sec.filled == 0 {
+                        format!("empty ({})", sec.total)
+                    } else {
+                        format!("{}/{}", sec.filled, sec.total)
+                    };
+                    let cw = count_str.len() as u16;
+                    if inner_w > cw + 6 {
+                        virt_buf.set_string(
+                            inner_w - cw,
+                            sy,
+                            &count_str,
+                            Style::default().fg(theme::FG_MUTED).bg(bg),
+                        );
+                    }
+                    let rule = "─".repeat(inner_w as usize);
+                    virt_buf.set_string(0, sy + 1, &rule, Style::default().fg(theme::FG_FAINT));
+                }
+                t_idx += 1;
+                if sec.collapsed {
+                    continue;
+                }
+            }
+
+            for block in &sec.blocks {
+                match block {
+                    FormBlock::FieldGrid(fields) => {
+                        for f in fields {
+                            let Some(pt) = self.placed_targets.get(t_idx).cloned() else {
+                                t_idx += 1;
+                                continue;
+                            };
+                            let h = total_h.saturating_sub(pt.rect.y).min(3);
+                            if pt.rect.y + h > scroll_y && pt.rect.y < vis_end {
+                                let is_focused = !self.muted && self.focus_idx == t_idx;
+                                let is_hovered = self.hovered_idx == Some(t_idx);
+                                let status = self
+                                    .field_errors
+                                    .get(&f.field)
+                                    .map(|e| {
+                                        if e.is_toml {
+                                            FieldStatus::Error(e.message.clone())
+                                        } else {
+                                            FieldStatus::Warning(e.message.clone())
+                                        }
+                                    })
+                                    .unwrap_or_default();
+                                let field_area = Rect::new(pt.rect.x, pt.rect.y, pt.rect.width, h);
+                                let mut widget = FormField::new(&f.label)
+                                    .focused(is_focused)
+                                    .hovered(is_hovered)
+                                    .status(status)
+                                    .unit(f.unit);
+                                if f.is_script {
+                                    widget =
+                                        widget.action_chip("Open Script", ButtonVariant::Default);
+                                }
+
+                                let hit = if let Some((ref ef, ref inp)) = inline_edit
+                                    && ef == &f.field
+                                    && is_focused
+                                {
+                                    widget.editing(true).render_inline_input(
+                                        field_area,
+                                        &mut virt_buf,
+                                        inp,
+                                        cursor_vis,
+                                    )
+                                } else {
+                                    let placeholder = if f.is_script {
+                                        "(no script)"
+                                    } else {
+                                        "(unset)"
+                                    };
+                                    widget.render_scalar(
+                                        field_area,
+                                        &mut virt_buf,
+                                        &f.value,
+                                        placeholder,
+                                        f.is_select,
+                                    )
+                                };
+                                if let Some(ar) = hit.action_rect
+                                    && let Some(target_mut) = self.placed_targets.get_mut(t_idx)
+                                {
+                                    target_mut.action_rects.push(("open_script", ar));
+                                }
+                            }
+                            t_idx += 1;
+                        }
+                    }
+                    FormBlock::Prose(p) => {
+                        let Some(pt) = self.placed_targets.get(t_idx).cloned() else {
+                            t_idx += 1;
+                            continue;
+                        };
+                        let h = pt.rect.height;
+                        if pt.rect.y + h > scroll_y && pt.rect.y < vis_end {
+                            let is_focused = !self.muted && self.focus_idx == t_idx;
+                            let is_hovered = self.hovered_idx == Some(t_idx);
+                            let preview_lines = pt.value_rect.height as usize;
+                            let widget = FormField::new(&p.label)
+                                .focused(is_focused)
+                                .hovered(is_hovered)
+                                .action_chip("✎ Edit", ButtonVariant::Default);
+                            let hit = widget.render_prose_preview(
+                                Rect::new(pt.rect.x, pt.rect.y, pt.rect.width, h),
+                                &mut virt_buf,
+                                &p.value,
+                                preview_lines,
+                                p.rich_text,
+                            );
+                            if let Some(ar) = hit.action_rect
+                                && let Some(target_mut) = self.placed_targets.get_mut(t_idx)
+                            {
+                                target_mut.action_rects.push(("edit_prose", ar));
+                            }
+                        }
+                        t_idx += 1;
+                    }
+                    FormBlock::ToggleGroup(bools) => {
+                        for b in bools {
+                            let Some(pt) = self.placed_targets.get(t_idx).cloned() else {
+                                t_idx += 1;
+                                continue;
+                            };
+                            if pt.rect.y >= scroll_y && pt.rect.y < vis_end {
+                                let is_focused = !self.muted && self.focus_idx == t_idx;
+                                let is_hovered = self.hovered_idx == Some(t_idx);
+                                let bg = if is_focused {
+                                    theme::SURFACE
+                                } else {
+                                    theme::BG
+                                };
+                                if is_focused {
+                                    fill_row(
+                                        &mut virt_buf,
+                                        pt.rect.x,
+                                        pt.rect.y,
+                                        pt.rect.width,
+                                        bg,
+                                    );
+                                }
+                                Checkbox::new(&b.label, b.checked)
+                                    .focused(is_focused)
+                                    .hovered(is_hovered)
+                                    .bg(bg)
+                                    .render(&mut virt_buf, pt.rect.x, pt.rect.y, pt.rect.width);
+                            }
+                            t_idx += 1;
+                        }
+                    }
+                    FormBlock::ChipField(cf) => {
+                        let Some(pt) = self.placed_targets.get(t_idx).cloned() else {
+                            t_idx += 1;
+                            continue;
+                        };
+                        if pt.rect.y + 2 > scroll_y && pt.rect.y < vis_end {
+                            let is_focused = !self.muted && self.focus_idx == t_idx;
+                            let is_hovered = self.hovered_idx == Some(t_idx);
+                            let action_lbl = if cf.has_picker {
+                                "+ Pick ▾"
+                            } else {
+                                "✎ Edit"
+                            };
+                            let hit = FormField::new(&cf.label)
+                                .focused(is_focused)
+                                .hovered(is_hovered)
+                                .render_chip_well(
+                                    Rect::new(pt.rect.x, pt.rect.y, pt.rect.width, 2),
+                                    &mut virt_buf,
+                                    &cf.values,
+                                    action_lbl,
+                                );
+                            if let Some(ar) = hit.action_rect
+                                && let Some(target_mut) = self.placed_targets.get_mut(t_idx)
+                            {
+                                target_mut.action_rects.push(("edit_chips", ar));
+                            }
+                        }
+                        t_idx += 1;
+                    }
+                    FormBlock::ExitsCollection(exits) => {
+                        let hdr_idx = t_idx;
+                        let hdr_pt = self.placed_targets.get(hdr_idx).cloned();
+                        let hdr_focused = !self.muted && self.focus_idx == hdr_idx;
+                        t_idx += 1;
+
+                        let h = 2 + exits.len().max(1) as u16;
+                        if let Some(hpt) = hdr_pt
+                            && hpt.rect.y + h > scroll_y
+                            && hpt.rect.y < vis_end
+                        {
+                            let selected_row = if !self.muted
+                                && self.focus_idx >= t_idx
+                                && self.focus_idx < t_idx + exits.len()
+                            {
+                                Some(self.focus_idx - t_idx)
+                            } else {
+                                None
+                            };
+                            let hovered_row = self.hovered_idx.and_then(|hi| {
+                                (hi >= t_idx && hi < t_idx + exits.len()).then(|| hi - t_idx)
+                            });
+
+                            let rows: Vec<CollectionRow> = exits
+                                .iter()
+                                .map(|ex| {
+                                    let chips = dynamic_form::exit_status_chips(&ex.exit);
+                                    let err_key = format!("exits.{}", ex.direction);
+                                    let error = self
+                                        .field_errors
+                                        .get(&err_key)
+                                        .map(|e| (e.message.clone(), e.is_toml));
+                                    CollectionRow {
+                                        primary: ex.direction.clone(),
+                                        secondary: Some(format!("→ {}", ex.exit.dest())),
+                                        chips,
+                                        actions: vec![
+                                            CollectionAction {
+                                                id: "edit",
+                                                label: "✎",
+                                                variant: ButtonVariant::Default,
+                                            },
+                                            CollectionAction {
+                                                id: "remove",
+                                                label: "✕",
+                                                variant: ButtonVariant::Destructive,
+                                            },
+                                        ],
+                                        error,
+                                    }
+                                })
+                                .collect();
+
+                            let list = CollectionList::new("Exits", exits.len(), &rows)
+                                .header_actions(EXIT_HEADER_ACTIONS)
+                                .header_focused(hdr_focused)
+                                .selected(selected_row)
+                                .hovered(hovered_row)
+                                .empty_message("No exits yet — press 'a' or click + Add Exit");
+                            let out =
+                                list.render(Rect::new(0, hpt.rect.y, inner_w, h), &mut virt_buf);
+                            if let Some(target_mut) = self.placed_targets.get_mut(hdr_idx) {
+                                for (id, r) in out.header_action_rects {
+                                    target_mut.action_rects.push((id, r));
+                                }
+                            }
+                            for (ri, id, r) in out.row_action_rects {
+                                if let Some(target_mut) = self.placed_targets.get_mut(t_idx + ri) {
+                                    target_mut.action_rects.push((id, r));
+                                }
+                            }
+                        }
+                        t_idx += exits.len();
+                    }
+                    FormBlock::ObjectCollection(coll) => {
+                        let hdr_idx = t_idx;
+                        let hdr_pt = self.placed_targets.get(hdr_idx).cloned();
+                        let hdr_focused = !self.muted && self.focus_idx == hdr_idx;
+                        t_idx += 1;
+
+                        let visible_len = if coll.collapsed { 0 } else { coll.items.len() };
+                        let h = 2 + if coll.collapsed {
+                            0
+                        } else {
+                            coll.items.len().max(1) as u16
+                        };
+                        if let Some(hpt) = hdr_pt
+                            && hpt.rect.y + h > scroll_y
+                            && hpt.rect.y < vis_end
+                        {
+                            let selected_row = if !self.muted
+                                && self.focus_idx >= t_idx
+                                && self.focus_idx < t_idx + visible_len
+                            {
+                                Some(self.focus_idx - t_idx)
+                            } else {
+                                None
+                            };
+                            let hovered_row = self.hovered_idx.and_then(|hi| {
+                                (hi >= t_idx && hi < t_idx + visible_len).then(|| hi - t_idx)
+                            });
+
+                            let rows: Vec<CollectionRow> = if coll.collapsed {
+                                Vec::new()
+                            } else {
+                                coll.items
+                                    .iter()
+                                    .map(|item| {
+                                        let mut actions = Vec::new();
+                                        if item.has_script {
+                                            actions.push(CollectionAction {
+                                                id: "open_script",
+                                                label: "Script",
+                                                variant: ButtonVariant::Default,
+                                            });
+                                        }
+                                        if item.index > 0 {
+                                            actions.push(CollectionAction {
+                                                id: "move_up",
+                                                label: "▲",
+                                                variant: ButtonVariant::Default,
+                                            });
+                                        }
+                                        if item.index + 1 < coll.count {
+                                            actions.push(CollectionAction {
+                                                id: "move_down",
+                                                label: "▼",
+                                                variant: ButtonVariant::Default,
+                                            });
+                                        }
+                                        actions.push(CollectionAction {
+                                            id: "edit",
+                                            label: "✎",
+                                            variant: ButtonVariant::Default,
+                                        });
+                                        actions.push(CollectionAction {
+                                            id: "remove",
+                                            label: "✕",
+                                            variant: ButtonVariant::Destructive,
+                                        });
+                                        let err_key = format!("{}[{}]", coll.field, item.index);
+                                        let error = self
+                                            .field_errors
+                                            .get(&err_key)
+                                            .map(|e| (e.message.clone(), e.is_toml));
+                                        CollectionRow {
+                                            primary: format!("#{}", item.index + 1),
+                                            secondary: Some(item.summary.clone()),
+                                            chips: Vec::new(),
+                                            actions,
+                                            error,
+                                        }
+                                    })
+                                    .collect()
+                            };
+
+                            let hdr_actions = array_header_actions(coll.count);
+                            let arrow = if coll.collapsed { "▸ " } else { "▾ " };
+                            let title = format!("{arrow}{}", coll.label);
+                            let list = CollectionList::new(&title, coll.count, &rows)
+                                .header_actions(&hdr_actions)
+                                .header_focused(hdr_focused)
+                                .selected(selected_row)
+                                .hovered(hovered_row)
+                                .empty_message("No items yet — press 'a' or click + Add");
+                            let out =
+                                list.render(Rect::new(0, hpt.rect.y, inner_w, h), &mut virt_buf);
+                            if let Some(target_mut) = self.placed_targets.get_mut(hdr_idx) {
+                                for (id, r) in out.header_action_rects {
+                                    target_mut.action_rects.push((id, r));
+                                }
+                            }
+                            for (ri, id, r) in out.row_action_rects {
+                                if let Some(target_mut) = self.placed_targets.get_mut(t_idx + ri) {
+                                    target_mut.action_rects.push((id, r));
+                                }
+                            }
+                        }
+                        t_idx += visible_len;
+                    }
+                }
+            }
+        }
+
+        // Blit the visible horizontal band from virtual coordinates into `buf`.
+        let visible_rows = vis_h.min(total_h.saturating_sub(scroll_y));
+        for row in 0..visible_rows {
+            let vy = scroll_y + row;
+            let sy = oy + row;
+            for dx in 0..inner_w {
+                if let (Some(src), Some(dst)) =
+                    (virt_buf.cell((dx, vy)), buf.cell_mut((ox + dx, sy)))
+                {
+                    *dst = src.clone();
+                }
+            }
         }
     }
 
@@ -284,6 +1135,8 @@ impl EntityInspectorScreen {
     ) {
         if let Some(ref mut dialog) = self.delete_dialog {
             dialog.render(viewport, buf, mouse_pos);
+        } else if let EditMode::ExitModal { ref mut modal, .. } = self.edit_mode {
+            modal.render(viewport, buf, mouse_pos);
         } else if let EditMode::RecordModal(ref mut state) = self.edit_mode {
             state.modal.render(viewport, buf, mouse_pos);
         } else if let EditMode::TagModal { ref mut modal, .. } = self.edit_mode {
@@ -293,43 +1146,80 @@ impl EntityInspectorScreen {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn render_multiselect(
         &mut self,
         area: Rect,
         buf: &mut Buffer,
-        row: usize,
+        ox: u16,
+        oy: u16,
+        scroll_y: u16,
         selection: usize,
         mouse_pos: Option<(u16, u16)>,
     ) {
-        let (options, selected) = match &self.edit_mode {
+        let (options, labels, selected, filter_text, mut filter_input) = match &self.edit_mode {
             EditMode::MultiSelect {
-                options, selected, ..
-            } => (options.clone(), selected.clone()),
+                options,
+                labels,
+                selected,
+                filter_input,
+                ..
+            } => (
+                options.clone(),
+                labels.clone(),
+                selected.clone(),
+                filter_input.text.clone(),
+                filter_input.clone(),
+            ),
             _ => return,
         };
-
         if options.is_empty() {
             return;
         }
 
-        let visible_row = row.saturating_sub(self.table.scroll.offset);
-        let filter_rows = u16::from(self.filter_bar_visible());
-        let row_y = area.y + 1 + filter_rows + 1 + visible_row as u16;
+        let searchable = options.len() > 8 || labels.iter().any(|l| l.is_some());
+        let q = filter_text.trim();
+        let filtered_indices: Vec<usize> = if searchable && !q.is_empty() {
+            let mut scored: Vec<(i32, usize)> = options
+                .iter()
+                .enumerate()
+                .filter_map(|(i, opt)| {
+                    let lbl = labels.get(i).and_then(|l| l.as_deref());
+                    fuzzy_match_item(q, opt, lbl).map(|s| (s, i))
+                })
+                .collect();
+            scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+            scored.into_iter().map(|(_, i)| i).collect()
+        } else {
+            (0..options.len()).collect()
+        };
 
-        let max_option_len = options.iter().map(|o| o.len()).max().unwrap_or(10);
-        let max_width = ((max_option_len + 10) as u16)
-            .clamp(22, 48)
+        let anchor = self
+            .placed_targets
+            .get(self.focus_idx)
+            .map(|pt| {
+                Rect::new(
+                    ox + pt.value_rect.x,
+                    oy + pt.value_rect.y.saturating_sub(scroll_y),
+                    pt.value_rect.width,
+                    pt.value_rect.height,
+                )
+            })
+            .unwrap_or(Rect::new(area.x + 2, area.y + 4, 24, 1));
+
+        let max_opt_len = options.iter().map(|o| o.len()).max().unwrap_or(10);
+        let max_width = ((max_opt_len + 14) as u16)
+            .clamp(28, 52)
             .min(area.width.saturating_sub(4));
-
-        let box_height = (options.len() as u16).min(10).saturating_add(2);
-        let mut box_y = row_y + 1;
+        let search_extra = u16::from(searchable);
+        let box_height = (filtered_indices.len().max(1) as u16)
+            .min(10)
+            .saturating_add(2 + search_extra);
+        let mut box_y = anchor.y + anchor.height;
         if box_y + box_height > area.y + area.height {
-            box_y = row_y.saturating_sub(box_height);
+            box_y = anchor.y.saturating_sub(box_height).max(area.y);
         }
-
-        let cell_x = self.table.col_x(1, area) + 1;
-
-        let mut box_x = cell_x;
+        let mut box_x = anchor.x;
         if box_x + max_width > area.x + area.width {
             box_x = (area.x + area.width).saturating_sub(max_width);
         }
@@ -337,16 +1227,43 @@ impl EntityInspectorScreen {
         self.dropdown_rect = Some(overlay);
 
         render_dropdown_box(buf, overlay, theme::border_accent());
-
-        let hint = " Space: toggle ";
+        let hint = " Space: toggle · Enter: save ";
         if overlay.width as usize > hint.len() + 4 {
             buf.set_string(overlay.x + 2, overlay.y, hint, theme::border_accent());
         }
 
-        let visible_count = (overlay.height.saturating_sub(2)) as usize;
-        let scroll = selection.saturating_sub(visible_count.saturating_sub(1));
+        let inner_top = overlay.y + 1 + search_extra;
+        if searchable {
+            let sy = overlay.y + 1;
+            fill_row(
+                buf,
+                overlay.x + 1,
+                sy,
+                overlay.width.saturating_sub(2),
+                theme::BG_DARK,
+            );
+            buf.set_string(
+                overlay.x + 1,
+                sy,
+                " / ",
+                Style::default()
+                    .fg(theme::PRIMARY)
+                    .bg(theme::BG_DARK)
+                    .add_modifier(Modifier::BOLD),
+            );
+            filter_input.render(
+                buf,
+                Rect::new(overlay.x + 4, sy, overlay.width.saturating_sub(6), 1),
+                true,
+                Style::default().fg(theme::FG).bg(theme::BG_DARK),
+                Style::default().fg(theme::FG_FAINT).bg(theme::BG_DARK),
+            );
+        }
+
+        let visible_count = (overlay.height.saturating_sub(2 + search_extra)) as usize;
+        let sel_pos = selection.min(filtered_indices.len().saturating_sub(1));
+        let scroll = sel_pos.saturating_sub(visible_count.saturating_sub(1));
         self.dropdown_scroll = scroll;
-        let inner_top = overlay.y + 1;
         let inner_bottom = overlay.y + overlay.height.saturating_sub(1);
         self.dropdown_hovered = mouse_pos.and_then(|(col, row_pos)| {
             let inside_inner = col > overlay.x
@@ -355,71 +1272,36 @@ impl EntityInspectorScreen {
                 && row_pos < inner_bottom;
             if inside_inner {
                 let idx = scroll + (row_pos - inner_top) as usize;
-                (idx < options.len()).then_some(idx)
+                (idx < filtered_indices.len()).then_some(idx)
             } else {
                 None
             }
         });
 
         for i in 0..visible_count {
-            let idx = scroll + i;
-            if idx >= options.len() {
+            let f_pos = scroll + i;
+            let Some(&canon_idx) = filtered_indices.get(f_pos) else {
                 break;
-            }
-            let y = overlay.y + 1 + i as u16;
-            let is_selected = idx == selection;
-            let is_hovered = self.dropdown_hovered == Some(idx);
+            };
+            let y = inner_top + i as u16;
+            let is_selected = f_pos == sel_pos;
+            let is_hovered = self.dropdown_hovered == Some(f_pos);
             let highlighted = is_selected || is_hovered;
-
             if highlighted {
                 highlight_dropdown_row(buf, overlay, y);
             }
-
             let item_style = dropdown_item_style(highlighted);
-            let is_checked = selected.contains(&options[idx]);
+            let opt = &options[canon_idx];
+            let is_checked = selected.contains(opt);
             let prefix = if is_selected { "▸ " } else { "  " };
-            let text = format!("{prefix}{} {}", Checkbox::glyph(is_checked), options[idx]);
-            buf.set_string(overlay.x + 2, y, &text, item_style);
+            let text = format!("{prefix}{} {}", Checkbox::glyph(is_checked), opt);
+            buf.set_stringn(
+                overlay.x + 2,
+                y,
+                &text,
+                overlay.width.saturating_sub(3) as usize,
+                item_style,
+            );
         }
-    }
-}
-
-fn row_matches_error_field(meta: &dynamic_form::RowMeta, err_field: &str) -> bool {
-    if matches!(meta, dynamic_form::RowMeta::SectionHeader { .. }) {
-        return false;
-    }
-    match meta {
-        dynamic_form::RowMeta::ObjectArrayItem {
-            array_field, index, ..
-        } => {
-            let singular = crate::screens::entity_inspector::singularize(array_field);
-            let exact_plural = format!("{array_field}[{index}]");
-            let dot_plural = format!("{array_field}[{index}].");
-            let exact_sing = format!("{singular}[{index}]");
-            let dot_sing = format!("{singular}[{index}].");
-            err_field == exact_plural
-                || err_field.starts_with(&dot_plural)
-                || err_field == exact_sing
-                || err_field.starts_with(&dot_sing)
-        }
-        dynamic_form::RowMeta::PrimitiveArray { field, .. } => {
-            err_field == field
-                || err_field.starts_with(&format!("{field}["))
-                || err_field.ends_with(&format!(".{field}"))
-        }
-        dynamic_form::RowMeta::ArrayHeader { field, .. } => err_field == field,
-        dynamic_form::RowMeta::Scalar { field, .. } => {
-            if field.is_empty() {
-                return false;
-            }
-            let exit_alias = err_field
-                .strip_prefix("exit.")
-                .map(|d| format!("exits.{d}"));
-            field == err_field
-                || exit_alias.as_deref() == Some(field.as_str())
-                || field.ends_with(&format!(".{err_field}"))
-                || err_field.ends_with(&format!(".{field}"))
-        }
-        dynamic_form::RowMeta::SectionHeader { .. } => false,
     }
 }

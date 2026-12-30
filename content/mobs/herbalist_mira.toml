@@ -8,8 +8,7 @@ race = "elf"
 size = "medium"
 xp_value = 0
 ai_mode = "idle"
-faction = "order_of_light"
-faction_standing = 0
+kill_impacts_faction = true
 trainer_types = ["lore"]
 languages = ["common"]
 shop = "mira_apothecary"
@@ -38,3 +37,7 @@ slot = "torso"
 [[equipment]]
 template_id = "cloth_sandals"
 slot = "feet"
+
+[[factions]]
+faction_id = "order_of_light"
+standing = 0

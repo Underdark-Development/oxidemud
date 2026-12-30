@@ -54,8 +54,18 @@ impl EntitiesScreen {
 
     pub(super) fn handle_tree_key(&mut self, key: KeyEvent) {
         match key.code {
-            KeyCode::Up => self.tree.select_prev(),
-            KeyCode::Down => self.tree.select_next(),
+            KeyCode::Up => {
+                self.tree.select_prev();
+                if self.selected_collection_target().is_some() {
+                    self.show_collection = true;
+                }
+            }
+            KeyCode::Down => {
+                self.tree.select_next();
+                if self.selected_collection_target().is_some() {
+                    self.show_collection = true;
+                }
+            }
             KeyCode::Enter => {
                 if let Some(data) = self.tree.selected_data() {
                     if !data.id.is_empty() && !is_folder_category(&data.category) {
@@ -65,6 +75,12 @@ impl EntitiesScreen {
                         && !node.is_leaf()
                     {
                         self.tree.toggle_selected();
+                        if self.selected_collection_target().is_some() {
+                            self.show_collection = true;
+                        }
+                    } else if self.selected_collection_target().is_some() {
+                        self.show_collection = true;
+                        self.focus = Focus::Detail;
                     }
                 }
             }
@@ -100,8 +116,12 @@ impl EntitiesScreen {
 
     pub(super) fn handle_detail_key(&mut self, key: KeyEvent) {
         let mut deleted_data = None;
+        let mut preview_req = false;
+        let mut save_req = false;
         if let Some(ref mut detail) = self.detail {
             detail.handle_key(key);
+            preview_req = detail.take_preview_request();
+            save_req = detail.take_save_request();
             if detail.deleted {
                 deleted_data = Some((
                     detail.category.clone(),
@@ -114,6 +134,39 @@ impl EntitiesScreen {
             self.apply_detail_deletion(&cat, &id, is_draft);
         }
         self.sync_detail_changes();
+        if preview_req {
+            self.trigger_detail_preview();
+        }
+        if save_req {
+            let _ = self.handle_command_action_inner(&CommandAction::SaveEntity);
+        }
+    }
+
+    fn target_entity_for_look(&self, expected_category: &str) -> Option<String> {
+        if let Some(ref d) = self.detail
+            && !self.show_collection
+            && d.category == expected_category
+        {
+            return Some(d.template_id.clone());
+        }
+        self.tree
+            .selected_data()
+            .filter(|d| d.category == expected_category && !d.id.is_empty())
+            .map(|d| d.id.clone())
+    }
+
+    fn trigger_detail_preview(&mut self) {
+        let cat = match self.detail.as_ref() {
+            Some(d) => d.category.clone(),
+            None => return,
+        };
+        let cmd = match cat.as_str() {
+            "rooms" => CommandAction::LookRoom,
+            "mobs" => CommandAction::LookMobDetail,
+            "items" => CommandAction::LookItem,
+            _ => return,
+        };
+        let _ = self.handle_command_action_inner(&cmd);
     }
 
     fn create_new_from_selection(&mut self) {
@@ -196,11 +249,12 @@ impl EntitiesScreen {
                     }
                     self.last_click = Some((Instant::now(), idx));
                     self.tree.selected = Some(idx);
-                    if let Some(data) = self.tree.selected_data()
-                        && !data.id.is_empty()
-                        && !is_folder_category(&data.category)
-                    {
-                        self.open_detail(data.category.clone(), data.id.clone());
+                    if let Some(data) = self.tree.selected_data() {
+                        if !data.id.is_empty() && !is_folder_category(&data.category) {
+                            self.open_detail(data.category.clone(), data.id.clone());
+                        } else if self.selected_collection_target().is_some() {
+                            self.show_collection = true;
+                        }
                     }
                 }
             }
@@ -310,7 +364,10 @@ impl EntitiesScreen {
         // Strict Edit contract: when Detail has an active editor (inline text,
         // multiline, dropdown, Raw TOML), forward typing/editing keys directly to
         // Detail so bare `?` and `Tab` do not hijack editor input.
-        if self.focus == Focus::Detail && self.detail.as_ref().is_some_and(|d| d.is_editing()) {
+        if self.focus == Focus::Detail
+            && !self.show_collection
+            && self.detail.as_ref().is_some_and(|d| d.is_editing())
+        {
             if matches!(key.code, KeyCode::BackTab)
                 && self.detail.as_ref().is_some_and(|d| {
                     d.view_mode == crate::screens::entity_inspector::raw_editor::ViewMode::RawToml
@@ -332,26 +389,18 @@ impl EntitiesScreen {
 
         if key.code == KeyCode::Esc {
             if let Some(ref mut detail) = self.detail
+                && !self.show_collection
                 && detail.is_editing()
             {
                 detail.handle_key(key);
                 return true;
             }
-            if let Some(mut detail) = self.detail.take()
-                && detail.dirty
-            {
-                detail.apply_changes(&mut self.working_registry);
-                if crate::screens::entity_inspector::is_raw_content_category(&detail.category) {
-                    self.unsaved_raw_files.insert(
-                        detail.category.clone(),
-                        detail.raw_editor.to_string_content(),
-                    );
-                }
-                self.unsaved
-                    .insert((detail.category.clone(), detail.template_id.clone()));
+            // Non-destructive Esc: focus returns to sidebar without closing or discarding detail.
+            if self.focus == Focus::Detail {
+                self.sync_detail_changes();
+                self.focus = Focus::Tree;
+                return true;
             }
-            self.focus = Focus::Tree;
-            self.rebuild_tree();
             return true;
         }
 
@@ -362,7 +411,11 @@ impl EntitiesScreen {
                     return true;
                 }
                 Focus::Tree => {
-                    if self.detail.is_some() {
+                    let can_focus_collection = self.show_collection
+                        && self
+                            .selected_collection_target()
+                            .is_some_and(|t| self.collection_has_unsaved(&t));
+                    if can_focus_collection || (!self.show_collection && self.detail.is_some()) {
                         self.focus = Focus::Detail;
                         return true;
                     }
@@ -370,7 +423,11 @@ impl EntitiesScreen {
             },
             (KeyCode::Tab, _) => match self.focus {
                 Focus::Tree => {
-                    if self.detail.is_some() {
+                    let can_focus_collection = self.show_collection
+                        && self
+                            .selected_collection_target()
+                            .is_some_and(|t| self.collection_has_unsaved(&t));
+                    if can_focus_collection || (!self.show_collection && self.detail.is_some()) {
                         self.focus = Focus::Detail;
                         return true;
                     }
@@ -385,7 +442,15 @@ impl EntitiesScreen {
 
         match self.focus {
             Focus::Tree => self.handle_tree_key(key),
-            Focus::Detail => self.handle_detail_key(key),
+            Focus::Detail => {
+                if (self.show_collection || self.detail.is_none())
+                    && let Some(target) = self.selected_collection_target()
+                {
+                    self.handle_collection_key(key, &target);
+                } else {
+                    self.handle_detail_key(key);
+                }
+            }
         }
         true
     }
@@ -426,17 +491,28 @@ impl EntitiesScreen {
         }
 
         let tree_width = self.tree_width_pct(area.width);
+        let hit_rect = |ro: Option<Rect>| {
+            ro.is_some_and(|r| {
+                mouse.column >= r.x
+                    && mouse.column < r.x + r.width
+                    && mouse.row >= r.y
+                    && mouse.row < r.y + r.height
+            })
+        };
 
-        // "Sync (Ctrl+R)" chip in the header row (right-aligned, online only)
-        if self.is_online()
-            && matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left))
-            && mouse.row == area.y
-            && area.width >= 32
-        {
-            const CHIP_TXT: &str = " Sync (Ctrl+R) ";
-            let chip_w = CHIP_TXT.chars().count() as u16;
-            let chip_x_start = area.x + area.width.saturating_sub(chip_w);
-            if mouse.column >= chip_x_start {
+        if matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left)) {
+            if hit_rect(self.sidebar_new_rect) {
+                self.create_new_from_selection();
+                return;
+            }
+            if hit_rect(self.sidebar_search_rect) {
+                self.search_focus = true;
+                if self.search.is_none() {
+                    self.search = Some(String::new());
+                }
+                return;
+            }
+            if self.is_online() && hit_rect(self.sidebar_sync_rect) {
                 self.sync_state = RemoteSyncState::Syncing;
                 self.pending_action = crate::screens::ScreenAction::RpcCall {
                     method: "content.list".to_string(),
@@ -472,11 +548,13 @@ impl EntitiesScreen {
             return;
         }
 
+        let show_footer = area.height >= 9;
+        let footer_h = if show_footer { 2u16 } else { 0u16 };
         let tree_area = Rect::new(
             area.x,
-            area.y + 1,
+            area.y + 3,
             tree_width,
-            area.height.saturating_sub(1),
+            area.height.saturating_sub(3 + footer_h),
         );
 
         if mouse.column >= tree_area.x
@@ -499,13 +577,24 @@ impl EntitiesScreen {
             let detail_x = area.x + tree_width + 1;
             let detail_area = Rect::new(
                 detail_x,
-                area.y + 1,
-                area.width.saturating_sub(tree_width).saturating_sub(1),
+                area.y,
+                area.width.saturating_sub(tree_width + 1),
                 area.height.saturating_sub(1),
             );
+            let collection_target = self.selected_collection_target();
+            if (self.show_collection || self.detail.is_none())
+                && let Some(ref target) = collection_target
+            {
+                self.handle_collection_mouse(mouse, target);
+                return;
+            }
             let mut deleted_data = None;
+            let mut preview_req = false;
+            let mut save_req = false;
             if let Some(ref mut detail) = self.detail {
                 detail.handle_mouse(mouse, detail_area);
+                preview_req = detail.take_preview_request();
+                save_req = detail.take_save_request();
                 if detail.deleted {
                     deleted_data = Some((
                         detail.category.clone(),
@@ -517,6 +606,12 @@ impl EntitiesScreen {
             self.sync_detail_changes();
             if let Some((cat, id, is_draft)) = deleted_data {
                 self.apply_detail_deletion(&cat, &id, is_draft);
+            }
+            if preview_req {
+                self.trigger_detail_preview();
+            }
+            if save_req {
+                let _ = self.handle_command_action_inner(&CommandAction::SaveEntity);
             }
         }
     }
@@ -892,15 +987,14 @@ impl EntitiesScreen {
                 Ok(true)
             }
             CommandAction::LookRoom => {
-                let data = match self.tree.selected_data().cloned() {
-                    Some(d) if d.category == "rooms" && !d.id.is_empty() => d,
-                    _ => return Ok(false),
+                let Some(room_id) = self.target_entity_for_look("rooms") else {
+                    return Ok(false);
                 };
                 let room = match self
                     .working_registry
                     .areas
                     .iter()
-                    .find_map(|(_, a)| a.rooms.get(&data.id))
+                    .find_map(|(_, a)| a.rooms.get(&room_id))
                 {
                     Some(r) => r,
                     None => return Ok(false),
@@ -946,11 +1040,10 @@ impl EntitiesScreen {
                 Ok(true)
             }
             CommandAction::LookMobRoom => {
-                let data = match self.tree.selected_data().cloned() {
-                    Some(d) if d.category == "mobs" && !d.id.is_empty() => d,
-                    _ => return Ok(false),
+                let Some(mob_id) = self.target_entity_for_look("mobs") else {
+                    return Ok(false);
                 };
-                let mob = match self.working_registry.mobs.get(&data.id) {
+                let mob = match self.working_registry.mobs.get(&mob_id) {
                     Some(m) => m,
                     None => return Ok(false),
                 };
@@ -959,11 +1052,10 @@ impl EntitiesScreen {
                 Ok(true)
             }
             CommandAction::LookMobDetail => {
-                let data = match self.tree.selected_data().cloned() {
-                    Some(d) if d.category == "mobs" && !d.id.is_empty() => d,
-                    _ => return Ok(false),
+                let Some(mob_id) = self.target_entity_for_look("mobs") else {
+                    return Ok(false);
                 };
-                let mob = match self.working_registry.mobs.get(&data.id) {
+                let mob = match self.working_registry.mobs.get(&mob_id) {
                     Some(m) => m,
                     None => return Ok(false),
                 };
@@ -972,11 +1064,10 @@ impl EntitiesScreen {
                 Ok(true)
             }
             CommandAction::LookItem => {
-                let data = match self.tree.selected_data().cloned() {
-                    Some(d) if d.category == "items" && !d.id.is_empty() => d,
-                    _ => return Ok(false),
+                let Some(item_id) = self.target_entity_for_look("items") else {
+                    return Ok(false);
                 };
-                let item = match self.working_registry.items.get(&data.id) {
+                let item = match self.working_registry.items.get(&item_id) {
                     Some(i) => i,
                     None => return Ok(false),
                 };

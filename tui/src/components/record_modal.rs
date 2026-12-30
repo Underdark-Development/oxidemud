@@ -3,7 +3,7 @@
 //! Extends [`Modal`] to provide schema-driven input controls for any record
 //! (e.g. Spawns, Loot Entries, Triggers, Portals, Equipment).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use ratatui::{
     buffer::Buffer,
@@ -32,6 +32,59 @@ pub struct CatalogContext {
     pub mobs: Vec<String>,
     pub skills: Vec<String>,
     pub factions: Vec<String>,
+    /// Optional human-readable display names keyed by canonical ID.
+    pub room_names: HashMap<String, String>,
+    pub item_names: HashMap<String, String>,
+    pub mob_names: HashMap<String, String>,
+    pub skill_names: HashMap<String, String>,
+    pub faction_names: HashMap<String, String>,
+    /// Item IDs whose `item_type` is `"key"`, prioritized in `key_id` dropdowns.
+    pub key_items: Vec<String>,
+}
+
+impl CatalogContext {
+    /// Returns parallel display-name labels for a list of canonical IDs.
+    pub fn labels_for_field(
+        &self,
+        field_key: &str,
+        array_path: &str,
+        options: &[String],
+    ) -> Vec<Option<String>> {
+        let clean = field_key.trim();
+        let arr = array_path.trim();
+        let map: Option<&HashMap<String, String>> = match clean {
+            "room" | "dest" => Some(&self.room_names),
+            "item" | "item_template_id" | "key_id" => Some(&self.item_names),
+            "mob" | "npc" => Some(&self.mob_names),
+            "faction_id" => Some(&self.faction_names),
+            "cast" => Some(&self.skill_names),
+            "id" if arr == "skills" => Some(&self.skill_names),
+            "template_id" if arr == "content.mobs" => Some(&self.mob_names),
+            "template_id" if matches!(arr, "content.items" | "equipment" | "materials") => {
+                Some(&self.item_names)
+            }
+            _ => None,
+        };
+        let Some(names) = map else {
+            return Vec::new();
+        };
+        if names.is_empty() {
+            return Vec::new();
+        }
+        options
+            .iter()
+            .map(|id| {
+                if id.is_empty() {
+                    Some("(none)".to_string())
+                } else {
+                    names.get(id).cloned().or_else(|| {
+                        id.split_once(':')
+                            .and_then(|(_, bare)| names.get(bare).cloned())
+                    })
+                }
+            })
+            .collect()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -52,6 +105,7 @@ pub enum RecordFieldValue {
         tags: Vec<String>,
         selected: usize,
         input: TextInput,
+        allow_duplicates: bool,
     },
 }
 
@@ -120,6 +174,8 @@ pub struct RecordModal {
     pub select_rects: Vec<(usize, Rect)>,
     pub open_select: Option<(usize, DropdownList)>,
     content_height_cached: usize,
+    pub array_path: String,
+    pub select_labels: HashMap<String, Vec<Option<String>>>,
 }
 
 impl RecordModal {
@@ -145,7 +201,256 @@ impl RecordModal {
             select_rects: Vec::new(),
             open_select: None,
             content_height_cached: 0,
+            array_path: String::new(),
+            select_labels: HashMap::new(),
         }
+    }
+
+    /// Construct a RecordModal for adding or editing a Room Exit (`Simple` or `Detailed`).
+    pub fn for_exit(
+        title: impl Into<String>,
+        direction: &str,
+        exit: &oxide_core::templates::ExitTemplate,
+        available_directions: Vec<String>,
+        catalog: &CatalogContext,
+    ) -> Self {
+        use oxide_core::templates::ExitTemplate;
+
+        let (dest, door, closed, locked, key_id, distance, hidden) = match exit {
+            ExitTemplate::Simple(d) => (d.clone(), false, false, false, String::new(), 1u8, false),
+            ExitTemplate::Detailed {
+                dest,
+                door,
+                closed,
+                locked,
+                key_id,
+                distance,
+                hidden,
+            } => (
+                dest.clone(),
+                *door,
+                *closed,
+                *locked,
+                key_id.clone().unwrap_or_default(),
+                distance.unwrap_or(1).clamp(1, 10),
+                *hidden,
+            ),
+        };
+
+        let mut dir_opts = available_directions;
+        if !direction.is_empty() && !dir_opts.iter().any(|d| d == direction) {
+            dir_opts.insert(0, direction.to_string());
+        }
+        if dir_opts.is_empty() {
+            dir_opts = vec![
+                "north",
+                "south",
+                "east",
+                "west",
+                "northeast",
+                "northwest",
+                "southeast",
+                "southwest",
+                "up",
+                "down",
+            ]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        }
+        let dir_sel = dir_opts.iter().position(|d| d == direction).unwrap_or(0);
+
+        let mut dest_opts = catalog.rooms.clone();
+        if !dest.is_empty() && !dest_opts.iter().any(|r| r == &dest) {
+            dest_opts.insert(0, dest.clone());
+        }
+        let dest_sel = dest_opts.iter().position(|r| r == &dest).unwrap_or(0);
+        let dest_labels = catalog.labels_for_field("dest", "exits", &dest_opts);
+
+        let mut key_opts: Vec<String> = vec![String::new()];
+        for k in &catalog.key_items {
+            if !key_opts.contains(k) {
+                key_opts.push(k.clone());
+            }
+        }
+        for item in &catalog.items {
+            if !key_opts.contains(item) {
+                key_opts.push(item.clone());
+            }
+        }
+        if !key_id.is_empty() && !key_opts.contains(&key_id) {
+            key_opts.insert(1, key_id.clone());
+        }
+        let key_sel = key_opts.iter().position(|k| k == &key_id).unwrap_or(0);
+        let key_labels = catalog.labels_for_field("key_id", "exits", &key_opts);
+
+        let fields = vec![
+            RecordField::new(
+                "direction",
+                "Direction",
+                RecordFieldValue::Select {
+                    options: dir_opts,
+                    selected: dir_sel,
+                },
+            ),
+            RecordField::new(
+                "dest",
+                "Destination",
+                RecordFieldValue::Select {
+                    options: dest_opts,
+                    selected: dest_sel,
+                },
+            ),
+            RecordField::number("distance", "Distance (1-10)", distance.to_string()),
+            RecordField::new("door", "Has Door", RecordFieldValue::Bool(door)),
+            RecordField::new("closed", "Starts Closed", RecordFieldValue::Bool(closed)),
+            RecordField::new("locked", "Starts Locked", RecordFieldValue::Bool(locked)),
+            RecordField::new(
+                "key_id",
+                "Key Item",
+                RecordFieldValue::Select {
+                    options: key_opts,
+                    selected: key_sel,
+                },
+            ),
+            RecordField::new("hidden", "Hidden Exit", RecordFieldValue::Bool(hidden)),
+        ];
+
+        let mut modal = Self::from_fields(
+            title,
+            fields,
+            vec![
+                Button::new("Cancel", ButtonVariant::Neutral),
+                Button::new("Save Exit", ButtonVariant::Default),
+            ],
+        );
+        modal.array_path = "exits".to_string();
+        if !dest_labels.is_empty() {
+            modal.select_labels.insert("dest".to_string(), dest_labels);
+        }
+        if !key_labels.is_empty() {
+            modal.select_labels.insert("key_id".to_string(), key_labels);
+        }
+        modal
+    }
+
+    /// Exports an exit modal back into `(direction, ExitTemplate)`.
+    pub fn to_exit_template(&self) -> (String, oxide_core::templates::ExitTemplate) {
+        use oxide_core::templates::ExitTemplate;
+
+        let mut direction = String::new();
+        let mut dest = String::new();
+        let mut distance: Option<u8> = None;
+        let mut door = false;
+        let mut closed = false;
+        let mut locked = false;
+        let mut key_id: Option<String> = None;
+        let mut hidden = false;
+
+        for field in &self.fields {
+            match field.key.as_str() {
+                "direction" => {
+                    if let RecordFieldValue::Select { options, selected } = &field.value {
+                        direction = options.get(*selected).cloned().unwrap_or_default();
+                    }
+                }
+                "dest" => {
+                    if let RecordFieldValue::Select { options, selected } = &field.value {
+                        dest = options.get(*selected).cloned().unwrap_or_default();
+                    }
+                }
+                "distance" => {
+                    if let RecordFieldValue::Number(input) = &field.value
+                        && let Ok(n) = input.text.trim().parse::<u8>()
+                    {
+                        let clamped = n.clamp(1, 10);
+                        if clamped > 1 {
+                            distance = Some(clamped);
+                        }
+                    }
+                }
+                "door" => {
+                    if let RecordFieldValue::Bool(b) = &field.value {
+                        door = *b;
+                    }
+                }
+                "closed" => {
+                    if let RecordFieldValue::Bool(b) = &field.value {
+                        closed = *b;
+                    }
+                }
+                "locked" => {
+                    if let RecordFieldValue::Bool(b) = &field.value {
+                        locked = *b;
+                    }
+                }
+                "key_id" => {
+                    if let RecordFieldValue::Select { options, selected } = &field.value {
+                        let val = options.get(*selected).cloned().unwrap_or_default();
+                        if !val.trim().is_empty() {
+                            key_id = Some(val.trim().to_string());
+                        }
+                    }
+                }
+                "hidden" => {
+                    if let RecordFieldValue::Bool(b) = &field.value {
+                        hidden = *b;
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        // If a builder marks closed or locked, ensure it is also flagged as a door.
+        if closed || locked || key_id.is_some() {
+            door = true;
+        }
+
+        let tpl =
+            if !door && !closed && !locked && key_id.is_none() && !hidden && distance.is_none() {
+                ExitTemplate::Simple(dest)
+            } else {
+                ExitTemplate::Detailed {
+                    dest,
+                    door,
+                    closed,
+                    locked,
+                    key_id,
+                    distance,
+                    hidden,
+                }
+            };
+        (direction, tpl)
+    }
+
+    fn build_select_dropdown(&self, f_idx: usize, anchor: Rect) -> Option<DropdownList> {
+        let field = self.fields.get(f_idx)?;
+        let RecordFieldValue::Select { options, selected } = &field.value else {
+            return None;
+        };
+        if options.is_empty() {
+            return None;
+        }
+        let mut dd = DropdownList::new(options.clone(), *selected, anchor);
+        if let Some(labels) = self.select_labels.get(&field.key) {
+            dd = dd.with_labels(labels.clone());
+        } else if matches!(
+            field.key.as_str(),
+            "room"
+                | "dest"
+                | "item"
+                | "item_template_id"
+                | "key_id"
+                | "mob"
+                | "npc"
+                | "cast"
+                | "faction_id"
+                | "template_id"
+                | "id"
+        ) {
+            dd = dd.with_searchable(true);
+        }
+        Some(dd)
     }
 
     /// Construct a RecordModal dedicated to editing a single freeform tag/string list.
@@ -163,6 +468,36 @@ impl RecordModal {
                 selected: 0,
                 input: TextInput::new()
                     .with_placeholder("Add tags (comma-separated, Enter to add)..."),
+                allow_duplicates: false,
+            },
+        );
+        Self::from_fields(
+            title,
+            vec![field],
+            vec![
+                Button::new("Cancel", ButtonVariant::Neutral),
+                Button::new("Save", ButtonVariant::Default),
+            ],
+        )
+    }
+
+    /// Construct a RecordModal dedicated to editing an ordered string list where duplicates
+    /// are preserved (e.g. circuit patrol routes).
+    pub fn for_ordered_list(
+        title: impl Into<String>,
+        key: impl Into<String>,
+        label: impl Into<String>,
+        items: Vec<String>,
+        placeholder: impl Into<String>,
+    ) -> Self {
+        let field = RecordField::new(
+            key,
+            label,
+            RecordFieldValue::TagList {
+                tags: items,
+                selected: 0,
+                input: TextInput::new().with_placeholder(placeholder),
+                allow_duplicates: true,
             },
         );
         Self::from_fields(
@@ -273,6 +608,7 @@ impl RecordModal {
                                 input: TextInput::new().with_placeholder(
                                     "Add tags (comma-separated, Enter to add)...",
                                 ),
+                                allow_duplicates: false,
                             },
                         ));
                     }
@@ -326,6 +662,15 @@ impl RecordModal {
             ],
         );
         modal.preserved_fields = preserved_fields;
+        modal.array_path = array_path.to_string();
+        for field in &modal.fields {
+            if let RecordFieldValue::Select { options, .. } = &field.value {
+                let labels = catalog.labels_for_field(&field.key, array_path, options);
+                if !labels.is_empty() {
+                    modal.select_labels.insert(field.key.clone(), labels);
+                }
+            }
+        }
         modal
     }
 
@@ -394,9 +739,10 @@ impl RecordModal {
                 tags,
                 selected,
                 input,
+                allow_duplicates,
             } = &mut field.value
             {
-                commit_pending_tags(input, tags, selected);
+                commit_pending_tags(input, tags, selected, *allow_duplicates);
             }
         }
     }
@@ -603,6 +949,7 @@ impl RecordModal {
                     tags,
                     selected,
                     input,
+                    ..
                 } => {
                     vy += 1;
                     if let Some(sy) = to_screen_y(vy) {
@@ -751,6 +1098,7 @@ impl RecordModal {
                 tags,
                 selected,
                 input,
+                allow_duplicates,
             } = &mut field.value
         {
             match key.code {
@@ -762,7 +1110,7 @@ impl RecordModal {
                     return Some(false);
                 }
                 KeyCode::Enter => {
-                    if commit_pending_tags(input, tags, selected) {
+                    if commit_pending_tags(input, tags, selected, *allow_duplicates) {
                         return None;
                     }
                     self.flush_all_tag_inputs();
@@ -809,49 +1157,62 @@ impl RecordModal {
                 None
             }
             KeyCode::Enter => {
-                if let Some(field) = self.fields.get(self.focused_index)
-                    && let RecordFieldValue::Select { options, selected } = &field.value
-                    && !options.is_empty()
-                {
+                if matches!(
+                    self.fields.get(self.focused_index).map(|f| &f.value),
+                    Some(RecordFieldValue::Select { .. })
+                ) {
                     let anchor = self
                         .select_rects
                         .iter()
                         .find(|(idx, _)| *idx == self.focused_index)
                         .map(|(_, r)| *r)
                         .unwrap_or_else(|| Rect::new(24, 8, 20, 1));
-                    self.open_select = Some((
-                        self.focused_index,
-                        DropdownList::new(options.clone(), *selected, anchor),
-                    ));
-                    return None;
+                    if let Some(dd) = self.build_select_dropdown(self.focused_index, anchor) {
+                        self.open_select = Some((self.focused_index, dd));
+                        return None;
+                    }
                 }
                 self.flush_all_tag_inputs();
                 Some(true)
             }
             KeyCode::Char(' ') => {
-                if let Some(field) = self.fields.get_mut(self.focused_index) {
-                    match &mut field.value {
-                        RecordFieldValue::Bool(b) => *b = !*b,
-                        RecordFieldValue::Select { options, selected } => {
-                            if !options.is_empty() {
-                                let anchor = self
-                                    .select_rects
-                                    .iter()
-                                    .find(|(idx, _)| *idx == self.focused_index)
-                                    .map(|(_, r)| *r)
-                                    .unwrap_or_else(|| Rect::new(24, 8, 20, 1));
-                                self.open_select = Some((
-                                    self.focused_index,
-                                    DropdownList::new(options.clone(), *selected, anchor),
-                                ));
+                if let Some(field_kind) =
+                    self.fields.get(self.focused_index).map(|f| match &f.value {
+                        RecordFieldValue::Bool(_) => 0,
+                        RecordFieldValue::Select { .. } => 1,
+                        RecordFieldValue::MultiSelect { .. } => 2,
+                        _ => 3,
+                    })
+                {
+                    match field_kind {
+                        0 => {
+                            if let Some(field) = self.fields.get_mut(self.focused_index)
+                                && let RecordFieldValue::Bool(b) = &mut field.value
+                            {
+                                *b = !*b;
                             }
                         }
-                        RecordFieldValue::MultiSelect {
-                            options,
-                            selected,
-                            cursor,
-                        } => {
-                            if let Some(opt) = options.get(*cursor) {
+                        1 => {
+                            let anchor = self
+                                .select_rects
+                                .iter()
+                                .find(|(idx, _)| *idx == self.focused_index)
+                                .map(|(_, r)| *r)
+                                .unwrap_or_else(|| Rect::new(24, 8, 20, 1));
+                            if let Some(dd) = self.build_select_dropdown(self.focused_index, anchor)
+                            {
+                                self.open_select = Some((self.focused_index, dd));
+                            }
+                        }
+                        2 => {
+                            if let Some(field) = self.fields.get_mut(self.focused_index)
+                                && let RecordFieldValue::MultiSelect {
+                                    options,
+                                    selected,
+                                    cursor,
+                                } = &mut field.value
+                                && let Some(opt) = options.get(*cursor)
+                            {
                                 if selected.contains(opt) {
                                     selected.remove(opt);
                                 } else {
@@ -859,10 +1220,14 @@ impl RecordModal {
                                 }
                             }
                         }
-                        RecordFieldValue::Text(input)
-                        | RecordFieldValue::Number(input)
-                        | RecordFieldValue::TagList { input, .. } => {
-                            input.handle_key(key);
+                        _ => {
+                            if let Some(field) = self.fields.get_mut(self.focused_index)
+                                && let RecordFieldValue::Text(input)
+                                | RecordFieldValue::Number(input)
+                                | RecordFieldValue::TagList { input, .. } = &mut field.value
+                            {
+                                input.handle_key(key);
+                            }
                         }
                     }
                 }
@@ -1054,22 +1419,29 @@ impl RecordModal {
         for &(f_idx, rect) in &self.field_rects {
             if col >= rect.x && col < rect.x + rect.width && (row == rect.y || row == rect.y + 1) {
                 self.focused_index = f_idx;
-                if let Some(field) = self.fields.get_mut(f_idx) {
-                    match &mut field.value {
-                        RecordFieldValue::Bool(b) => *b = !*b,
-                        RecordFieldValue::Select { options, selected } if !options.is_empty() => {
-                            let anchor = self
-                                .select_rects
-                                .iter()
-                                .find(|(idx, _)| *idx == f_idx)
-                                .map(|(_, r)| *r)
-                                .unwrap_or(rect);
-                            self.open_select = Some((
-                                f_idx,
-                                DropdownList::new(options.clone(), *selected, anchor),
-                            ));
-                        }
-                        _ => {}
+                let is_bool = matches!(
+                    self.fields.get(f_idx).map(|f| &f.value),
+                    Some(RecordFieldValue::Bool(_))
+                );
+                let is_select = matches!(
+                    self.fields.get(f_idx).map(|f| &f.value),
+                    Some(RecordFieldValue::Select { .. })
+                );
+                if is_bool {
+                    if let Some(field) = self.fields.get_mut(f_idx)
+                        && let RecordFieldValue::Bool(b) = &mut field.value
+                    {
+                        *b = !*b;
+                    }
+                } else if is_select {
+                    let anchor = self
+                        .select_rects
+                        .iter()
+                        .find(|(idx, _)| *idx == f_idx)
+                        .map(|(_, r)| *r)
+                        .unwrap_or(rect);
+                    if let Some(dd) = self.build_select_dropdown(f_idx, anchor) {
+                        self.open_select = Some((f_idx, dd));
                     }
                 }
                 return None;
@@ -1084,13 +1456,14 @@ fn commit_pending_tags(
     input: &mut TextInput,
     tags: &mut Vec<String>,
     selected: &mut usize,
+    allow_duplicates: bool,
 ) -> bool {
     if input.text.trim().is_empty() {
         return false;
     }
     for raw in input.text.split(',') {
         let tag = raw.trim().to_string();
-        if !tag.is_empty() && !tags.contains(&tag) {
+        if !tag.is_empty() && (allow_duplicates || !tags.contains(&tag)) {
             tags.push(tag);
             *selected = tags.len().saturating_sub(1);
         }
@@ -1391,6 +1764,32 @@ mod tests {
         assert_eq!(
             exported.get("dir"),
             Some(&Value::String("northeast".to_string()))
+        );
+    }
+
+    #[test]
+    fn for_ordered_list_preserves_order_and_duplicates() {
+        let mut modal = RecordModal::for_ordered_list(
+            "Edit Patrol Route",
+            "patrol_route",
+            "Patrol Route",
+            Vec::new(),
+            "Add room IDs in patrol order (comma-separated, Enter to add)...",
+        );
+        for ch in "guard_post, town_square, market_stall, town_square, guard_post".chars() {
+            modal.handle_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+        }
+        modal.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        let exported = modal.to_toml_table();
+        assert_eq!(
+            exported.get("patrol_route"),
+            Some(&Value::Array(vec![
+                Value::String("guard_post".to_string()),
+                Value::String("town_square".to_string()),
+                Value::String("market_stall".to_string()),
+                Value::String("town_square".to_string()),
+                Value::String("guard_post".to_string()),
+            ]))
         );
     }
 

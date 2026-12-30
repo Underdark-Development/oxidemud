@@ -31,6 +31,8 @@ impl MobTemplate {
                 self.aggro_mobs,
                 self.aggro_race.clone(),
             )
+            .with_aggro_factions(self.aggro_factions.clone())
+            .with_faction_aggro_threshold(self.faction_aggro_threshold)
             .with_ai_mode(&self.ai_mode)
             .with_spawn_room(room_entity)
             .with_script(
@@ -155,19 +157,39 @@ impl MobTemplate {
             }
         }
 
-        if let Some(ref faction_id) = self.faction {
-            let aggro_below = registry
-                .factions
-                .get(faction_id)
-                .map(|f| f.aggro_below)
-                .unwrap_or(-500);
-            let _ = world.insert(
-                npc,
-                (crate::components::FactionMember::new(
-                    faction_id.clone(),
-                    aggro_below,
-                ),),
-            );
+        if !self.factions.is_empty() {
+            let mut standings = crate::components::FactionStanding::new();
+            for entry in &self.factions {
+                standings.set_standing(&entry.faction_id, entry.standing);
+            }
+            let _ = world.insert(npc, (standings,));
+
+            let memberships: Vec<(String, i32)> = self
+                .aligned_factions()
+                .map(|entry| {
+                    let aggro_below = registry
+                        .factions
+                        .get(&entry.faction_id)
+                        .map(|f| f.aggro_below)
+                        .unwrap_or(-500);
+                    (entry.faction_id.clone(), aggro_below)
+                })
+                .collect();
+            if let Some(primary_id) = self.primary_faction() {
+                let primary_aggro_below = memberships
+                    .iter()
+                    .find(|(fid, _)| fid == primary_id)
+                    .map(|(_, ab)| *ab)
+                    .unwrap_or(-500);
+                let _ = world.insert(
+                    npc,
+                    (crate::components::FactionMember::from_memberships(
+                        primary_id.to_string(),
+                        primary_aggro_below,
+                        memberships,
+                    ),),
+                );
+            }
         }
 
         npc
@@ -381,8 +403,12 @@ mod tests {
             aggro_players: false,
             aggro_mobs: false,
             aggro_race: Vec::new(),
-            faction: None,
-            faction_standing: 0,
+            factions: Vec::new(),
+            aggro_factions: Vec::new(),
+            faction_aggro_threshold: None,
+            kill_impacts_faction: false,
+            kill_faction_propagate: true,
+            kill_faction_impacts: Vec::new(),
             trainer_types: Vec::new(),
             languages: Vec::new(),
             skills: Vec::new(),

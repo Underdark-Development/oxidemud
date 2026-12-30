@@ -1,14 +1,14 @@
 use ratatui::{
     buffer::Buffer,
     layout::Rect,
-    style::{Modifier as RatModifier, Style},
+    style::{Modifier, Style},
     widgets::Widget,
 };
 
 use super::super::Screen;
 use super::*;
 use crate::components::{Chip, HintBar, ScrollState};
-use crate::theme;
+use crate::theme::{self, ButtonVariant};
 use oxide_core::format::RichText;
 
 impl EntitiesScreen {
@@ -21,37 +21,38 @@ impl EntitiesScreen {
         let help_text = vec![
             "Keyboard shortcuts",
             "",
-            "  ?          Toggle help",
-            "  Esc        Close detail / help",
-            "  Tab        Focus: tree \u{2194} detail",
-            "  Shift+Tab  Reverse focus",
-            "  \u{2191}/\u{2193}        Navigate current pane",
-            "  \u{2192}/\u{2190}        Expand / collapse node",
-            "  Enter      Open entity detail",
-            "  /          Search/filter tree",
+            "  ?            Toggle help",
+            "  Esc          Clear filter / focus sidebar",
+            "  Tab          Sidebar \u{2194} Detail / Next field (typing)",
+            "  Shift+Tab    Reverse focus / Prev field",
+            "  \u{2191}/\u{2193}/\u{2190}/\u{2192}      2D field & tree navigation",
+            "  [/] or 1-9   Switch section tabs (All / sections)",
+            "  Enter        Open / edit field or entry",
+            "  Space        Toggle checkbox / open picker",
+            "  a / +        Add exit or array entry",
+            "  - / Del      Remove exit or array entry",
+            "  Alt+\u{2191}/\u{2193}      Reorder array entries",
+            "  v            In-game preview (rooms/mobs/items)",
+            "  o            Toggle empty optional fields",
+            "  /            Filter sidebar, collection, or fields",
             "",
             "  Ctrl+S       Save entity",
             "  Ctrl+Shift+S Save all entities",
             "  Ctrl+N       Create new entity",
             "  Ctrl+Shift+D Duplicate entity",
-            "  Ctrl+E       Toggle Form / Raw TOML",
+            "  Ctrl+E       Toggle Editor / Raw TOML",
+            "  Alt+Z        Toggle soft wrap (Raw TOML)",
             "  Ctrl+R       Reload / sync (online)",
             "  Ctrl+P       Command palette",
             "  F1-F6        Switch screens",
             "  Ctrl+D       Quit",
-            "",
-            "Mouse",
-            "",
-            "  Scroll     Scroll tree or table",
-            "  Click      Select tree node",
-            "  Double-clk Open detail / toggle",
         ];
 
-        let desired_w = 46u16;
+        let desired_w = 56u16;
         let desired_h = help_text.len() as u16 + 6;
         self.overlay_modal.title = "Help".to_string();
-        self.overlay_modal.min_width = 38;
-        self.overlay_modal.max_width = 56;
+        self.overlay_modal.min_width = 40;
+        self.overlay_modal.max_width = 64;
         self.overlay_modal.min_height = 14;
         self.overlay_modal.max_height = 36;
         self.overlay_modal.buttons_focused = true;
@@ -70,46 +71,7 @@ impl EntitiesScreen {
     }
 
     pub(super) fn rich_text_to_ratatui_style(seg: &oxide_core::format::Segment) -> Style {
-        use oxide_core::format::Color as CoreColor;
-        let fg = match seg.fg {
-            CoreColor::Default => ratatui::style::Color::Reset,
-            CoreColor::Black => ratatui::style::Color::Black,
-            CoreColor::Red => ratatui::style::Color::Red,
-            CoreColor::Green => ratatui::style::Color::Green,
-            CoreColor::Yellow => ratatui::style::Color::Yellow,
-            CoreColor::Blue => ratatui::style::Color::Blue,
-            CoreColor::Magenta => ratatui::style::Color::Magenta,
-            CoreColor::Cyan => ratatui::style::Color::Cyan,
-            CoreColor::White => ratatui::style::Color::White,
-            CoreColor::BrightBlack => ratatui::style::Color::Indexed(245),
-            CoreColor::BrightRed => ratatui::style::Color::LightRed,
-            CoreColor::BrightGreen => ratatui::style::Color::LightGreen,
-            CoreColor::BrightYellow => ratatui::style::Color::LightYellow,
-            CoreColor::BrightBlue => ratatui::style::Color::LightBlue,
-            CoreColor::BrightMagenta => ratatui::style::Color::LightMagenta,
-            CoreColor::BrightCyan => ratatui::style::Color::LightCyan,
-            CoreColor::BrightWhite => ratatui::style::Color::White,
-            CoreColor::Indexed(i) => ratatui::style::Color::Indexed(i),
-        };
-        let mut style = Style::default().fg(fg);
-        let mut mods = RatModifier::default();
-        if seg.modifiers.has(oxide_core::format::Modifier::BOLD) {
-            mods |= RatModifier::BOLD;
-        }
-        if seg.modifiers.has(oxide_core::format::Modifier::ITALIC) {
-            mods |= RatModifier::ITALIC;
-        }
-        if seg.modifiers.has(oxide_core::format::Modifier::DIM) {
-            mods |= RatModifier::DIM;
-        }
-        if seg.modifiers.has(oxide_core::format::Modifier::UNDERLINE) {
-            mods |= RatModifier::UNDERLINED;
-        }
-        if seg.modifiers.has(oxide_core::format::Modifier::BLINK) {
-            mods |= RatModifier::SLOW_BLINK;
-        }
-        style = style.add_modifier(mods);
-        style
+        crate::components::rich_text_to_ratatui_style(seg)
     }
 
     pub(super) fn rich_text_to_buf(
@@ -196,7 +158,10 @@ impl EntitiesScreen {
         buf: &mut Buffer,
         mouse_pos: Option<(u16, u16)>,
     ) {
-        if area.width < 2 || area.height < 2 {
+        self.sidebar_new_rect = None;
+        self.sidebar_search_rect = None;
+        self.sidebar_sync_rect = None;
+        if area.width < 4 || area.height < 4 {
             return;
         }
 
@@ -204,28 +169,140 @@ impl EntitiesScreen {
 
         let tree_muted = self.focus == Focus::Detail;
         let detail_muted = self.focus == Focus::Tree;
+        let tree_width = self.tree_width_pct(area.width);
 
-        // Fill full area with DarkGray (Entities panel background)
+        // Fill left sidebar with borderless PANEL surface, right canvas with BG.
         for y in area.y..area.y + area.height {
-            for x in area.x..area.x + area.width {
+            for x in area.x..area.x + tree_width.min(area.width) {
                 if let Some(cell) = buf.cell_mut((x, y)) {
+                    cell.set_char(' ');
                     cell.set_bg(theme::PANEL);
+                }
+            }
+            for x in (area.x + tree_width).min(area.x + area.width)..area.x + area.width {
+                if let Some(cell) = buf.cell_mut((x, y)) {
+                    cell.set_char(' ');
+                    cell.set_bg(theme::BG);
                 }
             }
         }
 
-        let content_y = area.y + 1;
-        let content_h = area.height.saturating_sub(1);
+        // Subtle vertical separator between PANEL sidebar and BG canvas.
+        let sep_x = area.x + tree_width;
+        if sep_x < area.x + area.width {
+            for y in area.y..area.y + area.height {
+                buf.set_string(
+                    sep_x,
+                    y,
+                    "│",
+                    Style::default().fg(theme::BG_DARK).bg(theme::BG),
+                );
+            }
+        }
 
-        let tree_width = self.tree_width_pct(area.width);
+        // --- Sidebar Header (Row 0: "Content" + "+ New" chip) ---
+        let title_fg = if tree_muted {
+            theme::FG_MUTED
+        } else {
+            theme::FG
+        };
+        buf.set_string(
+            area.x + 1,
+            area.y,
+            "Content",
+            Style::default()
+                .fg(title_fg)
+                .bg(theme::PANEL)
+                .add_modifier(Modifier::BOLD),
+        );
+        let new_chip = Chip::new("+ New").variant(ButtonVariant::Default);
+        let nw = new_chip.width();
+        if tree_width > nw + 10 {
+            let nx = area.x + tree_width.saturating_sub(nw + 1);
+            let hovered = mouse_pos.is_some_and(|(c, r)| r == area.y && c >= nx && c < nx + nw);
+            self.sidebar_new_rect = Some(new_chip.active(hovered).render(buf, nx, area.y));
+        }
+
+        // --- Sidebar Persistent Search Bar (Row 1) ---
+        let search_y = area.y + 1;
+        let search_rect = Rect::new(area.x + 1, search_y, tree_width.saturating_sub(2), 1);
+        for x in search_rect.x..search_rect.x + search_rect.width {
+            if let Some(cell) = buf.cell_mut((x, search_y)) {
+                cell.set_char(' ');
+                cell.set_bg(theme::BG_DARK);
+            }
+        }
+        let s_text = self.search.as_deref().unwrap_or("");
+        let s_prefix_style = Style::default()
+            .fg(if self.search_focus {
+                theme::PRIMARY
+            } else {
+                theme::FG_MUTED
+            })
+            .bg(theme::BG_DARK)
+            .add_modifier(Modifier::BOLD);
+        buf.set_string(search_rect.x, search_y, " / ", s_prefix_style);
+        let count_txt = format!("{} ", self.total_entity_count());
+        let count_w = count_txt.len() as u16;
+        let max_query_w = search_rect.width.saturating_sub(count_w + 4) as usize;
+        if s_text.is_empty() && !self.search_focus {
+            buf.set_stringn(
+                search_rect.x + 3,
+                search_y,
+                "Filter...",
+                max_query_w,
+                Style::default().fg(theme::FG_FAINT).bg(theme::BG_DARK),
+            );
+        } else {
+            buf.set_stringn(
+                search_rect.x + 3,
+                search_y,
+                s_text,
+                max_query_w,
+                Style::default().fg(theme::FG).bg(theme::BG_DARK),
+            );
+            if self.search_focus {
+                let s_len = s_text.chars().count().min(max_query_w);
+                let cx = search_rect.x + 3 + s_len as u16;
+                if cx < search_rect.x + search_rect.width {
+                    buf.set_string(
+                        cx,
+                        search_y,
+                        "█",
+                        Style::default().fg(theme::PRIMARY).bg(theme::BG_DARK),
+                    );
+                }
+            }
+        }
+        if search_rect.width > count_w + 5 {
+            buf.set_string(
+                search_rect.x + search_rect.width.saturating_sub(count_w),
+                search_y,
+                &count_txt,
+                Style::default().fg(theme::FG_FAINT).bg(theme::BG_DARK),
+            );
+        }
+        self.sidebar_search_rect = Some(search_rect);
+
+        // Subtle divider under search bar
+        let tree_rule_y = area.y + 2;
+        buf.set_string(
+            area.x,
+            tree_rule_y,
+            "─".repeat(tree_width as usize),
+            Style::default().fg(theme::BG_DARK).bg(theme::PANEL),
+        );
+
+        // Reserve bottom footer strip in sidebar when height allows
+        let show_footer = area.height >= 9;
+        let footer_h = if show_footer { 2u16 } else { 0u16 };
+        let tree_y = area.y + 3;
+        let tree_h = area.height.saturating_sub(3 + footer_h);
 
         self.tree.hovered = mouse_pos.and_then(|(col, row)| {
-            if row >= content_y
-                && row < content_y + content_h
-                && col >= area.x
-                && col < area.x + tree_width
+            if row >= tree_y && row < tree_y + tree_h && col >= area.x && col < area.x + tree_width
             {
-                let line = (row - content_y) as usize;
+                let line = (row - tree_y) as usize;
                 let idx = line + self.tree.scroll.offset;
                 (idx < self.tree.flatten().len()).then_some(idx)
             } else {
@@ -233,71 +310,9 @@ impl EntitiesScreen {
             }
         });
 
-        if self.search_focus {
-            let search_text = format!(" / {}", self.search.as_deref().unwrap_or(""));
-            buf.set_string(
-                area.x,
-                area.y,
-                &search_text,
-                Style::default().fg(theme::PRIMARY).bg(theme::PANEL),
-            );
-            let s_len = self
-                .search
-                .as_deref()
-                .map(|s| s.chars().count())
-                .unwrap_or(0);
-            let cursor_x = area.x + 3 + s_len as u16;
-            if cursor_x < area.x + area.width {
-                buf.set_string(
-                    cursor_x,
-                    area.y,
-                    "\u{2588}",
-                    Style::default().fg(theme::PRIMARY).bg(theme::PANEL),
-                );
-            }
-        } else {
-            let title_fg = if tree_muted {
-                theme::FG_MUTED
-            } else {
-                theme::FG
-            };
-            buf.set_string(
-                area.x,
-                area.y,
-                " Entities ",
-                Style::default().fg(title_fg).bg(theme::PANEL),
-            );
-            // Sync badge + Sync (Ctrl+R) chip, right-aligned in the header row (online only)
-            if self.is_online() && area.width >= 32 {
-                let chip = Chip::new("Sync (Ctrl+R)").variant(theme::ButtonVariant::Default);
-                let chip_w = chip.width();
-                let right = area.x + area.width;
-                let chip_x = right.saturating_sub(chip_w);
-                let is_hovered = mouse_pos
-                    .is_some_and(|(c, r)| r == area.y && c >= chip_x && c < chip_x + chip_w);
-                chip.active(is_hovered).render(buf, chip_x, area.y);
-                let (badge_txt, badge_color) = self.sync_badge_text();
-                if !badge_txt.is_empty() {
-                    let badge_w = badge_txt.chars().count() as u16;
-                    let badge_x = chip_x.saturating_sub(badge_w);
-                    buf.set_string(
-                        badge_x,
-                        area.y,
-                        &badge_txt,
-                        Style::default().fg(badge_color).bg(theme::PANEL),
-                    );
-                }
-            }
-        }
-
-        let tree_width = self.tree_width_pct(area.width);
-
-        let detail_x = area.x + tree_width + 1;
-
         self.tree.muted = tree_muted;
-        let tree_area = Rect::new(area.x, content_y, tree_width, content_h);
-        let content_lines = tree_area.height as usize;
-        self.tree.update_scroll(content_lines);
+        let tree_area = Rect::new(area.x, tree_y, tree_width.saturating_sub(1), tree_h);
+        self.tree.update_scroll(tree_h as usize);
         self.scrollbar = ScrollState {
             offset: self.tree.scroll.offset,
             visible_lines: self.tree.scroll.visible_lines,
@@ -305,74 +320,154 @@ impl EntitiesScreen {
         };
         self.tree.render(tree_area, buf);
 
-        let tree_scroll_area = Rect::new(
-            tree_area.x + tree_area.width.saturating_sub(1),
-            content_y,
-            1,
-            content_h,
-        );
+        let tree_scroll_area = Rect::new(area.x + tree_width.saturating_sub(1), tree_y, 1, tree_h);
         self.scrollbar.render(tree_scroll_area, buf);
 
-        // Detail side: fill with Black, render " Detail " title
-        let detail_area = Rect::new(
-            detail_x,
-            content_y,
-            area.width.saturating_sub(tree_width).saturating_sub(1),
-            content_h,
-        );
-        for y in detail_area.y..detail_area.y + detail_area.height {
-            for x in detail_area.x..detail_area.x + detail_area.width {
-                if let Some(cell) = buf.cell_mut((x, y)) {
-                    cell.set_bg(theme::BG);
+        // Sidebar footer strip: unsaved count + Sync (Ctrl+R) in online mode
+        if show_footer {
+            let fy = area.y + area.height - 1;
+            buf.set_string(
+                area.x,
+                fy - 1,
+                "─".repeat(tree_width as usize),
+                Style::default().fg(theme::BG_DARK).bg(theme::PANEL),
+            );
+            let unsaved_n = self.unsaved.len();
+            let unsaved_txt = if unsaved_n > 0 {
+                format!("● {unsaved_n} unsaved")
+            } else {
+                "✓ clean".to_string()
+            };
+            let unsaved_fg = if unsaved_n > 0 {
+                theme::WARNING
+            } else {
+                theme::FG_MUTED
+            };
+            buf.set_stringn(
+                area.x + 1,
+                fy,
+                &unsaved_txt,
+                tree_width.saturating_sub(2) as usize,
+                Style::default().fg(unsaved_fg).bg(theme::PANEL),
+            );
+            if self.is_online() && tree_width >= 20 {
+                let chip = Chip::new("Sync").variant(ButtonVariant::Default);
+                let cw = chip.width();
+                let cx = area.x + tree_width.saturating_sub(cw + 1);
+                let hovered = mouse_pos.is_some_and(|(c, r)| r == fy && c >= cx && c < cx + cw);
+                self.sidebar_sync_rect = Some(chip.active(hovered).render(buf, cx, fy));
+                let (badge_txt, badge_color) = self.sync_badge_text();
+                if !badge_txt.is_empty() && cx > area.x + 12 {
+                    let bw = badge_txt.chars().count() as u16;
+                    if cx >= area.x + bw + 2 {
+                        buf.set_stringn(
+                            cx - bw,
+                            fy,
+                            &badge_txt,
+                            bw as usize,
+                            Style::default().fg(badge_color).bg(theme::PANEL),
+                        );
+                    }
                 }
             }
         }
-        let detail_title_fg = if detail_muted {
-            theme::FG_MUTED
-        } else {
-            theme::FG
-        };
-        buf.set_string(
+
+        // --- Right Pane: Entity Editor OR Collection Dashboard ---
+        let detail_x = area.x + tree_width + 1;
+        let detail_w = area.width.saturating_sub(tree_width + 1);
+        let detail_area = Rect::new(detail_x, area.y, detail_w, area.height);
+        if detail_w < 6 || area.height < 3 {
+            return;
+        }
+
+        let body_h = detail_area.height.saturating_sub(1);
+        let body_area = Rect::new(detail_area.x, detail_area.y, detail_area.width, body_h);
+        let hint_rect = Rect::new(
             detail_area.x,
-            detail_area.y - 1,
-            " Detail ",
-            Style::default().fg(detail_title_fg).bg(theme::BG),
+            detail_area.y + detail_area.height - 1,
+            detail_area.width,
+            1,
         );
 
-        if let Some(ref mut detail) = self.detail {
-            detail.muted = detail_muted;
-            if detail_area.width >= 4 && detail_area.height >= 4 {
-                let inner_h = detail_area.height.saturating_sub(1);
-                let render_area =
-                    Rect::new(detail_area.x, detail_area.y, detail_area.width, inner_h);
-                detail.render_body(render_area, buf, mouse_pos);
+        let collection_target = self.selected_collection_target();
+        let showing_collection =
+            (self.show_collection || self.detail.is_none()) && collection_target.is_some();
 
-                let hint_rect = Rect::new(
-                    detail_area.x,
-                    detail_area.y + detail_area.height - 1,
-                    detail_area.width,
-                    1,
-                );
-                HintBar::new(&[
-                    ("↑/↓", "Navigate"),
-                    ("Space", "Toggle"),
+        if showing_collection && let Some(ref target) = collection_target {
+            self.render_collection_dashboard(body_area, buf, target, mouse_pos, !detail_muted);
+            HintBar::new(&[
+                ("Ctrl+N", "New"),
+                ("m", "Map"),
+                ("↑/↓", "Sidebar"),
+                ("Enter", "Open Unsaved"),
+                ("/", "Search"),
+            ])
+            .render(buf, hint_rect);
+        } else if let Some(ref mut detail) = self.detail {
+            detail.muted = detail_muted;
+            detail.render_body(body_area, buf, mouse_pos);
+
+            // Context-aware HintBar reflecting exact active mode
+            let hints: &[(&str, &str)] = if detail.view_mode
+                == crate::screens::entity_inspector::raw_editor::ViewMode::RawToml
+            {
+                &[
+                    ("Alt+Z", "Wrap"),
+                    ("Ctrl+Z/Y", "Undo/Redo"),
+                    ("Ctrl+S", "Save"),
+                    ("Ctrl+E", "Editor"),
+                ]
+            } else if detail.is_inline_typing() {
+                &[
+                    ("Tab", "Next Field"),
+                    ("Shift+Tab", "Prev"),
+                    ("Enter", "Commit"),
+                    ("Esc", "Cancel"),
+                ]
+            } else if detail.is_collection_focused() {
+                &[
+                    ("a/+", "Add"),
                     ("Enter", "Edit"),
+                    ("-/Del", "Remove"),
+                    ("Alt+↑/↓", "Move"),
+                    ("[/]", "Tab"),
+                    ("Tab", "Sidebar"),
+                ]
+            } else {
+                &[
+                    ("↑↓←→", "Move"),
+                    ("Enter", "Edit"),
+                    ("Space", "Toggle"),
+                    ("[/]", "Section"),
+                    ("v", "Preview"),
                     ("o", "Empty"),
-                    ("/", "Filter"),
-                    ("Tab", "Tree"),
                     ("Ctrl+E", "Raw"),
-                ])
-                .render(buf, hint_rect);
-            } else if detail_area.width >= 4 && detail_area.height >= 2 {
-                detail.render_body(detail_area, buf, mouse_pos);
-            }
+                    ("Tab", "Sidebar"),
+                ]
+            };
+            HintBar::new(hints).render(buf, hint_rect);
+        } else {
+            buf.set_stringn(
+                body_area.x + 2,
+                body_area.y + 2,
+                "Select an entity or category in the Content sidebar to begin.",
+                body_area.width.saturating_sub(4) as usize,
+                Style::default().fg(theme::FG_MUTED),
+            );
+            HintBar::new(&[
+                ("↑/↓", "Navigate"),
+                ("Enter", "Open"),
+                ("/", "Filter"),
+                ("Ctrl+N", "New"),
+            ])
+            .render(buf, hint_rect);
         }
 
         if let Some(ref menu) = self.context_menu {
             ratatui::widgets::Widget::render(menu, area, buf);
         }
 
-        // Full-viewport overlays render LAST over the dimmed live Tree + Detail canvas
+        // Full-viewport overlays render LAST over the dimmed live canvas
         if let Some(ref mut detail) = self.detail
             && detail.modal_overlay_active()
         {

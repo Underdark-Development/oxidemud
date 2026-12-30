@@ -2,7 +2,7 @@ use ratatui::{
     buffer::Buffer,
     layout::Rect,
     style::{Color, Modifier, Style},
-    text::{Line, Span},
+    text::Span,
 };
 use unicode_width::UnicodeWidthChar;
 
@@ -37,11 +37,25 @@ pub struct RawEditorError {
     pub is_syntax: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct VisualLine {
+    logical_line: usize,
+    start_char: usize,
+    end_char: usize,
+    is_continuation: bool,
+}
+
 pub struct RawTomlEditor {
     pub lines: Vec<String>,
     pub cursor_line: usize,
     pub cursor_col: usize,
     pub scroll: usize,
+    pub scroll_x: usize,
+    pub soft_wrap: bool,
+    follow_cursor: bool,
+    last_editor_width: usize,
+    last_visible_lines: usize,
+    wrap_toggle_rect: Option<Rect>,
     pub error: Option<RawEditorError>,
     pub dirty: bool,
     pub clean_content: String,
@@ -68,6 +82,12 @@ impl RawTomlEditor {
             cursor_line: 0,
             cursor_col: 0,
             scroll: 0,
+            scroll_x: 0,
+            soft_wrap: true,
+            follow_cursor: true,
+            last_editor_width: 80,
+            last_visible_lines: 20,
+            wrap_toggle_rect: None,
             error: None,
             dirty: false,
             clean_content: String::new(),
@@ -145,33 +165,143 @@ impl RawTomlEditor {
             .unwrap_or(self.lines[line].len())
     }
 
-    /// Terminal display cells consumed by the first `char_idx` chars of a line.
-    fn display_col(&self, line: usize, char_idx: usize) -> usize {
+    fn gutter_width(&self) -> usize {
+        GUTTER_WIDTH.max(self.lines.len().to_string().len() + 1)
+    }
+
+    fn compute_visual_lines(&self, editor_width: usize) -> Vec<VisualLine> {
+        let mut out = Vec::new();
+        if !self.soft_wrap || editor_width < 4 {
+            for (i, line) in self.lines.iter().enumerate() {
+                out.push(VisualLine {
+                    logical_line: i,
+                    start_char: 0,
+                    end_char: line.chars().count(),
+                    is_continuation: false,
+                });
+            }
+            return out;
+        }
+
+        for (line_idx, line) in self.lines.iter().enumerate() {
+            let chars: Vec<char> = line.chars().collect();
+            if chars.is_empty() {
+                out.push(VisualLine {
+                    logical_line: line_idx,
+                    start_char: 0,
+                    end_char: 0,
+                    is_continuation: false,
+                });
+                continue;
+            }
+
+            let mut start = 0usize;
+            let mut is_cont = false;
+            while start < chars.len() {
+                let mut width = 0usize;
+                let mut last_space: Option<usize> = None;
+                let mut idx = start;
+                while idx < chars.len() {
+                    let cw = chars[idx].width().unwrap_or(0);
+                    if width > 0 && width + cw > editor_width {
+                        break;
+                    }
+                    if chars[idx].is_whitespace() {
+                        last_space = Some(idx);
+                    }
+                    width += cw;
+                    idx += 1;
+                }
+
+                let end = if idx >= chars.len() {
+                    chars.len()
+                } else if let Some(sp) = last_space.filter(|&s| s > start) {
+                    sp + 1
+                } else {
+                    idx.max(start + 1)
+                };
+
+                out.push(VisualLine {
+                    logical_line: line_idx,
+                    start_char: start,
+                    end_char: end,
+                    is_continuation: is_cont,
+                });
+                start = end;
+                is_cont = true;
+            }
+        }
+        out
+    }
+
+    fn cursor_visual_pos(&self, visual_lines: &[VisualLine]) -> (usize, usize) {
+        let mut fallback = (0usize, 0usize);
+        for (vi, vl) in visual_lines.iter().enumerate() {
+            if vl.logical_line != self.cursor_line {
+                continue;
+            }
+            let is_last_chunk = visual_lines
+                .get(vi + 1)
+                .is_none_or(|next| next.logical_line != self.cursor_line);
+            if self.cursor_col >= vl.start_char && (self.cursor_col < vl.end_char || is_last_chunk)
+            {
+                let rel_col =
+                    self.display_col_range(vl.logical_line, vl.start_char, self.cursor_col);
+                return (vi, rel_col);
+            }
+            fallback = (
+                vi,
+                self.display_col_range(
+                    vl.logical_line,
+                    vl.start_char,
+                    self.cursor_col.min(vl.end_char),
+                ),
+            );
+        }
+        fallback
+    }
+
+    fn display_col_range(&self, line: usize, start_char: usize, end_char: usize) -> usize {
+        if end_char <= start_char {
+            return 0;
+        }
         self.lines[line]
             .chars()
-            .take(char_idx)
+            .skip(start_char)
+            .take(end_char - start_char)
             .map(|c| c.width().unwrap_or(0))
             .sum()
     }
 
-    /// Nearest char-index boundary for a terminal column click position.
-    ///
-    /// Clicks never land mid-char; the column maps to the char that starts at
-    /// or just after that display cell.
-    fn char_index_at_display_col(&self, line: usize, col: usize) -> usize {
+    fn char_index_in_slice(
+        &self,
+        line: usize,
+        start_char: usize,
+        end_char: usize,
+        rel_col: usize,
+    ) -> usize {
         let mut width = 0usize;
-        for (i, c) in self.lines[line].chars().enumerate() {
+        for (offset, c) in self.lines[line]
+            .chars()
+            .skip(start_char)
+            .take(end_char.saturating_sub(start_char))
+            .enumerate()
+        {
             let w = c.width().unwrap_or(0);
-            if col < width + w {
-                return i;
+            if rel_col < width + w {
+                return start_char + offset;
             }
             width += w;
         }
-        self.char_len(line)
+        end_char
     }
 
-    fn gutter_width(&self) -> usize {
-        GUTTER_WIDTH.max(self.lines.len().to_string().len() + 1)
+    pub fn toggle_soft_wrap(&mut self) {
+        self.soft_wrap = !self.soft_wrap;
+        self.scroll_x = 0;
+        self.scroll = 0;
+        self.follow_cursor = true;
+        self.ensure_cursor_visible();
     }
 
     pub fn push_undo(&mut self) {
@@ -322,6 +452,13 @@ impl RawTomlEditor {
 
         let mods = key.modifiers;
 
+        if mods.contains(KeyModifiers::ALT)
+            && matches!(key.code, KeyCode::Char('z') | KeyCode::Char('Z'))
+        {
+            self.toggle_soft_wrap();
+            return true;
+        }
+
         if mods.contains(KeyModifiers::CONTROL) || mods.contains(KeyModifiers::SUPER) {
             match key.code {
                 KeyCode::Char('z') | KeyCode::Char('Z') | KeyCode::Char('\u{1a}') => {
@@ -359,7 +496,32 @@ impl RawTomlEditor {
 
         match key.code {
             KeyCode::Up => {
-                if self.cursor_line > 0 {
+                if self.soft_wrap && self.last_editor_width >= 4 {
+                    let vlines = self.compute_visual_lines(self.last_editor_width);
+                    let (vrow, vcol) = self.cursor_visual_pos(&vlines);
+                    if vrow > 0 {
+                        let target_vrow = vrow - 1;
+                        let target = vlines[target_vrow];
+                        let is_last_chunk = vlines
+                            .get(target_vrow + 1)
+                            .is_none_or(|n| n.logical_line != target.logical_line);
+                        let mut col = self.char_index_in_slice(
+                            target.logical_line,
+                            target.start_char,
+                            target.end_char,
+                            vcol,
+                        );
+                        if !is_last_chunk
+                            && col >= target.end_char
+                            && target.end_char > target.start_char
+                        {
+                            col = target.end_char - 1;
+                        }
+                        self.cursor_line = target.logical_line;
+                        self.cursor_col = col;
+                        self.ensure_cursor_visible();
+                    }
+                } else if self.cursor_line > 0 {
                     self.cursor_line -= 1;
                     self.clamp_cursor_col();
                     self.ensure_cursor_visible();
@@ -367,7 +529,32 @@ impl RawTomlEditor {
                 true
             }
             KeyCode::Down => {
-                if self.cursor_line + 1 < self.lines.len() {
+                if self.soft_wrap && self.last_editor_width >= 4 {
+                    let vlines = self.compute_visual_lines(self.last_editor_width);
+                    let (vrow, vcol) = self.cursor_visual_pos(&vlines);
+                    if vrow + 1 < vlines.len() {
+                        let target_vrow = vrow + 1;
+                        let target = vlines[target_vrow];
+                        let is_last_chunk = vlines
+                            .get(target_vrow + 1)
+                            .is_none_or(|n| n.logical_line != target.logical_line);
+                        let mut col = self.char_index_in_slice(
+                            target.logical_line,
+                            target.start_char,
+                            target.end_char,
+                            vcol,
+                        );
+                        if !is_last_chunk
+                            && col >= target.end_char
+                            && target.end_char > target.start_char
+                        {
+                            col = target.end_char - 1;
+                        }
+                        self.cursor_line = target.logical_line;
+                        self.cursor_col = col;
+                        self.ensure_cursor_visible();
+                    }
+                } else if self.cursor_line + 1 < self.lines.len() {
                     self.cursor_line += 1;
                     self.clamp_cursor_col();
                     self.ensure_cursor_visible();
@@ -487,8 +674,24 @@ impl RawTomlEditor {
     }
 
     fn ensure_cursor_visible(&mut self) {
-        if self.cursor_line < self.scroll {
-            self.scroll = self.cursor_line;
+        self.follow_cursor = true;
+        let ew = self.last_editor_width.max(4);
+        let vis = self.last_visible_lines.max(1);
+        let vlines = self.compute_visual_lines(ew);
+        let (vrow, vcol) = self.cursor_visual_pos(&vlines);
+        if vrow < self.scroll {
+            self.scroll = vrow;
+        } else if vrow >= self.scroll + vis {
+            self.scroll = vrow.saturating_sub(vis - 1);
+        }
+        if !self.soft_wrap {
+            if vcol < self.scroll_x {
+                self.scroll_x = vcol;
+            } else if vcol >= self.scroll_x + ew {
+                self.scroll_x = vcol.saturating_sub(ew - 1);
+            }
+        } else {
+            self.scroll_x = 0;
         }
     }
 
@@ -508,15 +711,34 @@ impl RawTomlEditor {
         }
 
         let gw = self.gutter_width();
+        let editor_width = (area.width as usize).saturating_sub(gw + 1).max(1);
+        self.last_editor_width = editor_width;
+        let vlines = self.compute_visual_lines(editor_width);
+
         match mouse.kind {
             MouseEventKind::Down(MouseButton::Left) => {
+                if let Some(wr) = self.wrap_toggle_rect
+                    && mouse.column >= wr.x
+                    && mouse.column < wr.x + wr.width
+                    && mouse.row == wr.y
+                {
+                    self.toggle_soft_wrap();
+                    return true;
+                }
                 let rel_row = (mouse.row as usize).saturating_sub(area.y as usize);
-                let target_line = self.scroll + rel_row;
-                if target_line < self.lines.len() {
-                    self.cursor_line = target_line;
+                let vrow = self.scroll + rel_row;
+                if let Some(vl) = vlines.get(vrow).copied() {
+                    self.cursor_line = vl.logical_line;
                     let text_start_x = area.x as usize + gw + 1;
-                    let rel_col = (mouse.column as usize).saturating_sub(text_start_x);
-                    self.cursor_col = self.char_index_at_display_col(self.cursor_line, rel_col);
+                    let rel_col = (mouse.column as usize)
+                        .saturating_sub(text_start_x)
+                        .saturating_add(if self.soft_wrap { 0 } else { self.scroll_x });
+                    self.cursor_col = self.char_index_in_slice(
+                        vl.logical_line,
+                        vl.start_char,
+                        vl.end_char,
+                        rel_col,
+                    );
                     self.selection_start = Some((self.cursor_line, self.cursor_col));
                     self.selection_end = Some((self.cursor_line, self.cursor_col));
                     self.is_selecting = true;
@@ -525,15 +747,22 @@ impl RawTomlEditor {
                 true
             }
             MouseEventKind::Drag(MouseButton::Left) => {
-                if self.is_selecting {
+                if self.is_selecting && !vlines.is_empty() {
                     let rel_row = (mouse.row as usize).saturating_sub(area.y as usize);
-                    let target_line =
-                        (self.scroll + rel_row).min(self.lines.len().saturating_sub(1));
+                    let vrow = (self.scroll + rel_row).min(vlines.len().saturating_sub(1));
+                    let vl = vlines[vrow];
                     let text_start_x = area.x as usize + gw + 1;
-                    let rel_col = (mouse.column as usize).saturating_sub(text_start_x);
-                    let target_col = self.char_index_at_display_col(target_line, rel_col);
-                    self.selection_end = Some((target_line, target_col));
-                    self.cursor_line = target_line;
+                    let rel_col = (mouse.column as usize)
+                        .saturating_sub(text_start_x)
+                        .saturating_add(if self.soft_wrap { 0 } else { self.scroll_x });
+                    let target_col = self.char_index_in_slice(
+                        vl.logical_line,
+                        vl.start_char,
+                        vl.end_char,
+                        rel_col,
+                    );
+                    self.selection_end = Some((vl.logical_line, target_col));
+                    self.cursor_line = vl.logical_line;
                     self.cursor_col = target_col;
                 }
                 true
@@ -543,13 +772,14 @@ impl RawTomlEditor {
                 true
             }
             MouseEventKind::ScrollUp => {
+                self.follow_cursor = false;
                 self.scroll = self.scroll.saturating_sub(3);
                 true
             }
             MouseEventKind::ScrollDown => {
-                if self.scroll + 3 < self.lines.len() {
-                    self.scroll += 3;
-                }
+                self.follow_cursor = false;
+                let max_scroll = vlines.len().saturating_sub(self.last_visible_lines.max(1));
+                self.scroll = (self.scroll + 3).min(max_scroll);
                 true
             }
             _ => false,
@@ -606,110 +836,185 @@ impl RawTomlEditor {
     }
 
     pub fn render(&mut self, area: Rect, buf: &mut Buffer, is_focused: bool) {
+        self.wrap_toggle_rect = None;
         if area.width < 5 || area.height < 2 {
             return;
         }
 
         let gw = self.gutter_width();
         let num_width: u16 = gw as u16;
-        let editor_width = area.width.saturating_sub(num_width + 1);
-
+        let editor_width = (area.width.saturating_sub(num_width + 1) as usize).max(1);
         let visible_lines = (area.height as usize).saturating_sub(1); // reserve 1 row for status line
-        if self.cursor_line >= self.scroll + visible_lines {
-            self.scroll = self.cursor_line.saturating_sub(visible_lines - 1);
+        self.last_editor_width = editor_width;
+        self.last_visible_lines = visible_lines;
+
+        let visual_lines = self.compute_visual_lines(editor_width);
+        let (cursor_vrow, cursor_vcol) = self.cursor_visual_pos(&visual_lines);
+        if self.follow_cursor {
+            if cursor_vrow < self.scroll {
+                self.scroll = cursor_vrow;
+            } else if visible_lines > 0 && cursor_vrow >= self.scroll + visible_lines {
+                self.scroll = cursor_vrow.saturating_sub(visible_lines - 1);
+            }
+            if !self.soft_wrap {
+                if cursor_vcol < self.scroll_x {
+                    self.scroll_x = cursor_vcol;
+                } else if cursor_vcol >= self.scroll_x + editor_width {
+                    self.scroll_x = cursor_vcol.saturating_sub(editor_width - 1);
+                }
+            } else {
+                self.scroll_x = 0;
+            }
+        }
+        let max_scroll = visual_lines.len().saturating_sub(visible_lines.max(1));
+        if self.scroll > max_scroll {
+            self.scroll = max_scroll;
         }
 
+        // Precompute multi-line string highlighting per logical line.
+        let mut line_styles: Vec<Vec<Style>> = Vec::with_capacity(self.lines.len());
+        let mut in_multiline: Option<&'static str> = None;
+        for line_text in &self.lines {
+            let styles = match self.mode {
+                Mode::Toml => {
+                    let (s, next_state) = highlight_toml_line_styles(line_text, in_multiline);
+                    in_multiline = next_state;
+                    s
+                }
+                Mode::Text => vec![Style::default().fg(Color::White); line_text.chars().count()],
+            };
+            line_styles.push(styles);
+        }
+
+        let sel_range = self.get_selection_range();
+        let x_start = area.x + num_width + 1;
+        let digit_w = gw.saturating_sub(1);
+
         for r in 0..visible_lines {
-            let line_idx = self.scroll + r;
+            let v_idx = self.scroll + r;
             let y = area.y + r as u16;
-
-            if line_idx >= self.lines.len() {
+            let Some(vl) = visual_lines.get(v_idx).copied() else {
                 break;
-            }
-
+            };
+            let line_idx = vl.logical_line;
             let is_cur_line = line_idx == self.cursor_line;
             let line_text = &self.lines[line_idx];
 
-            // Render line number gutter
-            let digit_w = gw.saturating_sub(1);
-            let num_str = format!("{:>digit_w$} │", line_idx + 1);
+            // Render line number gutter (continuation rows show a subtle `·`)
+            let num_str = if vl.is_continuation {
+                format!("{:>digit_w$} │", "·")
+            } else {
+                format!("{:>digit_w$} │", line_idx + 1)
+            };
             let num_style = if is_cur_line {
                 Style::default()
                     .fg(theme::WARNING)
                     .add_modifier(Modifier::BOLD)
+            } else if vl.is_continuation {
+                Style::default().fg(theme::BORDER)
             } else {
                 Style::default().fg(theme::FG_FAINT)
             };
             buf.set_string(area.x, y, &num_str, num_style);
 
-            // Render syntax highlighted content
-            let x_start = area.x + num_width + 1;
-            let mut spans = match self.mode {
-                Mode::Toml => highlight_toml_line(line_text),
-                Mode::Text => vec![Span::raw(line_text.clone())],
-            };
+            let line_err = self.error.as_ref().filter(|e| e.line == line_idx);
+            let char_styles = line_styles.get(line_idx);
+            let slice_chars: Vec<char> = line_text
+                .chars()
+                .skip(vl.start_char)
+                .take(vl.end_char.saturating_sub(vl.start_char))
+                .collect();
 
-            // Check if error is on this line
-            let mut line_error = None;
-            if let Some(ref err) = self.error
-                && err.line == line_idx
-            {
-                line_error = Some(err.clone());
-            }
-
-            if let Some(err) = line_error {
-                let err_style = if err.is_syntax {
-                    Style::default()
-                        .fg(theme::DANGER)
-                        .add_modifier(Modifier::UNDERLINED | Modifier::BOLD)
+            let mut disp_x = 0usize;
+            for (offset, ch) in slice_chars.iter().enumerate() {
+                let cw = ch.width().unwrap_or(1).max(1);
+                let char_idx = vl.start_char + offset;
+                let draw_col = if self.soft_wrap {
+                    disp_x
+                } else if disp_x >= self.scroll_x {
+                    disp_x - self.scroll_x
                 } else {
-                    Style::default()
-                        .fg(theme::WARNING)
-                        .add_modifier(Modifier::UNDERLINED | Modifier::BOLD)
+                    disp_x += cw;
+                    continue;
                 };
-
-                // Underline the offending column / word or entire line if column is 0
-                for span in spans.iter_mut() {
-                    span.style = span.style.patch(err_style);
+                if draw_col >= editor_width {
+                    break;
                 }
-
-                let badge_style = if err.is_syntax {
-                    Style::default().fg(theme::FG).bg(theme::DANGER)
-                } else {
-                    Style::default().fg(theme::BG).bg(theme::WARNING)
-                };
-
-                spans.push(Span::styled(format!("  [ {} ]", err.message), badge_style));
-            }
-
-            let line = Line::from(spans);
-            buf.set_line(x_start, y, &line, editor_width);
-
-            // Render selection highlight overlay
-            if let Some((s_pos, e_pos)) = self.get_selection_range()
-                && line_idx >= s_pos.0
-                && line_idx <= e_pos.0
-            {
-                let s_col = if line_idx == s_pos.0 { s_pos.1 } else { 0 };
-                let e_col = if line_idx == e_pos.0 {
-                    e_pos.1
-                } else {
-                    self.char_len(line_idx)
-                };
-                for col in s_col..e_col {
-                    let sel_x = x_start + self.display_col(line_idx, col) as u16;
-                    if sel_x < area.x + area.width
-                        && let Some(cell) = buf.cell_mut((sel_x, y))
-                    {
-                        cell.set_bg(theme::FG_FAINT);
-                        cell.set_fg(theme::FG);
+                let sx = x_start + draw_col as u16;
+                if sx >= area.x + area.width {
+                    break;
+                }
+                let mut style = char_styles
+                    .and_then(|v| v.get(char_idx).copied())
+                    .unwrap_or_else(|| Style::default().fg(Color::White));
+                if let Some(err) = line_err {
+                    let err_style = if err.is_syntax {
+                        Style::default()
+                            .fg(theme::DANGER)
+                            .add_modifier(Modifier::UNDERLINED | Modifier::BOLD)
+                    } else {
+                        Style::default()
+                            .fg(theme::WARNING)
+                            .add_modifier(Modifier::UNDERLINED | Modifier::BOLD)
+                    };
+                    style = style.patch(err_style);
+                }
+                if let Some((s_pos, e_pos)) = sel_range
+                    && line_idx >= s_pos.0
+                    && line_idx <= e_pos.0
+                {
+                    let s_col = if line_idx == s_pos.0 { s_pos.1 } else { 0 };
+                    let e_col = if line_idx == e_pos.0 {
+                        e_pos.1
+                    } else {
+                        self.char_len(line_idx)
+                    };
+                    if char_idx >= s_col && char_idx < e_col {
+                        style = style.bg(theme::FG_FAINT).fg(theme::FG);
                     }
                 }
+                if let Some(cell) = buf.cell_mut((sx, y)) {
+                    cell.set_char(*ch);
+                    cell.set_style(style);
+                }
+                disp_x += cw;
             }
 
-            // Render text cursor if focused
-            if is_focused && is_cur_line {
-                let cursor_x = x_start + self.display_col(self.cursor_line, self.cursor_col) as u16;
+            // Render inline error badge at the end of the last visual chunk of an error line.
+            let is_last_chunk = visual_lines
+                .get(v_idx + 1)
+                .is_none_or(|next| next.logical_line != line_idx);
+            if let Some(err) = line_err
+                && is_last_chunk
+            {
+                let badge_x = x_start
+                    + (disp_x.saturating_sub(if self.soft_wrap { 0 } else { self.scroll_x }))
+                        as u16
+                    + 2;
+                if badge_x + 4 < area.x + area.width {
+                    let badge_style = if err.is_syntax {
+                        Style::default().fg(theme::FG).bg(theme::DANGER)
+                    } else {
+                        Style::default().fg(theme::BG).bg(theme::WARNING)
+                    };
+                    buf.set_stringn(
+                        badge_x,
+                        y,
+                        format!(" {} ", err.message),
+                        (area.x + area.width).saturating_sub(badge_x) as usize,
+                        badge_style,
+                    );
+                }
+            }
+
+            // Render text cursor if focused on this visual row
+            if is_focused && v_idx == cursor_vrow {
+                let draw_col = if self.soft_wrap {
+                    cursor_vcol
+                } else {
+                    cursor_vcol.saturating_sub(self.scroll_x)
+                };
+                let cursor_x = x_start + draw_col as u16;
                 if cursor_x < area.x + area.width
                     && let Some(cell) = buf.cell_mut((cursor_x, y))
                 {
@@ -719,8 +1024,23 @@ impl RawTomlEditor {
             }
         }
 
-        // Render editor footer line
+        // Render editor footer line with clickable Wrap toggle
         let footer_y = area.y + area.height - 1;
+        for cx in area.x..area.x + area.width {
+            if let Some(cell) = buf.cell_mut((cx, footer_y)) {
+                cell.set_char(' ');
+                cell.set_bg(if self.error.is_some() {
+                    theme::DANGER
+                } else {
+                    theme::PANEL
+                });
+            }
+        }
+        let wrap_label = if self.soft_wrap {
+            " Wrap: On (Alt+Z) "
+        } else {
+            " Wrap: Off (Alt+Z) "
+        };
         let status_msg = if let Some(ref err) = self.error {
             format!(
                 " Line {}, Col {} | ERR: {} ",
@@ -746,24 +1066,49 @@ impl RawTomlEditor {
         } else {
             Style::default().fg(theme::FG_MUTED).bg(theme::PANEL)
         };
-        buf.set_string(area.x, footer_y, &status_msg, status_style);
+        let wrap_w = wrap_label.len() as u16;
+        buf.set_stringn(
+            area.x,
+            footer_y,
+            &status_msg,
+            area.width.saturating_sub(wrap_w + 1) as usize,
+            status_style,
+        );
+        if area.width > wrap_w + 6 {
+            let wx = area.x + area.width.saturating_sub(wrap_w);
+            let wrap_style = if self.error.is_some() {
+                Style::default()
+                    .fg(theme::FG)
+                    .bg(theme::DANGER)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default()
+                    .fg(theme::PRIMARY)
+                    .bg(theme::SURFACE)
+                    .add_modifier(Modifier::BOLD)
+            };
+            buf.set_string(wx, footer_y, wrap_label, wrap_style);
+            self.wrap_toggle_rect = Some(Rect::new(wx, footer_y, wrap_w, 1));
+        }
 
         // Render TooltipPopup overlay if cursor is on error line
-        if let Some(ref err) = self.error {
-            let vis_line = err.line.saturating_sub(self.scroll);
-            if err.line >= self.scroll && vis_line < visible_lines {
-                let err_y = area.y + vis_line as u16;
-                if self.cursor_line == err.line {
-                    crate::components::TooltipPopup::render(
-                        buf,
-                        area,
-                        area.x + num_width,
-                        err_y,
-                        &err.message,
-                        err.is_syntax,
-                    );
-                }
-            }
+        if let Some(ref err) = self.error
+            && self.cursor_line == err.line
+            && let Some(err_vrow) = visual_lines
+                .iter()
+                .position(|vl| vl.logical_line == err.line)
+            && err_vrow >= self.scroll
+            && err_vrow < self.scroll + visible_lines
+        {
+            let err_y = area.y + (err_vrow - self.scroll) as u16;
+            crate::components::TooltipPopup::render(
+                buf,
+                area,
+                area.x + num_width,
+                err_y,
+                &err.message,
+                err.is_syntax,
+            );
         }
     }
 }
@@ -781,34 +1126,67 @@ fn byte_offset_to_line_col(text: &str, target_offset: usize) -> (usize, usize) {
     (0, 0)
 }
 
-fn highlight_toml_line(line: &str) -> Vec<Span<'static>> {
+fn highlight_toml_line_styles(
+    line: &str,
+    in_multiline: Option<&'static str>,
+) -> (Vec<Style>, Option<&'static str>) {
+    let char_len = line.chars().count();
+    let str_style = Style::default().fg(Color::Green);
+    if let Some(delim) = in_multiline {
+        let next = if line.contains(delim) {
+            None
+        } else {
+            Some(delim)
+        };
+        return (vec![str_style; char_len], next);
+    }
+
     let trimmed = line.trim_start();
     if trimmed.starts_with('#') {
-        return vec![Span::styled(
-            line.to_string(),
-            Style::default().fg(Color::Indexed(242)),
-        )];
+        return (
+            vec![Style::default().fg(Color::Indexed(242)); char_len],
+            None,
+        );
     }
     if trimmed.starts_with('[') && trimmed.ends_with(']') {
-        return vec![Span::styled(
-            line.to_string(),
-            Style::default()
-                .fg(Color::Cyan)
-                .add_modifier(Modifier::BOLD),
-        )];
+        return (
+            vec![
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD);
+                char_len
+            ],
+            None,
+        );
     }
 
     if let Some((key, val)) = line.split_once('=') {
-        vec![
-            Span::styled(key.to_string(), Style::default().fg(Color::Yellow)),
-            Span::styled("=", Style::default().fg(Color::Indexed(245))),
-            highlight_toml_value(val),
-        ]
+        let mut styles = Vec::with_capacity(char_len);
+        let key_style = Style::default().fg(Color::Yellow);
+        let eq_style = Style::default().fg(Color::Indexed(245));
+        styles.extend(std::iter::repeat_n(key_style, key.chars().count()));
+        styles.push(eq_style);
+        let val_span = highlight_toml_value(val);
+        styles.extend(std::iter::repeat_n(val_span.style, val.chars().count()));
+        let v_trim = val.trim();
+        let next_multi = if let Some(rest) = v_trim.strip_prefix("\"\"\"") {
+            if rest.contains("\"\"\"") {
+                None
+            } else {
+                Some("\"\"\"")
+            }
+        } else if let Some(rest) = v_trim.strip_prefix("'''") {
+            if rest.contains("'''") {
+                None
+            } else {
+                Some("'''")
+            }
+        } else {
+            None
+        };
+        (styles, next_multi)
     } else {
-        vec![Span::styled(
-            line.to_string(),
-            Style::default().fg(Color::White),
-        )]
+        (vec![Style::default().fg(Color::White); char_len], None)
     }
 }
 
@@ -966,5 +1344,71 @@ mod tests {
         ed.cursor_col = 3;
         ed.handle_key(key(KeyCode::Right));
         assert_eq!(ed.cursor_col, 4);
+    }
+
+    #[test]
+    fn soft_wrap_splits_long_description_and_alt_z_toggles() {
+        let long =
+            "description = \"The cobblestone square of Riverside Village opens around you.\"";
+        let mut ed = editor_with(long);
+        assert!(ed.soft_wrap);
+        let vlines = ed.compute_visual_lines(28);
+        assert!(vlines.len() >= 3);
+        assert!(!vlines[0].is_continuation);
+        assert!(vlines[1].is_continuation);
+
+        // Rendering shows continuation rows and does not truncate off-screen.
+        let area = Rect::new(0, 0, 34, 6);
+        let mut buf = Buffer::empty(area);
+        ed.render(area, &mut buf, true);
+        let row0: String = (0..34).map(|x| buf[(x, 0)].symbol()).collect();
+        let row1: String = (0..34).map(|x| buf[(x, 1)].symbol()).collect();
+        assert!(row0.contains('1'));
+        assert!(row1.contains('·'));
+
+        // Clicking on wrapped continuation row lands on the right logical line & char.
+        let click = MouseEvent {
+            kind: MouseEventKind::Down(ratatui::crossterm::event::MouseButton::Left),
+            column: 7,
+            row: 1,
+            modifiers: KeyModifiers::empty(),
+        };
+        assert!(ed.handle_mouse(click, area));
+        assert_eq!(ed.cursor_line, 0);
+        assert!(ed.cursor_col >= vlines[1].start_char);
+
+        // Alt+Z toggles wrap off.
+        assert!(ed.handle_key(KeyEvent::new(KeyCode::Char('z'), KeyModifiers::ALT)));
+        assert!(!ed.soft_wrap);
+        assert_eq!(ed.compute_visual_lines(28).len(), 1);
+    }
+
+    #[test]
+    fn soft_wrap_up_key_moves_off_end_of_wrapped_chunk_and_wheel_persists() {
+        let long = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda";
+        let mut ed = editor_with(long);
+        let area = Rect::new(0, 0, 26, 4);
+        let mut buf = Buffer::empty(area);
+        ed.render(area, &mut buf, true);
+        let vlines = ed.compute_visual_lines(ed.last_editor_width);
+        assert!(vlines.len() >= 3);
+
+        // Place cursor on wrapped visual row 2 near right edge and press Up -> must land on row 1.
+        ed.cursor_col = vlines[2].end_char.saturating_sub(1);
+        ed.handle_key(key(KeyCode::Up));
+        let (vrow_after_up, _) = ed.cursor_visual_pos(&vlines);
+        assert_eq!(vrow_after_up, 1);
+
+        // Scroll down with mouse wheel and re-render -> scroll offset must NOT snap back to cursor.
+        let wheel = MouseEvent {
+            kind: MouseEventKind::ScrollDown,
+            column: 10,
+            row: 1,
+            modifiers: KeyModifiers::empty(),
+        };
+        ed.handle_mouse(wheel, area);
+        let scrolled = ed.scroll;
+        ed.render(area, &mut buf, true);
+        assert_eq!(ed.scroll, scrolled);
     }
 }

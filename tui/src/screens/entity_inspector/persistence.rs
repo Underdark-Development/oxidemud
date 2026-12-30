@@ -788,53 +788,46 @@ impl EntityInspectorScreen {
     }
 
     pub fn get_first_script(&self) -> Option<(String, PathBuf)> {
-        for meta in &self.row_metadata {
-            match meta {
-                dynamic_form::RowMeta::ObjectArrayItem {
-                    array_field,
-                    index,
-                    script_val: Some(val),
-                    ..
-                } if !val.is_empty() => {
-                    return Some((
-                        format!("{array_field}[{index}].script"),
-                        self.resolve_script_path(val),
-                    ));
-                }
-                dynamic_form::RowMeta::PrimitiveArray { field, values } => {
-                    for (index, val) in values.iter().enumerate() {
-                        if (dynamic_form::is_script_field_name(field) || val.ends_with(".rhai"))
-                            && !val.is_empty()
-                        {
-                            return Some((
-                                format!("{field}[{index}]"),
-                                self.resolve_script_path(val),
-                            ));
+        for sec in &self.doc.sections {
+            for block in &sec.blocks {
+                match block {
+                    document_model::FormBlock::ObjectCollection(coll) => {
+                        for item in &coll.items {
+                            if let Some(ref val) = item.script_val
+                                && !val.is_empty()
+                            {
+                                return Some((
+                                    format!("{}[{}].script", coll.field, item.index),
+                                    self.resolve_script_path(val),
+                                ));
+                            }
                         }
                     }
+                    document_model::FormBlock::ChipField(cf) => {
+                        for (index, val) in cf.values.iter().enumerate() {
+                            if (dynamic_form::is_script_field_name(&cf.field)
+                                || val.ends_with(".rhai"))
+                                && !val.is_empty()
+                            {
+                                return Some((
+                                    format!("{}[{}]", cf.field, index),
+                                    self.resolve_script_path(val),
+                                ));
+                            }
+                        }
+                    }
+                    document_model::FormBlock::FieldGrid(fields) => {
+                        for f in fields {
+                            if (dynamic_form::is_script_field_name(&f.field)
+                                || f.value.ends_with(".rhai"))
+                                && !f.value.is_empty()
+                            {
+                                return Some((f.field.clone(), self.resolve_script_path(&f.value)));
+                            }
+                        }
+                    }
+                    _ => {}
                 }
-                dynamic_form::RowMeta::Scalar { field, value }
-                    if (dynamic_form::is_script_field_name(field) || value.ends_with(".rhai"))
-                        && !value.is_empty() =>
-                {
-                    return Some((field.clone(), self.resolve_script_path(value)));
-                }
-                _ => {}
-            }
-        }
-        for row in &self.table.rows {
-            let field = row[0].trim();
-            let val = row[1].trim();
-            if (dynamic_form::is_script_field_name(field) || val.ends_with(".rhai"))
-                && !val.is_empty()
-            {
-                return Some((field.to_string(), self.resolve_script_path(val)));
-            }
-        }
-        for row in &self.table.rows {
-            let field = row[0].trim();
-            if dynamic_form::is_script_field_name(field) {
-                return Some((field.to_string(), self.resolve_script_path("")));
             }
         }
         if matches!(

@@ -17,7 +17,6 @@ aggro_range = 8
 aggro_players = true
 aggro_mobs = false
 aggro_race = []
-faction_standing = 0
 trainer_types = []
 languages = ["goblin"]
 skills = []

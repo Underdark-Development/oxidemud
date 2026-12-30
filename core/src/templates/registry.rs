@@ -919,15 +919,47 @@ impl TemplateRegistry {
                 }
             }
 
-            if let Some(ref fac_id) = mob.faction
-                && !self.factions.contains_key(fac_id)
-            {
-                errors.push(ValidationError {
-                    template_type: "mob",
-                    template_id: id.clone(),
-                    field: "faction".into(),
-                    message: format!("references unknown faction: {fac_id}"),
-                });
+            let mut seen_factions = std::collections::HashSet::new();
+            for (idx, entry) in mob.factions.iter().enumerate() {
+                if !self.factions.contains_key(&entry.faction_id) {
+                    errors.push(ValidationError {
+                        template_type: "mob",
+                        template_id: id.clone(),
+                        field: format!("factions[{idx}].faction_id"),
+                        message: format!("references unknown faction: {}", entry.faction_id),
+                    });
+                }
+                if !entry.faction_id.is_empty() && !seen_factions.insert(entry.faction_id.as_str())
+                {
+                    errors.push(ValidationError {
+                        template_type: "mob",
+                        template_id: id.clone(),
+                        field: format!("factions[{idx}].faction_id"),
+                        message: format!("duplicate faction entry: {}", entry.faction_id),
+                    });
+                }
+            }
+
+            for fac_id in &mob.aggro_factions {
+                if !self.factions.contains_key(fac_id) {
+                    errors.push(ValidationError {
+                        template_type: "mob",
+                        template_id: id.clone(),
+                        field: "aggro_factions".into(),
+                        message: format!("references unknown faction: {fac_id}"),
+                    });
+                }
+            }
+
+            for (idx, impact) in mob.kill_faction_impacts.iter().enumerate() {
+                if !self.factions.contains_key(&impact.faction_id) {
+                    errors.push(ValidationError {
+                        template_type: "mob",
+                        template_id: id.clone(),
+                        field: format!("kill_faction_impacts[{idx}].faction_id"),
+                        message: format!("references unknown faction: {}", impact.faction_id),
+                    });
+                }
             }
         }
 
@@ -2838,8 +2870,12 @@ effects = [{ effect_type = "stat", stat = "constitution", amount = 2 }]
             aggro_players: false,
             aggro_mobs: false,
             aggro_race: vec![],
-            faction: None,
-            faction_standing: 0,
+            factions: vec![],
+            aggro_factions: vec![],
+            faction_aggro_threshold: None,
+            kill_impacts_faction: false,
+            kill_faction_propagate: true,
+            kill_faction_impacts: vec![],
             trainer_types: vec![],
             languages: vec![],
             skills: vec![],
@@ -3057,8 +3093,18 @@ effects = [{ effect_type = "stat", stat = "constitution", amount = 2 }]
                 aggro_players: false,
                 aggro_mobs: false,
                 aggro_race: vec![],
-                faction: Some("no_such_faction".into()),
-                faction_standing: 0,
+                factions: vec![MobFactionEntry {
+                    faction_id: "no_such_faction".into(),
+                    standing: 0,
+                }],
+                aggro_factions: vec!["no_such_aggro_faction".into()],
+                faction_aggro_threshold: None,
+                kill_impacts_faction: true,
+                kill_faction_propagate: true,
+                kill_faction_impacts: vec![MobKillFactionImpact {
+                    faction_id: "no_such_impact_faction".into(),
+                    amount: -10,
+                }],
                 trainer_types: vec![],
                 languages: vec![],
                 skills: vec![MobSkillEntry {
@@ -3131,8 +3177,16 @@ effects = [{ effect_type = "stat", stat = "constitution", amount = 2 }]
         assert!(
             errors
                 .iter()
-                .any(|e| e.template_type == "mob" && e.field == "faction")
+                .any(|e| e.template_type == "mob" && e.field == "factions[0].faction_id")
         );
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.template_type == "mob" && e.field == "aggro_factions")
+        );
+        assert!(errors.iter().any(|e| {
+            e.template_type == "mob" && e.field == "kill_faction_impacts[0].faction_id"
+        }));
         assert!(
             errors
                 .iter()

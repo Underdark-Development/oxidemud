@@ -8,8 +8,7 @@ race = "human"
 size = "medium"
 xp_value = 0
 ai_mode = "idle"
-faction = "town_guard"
-faction_standing = 0
+kill_impacts_faction = true
 trainer_types = []
 languages = ["common"]
 shop = "hearth_tavern"
@@ -38,3 +37,7 @@ slot = "torso"
 [[equipment]]
 template_id = "leather_boots"
 slot = "feet"
+
+[[factions]]
+faction_id = "town_guard"
+standing = 0

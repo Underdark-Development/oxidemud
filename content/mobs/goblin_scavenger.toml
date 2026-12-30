@@ -11,7 +11,6 @@ wander_rooms = ["ruined_watchtower", "forest_crossing"]
 aggro_range = 6
 aggro_players = true
 aggro_race = []
-faction_standing = 0
 trainer_types = []
 languages = ["goblin"]
 skills = []

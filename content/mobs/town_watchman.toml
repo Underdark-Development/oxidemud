@@ -21,8 +21,7 @@ patrol_route = [
 aggro_range = 1
 aggro_players = false
 aggro_mobs = false
-faction = "town_guard"
-faction_standing = 0
+kill_impacts_faction = true
 trainer_types = []
 languages = ["common"]
 friendly = false
@@ -66,3 +65,7 @@ slot = "head"
 [[equipment]]
 template_id = "leather_boots"
 slot = "feet"
+
+[[factions]]
+faction_id = "town_guard"
+standing = 0

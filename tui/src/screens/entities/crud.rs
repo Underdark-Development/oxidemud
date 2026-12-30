@@ -553,6 +553,7 @@ impl EntitiesScreen {
     }
 
     pub(super) fn open_detail(&mut self, category: String, template_id: String) {
+        self.show_collection = false;
         if let Some(ref detail) = self.detail
             && detail.category == category
             && detail.template_id == template_id
@@ -944,8 +945,12 @@ pub(super) fn generate_default_content(
             aggro_players: false,
             aggro_mobs: false,
             aggro_race: Vec::new(),
-            faction: None,
-            faction_standing: 0,
+            factions: Vec::new(),
+            aggro_factions: Vec::new(),
+            faction_aggro_threshold: None,
+            kill_impacts_faction: false,
+            kill_faction_propagate: true,
+            kill_faction_impacts: Vec::new(),
             trainer_types: Vec::new(),
             languages: Vec::new(),
             shop: None,

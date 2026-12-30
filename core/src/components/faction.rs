@@ -23,18 +23,40 @@ impl FactionStanding {
     }
 }
 
-/// Identifies an NPC/mob as a member of a faction, with their cached aggro threshold.
+/// Identifies an NPC/mob as a member of one or more factions (`standing >= 0`),
+/// with its primary faction (`faction_id`) cached for shops/corpses and all
+/// aligned `(faction_id, aggro_below)` pairs in `memberships`.
 #[derive(Debug, Clone)]
 pub struct FactionMember {
     pub faction_id: String,
     pub aggro_below: i32,
+    pub memberships: Vec<(String, i32)>,
 }
 
 impl FactionMember {
     pub fn new(faction_id: impl Into<String>, aggro_below: i32) -> Self {
+        let id = faction_id.into();
         FactionMember {
-            faction_id: faction_id.into(),
+            memberships: vec![(id.clone(), aggro_below)],
+            faction_id: id,
             aggro_below,
         }
+    }
+
+    pub fn from_memberships(
+        primary_id: impl Into<String>,
+        primary_aggro_below: i32,
+        memberships: Vec<(String, i32)>,
+    ) -> Self {
+        FactionMember {
+            faction_id: primary_id.into(),
+            aggro_below: primary_aggro_below,
+            memberships,
+        }
+    }
+
+    /// Returns true if this mob is aligned with `faction_id`.
+    pub fn is_member_of(&self, faction_id: &str) -> bool {
+        self.memberships.iter().any(|(fid, _)| fid == faction_id)
     }
 }

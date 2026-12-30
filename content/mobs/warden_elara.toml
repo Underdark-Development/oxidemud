@@ -8,8 +8,7 @@ race = "human"
 size = "medium"
 xp_value = 0
 ai_mode = "idle"
-faction = "blackwood_wardens"
-faction_standing = 0
+kill_impacts_faction = true
 trainer_types = ["combat", "physical"]
 languages = ["common"]
 friendly = false
@@ -53,3 +52,7 @@ level = 90
 [[skills]]
 id = "detect_hidden"
 level = 80
+
+[[factions]]
+faction_id = "blackwood_wardens"
+standing = 0

@@ -2,14 +2,18 @@ mod actions;
 pub mod button;
 pub mod checkbox;
 pub mod chip;
+pub mod collection_list;
 pub mod command_palette;
 pub mod context_menu;
 pub mod dialog;
 pub mod diff_view;
 pub mod dropdown;
+pub mod form_field;
+pub mod fuzzy;
 pub mod hint_bar;
 pub mod log_stream;
 pub mod menu_bar;
+pub mod metric_strip;
 pub mod modal;
 pub mod record_modal;
 mod scroll_state;
@@ -24,13 +28,23 @@ pub use actions::CommandAction;
 pub use button::{Button, ButtonRow, ButtonRowAlign};
 pub use checkbox::Checkbox;
 pub use chip::Chip;
+pub use collection_list::{
+    CollectionAction, CollectionList, CollectionListRenderOut, CollectionRow,
+};
 pub use command_palette::{CommandPalette, PaletteItem};
 pub use context_menu::{ContextMenu, ContextMenuAction};
 pub use dialog::Dialog;
 pub use diff_view::{DiffLine, DiffLineKind, DiffView, compute_line_diff};
 pub use dropdown::{DropdownAction, DropdownList};
+pub use form_field::{
+    FieldHitRects, FieldStatus, FormField, rich_text_to_ratatui_style, wrap_plain_text,
+    wrap_rich_text,
+};
+pub use fuzzy::{fuzzy_highlight_indices, fuzzy_match_item, fuzzy_match_score};
 pub use hint_bar::HintBar;
 pub use log_stream::{LogStream, split_highlight_utf8};
+pub use menu_bar::MenuBar;
+pub use metric_strip::{BarBreakdown, BarRow, MetricStrip, MetricTile};
 pub use modal::{Modal, ModalKeyAction, dim_backdrop};
 pub use record_modal::{CatalogContext, RecordField, RecordFieldValue, RecordModal};
 pub use scroll_state::ScrollState;

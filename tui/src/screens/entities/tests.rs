@@ -288,11 +288,11 @@ item_type = "weapon"
     let flat = screen.tree.flatten();
     assert!(flat.len() >= 3);
 
-    // Click row 0 in tree (y = area.y + 1 = 1)
+    // Click row 0 in tree (y = area.y + 3 + 0 = 3, below header + persistent search + divider)
     let mouse_click_0 = MouseEvent {
         kind: MouseEventKind::Down(MouseButton::Left),
         column: 5,
-        row: 1,
+        row: 3,
         modifiers: KeyModifiers::empty(),
     };
     screen.handle_mouse(mouse_click_0, area);
@@ -302,11 +302,11 @@ item_type = "weapon"
         "Click on row 0 should select item 0"
     );
 
-    // Click row 1 in tree (y = area.y + 1 + 1 = 2)
+    // Click row 1 in tree (y = area.y + 3 + 1 = 4)
     let mouse_click_1 = MouseEvent {
         kind: MouseEventKind::Down(MouseButton::Left),
         column: 5,
-        row: 2,
+        row: 4,
         modifiers: KeyModifiers::empty(),
     };
     screen.handle_mouse(mouse_click_1, area);
@@ -316,11 +316,11 @@ item_type = "weapon"
         "Click on row 1 should select item 1"
     );
 
-    // Click row 2 in tree (y = area.y + 1 + 2 = 3)
+    // Click row 2 in tree (y = area.y + 3 + 2 = 5)
     let mouse_click_2 = MouseEvent {
         kind: MouseEventKind::Down(MouseButton::Left),
         column: 5,
-        row: 3,
+        row: 5,
         modifiers: KeyModifiers::empty(),
     };
     screen.handle_mouse(mouse_click_2, area);
@@ -1231,18 +1231,12 @@ fn test_net_zero_revert_across_entity_switch_clears_unsaved() {
     ]);
     assert_eq!(screen.unsaved_count(), 0);
 
-    // 1. Open sword and edit its name (`"Iron Sword"` -> `"Iron Sword!"`)
+    // 1. Open sword, render once to populate layout targets, and edit its name (`"Iron Sword"` -> `"Iron Sword!"`)
     screen.open_detail("items".into(), "sword".into());
     assert_eq!(screen.focus, Focus::Detail);
-    let name_row = screen
-        .detail
-        .as_ref()
-        .unwrap()
-        .row_metadata
-        .iter()
-        .position(|m| matches!(m, crate::screens::entity_inspector::dynamic_form::RowMeta::Scalar { field, .. } if field == "name"))
-        .expect("name row");
-    screen.detail.as_mut().unwrap().table.selected = Some(name_row);
+    let mut buf = ratatui::buffer::Buffer::empty(Rect::new(0, 0, 120, 36));
+    screen.render(Rect::new(0, 0, 120, 36), &mut buf, None);
+    assert!(screen.detail.as_mut().unwrap().focus_field_by_path("name"));
     screen.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     screen.handle_key(KeyEvent::new(KeyCode::Char('!'), KeyModifiers::NONE));
     screen.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
@@ -1260,15 +1254,8 @@ fn test_net_zero_revert_across_entity_switch_clears_unsaved() {
     assert!(screen.detail.as_ref().unwrap().dirty);
 
     // 3. Edit sword's name back to `"Iron Sword"` -> clears dirty and removes from unsaved
-    let name_row = screen
-        .detail
-        .as_ref()
-        .unwrap()
-        .row_metadata
-        .iter()
-        .position(|m| matches!(m, crate::screens::entity_inspector::dynamic_form::RowMeta::Scalar { field, .. } if field == "name"))
-        .expect("name row");
-    screen.detail.as_mut().unwrap().table.selected = Some(name_row);
+    screen.render(Rect::new(0, 0, 120, 36), &mut buf, None);
+    assert!(screen.detail.as_mut().unwrap().focus_field_by_path("name"));
     screen.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     screen.handle_key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
     screen.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
@@ -1280,6 +1267,65 @@ fn test_net_zero_revert_across_entity_switch_clears_unsaved() {
             .unsaved
             .contains(&("items".to_string(), "sword".to_string()))
     );
+}
+
+#[test]
+fn test_collection_dashboard_and_nondestructive_esc() {
+    let mut screen = EntitiesScreen::new_shared(
+        PathBuf::from("/mock/content"),
+        TemplateRegistry::new(),
+        FileMap::new(),
+    );
+    screen.apply_remote_content(vec![(
+        "items/dagger.toml".to_string(),
+        "id = \"dagger\"\nname = \"Iron Dagger\"\ndescription = \"Sharp.\"\nitem_type = \"weapon\"\n".to_string(),
+    )]);
+
+    // Selecting the Items category shows the analytics Collection Dashboard (2 tiles + breakdown bars).
+    let area = Rect::new(0, 0, 120, 34);
+    let mut buf = ratatui::buffer::Buffer::empty(area);
+    screen.tree.selected = Some(0);
+    screen.show_collection = true;
+    screen.render(area, &mut buf, None);
+    assert!(screen.selected_collection_target().is_some());
+    let rendered: String = (0..area.height)
+        .flat_map(|y| (0..area.width).map(move |x| (x, y)))
+        .map(|(x, y)| buf[(x, y)].symbol())
+        .collect();
+    assert!(rendered.contains("Total"));
+    assert!(rendered.contains("Modified / Drafts"));
+    assert!(rendered.contains("BY ITEM TYPE"));
+    assert!(rendered.contains("weapon"));
+    assert!(!rendered.contains("Showing"));
+
+    // Mark dagger unsaved -> conditional quick-jump appears and Enter opens it.
+    screen
+        .unsaved
+        .insert(("items".to_string(), "dagger".to_string()));
+    screen.focus = Focus::Detail;
+    screen.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert!(screen.detail.is_some());
+    assert!(!screen.show_collection);
+
+    // Preview (v) works from detail even if sidebar cursor is still on the Items folder node.
+    screen.tree.selected = Some(0);
+    screen.handle_key(KeyEvent::new(KeyCode::Char('v'), KeyModifiers::NONE));
+    assert!(screen.preview.is_some());
+    screen.preview = None;
+
+    // Non-destructive Esc moves focus back to sidebar without closing detail.
+    screen.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    assert_eq!(screen.focus, Focus::Tree);
+    assert!(screen.detail.is_some());
+
+    // Hover sweep across Collection Dashboard (including rows above list body) must not panic.
+    screen.show_collection = true;
+    screen.tree.selected = Some(0);
+    for row in 0..area.height {
+        for col in (0..area.width).step_by(6) {
+            screen.render(area, &mut buf, Some((col, row)));
+        }
+    }
 }
 
 #[test]

@@ -105,8 +105,12 @@ pub fn section_for_field(category: &str, field_path: &str) -> (&'static str, &'s
             } else if matches!(
                 f,
                 "race"
-                    | "faction"
-                    | "faction_standing"
+                    | "factions"
+                    | "aggro_factions"
+                    | "faction_aggro_threshold"
+                    | "kill_impacts_faction"
+                    | "kill_faction_propagate"
+                    | "kill_faction_impacts"
                     | "friendly"
                     | "banker"
                     | "shop"
@@ -166,18 +170,16 @@ pub fn section_for_field(category: &str, field_path: &str) -> (&'static str, &'s
             }
         }
         "rooms" => {
-            if f == "exits" || f.starts_with("exits.") {
-                ("exits", "Exits", 1)
-            } else if f == "portals" {
-                ("portals", "Portals", 2)
+            if f == "exits" || f.starts_with("exits.") || f == "portals" {
+                ("exits", "Exits & Portals", 1)
             } else if matches!(
                 f,
                 "flags" | "allow_revive" | "no_weather" | "exclude_weather"
             ) || f.starts_with("additional_weather")
             {
-                ("environment", "Environment & Flags", 3)
+                ("environment", "Environment & Flags", 2)
             } else if f == "content" || f.starts_with("content.") || is_script_field_name(f) {
-                ("content", "Content & Scripts", 4)
+                ("content", "Content & Scripts", 3)
             } else {
                 ("general", "Other Properties", 5)
             }
@@ -255,6 +257,46 @@ pub fn section_for_field(category: &str, field_path: &str) -> (&'static str, &'s
     }
 }
 
+/// Returns whether a field should stay visible (even when empty and `show_empty_fields == false`)
+/// because it belongs to the currently selected mode (e.g. `ai_mode = "patrol"` -> `patrol_route`).
+pub fn is_contextually_relevant(category: &str, toml_val: &Value, field_path: &str) -> bool {
+    let f = field_path.trim();
+    if category == "mobs" {
+        let is_bool = |key: &str| toml_val.get(key).and_then(Value::as_bool).unwrap_or(false);
+        let mode = toml_val
+            .get("ai_mode")
+            .and_then(Value::as_str)
+            .unwrap_or("idle")
+            .trim();
+        let aggro_factions_non_empty = toml_val
+            .get("aggro_factions")
+            .and_then(Value::as_array)
+            .is_some_and(|a| !a.is_empty());
+
+        if f == "aggro_factions" {
+            return is_bool("aggro_players")
+                || is_bool("aggro_mobs")
+                || matches!(mode, "aggro" | "aggressive");
+        }
+        if f == "faction_aggro_threshold" {
+            return aggro_factions_non_empty;
+        }
+        if matches!(f, "kill_faction_propagate" | "kill_faction_impacts") {
+            return is_bool("kill_impacts_faction");
+        }
+        return match mode {
+            "patrol" => f == "patrol_route",
+            "wander" => matches!(f, "wander_area" | "wander_rooms"),
+            "aggro" | "aggressive" => matches!(
+                f,
+                "aggro_range" | "aggro_players" | "aggro_mobs" | "aggro_race" | "aggro_factions"
+            ),
+            _ => false,
+        };
+    }
+    false
+}
+
 /// Core fields always shown in Form view even when unset.
 pub fn is_core_field(category: &str, field_path: &str) -> bool {
     let f = field_path.trim();
@@ -266,7 +308,7 @@ pub fn is_core_field(category: &str, field_path: &str) -> bool {
         "items" => f == "item_type",
         "skills" => f == "skill_type",
         "classes" => f == "hit_die",
-        "mobs" => f == "level",
+        "mobs" => matches!(f, "level" | "ai_mode" | "factions" | "kill_impacts_faction"),
         "areas" => f == "spawns",
         "quests" => f == "objectives",
         "shops" => f == "inventory",
@@ -460,6 +502,7 @@ pub fn populate_dynamic_table_with_options(
                         || options.expanded_empty_sections.contains(sec_id)
                         || item.is_filled
                         || is_core_field(category, &item.field_path)
+                        || is_contextually_relevant(category, toml_val, &item.field_path)
                 }
             })
             .collect();
@@ -468,6 +511,9 @@ pub fn populate_dynamic_table_with_options(
             continue;
         }
 
+        let has_contextual = visible_items
+            .iter()
+            .any(|it| is_contextually_relevant(category, toml_val, &it.field_path));
         let collapsed = if !filter_lower.is_empty() {
             false
         } else if options.collapsed_sections.contains(sec_id) {
@@ -476,6 +522,7 @@ pub fn populate_dynamic_table_with_options(
             !options.show_empty_fields
                 && filled_fields == 0
                 && !options.expanded_empty_sections.contains(sec_id)
+                && !has_contextual
         };
 
         table.add_row(vec![
@@ -628,6 +675,8 @@ pub fn is_known_object_array(field_path: &str) -> bool {
             | "portals"
             | "equipment"
             | "loot.entries"
+            | "factions"
+            | "kill_faction_impacts"
     )
 }
 
@@ -800,6 +849,16 @@ pub fn format_object_array_summary(array_field: &str, elem: &Value) -> String {
             let fac = non_empty(get_str("faction_id"), "(faction?)");
             let amt = non_empty(get_str("amount"), "0");
             format!("{fac} ({amt})")
+        }
+        "factions" => {
+            let fac = non_empty(get_str("faction_id"), "(faction?)");
+            let standing = get_str("standing").parse::<i32>().unwrap_or(0);
+            format!("{fac} ({standing:+})")
+        }
+        "kill_faction_impacts" => {
+            let fac = non_empty(get_str("faction_id"), "(faction?)");
+            let amt = get_str("amount").parse::<i32>().unwrap_or(0);
+            format!("{fac} ({amt:+})")
         }
         "ranks" => {
             let name = non_empty(get_str("name"), "(rank?)");
@@ -1173,8 +1232,15 @@ fn inject_missing_fields(rows: &mut Vec<FlattenedRow>, category: &str) {
             "unarmed_attack.damage",
             "unarmed_attack.damage_type",
             "race",
-            "faction",
+            "factions",
+            "aggro_factions",
+            "faction_aggro_threshold",
+            "kill_impacts_faction",
+            "kill_faction_propagate",
+            "kill_faction_impacts",
             "shop",
+            "ai_mode",
+            "aggro_range",
             "wander_area",
             "aggro_players",
             "aggro_mobs",
@@ -1190,12 +1256,7 @@ fn inject_missing_fields(rows: &mut Vec<FlattenedRow>, category: &str) {
         ],
         "rooms" => &[
             "z",
-            "exits.north",
-            "exits.south",
-            "exits.east",
-            "exits.west",
-            "exits.up",
-            "exits.down",
+            "sector",
             "no_weather",
             "exclude_weather",
             "script",
@@ -1372,6 +1433,28 @@ fn sort_priority(field: &str) -> usize {
         || clean == "level"
     {
         4
+    } else if clean == "ai_mode" {
+        5
+    } else if matches!(
+        clean,
+        "patrol_route"
+            | "wander_area"
+            | "wander_rooms"
+            | "aggro_range"
+            | "aggro_players"
+            | "aggro_mobs"
+            | "aggro_race"
+            | "aggro_factions"
+            | "faction_aggro_threshold"
+    ) {
+        6
+    } else if clean == "factions" {
+        7
+    } else if matches!(
+        clean,
+        "kill_impacts_faction" | "kill_faction_propagate" | "kill_faction_impacts"
+    ) {
+        8
     } else if !clean.contains('.') && !clean.contains('[') {
         10
     } else if clean.starts_with("exits.") {
@@ -1500,6 +1583,18 @@ pub fn apply_array_add(toml_str: &str, array_path: &str) -> Result<String, Strin
             m.insert("amount".to_string(), Value::Integer(1));
             Value::Table(m)
         }
+        "factions" => {
+            let mut m = TomlTable::new();
+            m.insert("faction_id".to_string(), Value::String(String::new()));
+            m.insert("standing".to_string(), Value::Integer(0));
+            Value::Table(m)
+        }
+        "kill_faction_impacts" => {
+            let mut m = TomlTable::new();
+            m.insert("faction_id".to_string(), Value::String(String::new()));
+            m.insert("amount".to_string(), Value::Integer(-10));
+            Value::Table(m)
+        }
         "ranks" => {
             let mut m = TomlTable::new();
             m.insert("name".to_string(), Value::String(String::new()));
@@ -1612,6 +1707,184 @@ pub fn apply_array_move(
     toml::to_string_pretty(&root).map_err(|e| format!("Failed to serialize TOML: {e}"))
 }
 
+/// Canonical ordering of compass directions for Room Exits.
+pub const COMPASS_DIRECTIONS: &[&str] = &[
+    "north",
+    "south",
+    "east",
+    "west",
+    "northeast",
+    "northwest",
+    "southeast",
+    "southwest",
+    "up",
+    "down",
+];
+
+/// Structured room exit parsed from a room template's `[exits]` table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoomExitItem {
+    pub direction: String,
+    pub exit: oxide_core::templates::ExitTemplate,
+}
+
+/// Extracts all exits from a room TOML value sorted in canonical compass order.
+pub fn extract_room_exits(toml_val: &Value) -> Vec<RoomExitItem> {
+    use oxide_core::templates::ExitTemplate;
+
+    let Some(exits_tbl) = toml_val.get("exits").and_then(|v| v.as_table()) else {
+        return Vec::new();
+    };
+    let mut items: Vec<RoomExitItem> = exits_tbl
+        .iter()
+        .map(|(dir, val)| {
+            let exit = val
+                .clone()
+                .try_into::<ExitTemplate>()
+                .unwrap_or_else(|_| ExitTemplate::Simple(format_val_compact(val)));
+            RoomExitItem {
+                direction: dir.clone(),
+                exit,
+            }
+        })
+        .collect();
+    items.sort_by(|a, b| {
+        let rank = |d: &str| {
+            COMPASS_DIRECTIONS
+                .iter()
+                .position(|&c| c == d)
+                .unwrap_or(COMPASS_DIRECTIONS.len())
+        };
+        rank(&a.direction)
+            .cmp(&rank(&b.direction))
+            .then_with(|| a.direction.cmp(&b.direction))
+    });
+    items
+}
+
+/// Returns compact pill chips describing an exit's properties.
+pub fn exit_status_chips(
+    exit: &oxide_core::templates::ExitTemplate,
+) -> Vec<(String, crate::theme::ButtonVariant)> {
+    use crate::theme::ButtonVariant;
+    use oxide_core::templates::ExitTemplate;
+
+    let mut chips = Vec::new();
+    if let ExitTemplate::Detailed {
+        door,
+        closed,
+        locked,
+        key_id,
+        distance,
+        hidden,
+        ..
+    } = exit
+    {
+        if *door {
+            chips.push(("door".to_string(), ButtonVariant::Neutral));
+        }
+        if *closed {
+            chips.push(("closed".to_string(), ButtonVariant::Warning));
+        }
+        if *locked {
+            chips.push(("locked".to_string(), ButtonVariant::Destructive));
+        }
+        if let Some(key) = key_id.as_deref().filter(|k| !k.is_empty()) {
+            chips.push((format!("key:{key}"), ButtonVariant::Default));
+        }
+        if let Some(d) = distance
+            && *d > 1
+        {
+            chips.push((format!("dist:{d}"), ButtonVariant::Neutral));
+        }
+        if *hidden {
+            chips.push(("hidden".to_string(), ButtonVariant::Warning));
+        }
+    }
+    chips
+}
+
+/// Inserts or updates a room exit inside `toml_str`, handling direction renames cleanly.
+pub fn apply_exit_upsert(
+    toml_str: &str,
+    old_dir: Option<&str>,
+    new_dir: &str,
+    exit: &oxide_core::templates::ExitTemplate,
+) -> Result<String, String> {
+    use oxide_core::templates::ExitTemplate;
+
+    let mut root: Value =
+        toml::from_str(toml_str).map_err(|e| format!("Corrupt TOML structure: {e}"))?;
+    let root_tbl = root
+        .as_table_mut()
+        .ok_or_else(|| "Root TOML value is not a table".to_string())?;
+    let exits_val = root_tbl
+        .entry("exits".to_string())
+        .or_insert_with(|| Value::Table(TomlTable::new()));
+    if !exits_val.is_table() {
+        *exits_val = Value::Table(TomlTable::new());
+    }
+    let exits_tbl = exits_val
+        .as_table_mut()
+        .ok_or_else(|| "Exits is not a table".to_string())?;
+
+    if let Some(old) = old_dir
+        && old != new_dir
+    {
+        exits_tbl.remove(old);
+    }
+
+    let encoded = match exit {
+        ExitTemplate::Simple(dest) => Value::String(dest.clone()),
+        ExitTemplate::Detailed {
+            dest,
+            door,
+            closed,
+            locked,
+            key_id,
+            distance,
+            hidden,
+        } => {
+            let mut m = TomlTable::new();
+            m.insert("dest".to_string(), Value::String(dest.clone()));
+            if *door {
+                m.insert("door".to_string(), Value::Boolean(true));
+            }
+            if *closed {
+                m.insert("closed".to_string(), Value::Boolean(true));
+            }
+            if *locked {
+                m.insert("locked".to_string(), Value::Boolean(true));
+            }
+            if let Some(key) = key_id.as_deref().filter(|k| !k.is_empty()) {
+                m.insert("key_id".to_string(), Value::String(key.to_string()));
+            }
+            if let Some(d) = distance
+                && *d > 1
+            {
+                m.insert("distance".to_string(), Value::Integer(*d as i64));
+            }
+            if *hidden {
+                m.insert("hidden".to_string(), Value::Boolean(true));
+            }
+            Value::Table(m)
+        }
+    };
+
+    exits_tbl.insert(new_dir.to_string(), encoded);
+    toml::to_string_pretty(&root).map_err(|e| format!("Failed to serialize TOML: {e}"))
+}
+
+/// Removes a room exit by direction from `toml_str`.
+pub fn apply_exit_remove(toml_str: &str, dir: &str) -> Result<String, String> {
+    let mut root: Value =
+        toml::from_str(toml_str).map_err(|e| format!("Corrupt TOML structure: {e}"))?;
+    if let Some(exits_tbl) = root.get_mut("exits").and_then(|v| v.as_table_mut()) {
+        exits_tbl.remove(dir);
+    }
+    toml::to_string_pretty(&root).map_err(|e| format!("Failed to serialize TOML: {e}"))
+}
+
 pub fn humanize_key(key: &str) -> String {
     crate::components::humanize_key(key)
 }
@@ -1720,7 +1993,7 @@ fn set_value_at_path(root: &mut Value, segments: &[Segment], new_val: &str) -> R
             }
             let table = current.as_table_mut().unwrap();
 
-            if new_val.is_empty() {
+            if new_val.trim().is_empty() {
                 // Remove optional key if cleared, except for id/name
                 if k != "id" && k != "name" {
                     table.remove(k);
@@ -1779,6 +2052,39 @@ fn get_or_create_array_mut<'a>(
         .ok_or_else(|| "Target is not an array".to_string())
 }
 
+pub fn is_bool_field_name(field_name: &str) -> bool {
+    let leaf = field_name.rsplit('.').next().unwrap_or(field_name);
+    let base = leaf.split('[').next().unwrap_or(leaf);
+    matches!(
+        base,
+        "must_train"
+            | "use_while_fighting"
+            | "use_while_sitting"
+            | "wander_area"
+            | "aggro_players"
+            | "aggro_mobs"
+            | "kill_impacts_faction"
+            | "kill_faction_propagate"
+            | "friendly"
+            | "banker"
+            | "allow_revive"
+            | "no_weather"
+            | "repeatable"
+            | "auto_complete"
+            | "prestige"
+            | "quality_scaling"
+            | "unlimited"
+            | "replenishable"
+            | "is_drink_container"
+            | "is_closed"
+            | "is_locked"
+            | "door"
+            | "closed"
+            | "locked"
+            | "hidden"
+    )
+}
+
 pub fn is_array_field_name(field_name: &str) -> bool {
     if field_name.trim() == "slot" {
         return true;
@@ -1800,6 +2106,7 @@ pub fn is_array_field_name(field_name: &str) -> bool {
             | "patrol_route"
             | "wander_rooms"
             | "aggro_race"
+            | "aggro_factions"
             | "languages"
             | "trainer_types"
             | "tenets"
@@ -1971,6 +2278,9 @@ fn coerce_value_by_existing_or_name(
         || leaf == "wis"
         || leaf == "cha"
         || leaf == "reset_secs"
+        || leaf == "faction_aggro_threshold"
+        || leaf == "standing"
+        || leaf == "amount"
         || leaf == "price"
         || leaf == "rep_required"
         || leaf == "threshold"
@@ -2006,29 +2316,7 @@ fn coerce_value_by_existing_or_name(
         return Value::Float(f);
     }
 
-    if (leaf == "must_train"
-        || leaf == "use_while_fighting"
-        || leaf == "use_while_sitting"
-        || leaf == "wander_area"
-        || leaf == "aggro_players"
-        || leaf == "aggro_mobs"
-        || leaf == "friendly"
-        || leaf == "banker"
-        || leaf == "allow_revive"
-        || leaf == "no_weather"
-        || leaf == "repeatable"
-        || leaf == "auto_complete"
-        || leaf == "prestige"
-        || leaf == "quality_scaling"
-        || leaf == "unlimited"
-        || leaf == "replenishable"
-        || leaf == "is_drink_container"
-        || leaf == "is_closed"
-        || leaf == "is_locked"
-        || leaf == "door"
-        || leaf == "closed"
-        || leaf == "locked"
-        || leaf == "hidden")
+    if is_bool_field_name(leaf)
         && let Ok(b) = val_str.parse::<bool>()
     {
         return Value::Boolean(b);
