@@ -109,6 +109,14 @@ fmt-check:
     cargo fmt --all --check
     dprint check
 
+# Run static security verification (cargo-ward) against the committed baseline
+ward:
+    cargo ward --baseline ward-baseline.json --quiet
+
+# Regenerate the cargo-ward baseline snapshot after triaging findings
+ward-baseline:
+    cargo ward --write-baseline ward-baseline.json
+
 # ─── Test ───────────────────────────────────────────────────────────
 
 # Run all workspace tests
@@ -153,9 +161,9 @@ clean:
 
 # ─── Tools ──────────────────────────────────────────────────────────
 
-# Install development tooling (cargo-watch, lefthook, cocogitto, dprint)
+# Install development tooling (cargo-watch, cargo-ward, lefthook, cocogitto, dprint)
 install-tools:
-    cargo install cargo-watch
+    cargo install cargo-watch cargo-ward
     brew install lefthook cocogitto dprint
     lefthook install
 

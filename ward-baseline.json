@@ -1,0 +1,22 @@
+{
+  "schema": "klarion.ward.baseline.v1",
+  "tool": "cargo-ward",
+  "version": "0.8.2",
+  "fingerprints": [
+    "07256ee4a343550802617ccf",
+    "0734a8d1b9507592c1366a8f",
+    "19d44a28fe65485b47ca48cb",
+    "25a10f975e4487ec8f6ae596",
+    "34e7571d7fed49efc29f3aaf",
+    "363b8bdccaf762ed6195fba7",
+    "3b826caf5914d717e26ae0ab",
+    "3d6f1427154925a4b57889fd",
+    "68b36d3b6262d211f248117e",
+    "9e9ee87e36cd925dcdf8ac53",
+    "a3f10cf9810fd1d30d2a70bc",
+    "bc80f60214b719d91fc027d4",
+    "c6e2bfbc3f648b6ba2d7146a",
+    "c7671fc0919249beac8fc499",
+    "f94ca5a96d655a0b458e8d62"
+  ]
+}

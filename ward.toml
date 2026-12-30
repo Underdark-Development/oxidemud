@@ -1,0 +1,15 @@
+# cargo-ward workspace configuration (https://github.com/klarionsh/cargo-ward)
+
+# Minimum severity that triggers a non-zero exit code: "none" | "critical" | "high" | "medium"
+fail_on = "high"
+
+# Keep all rules active; use ward-baseline.json for triaged false positives.
+ignore_rules = []
+
+exclude_paths = []
+extra_rulepacks = []
+
+# Register OxideMUD's Axum auth extractor & RBAC helpers for dominator-tree route proofs
+custom_auth_extractors = ["AuthedUser"]
+custom_auth_functions = ["auth_middleware", "require_immortal", "require_admin"]
+custom_csrf_functions = []
