@@ -127,6 +127,10 @@ pub mod drafts {
     }
 
     pub fn load() -> BTreeMap<String, String> {
+        // Tests must never read or overwrite the user's own drafts.
+        if cfg!(test) {
+            return BTreeMap::new();
+        }
         match drafts_path() {
             Some(path) => load_path(&path),
             None => BTreeMap::new(),
@@ -134,6 +138,9 @@ pub mod drafts {
     }
 
     pub fn save(drafts: &BTreeMap<String, String>) -> Result<(), String> {
+        if cfg!(test) {
+            return Ok(());
+        }
         let Some(path) = drafts_path() else {
             return Err("cannot resolve config directory".to_string());
         };
