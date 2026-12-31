@@ -1,7 +1,6 @@
 use std::collections::HashMap;
-use std::sync::Arc;
 
-use tokio::sync::Notify;
+use tokio::sync::watch;
 
 use crate::connection::ClientSender;
 use oxide_core::{DbId, Entity, World};
@@ -11,7 +10,7 @@ use oxide_core::{DbId, Entity, World};
 pub struct ActiveAccountSession {
     pub conn_id: String,
     pub tx: ClientSender,
-    pub cleanup_done: Arc<Notify>,
+    pub cleanup_done: watch::Receiver<bool>,
 }
 
 /// Maps player entities to their output channel senders for room broadcasts.
@@ -441,8 +440,8 @@ mod tests {
         let mut registry = ConnectionRegistry::new();
         let (tx1, _rx1) = crate::ClientSender::channel();
         let (tx2, _rx2) = crate::ClientSender::channel();
-        let n1 = Arc::new(Notify::new());
-        let n2 = Arc::new(Notify::new());
+        let n1 = watch::channel(false).1;
+        let n2 = watch::channel(false).1;
 
         let old = registry.replace_account_session(
             42,
@@ -481,8 +480,8 @@ mod tests {
         let mut registry = ConnectionRegistry::new();
         let (tx1, _rx1) = crate::ClientSender::channel();
         let (tx2, _rx2) = crate::ClientSender::channel();
-        let n1 = Arc::new(Notify::new());
-        let n2 = Arc::new(Notify::new());
+        let n1 = watch::channel(false).1;
+        let n2 = watch::channel(false).1;
 
         registry.add_account_session(
             7,
@@ -570,7 +569,7 @@ mod tests {
         let session = ActiveAccountSession {
             conn_id: "c1".to_string(),
             tx: tx.clone(),
-            cleanup_done: Arc::new(Notify::new()),
+            cleanup_done: watch::channel(false).1,
         };
 
         registry.replace_account_session(1, session.clone());

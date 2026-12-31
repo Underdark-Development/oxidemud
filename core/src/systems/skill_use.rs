@@ -484,8 +484,23 @@ pub fn resolve_skill_targets(
 
             let mut targets = Vec::new();
             for room in rooms {
+                if actor_access < crate::AccessLevel::Immortal
+                    && world
+                        .query_one::<&crate::RoomFlags>(room)
+                        .ok()
+                        .and_then(|mut q| q.get().map(|f| f.is_safe()))
+                        .unwrap_or(false)
+                {
+                    continue;
+                }
                 for ent in crate::util::entities_in_room(world, room) {
-                    if ent == actor {
+                    if ent == actor || ent == actor_orig {
+                        continue;
+                    }
+                    if world.has::<crate::Shopkeeper>(ent)
+                        || world.has::<crate::Banker>(ent)
+                        || world.has::<crate::Trainer>(ent)
+                    {
                         continue;
                     }
                     let vis = crate::targeting::evaluate_visibility(
@@ -702,10 +717,18 @@ fn apply_skill_effect_inner(
                                 .query_one::<&crate::Player>(actor)
                                 .is_ok_and(|mut q| q.get().is_some());
                             if is_player_attacker {
-                                for (_player, msg) in crate::systems::combat::resolve_npc_kill_hooks(
-                                    world, actor, mob_id, templates,
-                                ) {
-                                    msgs.push(msg);
+                                for (recipient, msg) in
+                                    crate::systems::combat::resolve_npc_kill_hooks(
+                                        world, actor, mob_id, templates,
+                                    )
+                                {
+                                    if recipient == actor {
+                                        msgs.push(msg);
+                                    } else if let Some(bridge) =
+                                        crate::scripting::get_message_bridge()
+                                    {
+                                        bridge.send_to_entity(recipient, &msg);
+                                    }
                                 }
                             }
                         }
@@ -1636,5 +1659,42 @@ mod tests {
             .unwrap()
             .clone();
         assert_ne!(state, PlayerState::Resting(RestState::Unconscious));
+    }
+
+    #[test]
+    fn test_resolve_skill_targets_skips_safe_room_and_shopkeepers() {
+        let (mut world, actor, _templates) = setup_test_world();
+        let safe_room = world.spawn((crate::RoomFlags(crate::ROOM_SAFE),));
+        let normal_room = world.spawn((crate::RoomFlags(0),));
+        let _ = world.insert(actor, (Position::new(safe_room),));
+        let _mob_in_safe = world.spawn((
+            Name("SafeMob".into()),
+            Position::new(safe_room),
+            Health::new(50),
+            crate::Npc::new("safe_mob"),
+        ));
+        let mut aoe = SkillDef::new("nova", "Nova", "AoE", SkillType::Magic);
+        aoe.targeting = Targeting::Room;
+        aoe.effect = Some(EffectTemplate::Damage { dice: "1d6".into() });
+        assert!(resolve_skill_targets(&world, actor, &aoe, None).is_empty());
+
+        let _ = world.insert(actor, (Position::new(normal_room),));
+        let _shopkeeper = world.spawn((
+            Name("Keeper".into()),
+            Position::new(normal_room),
+            Health::new(50),
+            crate::Npc::new("keeper"),
+            crate::Shopkeeper {
+                shop_id: "shop".into(),
+            },
+        ));
+        let bandit = world.spawn((
+            Name("Bandit".into()),
+            Position::new(normal_room),
+            Health::new(50),
+            crate::Npc::new("bandit"),
+        ));
+        let targets = resolve_skill_targets(&world, actor, &aoe, None);
+        assert_eq!(targets, vec![bandit]);
     }
 }

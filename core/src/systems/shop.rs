@@ -119,10 +119,22 @@ pub fn asking_price(shop: &ShopTemplate, base_cp: u64, rep_mult: f64) -> u64 {
 /// Player proceeds when selling an item worth `value_cp` to this shop.
 /// Dividing by `rep_mult` means favored customers (`rep_mult < 1.0`) receive higher
 /// buyback prices and hostile customers (`rep_mult > 1.0`) receive lower prices.
+/// Always returns `0` for zero-value items and caps buyback strictly below the
+/// minimum haggled asking price to prevent buy/haggle/sell arbitrage loops.
 pub fn sell_price(shop: &ShopTemplate, value_cp: u64, rep_mult: f64) -> u64 {
+    if value_cp == 0 {
+        return 0;
+    }
     let safe_rep = if rep_mult > 0.0 { rep_mult } else { 1.0 };
     let mult = shop.buy_rate.max(0.0) / safe_rep;
-    ((value_cp as f64) * mult).round().max(1.0) as u64
+    let raw = ((value_cp as f64) * mult).round().max(1.0) as u64;
+    let ask = asking_price(shop, value_cp, rep_mult);
+    let min_haggled_ask = ((ask as f64) * 0.50).round().max(1.0) as u64;
+    if min_haggled_ask > 1 {
+        raw.min(min_haggled_ask - 1)
+    } else {
+        raw.min(min_haggled_ask)
+    }
 }
 
 /// Whether the shop will buy an item, matching on item type or subtype.
@@ -628,5 +640,18 @@ mod tests {
         cd.set("shop_a", now + std::time::Duration::from_secs(60));
         assert!(cd.is_active("shop_a", now));
         assert!(!cd.is_active("shop_b", now));
+    }
+
+    #[test]
+    fn sell_price_zero_and_arbitrage_cap() {
+        let mut shop = shop();
+        shop.sell_rate = 1.0;
+        shop.buy_rate = 0.9;
+        assert_eq!(sell_price(&shop, 0, 1.0), 0);
+        // Even with extreme favored rep multiplier, buyback stays strictly below min haggled ask.
+        shop.buy_rate = 2.0;
+        let ask = asking_price(&shop, 100, 0.5);
+        let min_haggled = ((ask as f64) * 0.50).round().max(1.0) as u64;
+        assert!(sell_price(&shop, 100, 0.5) < min_haggled);
     }
 }

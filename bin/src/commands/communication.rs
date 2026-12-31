@@ -421,13 +421,25 @@ pub fn cmd_reply(
         .and_then(|mut q| q.get().map(|s| matches!(s, core::PlayerState::Dead)))
         .unwrap_or(false);
 
-    let target_entity = match world.query_one::<&core::LastMessenger>(entity) {
+    let orig_entity = core::resolve_original_entity(world, entity);
+    let target_entity = match world.query_one::<&core::LastMessenger>(orig_entity) {
         Ok(mut q) => q.get().map(|lm| lm.0),
         Err(_) => None,
     };
 
     let target_entity = match target_entity {
-        Some(te) => te,
+        Some(te) => {
+            if registry.sender(te).is_some() {
+                te
+            } else {
+                // If target switched into a mob, route to their active entity
+                registry
+                    .connected_entities()
+                    .into_iter()
+                    .find(|&ce| core::resolve_original_entity(world, ce) == te)
+                    .unwrap_or(te)
+            }
+        }
         None => {
             conn.send_line("No one to reply to.");
             return;

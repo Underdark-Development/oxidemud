@@ -37,6 +37,7 @@ fn test_load_player_data_from_db() {
     oxide_data::save_health_component(conn, 100, 85, 85).unwrap();
     oxide_data::save_level_component(conn, 100, 10).unwrap();
     oxide_data::save_experience_component(conn, 100, 25000).unwrap();
+    oxide_data::save_golds_component(conn, 100, 1, 2, 3, 4).unwrap();
 
     let mut skills = std::collections::HashMap::new();
     skills.insert("archery".to_string(), 45);
@@ -49,6 +50,19 @@ fn test_load_player_data_from_db() {
     assert_eq!(res.get("class_id").and_then(|v| v.as_str()), Some("ranger"));
     assert_eq!(res.get("level").and_then(|v| v.as_u64()), Some(10));
     assert_eq!(res.get("experience").and_then(|v| v.as_u64()), Some(25000));
+    assert_eq!(
+        res.pointer("/gold/copper").and_then(|v| v.as_i64()),
+        Some(1)
+    );
+    assert_eq!(
+        res.pointer("/gold/silver").and_then(|v| v.as_i64()),
+        Some(2)
+    );
+    assert_eq!(res.pointer("/gold/gold").and_then(|v| v.as_i64()), Some(3));
+    assert_eq!(
+        res.pointer("/gold/platinum").and_then(|v| v.as_i64()),
+        Some(4)
+    );
     assert_eq!(
         res.pointer("/attributes/strength").and_then(|v| v.as_u64()),
         Some(12)

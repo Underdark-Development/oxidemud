@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use std::sync::RwLock;
 
-const MAX_SCRIPT_FILE_BYTES: u64 = 256 * 1024;
+pub(crate) const MAX_SCRIPT_FILE_BYTES: u64 = 256 * 1024;
 
 pub struct ScriptEngine {
     pub(crate) engine: Engine,

@@ -618,6 +618,16 @@ impl ScriptingBridge for ScriptEngine {
             return Ok(());
         }
 
+        let meta = std::fs::metadata(&full_path)
+            .map_err(|e| format!("Failed to stat script {}: {}", rel_path, e))?;
+        if meta.len() > crate::engine::MAX_SCRIPT_FILE_BYTES {
+            return Err(format!(
+                "Script {} exceeds max size of {} bytes",
+                rel_path,
+                crate::engine::MAX_SCRIPT_FILE_BYTES
+            ));
+        }
+
         let content = std::fs::read_to_string(&full_path)
             .map_err(|e| format!("Failed to read script {}: {}", rel_path, e))?;
 

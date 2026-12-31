@@ -102,6 +102,14 @@ pub fn can_craft_recipe(
 fn count_material(world: &World, inventory: &Inventory, template_id: &str) -> usize {
     let mut count = 0;
     for &item_entity in &inventory.0 {
+        let non_empty_container = world
+            .query_one::<&crate::components::ItemContainer>(item_entity)
+            .ok()
+            .and_then(|mut q| q.get().map(|c| !c.contents.is_empty()))
+            .unwrap_or(false);
+        if non_empty_container {
+            continue;
+        }
         if let Ok(mut q) = world.query_one::<&Item>(item_entity)
             && let Some(item) = q.get()
             && item.template_id == template_id
@@ -293,6 +301,14 @@ fn consume_material(
     for &item_entity in &inventory.0 {
         if consumed >= quantity {
             break;
+        }
+        let non_empty_container = world
+            .query_one::<&crate::components::ItemContainer>(item_entity)
+            .ok()
+            .and_then(|mut q| q.get().map(|c| !c.contents.is_empty()))
+            .unwrap_or(false);
+        if non_empty_container {
+            continue;
         }
         if let Ok(mut q) = world.query_one::<&Item>(item_entity)
             && let Some(item) = q.get()

@@ -231,7 +231,6 @@ pub fn register(engine: &mut Engine) {
         });
     });
     engine.register_fn("set_script_param", |key: String, val: String| {
-        crate::context::set_test_var(key.clone(), rhai::Dynamic::from(val.clone()));
         with_current_world(|w| {
             let ent = current_script_context().map(|ctx| ctx.entity);
             if let Some(e) = ent {

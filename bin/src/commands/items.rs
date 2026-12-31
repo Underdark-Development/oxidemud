@@ -214,6 +214,72 @@ fn container_contents_weight(
         .sum()
 }
 
+const MAX_CONTAINER_NESTING_DEPTH: usize = 8;
+
+fn container_subtree_depth(world: &World, root: core::Entity, depth: usize) -> usize {
+    if depth > MAX_CONTAINER_NESTING_DEPTH {
+        return depth;
+    }
+    let Some(contents) = world
+        .query_one::<&core::components::ItemContainer>(root)
+        .ok()
+        .and_then(|mut q| q.get().map(|c| c.contents.clone()))
+    else {
+        return depth;
+    };
+    let mut max_d = depth + 1;
+    for child in contents {
+        let cd = container_subtree_depth(world, child, depth + 1);
+        if cd > max_d {
+            max_d = cd;
+        }
+    }
+    max_d
+}
+
+fn container_ancestry_depth(world: &World, owner: core::Entity, target: core::Entity) -> usize {
+    let mut roots: Vec<core::Entity> = world
+        .query_one::<&core::Inventory>(owner)
+        .ok()
+        .and_then(|mut q| q.get().map(|inv| inv.0.clone()))
+        .unwrap_or_default();
+    if let Some(room) = get_pos_room(world, owner)
+        && let Ok(mut q) = world.query_one::<&core::FloorItems>(room)
+        && let Some(floor) = q.get()
+    {
+        roots.extend(floor.0.iter().copied());
+    }
+    fn find_depth(
+        world: &World,
+        node: core::Entity,
+        target: core::Entity,
+        depth: usize,
+    ) -> Option<usize> {
+        if depth > MAX_CONTAINER_NESTING_DEPTH + 4 {
+            return None;
+        }
+        if node == target {
+            return Some(depth);
+        }
+        let contents = world
+            .query_one::<&core::components::ItemContainer>(node)
+            .ok()
+            .and_then(|mut q| q.get().map(|c| c.contents.clone()))?;
+        for child in contents {
+            if let Some(d) = find_depth(world, child, target, depth + 1) {
+                return Some(d);
+            }
+        }
+        None
+    }
+    for root in roots {
+        if let Some(d) = find_depth(world, root, target, 1) {
+            return d;
+        }
+    }
+    1
+}
+
 fn container_contains_entity(
     world: &World,
     root: core::Entity,
@@ -1561,6 +1627,14 @@ pub fn cmd_put(
         if container_contains_entity(world, item_ent, container_ent, 0) {
             conn.send_line("You cannot put a container inside itself.");
             continue;
+        }
+        if world.has::<core::components::ItemContainer>(item_ent) {
+            let parent_depth = container_ancestry_depth(world, entity, container_ent);
+            let child_depth = container_subtree_depth(world, item_ent, 0);
+            if parent_depth + child_depth > MAX_CONTAINER_NESTING_DEPTH {
+                conn.send_line("You cannot nest containers that deeply.");
+                continue;
+            }
         }
         if item_container.max_items > 0
             && item_container.contents.len() as u16 >= item_container.max_items

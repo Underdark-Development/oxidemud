@@ -55,9 +55,10 @@ fn adjust_standing_recursive(
         faction_def.starting_standing
     };
 
-    let new_standing =
-        (current_standing + delta).clamp(faction_def.min_standing, faction_def.max_standing);
-    let actual_change = new_standing - current_standing;
+    let new_standing = current_standing
+        .saturating_add(delta)
+        .clamp(faction_def.min_standing, faction_def.max_standing);
+    let actual_change = new_standing.saturating_sub(current_standing);
 
     if actual_change != 0 {
         fs_comp
@@ -68,7 +69,7 @@ fn adjust_standing_recursive(
         let change_str = if actual_change > 0 {
             format!("increased by {actual_change}")
         } else {
-            format!("decreased by {}", actual_change.abs())
+            format!("decreased by {}", actual_change.unsigned_abs())
         };
         msgs.push(format!(
             "Your standing with {} has {} (currently {} - {}).",

@@ -17,7 +17,8 @@ pub fn init_world() -> World {
         RoomFlags(
             oxide_core::ROOM_NO_TELEPORT_IN
                 | oxide_core::ROOM_NO_TELEPORT_OUT
-                | oxide_core::ROOM_SILENT,
+                | oxide_core::ROOM_SILENT
+                | oxide_core::ROOM_SAFE,
         ),
     ));
 

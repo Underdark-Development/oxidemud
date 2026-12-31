@@ -754,14 +754,14 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
     let kick_notify_writer = kick_notify.clone();
     let close_notify = std::sync::Arc::new(tokio::sync::Notify::new());
     let close_notify_writer = close_notify.clone();
-    let cleanup_done = std::sync::Arc::new(tokio::sync::Notify::new());
-    struct CleanupDoneGuard(std::sync::Arc<tokio::sync::Notify>);
+    let (cleanup_done_tx, cleanup_done) = tokio::sync::watch::channel(false);
+    struct CleanupDoneGuard(tokio::sync::watch::Sender<bool>);
     impl Drop for CleanupDoneGuard {
         fn drop(&mut self) {
-            self.0.notify_waiters();
+            let _ = self.0.send(true);
         }
     }
-    let _cleanup_guard = CleanupDoneGuard(cleanup_done.clone());
+    let _cleanup_guard = CleanupDoneGuard(cleanup_done_tx);
     let mut authenticated_account_id: Option<i64> = None;
     let mut active_editor: Option<crate::LineEditorSession> = None;
     let mut last_echo_hidden = false;
@@ -1512,9 +1512,10 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
                                             b"\x00\xFFCLOSE:Your account has been logged in from another location."
                                                 .to_vec(),
                                         );
+                                        let mut rx = old.cleanup_done;
                                         if tokio::time::timeout(
                                             Duration::from_secs(3),
-                                            old.cleanup_done.notified(),
+                                            rx.wait_for(|&done| done),
                                         )
                                         .await
                                         .is_err()

@@ -231,10 +231,10 @@ pub(super) fn load_player_data_from_db(
         "deity": deity,
         "current_room_key": char_row.current_room_key,
         "gold": {
-            "platinum": gold.0,
-            "gold": gold.1,
-            "silver": gold.2,
-            "copper": gold.3
+            "copper": gold.0,
+            "silver": gold.1,
+            "gold": gold.2,
+            "platinum": gold.3
         },
         "bank_copper": bank_gold,
         "active_quests_count": active_quests_count,

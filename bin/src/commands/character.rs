@@ -1143,6 +1143,14 @@ pub fn cmd_gain(
         conn.send_line("You have no form.");
         return;
     };
+    if let Err(msg) = super::common::require_conscious_action(
+        world,
+        entity,
+        super::common::ActionPosture::AllowSittingResting,
+    ) {
+        conn.send_line(msg);
+        return;
+    }
     let Some(templates) = oxide_server::get_templates() else {
         conn.send_line("Error: Template registry not loaded.");
         return;
@@ -1506,6 +1514,14 @@ pub fn cmd_practice(
             return;
         }
     };
+    if let Err(msg) = super::common::require_conscious_action(
+        world,
+        entity,
+        super::common::ActionPosture::AllowSittingResting,
+    ) {
+        conn.send_line(msg);
+        return;
+    }
 
     let level = match world.query_one::<&core::Level>(entity) {
         Ok(mut q) => match q.get() {
@@ -1766,6 +1782,14 @@ pub fn cmd_train(
             return;
         }
     };
+    if let Err(msg) = super::common::require_conscious_action(
+        world,
+        entity,
+        super::common::ActionPosture::AllowSittingResting,
+    ) {
+        conn.send_line(msg);
+        return;
+    }
 
     let args = args.trim();
 
@@ -2065,7 +2089,7 @@ pub fn cmd_train(
     };
 
     let new_val = current_val + 1;
-    let old_con_mod = (attrs.constitution as i32 - 10) / 2;
+    let old_con_mod = (attrs.constitution as i32 - 10).div_euclid(2);
     match target_attr {
         "strength" => attrs.strength = new_val,
         "dexterity" => attrs.dexterity = new_val,
@@ -2083,7 +2107,7 @@ pub fn cmd_train(
         .unwrap_or(1);
 
     if target_attr == "constitution" {
-        let new_con_mod = (attrs.constitution as i32 - 10) / 2;
+        let new_con_mod = (attrs.constitution as i32 - 10).div_euclid(2);
         let hp_delta = (new_con_mod - old_con_mod) * i32::from(level);
         if hp_delta != 0
             && let Ok(mut q) = world.query_one::<&mut core::Health>(entity)

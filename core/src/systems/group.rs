@@ -181,6 +181,9 @@ pub fn handle_group_accept(
 
     let invite = invite_opt.ok_or_else(|| "You have no pending group invites.".to_string())?;
     let inviter = invite.from;
+    if !world.contains(inviter) || !world.has::<crate::Player>(inviter) {
+        return Err("The player who invited you is no longer online.".to_string());
+    }
 
     // Check if target is already in a group
     if world
@@ -1205,5 +1208,15 @@ mod tests {
 
         run_group_cleanup(&mut world, now + Duration::from_secs(65));
         assert!(world.query_one::<&Group>(group_ent).is_err());
+    }
+
+    #[test]
+    fn test_handle_group_accept_rejects_despawned_inviter() {
+        let mut world = World::new();
+        let inviter = world.spawn((Player::new(1), Name::new("Gone")));
+        let invitee = world.spawn((Player::new(2), Name::new("Waiter")));
+        let _ = handle_group_invite(&mut world, inviter, "Waiter").unwrap();
+        let _ = world.despawn(inviter);
+        assert!(handle_group_accept(&mut world, invitee).is_err());
     }
 }

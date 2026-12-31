@@ -1272,7 +1272,7 @@ pub fn run_combat_pulse(world: &mut World) -> Vec<CombatOutcome> {
                         target_is_controlled,
                         attack_verb: None,
                         kind: CombatOutcomeKind::FleeFail {
-                            attempts: attempts + 1,
+                            attempts: attempts.saturating_add(1),
                         },
                     });
                 }
@@ -1404,7 +1404,7 @@ pub fn apply_damage_with_triggers(
         let _ = world.insert(target, (crate::Dirty,));
     }
 
-    if killed {
+    if killed && attacker != target {
         // Compute base XP before death
         let rules = crate::game_rules();
         let base_xp = world

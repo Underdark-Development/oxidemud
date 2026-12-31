@@ -391,6 +391,7 @@ pub fn spawn_game_loop(
                             (oxide_core::PlayerState::Casting { .. }, oxide_core::PlayerState::Resting(oxide_core::RestState::Standing)) => {
                                 let pending = w.remove_one::<oxide_core::PendingCast>(entity).ok();
                                 let mut cast_output = Vec::new();
+                                let mut other_level_msgs: Vec<(oxide_core::Entity, Vec<String>)> = Vec::new();
                                 if let Some(pending) = pending {
                                     if pending.is_dynamic_spell {
                                         if let Some(bridge) = oxide_core::get_scripting_bridge() {
@@ -480,7 +481,12 @@ pub fn spawn_game_loop(
                                                                 if w.query_one::<&oxide_core::Player>(recipient)
                                                                     .is_ok_and(|mut q| q.get().is_some())
                                                                 {
-                                                                    cast_output.extend(crate::award_xp(&mut w, recipient));
+                                                                    let lvl_msgs = crate::award_xp(&mut w, recipient);
+                                                                    if recipient == entity {
+                                                                        cast_output.extend(lvl_msgs);
+                                                                    } else if !lvl_msgs.is_empty() {
+                                                                        other_level_msgs.push((recipient, lvl_msgs));
+                                                                    }
                                                                 }
                                                             }
                                                         }
@@ -532,6 +538,14 @@ pub fn spawn_game_loop(
                                     if let (Some(name), Some(room)) = (&name, room) {
                                         let msg = format!("{} finishes casting their spell.\r\n", name);
                                         reg.broadcast_to_room(&w, room, &msg, Some(entity));
+                                    }
+                                }
+                                for (recipient, lvl_msgs) in other_level_msgs {
+                                    if let Some(tx) = reg.sender(recipient) {
+                                        for line in lvl_msgs {
+                                            let _ = tx.send(format!("{line}\r\n").into_bytes());
+                                        }
+                                        crate::prompt::send_player_prompt(&w, recipient, &reg);
                                     }
                                 }
                                 if let Some(tx) = reg.sender(entity) {

@@ -55,6 +55,11 @@ pub fn cmd_kill(
         }
     };
 
+    if core::is_void_isolated(world, entity) {
+        conn.send_line("You cannot do that right now");
+        return;
+    }
+
     if let Ok(mut q) = world.query_one::<&core::PlayerState>(entity)
         && let Some(state) = q.get()
     {
@@ -217,12 +222,32 @@ pub fn cmd_kill(
     if let Some(tx) = registry.sender(target) {
         let _ = tx.send(format!("{attacker_name} attacks you!\r\n").into_bytes());
     }
-    registry.broadcast_to_room_except(
-        world,
-        room,
-        &format!("{attacker_name} attacks {target_name}!\r\n"),
-        &[entity, target],
-    );
+    let occupants = registry.occupants(world, room);
+    for &other in &occupants {
+        if other == entity || other == target {
+            continue;
+        }
+        let other_access = core::effective_access_level(world, other);
+        let other_hl = super::common::has_holy_light(world, other, other_access);
+        let a_vis = core::evaluate_visibility(world, Some(other), other_access, other_hl, entity);
+        let t_vis = core::evaluate_visibility(world, Some(other), other_access, other_hl, target);
+        if a_vis.undetectable || t_vis.undetectable {
+            continue;
+        }
+        let shown_a = if a_vis.can_see {
+            attacker_name.as_str()
+        } else {
+            "Someone"
+        };
+        let shown_t = if t_vis.can_see {
+            target_name.as_str()
+        } else {
+            "Someone"
+        };
+        if let Some(tx) = registry.sender(other) {
+            let _ = tx.send(format!("{shown_a} attacks {shown_t}!\r\n").into_bytes());
+        }
+    }
 }
 
 pub fn cmd_flee(
@@ -239,6 +264,11 @@ pub fn cmd_flee(
             return;
         }
     };
+
+    if core::is_void_isolated(world, entity) {
+        conn.send_line("You cannot do that right now");
+        return;
+    }
 
     if let Err(msg) = super::common::require_conscious_action(
         world,
@@ -310,6 +340,11 @@ pub fn cmd_stance(
             return;
         }
     };
+
+    if core::is_void_isolated(world, entity) {
+        conn.send_line("You cannot do that right now");
+        return;
+    }
 
     if let Err(msg) = super::common::require_conscious_action(
         world,

@@ -698,6 +698,14 @@ fn consume_items(
             .iter()
             .copied()
             .filter(|&item_entity| {
+                let non_empty_container = world
+                    .query_one::<&crate::ItemContainer>(item_entity)
+                    .ok()
+                    .and_then(|mut q| q.get().map(|c| !c.contents.is_empty()))
+                    .unwrap_or(false);
+                if non_empty_container {
+                    return false;
+                }
                 world
                     .query_one::<&Item>(item_entity)
                     .ok()

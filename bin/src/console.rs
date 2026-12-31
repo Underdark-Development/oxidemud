@@ -886,6 +886,24 @@ async fn cmd_character_set(char_name: &str, field: &str, value: &str) {
             return;
         }
     };
+    drop(conn);
+
+    if let Some(world_mutex) = oxide_server::get_world() {
+        let world = world_mutex.lock().await;
+        let is_online = world
+            .query::<(&oxide_core::Player, &oxide_core::DbId)>()
+            .iter()
+            .any(|(_, db_id)| db_id.0 == character.entity_id);
+        if is_online {
+            println!(
+                "Character '{}' is currently online. Kick them or wait for logout before editing the database.",
+                character.name
+            );
+            return;
+        }
+    }
+
+    let conn = db.lock().await;
 
     match oxide_data::set_character_field(conn.conn(), character.id, db_field, value) {
         Ok(()) => {
@@ -924,6 +942,13 @@ async fn cmd_apikey(args: &str) {
             }
             if scopes.is_empty() {
                 scopes = vec!["mcp"];
+            }
+            if let Some(invalid) = scopes
+                .iter()
+                .find(|s| !matches!(s.trim().to_ascii_lowercase().as_str(), "mcp" | "spade"))
+            {
+                println!("Invalid API key scope '{invalid}'. Allowed scopes: mcp, spade");
+                return;
             }
             cmd_apikey_generate(username, description, &scopes, expires).await;
         }
@@ -1442,12 +1467,12 @@ async fn cmd_kick(args: &str) {
     let mut target_entity: Option<oxide_core::Entity> = None;
     let mut target_char_name = String::new();
 
-    // 1. Search by character name
+    // 1. Search by character name (including staff currently switched into a mob)
     {
         let mut query = world.query::<(oxide_core::Entity, (&Name, &Player))>();
         for (entity, (name, _player)) in query.iter() {
             if name.as_str().eq_ignore_ascii_case(target) {
-                target_entity = Some(entity);
+                target_entity = Some(registry.active_entity(entity));
                 target_char_name = name.as_str().to_string();
                 break;
             }

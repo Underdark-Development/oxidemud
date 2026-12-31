@@ -40,8 +40,8 @@ pub fn get_stance_modifiers(world: &World, entity: Entity) -> StanceModifiers {
         })
     {
         return StanceModifiers {
-            ac_delta: def.ac_bonus as i32 - def.ac_penalty.abs() as i32,
-            attack_delta: -(def.attack_penalty.abs() as i32),
+            ac_delta: def.ac_bonus as i32 - (def.ac_penalty as i32).abs(),
+            attack_delta: -(def.attack_penalty as i32).abs(),
             damage_delta: def.damage_bonus as i32,
         };
     }

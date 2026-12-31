@@ -383,12 +383,10 @@ async fn enter_character_by_index(
         let _ = old.tx.send(
             b"\x00\xFFCLOSE:Your character has been logged in from another location.".to_vec(),
         );
-        if tokio::time::timeout(
-            std::time::Duration::from_secs(3),
-            old.cleanup_done.notified(),
-        )
-        .await
-        .is_err()
+        let mut rx = old.cleanup_done;
+        if tokio::time::timeout(std::time::Duration::from_secs(3), rx.wait_for(|&done| done))
+            .await
+            .is_err()
         {
             tracing::warn!(
                 character = %char_row.name,

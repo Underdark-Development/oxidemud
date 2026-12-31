@@ -290,46 +290,51 @@ fn execute_skill_or_spell(
     is_cast: bool,
 ) {
     let target_entity = if let Some(target_name) = target_arg {
-        let room = match get_pos_room(world, entity) {
-            Some(r) => r,
-            None => {
-                conn.send_line("You are nowhere.");
+        if target_name.eq_ignore_ascii_case("self") || target_name.eq_ignore_ascii_case("me") {
+            Some(entity)
+        } else {
+            let room = match get_pos_room(world, entity) {
+                Some(r) => r,
+                None => {
+                    conn.send_line("You are nowhere.");
+                    return;
+                }
+            };
+
+            let occupants = core::util::entities_in_room(world, room);
+            let observer_access = conn.access_level();
+            let mut matched = None;
+            for occupant in occupants {
+                if occupant == entity {
+                    continue;
+                }
+                if !super::common::can_observer_see_entity(world, entity, observer_access, occupant)
+                {
+                    continue;
+                }
+                let has_health = world
+                    .query_one::<&core::Health>(occupant)
+                    .is_ok_and(|mut q| q.get().is_some());
+                if !has_health {
+                    continue;
+                }
+                if let Ok(mut q_name) = world.query_one::<&core::Name>(occupant)
+                    && let Some(name) = q_name.get()
+                    && name
+                        .0
+                        .to_lowercase()
+                        .starts_with(&target_name.to_lowercase())
+                {
+                    matched = Some(occupant);
+                    break;
+                }
+            }
+            if matched.is_none() {
+                conn.send_line(&format!("You don't see '{}' here.", target_name));
                 return;
             }
-        };
-
-        let occupants = core::util::entities_in_room(world, room);
-        let observer_access = conn.access_level();
-        let mut matched = None;
-        for occupant in occupants {
-            if occupant == entity {
-                continue;
-            }
-            if !super::common::can_observer_see_entity(world, entity, observer_access, occupant) {
-                continue;
-            }
-            let has_health = world
-                .query_one::<&core::Health>(occupant)
-                .is_ok_and(|mut q| q.get().is_some());
-            if !has_health {
-                continue;
-            }
-            if let Ok(mut q_name) = world.query_one::<&core::Name>(occupant)
-                && let Some(name) = q_name.get()
-                && name
-                    .0
-                    .to_lowercase()
-                    .starts_with(&target_name.to_lowercase())
-            {
-                matched = Some(occupant);
-                break;
-            }
+            matched
         }
-        if matched.is_none() {
-            conn.send_line(&format!("You don't see '{}' here.", target_name));
-            return;
-        }
-        matched
     } else {
         None
     };
@@ -710,6 +715,63 @@ fn consume_item_effects(
     {
         conn.send_line("You cannot do that right now");
         return;
+    }
+
+    if let Some(target) = target_entity
+        && target != entity
+        && matches!(
+            consumable.kind,
+            core::components::ConsumableKind::Scroll | core::components::ConsumableKind::Wand
+        )
+    {
+        let actor_room = get_pos_room(world, entity);
+        let target_room = get_pos_room(world, target);
+        if !world.contains(target) || actor_room.is_none() || target_room != actor_room {
+            conn.send_line("Your target is no longer here.");
+            return;
+        }
+        let target_dead = world
+            .query_one::<&core::PlayerState>(target)
+            .ok()
+            .and_then(|mut q| {
+                q.get().map(|ps| {
+                    matches!(
+                        ps,
+                        core::PlayerState::Dead | core::PlayerState::Resting(core::RestState::Dead)
+                    )
+                })
+            })
+            .unwrap_or(false);
+        if target_dead {
+            conn.send_line("You cannot target the dead.");
+            return;
+        }
+        let is_offensive = consumable.kind == core::components::ConsumableKind::Wand
+            || (has_script
+                && consumable.restore_health == 0
+                && consumable.restore_mana == 0
+                && consumable.restore_stamina == 0);
+        if is_offensive {
+            let actor_access = conn.access_level();
+            if actor_access < core::AccessLevel::Immortal
+                && let Some(r) = actor_room
+                && world
+                    .query_one::<&core::RoomFlags>(r)
+                    .ok()
+                    .and_then(|mut q| q.get().map(|f| f.is_safe()))
+                    .unwrap_or(false)
+            {
+                conn.send_line("Violence is not permitted here.");
+                return;
+            }
+            if !core::game_rules().combat.pvp_enabled
+                && world.has::<core::Player>(entity)
+                && world.has::<core::Player>(target)
+            {
+                conn.send_line("Player vs player combat is disabled.");
+                return;
+            }
+        }
     }
 
     if !consumable.replenishable {
@@ -1422,7 +1484,10 @@ pub fn cmd_fill(
         .position(|w| w.eq_ignore_ascii_case(b" from "));
     let (cont_query, source_query) = match pos {
         Some(p) => (input[..p].trim(), Some(input[p + 6..].trim())),
-        None => (input, None),
+        None => match input.split_once(char::is_whitespace) {
+            Some((c, s)) => (c.trim(), Some(s.trim())),
+            None => (input, None),
+        },
     };
 
     let container_item = match super::common::find_item_in_inventory(world, entity, cont_query) {

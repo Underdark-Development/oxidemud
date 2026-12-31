@@ -1256,6 +1256,43 @@ pub fn cmd_slay(
     );
 }
 
+fn despawn_item_recursive(world: &mut World, item: core::Entity, depth: usize) {
+    if depth > 16 {
+        let _ = world.despawn(item);
+        return;
+    }
+    let contents: Vec<core::Entity> = world
+        .query_one::<&core::components::ItemContainer>(item)
+        .ok()
+        .and_then(|mut q| q.get().map(|c| c.contents.clone()))
+        .unwrap_or_default();
+    for child in contents {
+        despawn_item_recursive(world, child, depth + 1);
+    }
+    let _ = world.despawn(item);
+}
+
+fn despawn_npc_safely(world: &mut World, npc: core::Entity) -> bool {
+    if world.has::<core::Switched>(npc) {
+        return false;
+    }
+    core::systems::combat::handle_combatant_down(world, npc);
+    let carried: Vec<core::Entity> = world
+        .query_one::<&core::Inventory>(npc)
+        .ok()
+        .and_then(|mut q| q.get().map(|inv| inv.0.clone()))
+        .unwrap_or_default();
+    let equipped: Vec<core::Entity> = world
+        .query_one::<&core::Equipment>(npc)
+        .ok()
+        .and_then(|mut q| q.get().map(|eq| eq.slots.iter().map(|(_, e)| *e).collect()))
+        .unwrap_or_default();
+    for item_e in carried.into_iter().chain(equipped) {
+        despawn_item_recursive(world, item_e, 0);
+    }
+    world.despawn(npc).is_ok()
+}
+
 pub fn cmd_purge(
     world: &mut World,
     conn: &mut dyn Connection,
@@ -1294,22 +1331,10 @@ pub fn cmd_purge(
                 skipped_possessed += 1;
                 continue;
             }
-            core::systems::combat::handle_combatant_down(world, m);
-            let carried: Vec<core::Entity> = world
-                .query_one::<&core::Inventory>(m)
-                .ok()
-                .and_then(|mut q| q.get().map(|inv| inv.0.clone()))
-                .unwrap_or_default();
-            let equipped: Vec<core::Entity> = world
-                .query_one::<&core::Equipment>(m)
-                .ok()
-                .and_then(|mut q| q.get().map(|eq| eq.slots.iter().map(|(_, e)| *e).collect()))
-                .unwrap_or_default();
-            for item_e in carried.into_iter().chain(equipped) {
-                let _ = world.despawn(item_e);
-            }
-            if world.despawn(m).is_ok() {
+            if despawn_npc_safely(world, m) {
                 mob_count += 1;
+            } else {
+                skipped_possessed += 1;
             }
         }
         let corpses: Vec<core::Entity> = world
@@ -1365,14 +1390,11 @@ pub fn cmd_purge(
             core::trie::TrieMatch::None => Vec::new(),
         };
         for m in matched_mobs {
-            if world
-                .query_one::<&core::Switched>(m)
-                .is_ok_and(|mut q| q.get().is_some())
-            {
+            if world.has::<core::Switched>(m) {
                 skipped_possessed += 1;
                 continue;
             }
-            if world.despawn(m).is_ok() {
+            if despawn_npc_safely(world, m) {
                 mob_count += 1;
             }
         }
@@ -1641,7 +1663,7 @@ pub fn cmd_holylight(
     _registry: &ConnectionRegistry,
 ) {
     let entity = match conn.entity() {
-        Some(e) => e,
+        Some(e) => core::resolve_original_entity(world, e),
         None => return,
     };
 
@@ -3064,7 +3086,10 @@ pub fn cmd_mob(
                 .and_then(|mut q| q.get().map(|n| n.0.clone()))
                 .unwrap_or_else(|| "The mob".to_string());
 
-            let _ = world.despawn(m);
+            if !despawn_npc_safely(world, m) {
+                conn.send_line("That mob is currently possessed by staff. Use 'return' first.");
+                return;
+            }
             conn.send_line(&format!("Despawned {} (Entity ID: {}).", mob_name, m.id()));
         }
         "desc" => {
@@ -3907,8 +3932,7 @@ pub fn cmd_area(
             for room_ent in room_entities {
                 let occupants = core::util::entities_in_room(world, room_ent);
                 for occ in occupants {
-                    if world.has::<core::Npc>(occ) && !world.has::<core::Switched>(occ) {
-                        let _ = world.despawn(occ);
+                    if world.has::<core::Npc>(occ) && despawn_npc_safely(world, occ) {
                         despawned_count += 1;
                     }
                 }

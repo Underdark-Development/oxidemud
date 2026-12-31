@@ -31,9 +31,17 @@ pub fn evaluate_set_bonuses(
         return vec![];
     };
 
-    // Count equipped pieces by set_id
+    // Count equipped pieces by set_id (skip broken gear)
     let mut counts: HashMap<String, u8> = HashMap::new();
     for (_slot, item_entity) in &equipment.slots {
+        let is_broken = world
+            .query_one::<&crate::Durability>(*item_entity)
+            .ok()
+            .and_then(|mut q| q.get().map(|d| d.is_broken()))
+            .unwrap_or(false);
+        if is_broken {
+            continue;
+        }
         let membership = world
             .query_one::<&SetMembership>(*item_entity)
             .ok()
@@ -60,9 +68,17 @@ pub fn evaluate_set_bonuses(
             continue;
         };
 
-        // Build per-piece_type counts for this set
+        // Build per-piece_type counts for this set (skip broken gear)
         let mut piece_counts: HashMap<String, u8> = HashMap::new();
         for (_slot, item_entity) in &equipment.slots {
+            let is_broken = world
+                .query_one::<&crate::Durability>(*item_entity)
+                .ok()
+                .and_then(|mut q| q.get().map(|d| d.is_broken()))
+                .unwrap_or(false);
+            if is_broken {
+                continue;
+            }
             let membership = world
                 .query_one::<&SetMembership>(*item_entity)
                 .ok()
@@ -185,6 +201,14 @@ pub fn get_equipped_sets(world: &World, entity: Entity) -> Vec<(String, usize)> 
 
     let mut counts: HashMap<String, usize> = HashMap::new();
     for (_slot, item_entity) in &equipment.slots {
+        let is_broken = world
+            .query_one::<&crate::Durability>(*item_entity)
+            .ok()
+            .and_then(|mut q| q.get().map(|d| d.is_broken()))
+            .unwrap_or(false);
+        if is_broken {
+            continue;
+        }
         let membership = world
             .query_one::<&SetMembership>(*item_entity)
             .ok()
