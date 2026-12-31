@@ -99,7 +99,10 @@ pub fn run_ai_pulse(world: &mut World) {
             .and_then(|mut q| q.get().cloned())
             && let Some(ref script_path) = npc.script
             && let Some(bridge) = crate::scripting::get_scripting_bridge()
-            && bridge.execute_mob_ai(script_path, entity, world).is_ok()
+            && matches!(
+                bridge.execute_mob_ai(script_path, entity, world),
+                Ok(Some(_))
+            )
         {
             // If the script successfully executed, it takes over this pulse.
             continue;

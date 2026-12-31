@@ -337,13 +337,34 @@ impl ScriptingBridge for ScriptEngine {
             }
         }
 
-        self.engine
-            .call_fn::<Option<String>>(&mut scope, &ast, "on_ai_pulse", ())
-            .map_err(|e| {
+        match self
+            .engine
+            .call_fn::<rhai::Dynamic>(&mut scope, &ast, "on_ai_pulse", ())
+        {
+            Ok(val) if val.is_unit() => Ok(None),
+            Ok(val) => {
+                if let Ok(s) = val.clone().into_string() {
+                    Ok((!s.is_empty()).then_some(s))
+                } else if let Some(opt) = val.clone().try_cast::<Option<String>>() {
+                    Ok(opt)
+                } else if let Ok(b) = val.as_bool() {
+                    Ok(b.then(|| "true".to_string()))
+                } else {
+                    let err_str = format!(
+                        "Output type incorrect: {} (expecting () or String)",
+                        val.type_name()
+                    );
+                    log_script_error("on_ai_pulse", script, &err_str);
+                    Err(err_str)
+                }
+            }
+            Err(e) if is_missing_entrypoint(&e, "on_ai_pulse") => Ok(None),
+            Err(e) => {
                 let err_str = e.to_string();
                 log_script_error("on_ai_pulse", script, &err_str);
-                err_str
-            })
+                Err(err_str)
+            }
+        }
     }
 
     fn execute_room_pulse(

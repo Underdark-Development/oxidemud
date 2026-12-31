@@ -1319,3 +1319,51 @@ fn on_trigger() {
     }
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
+
+#[test]
+fn test_execute_mob_ai_unit_string_and_missing_entrypoint() {
+    use oxide_core::ScriptingBridge;
+    let scripts_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("content/scripts");
+    let engine = ScriptEngine::new(&scripts_dir);
+
+    let mut world = World::new();
+    let room = world.spawn((oxide_core::Room::new("Cave", "A dark cave."),));
+    let mob = world.spawn((
+        oxide_core::Name::new("Goblin"),
+        oxide_core::Position::new(room),
+        oxide_core::Health {
+            current: 100,
+            max: 100,
+        },
+        oxide_core::Npc::new("goblin"),
+    ));
+
+    // Healthy goblin returns `()` -> Ok(None), allowing default AI to run.
+    let res = engine.execute_mob_ai("mobs/goblin.rhai", mob, &mut world);
+    assert_eq!(res, Ok(None));
+
+    // Wounded goblin returns "wander" -> Ok(Some("wander")), suppressing default AI.
+    if let Ok(mut q) = world.query_one::<&mut oxide_core::Health>(mob)
+        && let Some(hp) = q.get()
+    {
+        hp.current = 10;
+    }
+    let res = engine.execute_mob_ai("mobs/goblin.rhai", mob, &mut world);
+    assert_eq!(res, Ok(Some("wander".to_string())));
+
+    // Script without `on_ai_pulse` returns Ok(None) rather than erroring.
+    let temp_dir =
+        std::env::temp_dir().join(format!("oxide_ai_pulse_missing_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(&temp_dir).unwrap();
+    std::fs::write(temp_dir.join("no_pulse.rhai"), "fn on_say() {}\n").unwrap();
+    let temp_engine = ScriptEngine::new(&temp_dir);
+    assert_eq!(
+        temp_engine.execute_mob_ai("no_pulse.rhai", mob, &mut world),
+        Ok(None)
+    );
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
