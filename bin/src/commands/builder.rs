@@ -1715,7 +1715,7 @@ pub fn cmd_switch(
         return;
     }
 
-    if world.query_one::<&core::Inventory>(mob).is_err() {
+    if !world.has::<core::Inventory>(mob) {
         let _ = world.insert(mob, (core::Inventory::new(),));
     }
 
@@ -2025,13 +2025,22 @@ pub fn cmd_dig(
         return;
     }
 
-    let current_area_id = {
-        let mut q = world.query_one::<&core::RoomKey>(current_room).unwrap();
-        let key = q.get().unwrap();
-        key.0
-            .split_once(':')
-            .map(|(area, _)| area.to_string())
-            .unwrap_or_else(|| "starting_vale".to_string())
+    let current_area_id = match world
+        .query_one::<&core::RoomKey>(current_room)
+        .ok()
+        .and_then(|mut q| {
+            q.get().map(|key| {
+                key.0
+                    .split_once(':')
+                    .map(|(area, _)| area.to_string())
+                    .unwrap_or_else(|| "starting_vale".to_string())
+            })
+        }) {
+        Some(area) => area,
+        None => {
+            conn.send_line("Current room has no room key.");
+            return;
+        }
     };
 
     let new_room_key = format!("{current_area_id}:{room_id}");
@@ -2395,7 +2404,7 @@ pub fn cmd_room(
 
             let occupants = core::util::entities_in_room(world, target_room);
             for occ in occupants {
-                if world.query_one::<&core::Player>(occ).is_ok() {
+                if world.has::<core::Player>(occ) {
                     let void_room = {
                         let mut q_void = world.query::<(core::Entity, (&core::VoidRoom,))>();
                         q_void.iter().next().map(|(e, _)| e)
@@ -2942,7 +2951,7 @@ pub fn cmd_mob(
                 let occupants = core::util::entities_in_room(world, current_room);
                 occupants
                     .into_iter()
-                    .find(|e| e.id() == eid && world.query_one::<&core::Npc>(*e).is_ok())
+                    .find(|e| e.id() == eid && world.has::<core::Npc>(*e))
             } else {
                 find_mob_in_room(world, current_room, target)
             };
@@ -3777,7 +3786,7 @@ pub fn cmd_area(
             for room_ent in room_entities {
                 let occupants = core::util::entities_in_room(world, room_ent);
                 for occ in occupants {
-                    if world.query_one::<&core::Npc>(occ).is_ok() {
+                    if world.has::<core::Npc>(occ) && !world.has::<core::Switched>(occ) {
                         let _ = world.despawn(occ);
                         despawned_count += 1;
                     }
@@ -3897,7 +3906,7 @@ pub fn cmd_set(
         return;
     };
 
-    let is_room = world.query_one::<&core::Room>(target).is_ok();
+    let is_room = world.has::<core::Room>(target);
     let full_value = parts[2..].join(" ");
 
     if is_room && core::is_void_room(world, target) {
@@ -4271,18 +4280,16 @@ fn cmd_report_list(
     }
 
     for report in &reports {
-        let preview = if report.message.len() > 50 {
-            format!("{}...", &report.message[..47])
+        let preview = if report.message.chars().count() > 50 {
+            let truncated: String = report.message.chars().take(47).collect();
+            format!("{truncated}...")
         } else {
             report.message.clone()
         };
+        let created_date: String = report.created_at.chars().take(10).collect();
         conn.send_line(&format!(
             "#{}  {:<10}  {}  — {}  {}",
-            report.id,
-            report.report_type,
-            preview,
-            report.reporter_name,
-            &report.created_at[..10],
+            report.id, report.report_type, preview, report.reporter_name, created_date,
         ));
     }
 }
@@ -4341,11 +4348,10 @@ fn cmd_report_view(
     if !replies.is_empty() {
         conn.send_line("--- Replies ---");
         for reply in &replies {
+            let created_ts: String = reply.created_at.chars().take(19).collect();
             conn.send_line(&format!(
                 "[{}] {}: {}",
-                &reply.created_at[..19],
-                reply.staff_name,
-                reply.message
+                created_ts, reply.staff_name, reply.message
             ));
         }
     }

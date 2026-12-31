@@ -953,18 +953,23 @@ async fn cmd_apikey(args: &str) {
 fn parse_expiry_duration(duration: &str) -> Option<String> {
     let now = chrono::Utc::now();
     let duration = duration.trim();
-    if duration.len() < 2 {
+    let unit = duration.chars().last()?;
+    let num_str = &duration[..duration.len() - unit.len_utf8()];
+    if num_str.is_empty() {
         return None;
     }
-    let (num_str, unit) = duration.split_at(duration.len() - 1);
     let num: i64 = num_str.parse().ok()?;
-    let dt = match unit {
-        "d" => now + chrono::Duration::days(num),
-        "w" => now + chrono::Duration::weeks(num),
-        "m" => now + chrono::Duration::days(num * 30),
-        "y" => now + chrono::Duration::days(num * 365),
+    if num <= 0 {
+        return None;
+    }
+    let delta = match unit {
+        'd' => chrono::Duration::try_days(num)?,
+        'w' => chrono::Duration::try_weeks(num)?,
+        'm' => chrono::Duration::try_days(num.checked_mul(30)?)?,
+        'y' => chrono::Duration::try_days(num.checked_mul(365)?)?,
         _ => return None,
     };
+    let dt = now.checked_add_signed(delta)?;
     Some(dt.format("%Y-%m-%d %H:%M:%S").to_string())
 }
 

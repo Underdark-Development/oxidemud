@@ -713,6 +713,21 @@ impl Database {
             );
         }
 
+        if current < 36 {
+            self.conn.execute_batch(
+                "CREATE TABLE IF NOT EXISTS components_player_state (
+                    entity_id INTEGER PRIMARY KEY REFERENCES entities(id) ON DELETE CASCADE,
+                    state TEXT NOT NULL
+                );
+                INSERT OR IGNORE INTO schema_version (version) VALUES (36);",
+            )?;
+            tracing::info!(
+                from = current,
+                to = 36,
+                "Applied SQLite database migrations"
+            );
+        }
+
         Ok(())
     }
 

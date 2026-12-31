@@ -161,6 +161,20 @@ pub fn spawn_game_loop(
                     crate::prompt::broadcast_prompts(&w, &reg);
 
                     drop(reg);
+                    let rebinds = oxide_core::systems::combat::drain_switched_death_rebinds();
+                    if !rebinds.is_empty() {
+                        let mut reg = registry.lock().await;
+                        for (dead_mob, orig) in rebinds {
+                            if let Some(tx) = reg.sender(dead_mob) {
+                                let _ = tx.send(
+                                    b"The creature you were possessing has been slain! You snap back to your own body.\r\n"
+                                        .to_vec(),
+                                );
+                            }
+                            reg.transfer_entity(dead_mob, orig);
+                            reg.record_rebind(dead_mob, orig);
+                        }
+                    }
                     drop(w);
 
                     let r = oxide_core::game_rules();

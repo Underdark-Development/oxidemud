@@ -3042,7 +3042,7 @@ pub fn cmd_revive(
         return;
     }
 
-    let can_revive = world.query_one::<&core::RoomAllowRevive>(room).is_ok();
+    let can_revive = world.has::<core::RoomAllowRevive>(room);
 
     if !can_revive {
         conn.send_line("You cannot revive here. You must find your corpse or pray at a temple.");

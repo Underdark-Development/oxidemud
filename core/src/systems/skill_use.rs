@@ -733,14 +733,38 @@ fn apply_skill_effect_inner(
                     target_name = name.0.clone();
                 }
 
-                if let Ok(mut q_hp) = world.query_one::<&mut Health>(resolved_target)
+                let became_conscious = if let Ok(mut q_hp) =
+                    world.query_one::<&mut Health>(resolved_target)
                     && let Some(hp) = q_hp.get()
                 {
+                    let was_unconscious = hp.current <= 0;
                     hp.heal(heal);
                     msgs.push(format!(
                         "You heal {} with {} for {} points!",
                         target_name, source_name, heal
                     ));
+                    was_unconscious && hp.current > 0
+                } else {
+                    false
+                };
+                if became_conscious {
+                    let is_unconscious = world
+                        .query_one::<&crate::PlayerState>(resolved_target)
+                        .is_ok_and(|mut q| {
+                            q.get().is_some_and(|s| {
+                                matches!(
+                                    s,
+                                    crate::PlayerState::Resting(crate::RestState::Unconscious)
+                                )
+                            })
+                        });
+                    if is_unconscious {
+                        let _ = crate::try_transition_player_state(
+                            world,
+                            resolved_target,
+                            crate::systems::player_state::PlayerStateTrigger::Revive,
+                        );
+                    }
                 }
                 let _ = world.insert(resolved_target, (crate::Dirty,));
             }
@@ -1579,5 +1603,38 @@ mod tests {
                 .get()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn test_heal_revives_unconscious_target() {
+        let (mut world, actor, templates) = setup_test_world();
+        let target = world.spawn((
+            Name("Dying".into()),
+            Health {
+                current: 0,
+                max: 50,
+            },
+            PlayerState::Resting(RestState::Unconscious),
+        ));
+        let mut heal = SkillDef::new("cure", "Cure", "Heal", SkillType::Magic);
+        heal.effect = Some(EffectTemplate::Heal {
+            dice: "1d1+9".into(),
+        });
+
+        let _ = apply_skill_def_effect(&mut world, actor, Some(target), &heal, &templates);
+        let hp = world
+            .query_one::<&Health>(target)
+            .unwrap()
+            .get()
+            .unwrap()
+            .current;
+        assert!(hp > 0);
+        let state = world
+            .query_one::<&PlayerState>(target)
+            .unwrap()
+            .get()
+            .unwrap()
+            .clone();
+        assert_ne!(state, PlayerState::Resting(RestState::Unconscious));
     }
 }

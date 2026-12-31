@@ -946,8 +946,8 @@ pub fn run_combat_pulse(world: &mut World) -> Vec<CombatOutcome> {
                 round_started: _,
                 stance: _,
             } => {
-                // Verify target still exists
-                if world.query_one::<&Health>(target).is_err() {
+                // Verify target still exists and has Health
+                if !world.has::<Health>(target) {
                     transition_combat_state(world, attacker, CombatState::NotInCombat);
                     continue;
                 }
@@ -1142,7 +1142,7 @@ pub fn run_combat_pulse(world: &mut World) -> Vec<CombatOutcome> {
             }
             CombatState::Fleeing { target, attempts } => {
                 // Verify target still exists and is in the same room
-                let is_valid_target = world.query_one::<&Health>(target).is_ok() && {
+                let is_valid_target = world.has::<Health>(target) && {
                     let target_room = world
                         .query_one::<&Position>(target)
                         .ok()
@@ -1297,7 +1297,7 @@ pub fn apply_damage(
     apply_damage_with_triggers(world, attacker, target, damage, damage_type, true)
 }
 
-pub(crate) fn apply_damage_with_triggers(
+pub fn apply_damage_with_triggers(
     world: &mut World,
     attacker: Entity,
     target: Entity,
@@ -1305,6 +1305,18 @@ pub(crate) fn apply_damage_with_triggers(
     damage_type: DamageType,
     fire_triggers: bool,
 ) -> (i32, bool, bool, u64, Option<Entity>) {
+    // Ghosts are already dead — prevent repeated death penalties / duplicate corpses.
+    if world.query_one::<&PlayerState>(target).is_ok_and(|mut q| {
+        q.get().is_some_and(|s| {
+            matches!(
+                s,
+                PlayerState::Dead | PlayerState::Resting(crate::RestState::Dead)
+            )
+        })
+    }) {
+        return (0, false, false, 0, None);
+    }
+
     // Check if target is Immortal
     if world
         .query_one::<&crate::components::Immortal>(target)
@@ -1325,7 +1337,7 @@ pub(crate) fn apply_damage_with_triggers(
     };
 
     if final_damage < 0 {
-        let heal_amount = -final_damage;
+        let heal_amount = final_damage.saturating_neg();
         let healed = if let Ok(mut q) = world.query_one::<&mut Health>(target) {
             if let Some(hp) = q.get() {
                 hp.heal(heal_amount);
@@ -1807,6 +1819,15 @@ pub fn handle_death(world: &mut World, victim: Entity) -> Option<Entity> {
 
         let _ = world.insert(victim, (Position::new(dest), crate::Dirty));
     } else {
+        // Record switched-mob death rebind so staff connections are never stranded
+        // on despawned mobs when killed by skills, scripts, bleedout, or imm.kill.
+        if let Some(orig) = world
+            .query_one::<&crate::Switched>(victim)
+            .ok()
+            .and_then(|mut q| q.get().map(|s| s.original_entity))
+        {
+            record_switched_death_rebind(victim, orig);
+        }
         // Despawn equipped item entities — they don't go on the corpse
         let equipped_items: Vec<Entity> = world
             .query_one::<&Equipment>(victim)
@@ -2145,6 +2166,56 @@ pub fn revive_player_ghost(
                 outcome.xp_refunded = refund;
             }
         }
+        // Restore any items still on the corpse back to the ghost before despawning it
+        // so `revive_ghost` never destroys player gear or leaks item entities.
+        let corpse_inv: Vec<Entity> = world
+            .query_one::<&mut Inventory>(corpse_ent)
+            .ok()
+            .and_then(|mut q| q.get().map(|inv| std::mem::take(&mut inv.0)))
+            .unwrap_or_default();
+        let corpse_eq: Vec<(crate::EquipmentSlot, Entity)> = world
+            .query_one::<&mut Equipment>(corpse_ent)
+            .ok()
+            .and_then(|mut q| q.get().map(|eq| std::mem::take(&mut eq.slots)))
+            .unwrap_or_default();
+        if !corpse_eq.is_empty() || !corpse_inv.is_empty() {
+            let mut overflow = Vec::new();
+            for (slot, item) in corpse_eq {
+                let equipped = if let Ok(mut q) = world.query_one::<&mut Equipment>(ghost)
+                    && let Some(eq) = q.get()
+                {
+                    if eq.equipped(&slot).is_none() {
+                        eq.equip(slot, item);
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                };
+                if !equipped {
+                    overflow.push(item);
+                }
+            }
+            let mut all_to_inv = corpse_inv;
+            all_to_inv.extend(overflow);
+            if !all_to_inv.is_empty() {
+                if let Ok(mut q) = world.query_one::<&mut Inventory>(ghost)
+                    && let Some(inv) = q.get()
+                {
+                    inv.0.extend(all_to_inv);
+                } else if let Some(room) = world
+                    .query_one::<&Position>(corpse_ent)
+                    .ok()
+                    .and_then(|mut q| q.get().map(|p| p.room))
+                    && let Ok(mut q) = world.query_one::<&mut crate::FloorItems>(room)
+                    && let Some(floor) = q.get()
+                {
+                    floor.0.extend(all_to_inv);
+                }
+            }
+            let _ = world.insert(ghost, (crate::Dirty,));
+        }
         let _ = world.despawn(corpse_ent);
         outcome.corpse_despawned = true;
     }
@@ -2181,6 +2252,29 @@ pub fn revive_player_ghost(
     );
     let _ = world.insert(ghost, (crate::Dirty,));
     Ok(outcome)
+}
+
+/// Queue of `(dead_switched_mob, original_staff_entity)` pairs recorded by
+/// `handle_death` when a possessed mob dies outside the melee combat loop.
+static SWITCHED_DEATH_REBINDS: std::sync::OnceLock<std::sync::Mutex<Vec<(Entity, Entity)>>> =
+    std::sync::OnceLock::new();
+
+fn record_switched_death_rebind(dead_mob: Entity, original_player: Entity) {
+    let mut queue = SWITCHED_DEATH_REBINDS
+        .get_or_init(|| std::sync::Mutex::new(Vec::new()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    queue.push((dead_mob, original_player));
+}
+
+/// Drain all pending `(dead_switched_mob, original_staff_entity)` rebinds recorded
+/// when possessed mobs died during skills, scripts, bleedout, or `imm.kill`.
+pub fn drain_switched_death_rebinds() -> Vec<(Entity, Entity)> {
+    let Some(lock) = SWITCHED_DEATH_REBINDS.get() else {
+        return Vec::new();
+    };
+    let mut queue = lock.lock().unwrap_or_else(|e| e.into_inner());
+    std::mem::take(&mut *queue)
 }
 
 /// Grant XP to the attacker based on victim level.
@@ -3349,5 +3443,80 @@ mod tests {
         );
 
         crate::set_game_rules(prev);
+    }
+
+    #[test]
+    fn test_revive_player_ghost_restores_corpse_items() {
+        let mut world = World::new();
+        let room = world.spawn((crate::FloorItems::default(),));
+        let sword = world.spawn((Name::new("Iron Sword"),));
+        let potion = world.spawn((Name::new("Healing Potion"),));
+
+        let ghost = world.spawn((
+            Name::new("FallenHero"),
+            Player::new(1),
+            Position::new(room),
+            Health {
+                current: 1,
+                max: 100,
+            },
+            PlayerState::Dead,
+            Inventory::default(),
+            Equipment::default(),
+        ));
+
+        let mut corpse_eq = Equipment::default();
+        corpse_eq.equip(crate::EquipmentSlot::Weapon, sword);
+        let corpse = world.spawn((
+            Name::new("corpse of FallenHero"),
+            Position::new(room),
+            Corpse {
+                owner: Some(ghost),
+                owner_db_id: Some(1),
+                created_at: std::time::Instant::now(),
+                decay_secs: 100,
+                lootable_by: LootRule::OwnerOnly,
+                faction_id: None,
+                death_xp_lost: 50,
+            },
+            corpse_eq,
+            Inventory(vec![potion]),
+        ));
+
+        let outcome = revive_player_ghost(
+            &mut world,
+            ghost,
+            ReviveOptions {
+                corpse: Some(corpse),
+                dest_room: Some(room),
+                xp_refund_percent: 0.0,
+                hp_percent: 0.5,
+                apply_sickness: false,
+                extra_durability_pct: 0.0,
+            },
+        )
+        .expect("revive should succeed");
+
+        assert!(outcome.corpse_despawned);
+        assert!(!world.contains(corpse));
+        assert_eq!(
+            world
+                .query_one::<&Equipment>(ghost)
+                .unwrap()
+                .get()
+                .unwrap()
+                .equipped(&crate::EquipmentSlot::Weapon)
+                .copied(),
+            Some(sword)
+        );
+        assert_eq!(
+            world
+                .query_one::<&Inventory>(ghost)
+                .unwrap()
+                .get()
+                .unwrap()
+                .0,
+            vec![potion]
+        );
     }
 }

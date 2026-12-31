@@ -1401,8 +1401,27 @@ fn trigger_portal_follow(
     dest: core::Entity,
     portal_kw: &str,
 ) {
+    let mut visited = std::collections::HashSet::from([entity]);
+    trigger_portal_follow_inner(world, registry, entity, room, dest, portal_kw, &mut visited);
+}
+
+fn trigger_portal_follow_inner(
+    world: &mut World,
+    registry: &ConnectionRegistry,
+    entity: core::Entity,
+    room: core::Entity,
+    dest: core::Entity,
+    portal_kw: &str,
+    visited: &mut std::collections::HashSet<core::Entity>,
+) {
+    if dest == room {
+        return;
+    }
     let followers = followers_in_room(world, entity, room);
     for follower in followers {
+        if !visited.insert(follower) {
+            continue;
+        }
         if core::is_void_room(world, dest) {
             if let Some(tx) = registry.sender(follower) {
                 let _ = tx.send("You cannot do that right now\r\n".to_string().into_bytes());
@@ -1412,24 +1431,29 @@ fn trigger_portal_follow(
         if entity_move_block_reason(world, follower).is_some() {
             continue;
         }
+        let _ = core::break_stealth_on_move(world, follower);
         let _ = world.insert(follower, (Position::new(dest), core::Dirty));
         let _ = world.remove_one::<core::PendingHaggle>(follower);
         let f_name = get_name(world, follower)
             .map(|n| n.0)
             .unwrap_or_else(|| "Someone".to_string());
-        broadcast_to_room_except(
+        broadcast_to_room_perceived(
             world,
             registry,
             room,
             follower,
+            true,
             &format!("{f_name} enters {portal_kw}."),
+            Some("Someone enters a portal."),
         );
-        broadcast_to_room_except(
+        broadcast_to_room_perceived(
             world,
             registry,
             dest,
             follower,
+            true,
             &format!("{f_name} arrives through {portal_kw}."),
+            Some("Someone arrives through a portal."),
         );
         if let Some(tx) = registry.sender(follower) {
             let leader_name = get_name(world, entity).unwrap_or(Name::new("Someone"));
@@ -1444,7 +1468,7 @@ fn trigger_portal_follow(
             reconcile_explore_quests_and_xp(world, &mut f_conn, follower, dest);
             cmd_look(world, &mut f_conn, "", "", registry);
         }
-        trigger_portal_follow(world, registry, follower, room, dest, portal_kw);
+        trigger_portal_follow_inner(world, registry, follower, room, dest, portal_kw, visited);
     }
 }
 
@@ -1456,6 +1480,22 @@ fn trigger_follow(
     dest: core::Entity,
     direction: Direction,
 ) {
+    let mut visited = std::collections::HashSet::from([entity]);
+    trigger_follow_inner(world, registry, entity, room, dest, direction, &mut visited);
+}
+
+fn trigger_follow_inner(
+    world: &mut World,
+    registry: &ConnectionRegistry,
+    entity: core::Entity,
+    room: core::Entity,
+    dest: core::Entity,
+    direction: Direction,
+    visited: &mut std::collections::HashSet<core::Entity>,
+) {
+    if dest == room {
+        return;
+    }
     let dir_long = direction.long_name();
     let opposite = direction.opposite();
     let opp_long = opposite.long_name();
@@ -1463,6 +1503,9 @@ fn trigger_follow(
     let followers = followers_in_room(world, entity, room);
 
     for follower in followers {
+        if !visited.insert(follower) {
+            continue;
+        }
         // The Void can only be entered by imm teleport. Never drag a follower
         // into it through the follow mechanic.
         if core::is_void_room(world, dest) {
@@ -1474,6 +1517,7 @@ fn trigger_follow(
         if entity_move_block_reason(world, follower).is_some() {
             continue;
         }
+        let _ = core::break_stealth_on_move(world, follower);
         let _ = world.insert(follower, (Position::new(dest), core::Dirty));
         let _ = world.remove_one::<core::PendingHaggle>(follower);
         send_leave_broadcast(world, registry, follower, room, dir_long);
@@ -1489,7 +1533,7 @@ fn trigger_follow(
             cmd_look(world, &mut f_conn, "", "", registry);
         }
 
-        trigger_follow(world, registry, follower, room, dest, direction);
+        trigger_follow_inner(world, registry, follower, room, dest, direction, visited);
     }
 }
 
@@ -2199,6 +2243,24 @@ pub fn cmd_follow(
         }
     };
 
+    // Prevent follow cycles (A -> B -> A).
+    let mut cursor = Some(target);
+    let mut hops = 0usize;
+    while let Some(cur) = cursor {
+        if cur == entity {
+            conn.send_line("That would create a follow loop.");
+            return;
+        }
+        hops += 1;
+        if hops > 64 {
+            break;
+        }
+        cursor = world
+            .query_one::<&core::Following>(cur)
+            .ok()
+            .and_then(|mut q| q.get().map(|f| f.target));
+    }
+
     let target_name_str = world
         .query_one::<&Name>(target)
         .ok()
@@ -2379,7 +2441,7 @@ pub fn cmd_recall(
         return;
     }
 
-    if world.query_one::<&core::Room>(recall_dest).is_err() {
+    if !world.has::<core::Room>(recall_dest) {
         conn.send_line("Your recall point has been lost.");
         return;
     }

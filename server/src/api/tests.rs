@@ -174,12 +174,16 @@ fn content_write_delete_rejects_final_component_symlink() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn content_write_validation_gate_never_touches_real_tree_on_error() {
+    let _shutdown_guard = crate::shutdown::shutdown_test_lock().lock().await;
     // Single shared content dir, set once so the global CONTENT_PATH
     // OnceLock is not raced across parallel tests.
-    let content_dir = test_content_dir("gate");
-    if crate::get_content_path().is_none() {
-        crate::set_content_path(content_dir.clone());
-    }
+    let content_dir = if let Some(p) = crate::get_content_path() {
+        p.clone()
+    } else {
+        let d = test_content_dir("gate");
+        crate::set_content_path(d.clone());
+        d
+    };
     // Seed a valid area with a spawn point so the world passes the
     // registry's "at least one [[spawns]]" validation. This also proves a
     // pre-existing valid tree is copied into staging untouched by a failed
@@ -270,11 +274,14 @@ triggers = []\n";
         .expect("valid write must be staged");
     assert!(written.contains("test_goblet"));
 
-    let _ = fs::remove_dir_all(&content_dir);
+    if crate::get_content_path().as_ref() != Some(&content_dir) {
+        let _ = fs::remove_dir_all(&content_dir);
+    }
 }
 
 #[test]
 fn content_write_delete_roundtrip() {
+    let _shutdown_guard = crate::shutdown::shutdown_test_lock().blocking_lock();
     // `content.delete` roundtrip. Uses `write_content_sync`/`delete_content_sync`
     // directly (rather than via the RPC dispatch) so no other test's shared
     // CONTENT_PATH OnceLock is disturbed, matching the symlink test.
@@ -307,6 +314,7 @@ fn content_write_delete_roundtrip() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn content_delete_requires_confirm() {
+    let _shutdown_guard = crate::shutdown::shutdown_test_lock().lock().await;
     // `content.delete` is destructive: like the imm.* ops it must demand
     // `confirm: true` in params, else -32004. The confirm gate runs in the
     // dispatcher BEFORE the content path is touched, so this is testable
@@ -805,14 +813,14 @@ async fn mcp_http_auth_middleware_rejects_missing_auth() {
 
 #[tokio::test]
 async fn mcp_http_stateless_tools_rbac_and_host_validation() {
+    let _shutdown_guard = crate::shutdown::shutdown_test_lock().lock().await;
     let content_dir = setup_mcp_test_content_dir("http_mcp");
     if crate::get_content_path().is_none() {
         crate::set_content_path(content_dir.clone());
     }
-    let active_content = crate::get_content_path().unwrap();
     let ct = tokio_util::sync::CancellationToken::new();
     let mcp_state = mcp::build_mcp_service(
-        active_content.clone(),
+        content_dir.clone(),
         vec!["localhost".into(), "mud.example.com".into()],
         2 * 1024 * 1024,
         ct,
@@ -994,5 +1002,7 @@ async fn mcp_http_stateless_tools_rbac_and_host_validation() {
         "expected mortal forbidden error, got: {mortal_text}"
     );
 
-    let _ = fs::remove_dir_all(&content_dir);
+    if crate::get_content_path().as_ref() != Some(&content_dir) {
+        let _ = fs::remove_dir_all(&content_dir);
+    }
 }

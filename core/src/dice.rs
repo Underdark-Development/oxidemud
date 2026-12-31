@@ -18,6 +18,9 @@ impl DiceRoll {
     }
 
     pub fn roll(&self) -> i32 {
+        if self.sides == 0 {
+            return self.bonus.max(0) as i32;
+        }
         let mut total: i32 = 0;
         for _ in 0..self.count {
             total += fastrand::i32(1..=self.sides as i32);
@@ -69,16 +72,26 @@ impl FromStr for DiceRoll {
         let s = s.trim();
 
         let (dice_part, bonus) = if let Some(plus) = s.find('+') {
-            let bonus: i16 = s[plus + 1..].trim().parse().map_err(|_| ParseDiceError)?;
+            let mag_str = s[plus + 1..].trim();
+            if mag_str.is_empty() || !mag_str.bytes().all(|b| b.is_ascii_digit()) {
+                return Err(ParseDiceError);
+            }
+            let bonus: i16 = mag_str.parse().map_err(|_| ParseDiceError)?;
             (&s[..plus], bonus)
         } else if let Some(minus) = s.find('-') {
             if minus == 0 {
                 return Err(ParseDiceError);
             }
-            let bonus: i16 = -s[minus + 1..]
-                .trim()
-                .parse::<i16>()
-                .map_err(|_| ParseDiceError)?;
+            let mag_str = s[minus + 1..].trim();
+            if mag_str.is_empty() || !mag_str.bytes().all(|b| b.is_ascii_digit()) {
+                return Err(ParseDiceError);
+            }
+            let mag: u16 = mag_str.parse().map_err(|_| ParseDiceError)?;
+            let bonus = if mag == 32768 {
+                i16::MIN
+            } else {
+                -i16::try_from(mag).map_err(|_| ParseDiceError)?
+            };
             (&s[..minus], bonus)
         } else {
             (s, 0)
@@ -207,5 +220,14 @@ mod tests {
             assert!(r >= 6, "roll {r} below min 6");
             assert!(r <= 15, "roll {r} above max 15");
         }
+    }
+
+    #[test]
+    fn test_dice_edge_cases() {
+        assert!("1d6--32768".parse::<DiceRoll>().is_err());
+        assert!("1d6+-5".parse::<DiceRoll>().is_err());
+        assert_eq!("1d6-32768".parse::<DiceRoll>().unwrap().bonus, i16::MIN);
+        assert_eq!(DiceRoll::new(2, 0, 5).roll(), 5);
+        assert_eq!(DiceRoll::new(2, 0, -3).roll(), 0);
     }
 }

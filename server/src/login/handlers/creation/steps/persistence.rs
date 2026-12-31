@@ -1116,6 +1116,10 @@ pub async fn load_character(
         _ => oxide_core::AccessLevel::Player,
     };
 
+    let saved_player_state = oxide_data::load_player_state_component(conn_db, entity_id)
+        .ok()
+        .flatten();
+
     drop(db_guard);
 
     let room = char_row
@@ -1140,6 +1144,13 @@ pub async fn load_character(
         })
         .unwrap_or_else(|| oxide_core::ensure_void_room(world));
 
+    let restored_state = match saved_player_state.as_deref() {
+        Some("dead") => PlayerState::Dead,
+        Some("unconscious") => PlayerState::Resting(oxide_core::RestState::Unconscious),
+        _ if hp.current <= 0 => PlayerState::Resting(oxide_core::RestState::Unconscious),
+        _ => PlayerState::default(),
+    };
+
     let player = world.spawn((
         Position::new(room),
         Name::new(char_row.name.clone()),
@@ -1159,7 +1170,7 @@ pub async fn load_character(
         level,
         xp,
         RecallRoom(recall_room),
-        PlayerState::default(),
+        restored_state,
         level_enum,
     ));
 

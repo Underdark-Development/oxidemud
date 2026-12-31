@@ -110,6 +110,19 @@ pub fn save_player_progress(
         .query_one::<&Description>(player)
         .ok()
         .and_then(|mut q| q.get().cloned());
+    let player_state_str = world
+        .query_one::<&oxide_core::PlayerState>(player)
+        .ok()
+        .and_then(|mut q| {
+            q.get().map(|s| match s {
+                oxide_core::PlayerState::Dead
+                | oxide_core::PlayerState::Resting(oxide_core::RestState::Dead) => "dead",
+                oxide_core::PlayerState::Resting(oxide_core::RestState::Unconscious) => {
+                    "unconscious"
+                }
+                _ => "standing",
+            })
+        });
 
     let mut has_inventory = false;
     let mut inventory_items = Vec::new();
@@ -359,10 +372,37 @@ pub fn save_player_progress(
         }
 
         // Prune dropped/sold/destroyed item rows owned previously by this player
-        // only when no inventory, equipment, or container row still references them.
+        // only when no inventory, equipment, container row, or live player corpse still references them.
         if has_inventory && has_equipment {
+            let mut corpse_item_db_ids = std::collections::HashSet::new();
+            for (corpse, inv, eq) in world
+                .query::<(&oxide_core::Corpse, Option<&Inventory>, Option<&Equipment>)>()
+                .iter()
+            {
+                if corpse.owner_db_id == Some(db_id) {
+                    if let Some(inv) = inv {
+                        for &item_ent in &inv.0 {
+                            if let Ok(mut q) = world.query_one::<&DbId>(item_ent)
+                                && let Some(item_db_id) = q.get()
+                            {
+                                corpse_item_db_ids.insert(item_db_id.0);
+                            }
+                        }
+                    }
+                    if let Some(eq) = eq {
+                        for &(_, item_ent) in &eq.slots {
+                            if let Ok(mut q) = world.query_one::<&DbId>(item_ent)
+                                && let Some(item_db_id) = q.get()
+                            {
+                                corpse_item_db_ids.insert(item_db_id.0);
+                            }
+                        }
+                    }
+                }
+            }
             for old_id in old_item_ids {
                 if !kept_item_ids.contains(&old_id)
+                    && !corpse_item_db_ids.contains(&old_id)
                     && !oxide_data::is_item_entity_referenced(conn, old_id)?
                 {
                     oxide_data::delete_entity(conn, old_id)?;
@@ -378,10 +418,16 @@ pub fn save_player_progress(
             oxide_data::save_age_component(conn, db_id, age.0 as i32)?;
         }
 
-        if let Some(ref deity) = deity
-            && let Some(ref deity_id) = deity.0
-        {
-            oxide_data::save_deity_component(conn, db_id, deity_id)?;
+        if let Some(ref deity) = deity {
+            if let Some(ref deity_id) = deity.0 {
+                oxide_data::save_deity_component(conn, db_id, deity_id)?;
+            } else {
+                oxide_data::delete_deity_component(conn, db_id)?;
+            }
+        }
+
+        if let Some(state_str) = player_state_str {
+            oxide_data::save_player_state_component(conn, db_id, state_str)?;
         }
 
         if let Some(ref quest_log) = quest_log {
@@ -656,6 +702,11 @@ pub fn save_player_positions(world: &mut World, db: &oxide_data::Database) {
         .collect();
 
     for (player_entity_id, room_entity) in players {
+        // Never overwrite a player's saved location with The Void (e.g., while parked
+        // in Builder Preview mode).
+        if oxide_core::is_void_room(world, room_entity) {
+            continue;
+        }
         if let Some(room_key) = world
             .query_one::<&RoomKey>(room_entity)
             .ok()
@@ -688,6 +739,103 @@ pub fn save_world_time(world: &World, db: &oxide_data::Database) {
         && let Err(e) = db.save_world_time(gt.hour, gt.minute, gt.day, gt.season.name(), gt.year)
     {
         tracing::error!(error = %e, "Failed to save world time to database");
+    }
+}
+
+/// On graceful server shutdown, restore any items remaining on live player
+/// corpses back to their owners (in-memory if online, or directly into SQLite
+/// inventory if offline) so no gear is permanently wiped across a restart.
+pub fn restore_player_corpses_to_owners(world: &mut World, db: &oxide_data::Database) {
+    let corpses: Vec<(Entity, i64)> = world
+        .query::<(Entity, &oxide_core::Corpse)>()
+        .iter()
+        .filter_map(|(ent, corpse)| corpse.owner_db_id.map(|db_id| (ent, db_id)))
+        .collect();
+
+    if corpses.is_empty() {
+        return;
+    }
+
+    let conn = db.conn();
+    for (corpse_ent, owner_db_id) in corpses {
+        let corpse_inv: Vec<Entity> = world
+            .query_one::<&mut Inventory>(corpse_ent)
+            .ok()
+            .and_then(|mut q| q.get().map(|inv| std::mem::take(&mut inv.0)))
+            .unwrap_or_default();
+        let corpse_eq: Vec<Entity> = world
+            .query_one::<&mut Equipment>(corpse_ent)
+            .ok()
+            .and_then(|mut q| {
+                q.get().map(|eq| {
+                    std::mem::take(&mut eq.slots)
+                        .into_iter()
+                        .map(|(_, e)| e)
+                        .collect()
+                })
+            })
+            .unwrap_or_default();
+        let mut all_items = corpse_eq;
+        all_items.extend(corpse_inv);
+        if all_items.is_empty() {
+            let _ = world.despawn(corpse_ent);
+            continue;
+        }
+
+        let online_owner = world
+            .query::<(Entity, (&Player, &DbId))>()
+            .iter()
+            .find_map(|(ent, (_, id))| if id.0 == owner_db_id { Some(ent) } else { None });
+
+        if let Some(owner_ent) = online_owner {
+            let restored = if let Ok(mut q) = world.query_one::<&mut Inventory>(owner_ent)
+                && let Some(inv) = q.get()
+            {
+                inv.0.extend(all_items);
+                true
+            } else {
+                false
+            };
+            if restored {
+                let _ = world.insert(owner_ent, (oxide_core::Dirty,));
+            }
+        } else {
+            let mut dummy_kept = std::collections::HashSet::new();
+            let mut dummy_assigned = Vec::new();
+            let base_slot = oxide_data::load_inventory(conn, owner_db_id)
+                .map(|v| v.len() as i32)
+                .unwrap_or(0);
+            for (i, item_ent) in all_items.into_iter().enumerate() {
+                let tpl_and_db = world
+                    .query_one::<(&oxide_core::Item, Option<&DbId>)>(item_ent)
+                    .ok()
+                    .and_then(|mut q| {
+                        q.get()
+                            .map(|(it, id)| (it.template_id.clone(), id.map(|d| d.0)))
+                    });
+                if let Some((tpl_id, opt_db_id)) = tpl_and_db
+                    && let Ok(item_db_id) = save_player_item(
+                        world,
+                        conn,
+                        owner_db_id,
+                        item_ent,
+                        &tpl_id,
+                        opt_db_id,
+                        &mut dummy_kept,
+                        &mut dummy_assigned,
+                        0,
+                    )
+                {
+                    let _ = oxide_data::add_inventory_item(
+                        conn,
+                        owner_db_id,
+                        item_db_id,
+                        base_slot + i as i32,
+                    );
+                }
+            }
+        }
+        let _ = world.despawn(corpse_ent);
     }
 }
 

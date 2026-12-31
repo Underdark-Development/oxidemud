@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::path::Path as FsPath;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use oxide_core::templates::TemplateRegistry;
 use oxide_core::{
@@ -20,6 +21,15 @@ pub type PreviewWorldBuilder = Box<dyn Fn(&TemplateRegistry) -> World + Send + S
 
 static PREVIEW_BUILDER: OnceLock<PreviewWorldBuilder> = OnceLock::new();
 static PREVIEW: OnceLock<Mutex<Option<PreviewWorld>>> = OnceLock::new();
+/// Stored separately from `PREVIEW` so builder commands invoked inside
+/// `execute_preview_command` never self-deadlock on `preview_lock()`.
+static PREVIEW_TEMPLATES: OnceLock<RwLock<Option<TemplateRegistry>>> = OnceLock::new();
+static PREVIEW_REVISION: AtomicU64 = AtomicU64::new(0);
+static PREVIEW_INITIALIZED: AtomicBool = AtomicBool::new(false);
+
+fn preview_templates_lock() -> &'static RwLock<Option<TemplateRegistry>> {
+    PREVIEW_TEMPLATES.get_or_init(|| RwLock::new(None))
+}
 
 pub struct PreviewSession {
     pub live_entity: Entity,
@@ -96,7 +106,7 @@ fn snapshot_avatar(world: &World, entity: Entity) -> PreviewAvatarSpec {
         .ok()
         .and_then(|mut q| q.get().copied())
         .unwrap_or(AccessLevel::Builder);
-    let immortal = world.query_one::<&Immortal>(entity).is_ok();
+    let immortal = world.has::<Immortal>(entity);
 
     PreviewAvatarSpec {
         name,
@@ -334,6 +344,7 @@ fn rebuild_preview_preserving_sessions(
         );
     }
 
+    let templates_copy = templates.clone();
     *slot = Some(PreviewWorld {
         world,
         registry,
@@ -341,35 +352,50 @@ fn rebuild_preview_preserving_sessions(
         revision,
         sessions,
     });
+    if let Ok(mut t_guard) = preview_templates_lock().write() {
+        *t_guard = Some(templates_copy);
+    }
+    PREVIEW_REVISION.store(revision, Ordering::SeqCst);
+    PREVIEW_INITIALIZED.store(true, Ordering::SeqCst);
 }
 
 /// Returns the active [`TemplateRegistry`] for this connection — the isolated
 /// preview registry when in preview mode, or the global committed live registry.
+/// Safe to call while `execute_preview_command` holds `PREVIEW`.
 pub fn active_templates(conn: &dyn Connection) -> Option<Arc<TemplateRegistry>> {
     if conn.is_in_preview() {
-        let guard = preview_lock().lock().unwrap_or_else(|e| e.into_inner());
-        return guard.as_ref().map(|p| Arc::new(p.templates.clone()));
+        let guard = preview_templates_lock()
+            .read()
+            .unwrap_or_else(|e| e.into_inner());
+        return guard.as_ref().map(|t| Arc::new(t.clone()));
     }
     crate::get_templates()
 }
 
 /// Mutates the active [`TemplateRegistry`] for this connection — the isolated
 /// preview registry when in preview mode, or live `TEMPLATES` otherwise.
+/// Safe to call while `execute_preview_command` holds `PREVIEW`.
 pub fn update_active_templates<F, R>(conn: &dyn Connection, f: F) -> Option<R>
 where
     F: FnOnce(&mut TemplateRegistry) -> R,
 {
     if conn.is_in_preview() {
-        let mut guard = preview_lock().lock().unwrap_or_else(|e| e.into_inner());
-        return guard.as_mut().map(|p| f(&mut p.templates));
+        let mut guard = preview_templates_lock()
+            .write()
+            .unwrap_or_else(|e| e.into_inner());
+        return guard.as_mut().map(f);
     }
     crate::update_templates(f).ok()
 }
 
 /// Returns the currently loaded preview revision if a [`PreviewWorld`] is initialized.
+/// Lock-free so it is safe to call from inside preview command handlers.
 pub fn preview_revision() -> Option<u64> {
-    let guard = preview_lock().lock().unwrap_or_else(|e| e.into_inner());
-    guard.as_ref().map(|p| p.revision)
+    if PREVIEW_INITIALIZED.load(Ordering::SeqCst) {
+        Some(PREVIEW_REVISION.load(Ordering::SeqCst))
+    } else {
+        None
+    }
 }
 
 /// Commit a saved [`crate::EditorTarget`] inside the isolated [`PreviewWorld`]
@@ -383,13 +409,22 @@ pub fn commit_editor_in_preview(
     let Some(preview) = guard.as_mut() else {
         return Err("Preview world is not initialized.".to_string());
     };
-    crate::editor::apply_editor_target(
+    let mut tpl_guard = preview_templates_lock()
+        .write()
+        .unwrap_or_else(|e| e.into_inner());
+    let res = crate::editor::apply_editor_target(
         &mut preview.world,
-        Some(&mut preview.templates),
+        tpl_guard.as_mut(),
         conn,
         target,
         text,
-    )
+    );
+    if res.is_ok()
+        && let Some(ref updated) = *tpl_guard
+    {
+        preview.templates = updated.clone();
+    }
+    res
 }
 
 /// Runs a player command inside the isolated [`PreviewWorld`], keeping the
@@ -409,6 +444,12 @@ pub fn execute_preview_command(
         conn.set_entity(sess.preview_entity);
     }
     commands.execute(&mut preview.world, conn, input, &preview.registry);
+    // Sync any mutations made via `update_active_templates` back to preview.templates.
+    if let Ok(tpl_guard) = preview_templates_lock().read()
+        && let Some(ref updated) = *tpl_guard
+    {
+        preview.templates = updated.clone();
+    }
     if conn.is_in_preview()
         && !conn.is_disconnected()
         && !conn.has_pending_preview_action()
@@ -417,6 +458,22 @@ pub fn execute_preview_command(
         send_preview_prompt(&preview.world, ent, &preview.registry);
     }
     Ok(())
+}
+
+/// Pre-loads the merged `committed + .staging/` registry into [`PreviewWorld`]
+/// without holding `WORLD` or `REGISTRY` locks (safe to run in `spawn_blocking`).
+pub fn ensure_preview_loaded_sync(content_dir: &FsPath) -> Result<bool, String> {
+    let rev_now = staging::current_revision_public();
+    let needs_load = !PREVIEW_INITIALIZED.load(Ordering::SeqCst)
+        || PREVIEW_REVISION.load(Ordering::SeqCst) != rev_now;
+    if needs_load {
+        let (templates, rev) = staging::load_merged_registry_sync(content_dir)?;
+        let mut guard = preview_lock().lock().unwrap_or_else(|e| e.into_inner());
+        rebuild_preview_preserving_sessions(&mut guard, templates, rev);
+        Ok(true)
+    } else {
+        Ok(false)
+    }
 }
 
 /// Transitions a connected builder from the live world into the isolated [`PreviewWorld`].
@@ -620,6 +677,11 @@ pub fn reload_preview(conn: &mut dyn Connection, content_dir: &FsPath) -> Result
 pub fn reset_preview_for_test() {
     let mut guard = preview_lock().lock().unwrap_or_else(|e| e.into_inner());
     *guard = None;
+    if let Ok(mut t_guard) = preview_templates_lock().write() {
+        *t_guard = None;
+    }
+    PREVIEW_REVISION.store(0, Ordering::SeqCst);
+    PREVIEW_INITIALIZED.store(false, Ordering::SeqCst);
 }
 
 #[cfg(test)]

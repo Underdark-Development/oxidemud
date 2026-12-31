@@ -229,6 +229,12 @@ impl World {
         Ok(QueryOne(self.inner.query_one::<Q>(entity)))
     }
 
+    /// Returns `true` if `entity` is alive and has component `T`.
+    pub fn has<T: _hecs::Component>(&self, entity: Entity) -> bool {
+        self.query_one::<&T>(entity)
+            .is_ok_and(|mut q| q.get().is_some())
+    }
+
     pub fn clear(&mut self) {
         self.inner.clear();
     }

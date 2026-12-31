@@ -677,13 +677,16 @@ pub fn register(engine: &mut Engine) {
                 })
                 .unwrap_or((None, 1));
 
+            let clamped_amount = amount.clamp(0, i32::MAX as i64) as i32;
+            let fire_triggers = crate::context::script_reentrancy_depth() <= 1;
             let (final_dmg, killed, _unconscious, _xp, corpse) =
-                oxide_core::systems::combat::apply_damage(
+                oxide_core::systems::combat::apply_damage_with_triggers(
                     w,
                     attacker,
                     target,
-                    amount as i32,
+                    clamped_amount,
                     dtype,
+                    fire_triggers,
                 );
             if killed && attacker != target {
                 if let Some(ref mob_id) = mob_template_id

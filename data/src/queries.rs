@@ -888,6 +888,39 @@ pub fn save_deity_component(
     Ok(())
 }
 
+pub fn delete_deity_component(conn: &Connection, entity_id: i64) -> Result<(), rusqlite::Error> {
+    conn.execute(
+        "DELETE FROM components_deity WHERE entity_id = ?1",
+        params![entity_id],
+    )?;
+    Ok(())
+}
+
+pub fn save_player_state_component(
+    conn: &Connection,
+    entity_id: i64,
+    state: &str,
+) -> Result<(), rusqlite::Error> {
+    conn.execute(
+        "INSERT OR REPLACE INTO components_player_state (entity_id, state) VALUES (?1, ?2)",
+        params![entity_id, state],
+    )?;
+    Ok(())
+}
+
+pub fn load_player_state_component(
+    conn: &Connection,
+    entity_id: i64,
+) -> Result<Option<String>, rusqlite::Error> {
+    let mut stmt =
+        conn.prepare("SELECT state FROM components_player_state WHERE entity_id = ?1")?;
+    let mut rows = stmt.query(params![entity_id])?;
+    match rows.next()? {
+        Some(row) => Ok(Some(row.get(0)?)),
+        None => Ok(None),
+    }
+}
+
 pub fn load_deity_component(
     conn: &Connection,
     entity_id: i64,

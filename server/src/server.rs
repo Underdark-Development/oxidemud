@@ -679,6 +679,7 @@ impl Server {
             if let Some(ref db) = db {
                 let mut w = world.lock().await;
                 let db_guard = db.lock().await;
+                crate::persistence::restore_player_corpses_to_owners(&mut w, &db_guard);
                 crate::persistence::save_online_players(&mut w, &db_guard, true);
                 crate::persistence::save_world_time(&w, &db_guard);
                 crate::persistence::save_weather_states(&w, &db_guard);
@@ -1207,15 +1208,26 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
                         match action {
                             crate::PreviewAction::Enter => {
                                 if let Some(content_dir) = get_content_path() {
-                                    let res = {
-                                        let mut world_lock = world.lock().await;
-                                        let mut reg = registry.lock().await;
-                                        crate::preview::enter_preview(
-                                            &mut world_lock,
-                                            &mut reg,
-                                            &mut conn,
-                                            &content_dir,
-                                        )
+                                    // Pre-load merged content off the async runtime BEFORE locking
+                                    // WORLD/REGISTRY so disk I/O never stalls the live game loop.
+                                    let load_dir = content_dir.clone();
+                                    let load_res = tokio::task::spawn_blocking(move || {
+                                        crate::preview::ensure_preview_loaded_sync(&load_dir)
+                                    })
+                                    .await;
+                                    let res = match load_res {
+                                        Ok(Ok(_)) => {
+                                            let mut world_lock = world.lock().await;
+                                            let mut reg = registry.lock().await;
+                                            crate::preview::enter_preview(
+                                                &mut world_lock,
+                                                &mut reg,
+                                                &mut conn,
+                                                &content_dir,
+                                            )
+                                        }
+                                        Ok(Err(e)) => Err(e),
+                                        Err(e) => Err(format!("Preview load failed: {e}")),
                                     };
                                     match res {
                                         Ok(msg) => {
@@ -1628,6 +1640,7 @@ pub(crate) async fn despawn_saved_player_entity(
             );
         }
         if let (Some(db_id), Some(room_ent)) = (db_id_opt, room)
+            && !oxide_core::is_void_room(w, room_ent)
             && let Some(room_key) = w
                 .query_one::<&RoomKey>(room_ent)
                 .ok()

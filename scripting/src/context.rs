@@ -2,6 +2,23 @@ use oxide_core::{Entity, World};
 
 pub const MAX_CAPTURED_MESSAGES: usize = 64;
 pub const MAX_SPAWNS_PER_SCRIPT: usize = 8;
+pub const MAX_SCRIPT_REENTRANCY_DEPTH: usize = 8;
+
+/// Returns the current thread-local Rust↔Rhai script reentrancy depth.
+pub fn script_reentrancy_depth() -> usize {
+    CURRENT_SCRIPT_CONTEXT.with(|c| c.borrow().len())
+}
+
+/// Returns an error if pushing another script context would exceed [`MAX_SCRIPT_REENTRANCY_DEPTH`].
+pub fn check_reentrancy_depth() -> Result<(), String> {
+    if script_reentrancy_depth() >= MAX_SCRIPT_REENTRANCY_DEPTH {
+        Err(format!(
+            "Maximum script recursion depth ({MAX_SCRIPT_REENTRANCY_DEPTH}) exceeded"
+        ))
+    } else {
+        Ok(())
+    }
+}
 
 struct ScriptFrame {
     ctx: ScriptExecContext,

@@ -111,6 +111,11 @@ CREATE TABLE IF NOT EXISTS components_deity (
     deity TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS components_player_state (
+    entity_id INTEGER PRIMARY KEY REFERENCES entities(id) ON DELETE CASCADE,
+    state TEXT NOT NULL
+);
+
 -- Phase 3 tables
 CREATE TABLE IF NOT EXISTS components_item (
     entity_id INTEGER PRIMARY KEY REFERENCES entities(id) ON DELETE CASCADE,
@@ -354,7 +359,7 @@ CREATE INDEX IF NOT EXISTS idx_reports_reporter ON reports(reporter_name);
 CREATE INDEX IF NOT EXISTS idx_report_replies_report ON report_replies(report_id);
 ";
 
-pub const VERSION: i64 = 35;
+pub const VERSION: i64 = 36;
 
 #[cfg(test)]
 mod tests {
@@ -413,6 +418,7 @@ mod tests {
             "components_npc",
             "components_player",
             "components_player_aliases",
+            "components_player_state",
             "components_practice_points",
             "components_quest_log",
             "components_position",

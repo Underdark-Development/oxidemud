@@ -1,4 +1,4 @@
-use crate::context::push_script_context;
+use crate::context::{check_reentrancy_depth, push_script_context};
 use crate::engine::ScriptEngine;
 use oxide_core::script_dispatch::{collect_learned_skill_scripts, collect_say_scripts};
 use oxide_core::{DamageType, Entity, HitContext, ScriptingBridge, World};
@@ -35,6 +35,7 @@ impl ScriptingBridge for ScriptEngine {
         target: Option<Entity>,
         world: &mut World,
     ) -> Result<bool, String> {
+        check_reentrancy_depth()?;
         let script_params = world
             .query_one::<&oxide_core::ScriptParams>(entity)
             .ok()
@@ -71,6 +72,7 @@ impl ScriptingBridge for ScriptEngine {
         is_offhand: bool,
         world: &mut World,
     ) -> Result<HitContext, String> {
+        check_reentrancy_depth()?;
         let mut skill_scripts = collect_learned_skill_scripts(world, attacker);
         for s in collect_learned_skill_scripts(world, target) {
             if !skill_scripts.contains(&s) {
@@ -125,6 +127,7 @@ impl ScriptingBridge for ScriptEngine {
         damage_type: DamageType,
         world: &mut World,
     ) -> Result<(i32, DamageType), String> {
+        check_reentrancy_depth()?;
         let mut skill_scripts = collect_learned_skill_scripts(world, attacker);
         for s in collect_learned_skill_scripts(world, target) {
             if !skill_scripts.contains(&s) {
@@ -147,7 +150,7 @@ impl ScriptingBridge for ScriptEngine {
                     (final_damage as i64, type_str),
                 ) {
                     Ok(mod_dmg) => {
-                        final_damage = mod_dmg.max(0) as i32;
+                        final_damage = mod_dmg.clamp(0, i32::MAX as i64) as i32;
                     }
                     Err(e) => {
                         let err_str = e.to_string();
@@ -169,6 +172,7 @@ impl ScriptingBridge for ScriptEngine {
         target: Entity,
         world: &mut World,
     ) -> Result<u8, String> {
+        check_reentrancy_depth()?;
         let skill_scripts = collect_learned_skill_scripts(world, attacker);
         if skill_scripts.is_empty() {
             return Ok(0);
@@ -211,6 +215,7 @@ impl ScriptingBridge for ScriptEngine {
         stamina_gain: i32,
         world: &mut World,
     ) -> Result<(i32, i32, i32), String> {
+        check_reentrancy_depth()?;
         let skill_scripts = collect_learned_skill_scripts(world, entity);
         if skill_scripts.is_empty() {
             return Ok((hp_gain, mana_gain, stamina_gain));
@@ -232,25 +237,25 @@ impl ScriptingBridge for ScriptEngine {
                     Ok(val) => {
                         if let Some(map) = val.clone().try_cast::<rhai::Map>() {
                             if let Some(v) = map.get("hp").and_then(|d| d.as_int().ok()) {
-                                hp = v.max(0) as i32;
+                                hp = v.clamp(0, i32::MAX as i64) as i32;
                             }
                             if let Some(v) = map.get("mana").and_then(|d| d.as_int().ok()) {
-                                mana = v.max(0) as i32;
+                                mana = v.clamp(0, i32::MAX as i64) as i32;
                             }
                             if let Some(v) = map.get("stamina").and_then(|d| d.as_int().ok()) {
-                                stamina = v.max(0) as i32;
+                                stamina = v.clamp(0, i32::MAX as i64) as i32;
                             }
                         } else if let Some(arr) = val.try_cast::<rhai::Array>()
                             && arr.len() >= 3
                         {
                             if let Ok(v) = arr[0].as_int() {
-                                hp = v.max(0) as i32;
+                                hp = v.clamp(0, i32::MAX as i64) as i32;
                             }
                             if let Ok(v) = arr[1].as_int() {
-                                mana = v.max(0) as i32;
+                                mana = v.clamp(0, i32::MAX as i64) as i32;
                             }
                             if let Ok(v) = arr[2].as_int() {
-                                stamina = v.max(0) as i32;
+                                stamina = v.clamp(0, i32::MAX as i64) as i32;
                             }
                         }
                     }
@@ -276,6 +281,7 @@ impl ScriptingBridge for ScriptEngine {
         is_buying: bool,
         world: &mut World,
     ) -> Result<u64, String> {
+        check_reentrancy_depth()?;
         let skill_scripts = collect_learned_skill_scripts(world, buyer);
         if skill_scripts.is_empty() {
             return Ok(base_price);
@@ -315,6 +321,7 @@ impl ScriptingBridge for ScriptEngine {
         entity: Entity,
         world: &mut World,
     ) -> Result<Option<String>, String> {
+        check_reentrancy_depth()?;
         let script_params = world
             .query_one::<&oxide_core::ScriptParams>(entity)
             .ok()
@@ -345,6 +352,7 @@ impl ScriptingBridge for ScriptEngine {
         room: Entity,
         world: &mut World,
     ) -> Result<(), String> {
+        check_reentrancy_depth()?;
         let script_params = world
             .query_one::<&oxide_core::ScriptParams>(room)
             .ok()
@@ -382,6 +390,7 @@ impl ScriptingBridge for ScriptEngine {
         message: &str,
         world: &mut World,
     ) -> Result<(), String> {
+        check_reentrancy_depth()?;
         let scripts_to_run = collect_say_scripts(world, script_entity);
         let _guard = push_script_context(script_entity, Some(speaker), None, world);
 
@@ -417,6 +426,7 @@ impl ScriptingBridge for ScriptEngine {
         target: Option<Entity>,
         world: &mut World,
     ) -> Result<(), String> {
+        check_reentrancy_depth()?;
         let _guard = push_script_context(actor, Some(actor), target, world);
         let ast = self.get_ast(script)?;
         let mut scope = Scope::new();
@@ -439,6 +449,7 @@ impl ScriptingBridge for ScriptEngine {
         quest_id: &str,
         world: &mut World,
     ) -> Result<(), String> {
+        check_reentrancy_depth()?;
         let _guard = push_script_context(player, Some(player), None, world);
         let ast = self.get_ast(script)?;
         let mut scope = Scope::new();
@@ -497,6 +508,7 @@ impl ScriptingBridge for ScriptEngine {
         args: &str,
         world: &mut World,
     ) -> Result<(), String> {
+        check_reentrancy_depth()?;
         let _guard = push_script_context(actor, Some(actor), None, world);
         let ast = self.get_ast(script)?;
         let mut scope = Scope::new();
@@ -532,6 +544,7 @@ impl ScriptingBridge for ScriptEngine {
         args: &str,
         world: &mut World,
     ) -> Result<(), String> {
+        check_reentrancy_depth()?;
         let _guard = push_script_context(entity, Some(actor), None, world);
         let ast = self.get_ast(script)?;
         let mut scope = Scope::new();
@@ -567,6 +580,7 @@ impl ScriptingBridge for ScriptEngine {
         target_entity: Option<Entity>,
         world: &mut World,
     ) -> Result<bool, String> {
+        check_reentrancy_depth()?;
         let _guard = push_script_context(actor, Some(actor), target_entity, world);
         let mut scope = Scope::new();
         scope.push("actor", actor);
