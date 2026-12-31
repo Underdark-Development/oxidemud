@@ -168,7 +168,7 @@ jobs:
             # Install binaries/content/Dockerfile/compose without systemd units.
             # Staging only — the running server is untouched; a human triggers
             # the restart (restart.yml) once the release is staged.
-            ./install.sh -y --install-dir "$INSTALL_DIR" --user "$RUN_AS_USER" --no-spade --non-interactive "${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}"
+            sudo ./install.sh -y --install-dir "$INSTALL_DIR" --docker --no-spade --no-symlinks --non-interactive "${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}"
             # Cloudflare Tunnel token for the cloudflared compose service (optional)
             if [ -n "__TUNNEL_TOKEN_B64__" ]; then
               printf 'TUNNEL_TOKEN=%s\n' "$(printf '%s' '__TUNNEL_TOKEN_B64__' | base64 -d)" > "$INSTALL_DIR/.env"

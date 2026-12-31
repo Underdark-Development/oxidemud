@@ -70,6 +70,8 @@ For automated remote operations, the repository includes two operator-facing wor
 - **`deploy.yml`** — Downloads the release tarball, uploads it over SSH, and runs the installer to **stage** files on the VPS (never restarts the running server). Supports `content_mode` (`preserve`, `merge`, `overwrite`). Skipped unless `VPS_DEPLOY_ENABLED` is `true`.
 - **`restart.yml`** — Companion to `deploy.yml` for `docker` mode. Rebuilds the image cleanly, disables auto-respawn on the old container, and sends `SIGUSR1` to trigger an internal 5-minute announced restart countdown before starting the new container.
 
+Docker deployments require sudo for staging because the running container owns its data and content. The installer preserves the live data ownership and restores the content owner when replacing templates. Deploy a release that includes Docker staging support; older release archives do not recognize the installer option.
+
 | Kind     | Name                 | Value                                                    |
 | :------- | :------------------- | :------------------------------------------------------- |
 | Secret   | `VPS_HOST`           | VPS IP or hostname                                       |
@@ -257,7 +259,7 @@ Intervals marked _(configurable)_ default to the values shown and can be tuned i
 
 ### Hot-Reload, Staging & Live Commits
 
-- **Local `.toml` template hot-reload is disabled.** Local edits to TOML templates require a server restart. Rhai scripts (`content/scripts/`), `content/motd.txt`, and `content/banner.txt` hot-reload automatically.
+- **Local `.toml` template hot-reload is disabled.** Local edits to TOML templates require a server restart. Rhai scripts (`content/scripts/`), `content/motd.txt`, and `content/banner.txt` hot-reload automatically on changes; reading these files does not trigger a reload.
 - **Staging overlay (`content/.staging/`):** Live edits via MCP online mode or `@preview` OLC stage into `content/.staging/` (deletions tracked in `tombstones.json`), isolated from live players and ignored by the file watcher.
 - **Publishing (`content.commit`):** Validates the merged tree and checks database referential integrity before promoting files. Hot-safe edits commit live for `Immortal+` with `confirm: true`. Deletions and structural edits (`rules.toml`, races, classes, skills, skill groups, passives, sets, affixes, stances) require `Admin` + `confirm: true`, promote to disk, flag the server as pending restart, and optionally schedule shutdown via `delay_mins`. Use `content.status`, `content.diff`, and `content.discard` to inspect or revert staged changes.
 

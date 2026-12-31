@@ -43,6 +43,7 @@ CREATE_SYMLINKS=""  # unset by default, prompting in interactive mode if unset
 SYSTEMD_DIR="/etc/systemd/system"
 RUN_AS_USER="${SUDO_USER:-$(id -un)}"
 INSTALL_GAME_SERVICE=false  # OPT-IN
+DOCKER_INSTALL=false
 INSTALL_SPADE=true          # Default to install spade
 NON_INTERACTIVE=false
 ASSUME_YES=false
@@ -96,6 +97,10 @@ while [[ $# -gt 0 ]]; do
             INSTALL_GAME_SERVICE=true
             shift
             ;;
+        --docker)
+            DOCKER_INSTALL=true
+            shift
+            ;;
         --install-mcp)
             echo -e "${YELLOW}Warning: --install-mcp is deprecated; oxide-mcp.socket has been removed in favor of oxide-server's built-in /mcp endpoint.${NC}"
             shift
@@ -135,6 +140,7 @@ while [[ $# -gt 0 ]]; do
             echo "  --api-url <url>            REST API URL of the game server. Default: http://127.0.0.1:8080"
             echo "  --api-key <key>            API key for the game server (immortal key)"
             echo "  --install-service          Opt-in: Install game server systemd service"
+            echo "  --docker                   Stage a Docker install under sudo without changing live data ownership"
             echo "  --install-mcp              Opt-in: Install MCP server on-demand systemd socket service"
             echo "  --no-spade                 Skip installing 'spade' TUI editor"
             echo "  --merge                    Upgrade: copy new non-conflicting files into content/ (preserve existing)"
@@ -296,6 +302,12 @@ if [ "$IS_ROOT" = "false" ] && [ "$INSTALL_GAME_SERVICE" = "true" ]; then
     echo -e "${RED}Error: Installing systemd services requires root privileges. Please run with sudo or remove service options.${NC}"
     exit 1
 fi
+if [ "$DOCKER_INSTALL" = "true" ]; then
+    if [ "$IS_ROOT" != "true" ] || [ -z "${SUDO_UID:-}" ] || [ -z "${SUDO_GID:-}" ] || [ "$INSTALL_GAME_SERVICE" = "true" ]; then
+        echo -e "${RED}Error: --docker requires sudo and cannot be combined with --install-service.${NC}"
+        exit 1
+    fi
+fi
 
 # 2. Line-by-line planned operations preview
 echo -e "\n${BLUE}=== Installation & Symlink Plan ===${NC}"
@@ -365,10 +377,14 @@ fi
 
 # 3. Create target directory structures
 echo -e "\nSetting up directory structure..."
-mkdir -p "$INSTALL_DIR"
-mkdir -p "$BIN_DIR"
-mkdir -p "$INSTALL_DIR/data"
-mkdir -p "$INSTALL_DIR/logs"
+for dir in "$INSTALL_DIR" "$BIN_DIR" "$INSTALL_DIR/data" "$INSTALL_DIR/logs"; do
+    if [ ! -d "$dir" ]; then
+        mkdir -p "$dir"
+        if [ "$DOCKER_INSTALL" = "true" ]; then
+            chown "$SUDO_UID:$SUDO_GID" "$dir"
+        fi
+    fi
+done
 if [ "$CREATE_SYMLINKS" = "true" ]; then
     mkdir -p "$SYMLINK_DIR" 2>/dev/null || true
 fi
@@ -423,14 +439,25 @@ fi
 # 5. Handle Content Upgrades
 if [ -d "$INSTALL_DIR/content" ]; then
     # Upgrade scenario
+    if [ "$DOCKER_INSTALL" = "true" ]; then
+        CONTENT_OWNER=$(stat -c '%u:%g' "$INSTALL_DIR/content")
+    fi
     BACKUP_TIME=$(date +%Y%m%d_%H%M%S)
     BACKUP_DIR="$INSTALL_DIR/data/backups"
     echo -e "Upgrade detected. Content mode: ${YELLOW}$CONTENT_MODE${NC}."
 
+    if [ -f "$INSTALL_DIR/data/mud.db" ] || [ "$CONTENT_MODE" = "overwrite" ]; then
+        if [ ! -d "$BACKUP_DIR" ]; then
+            mkdir -p "$BACKUP_DIR"
+            if [ "$DOCKER_INSTALL" = "true" ]; then
+                chown "$(stat -c '%u:%g' "$INSTALL_DIR/data")" "$BACKUP_DIR"
+            fi
+        fi
+        chmod 700 "$BACKUP_DIR"
+    fi
+
     # Backup active SQLite database before upgrade schema migrations trigger
     if [ -f "$INSTALL_DIR/data/mud.db" ]; then
-        mkdir -p "$BACKUP_DIR"
-        chmod 700 "$BACKUP_DIR"
         BACKUP_FILE="$BACKUP_DIR/mud.db.pre-upgrade-$BACKUP_TIME"
         if command -v sqlite3 &>/dev/null; then
             (umask 077 && sqlite3 "$INSTALL_DIR/data/mud.db" ".backup '$BACKUP_FILE'")
@@ -440,6 +467,12 @@ if [ -d "$INSTALL_DIR/content" ]; then
             [ -f "$INSTALL_DIR/data/mud.db-shm" ] && cp "$INSTALL_DIR/data/mud.db-shm" "$BACKUP_FILE-shm" && chmod 600 "$BACKUP_FILE-shm"
         fi
         chmod 600 "$BACKUP_FILE"
+        if [ "$DOCKER_INSTALL" = "true" ]; then
+            BACKUP_OWNER=$(stat -c '%u:%g' "$BACKUP_DIR")
+            chown "$BACKUP_OWNER" "$BACKUP_FILE"
+            [ ! -f "$BACKUP_FILE-wal" ] || chown "$BACKUP_OWNER" "$BACKUP_FILE-wal"
+            [ ! -f "$BACKUP_FILE-shm" ] || chown "$BACKUP_OWNER" "$BACKUP_FILE-shm"
+        fi
         echo -e "  Backed up active database to: ${GREEN}$BACKUP_FILE${NC}"
     fi
 
@@ -466,8 +499,24 @@ if [ -d "$INSTALL_DIR/content" ]; then
                 rel="${src#content/}"
                 dst="$INSTALL_DIR/content/$rel"
                 if [ ! -e "$dst" ]; then
-                    mkdir -p "$(dirname "$dst")"
+                    parent=$(dirname "$dst")
+                    if [ "$DOCKER_INSTALL" = "true" ]; then
+                        new_dirs=()
+                        while [ ! -d "$parent" ]; do
+                            new_dirs+=("$parent")
+                            parent=$(dirname "$parent")
+                        done
+                        for ((i=${#new_dirs[@]}-1; i>=0; i--)); do
+                            mkdir "${new_dirs[i]}"
+                            chown "$CONTENT_OWNER" "${new_dirs[i]}"
+                        done
+                    else
+                        mkdir -p "$parent"
+                    fi
                     cp "$src" "$dst"
+                    if [ "$DOCKER_INSTALL" = "true" ]; then
+                        chown "$CONTENT_OWNER" "$dst"
+                    fi
                     MERGED_COUNT=$((MERGED_COUNT + 1))
                 else
                     SKIPPED_COUNT=$((SKIPPED_COUNT + 1))
@@ -476,23 +525,31 @@ if [ -d "$INSTALL_DIR/content" ]; then
             echo -e "  Merged content: ${GREEN}$MERGED_COUNT new file(s) copied${NC}, ${YELLOW}$SKIPPED_COUNT existing file(s) preserved${NC}."
             ;;
         overwrite)
-            mkdir -p "$BACKUP_DIR"
             CONTENT_BACKUP="$BACKUP_DIR/content.pre-upgrade-$BACKUP_TIME"
             cp -r "$INSTALL_DIR/content" "$CONTENT_BACKUP"
             echo -e "  Backed up previous content to: ${GREEN}$CONTENT_BACKUP${NC}"
             rm -rf "$INSTALL_DIR/content"
             cp -r content "$INSTALL_DIR/content"
+            if [ "$DOCKER_INSTALL" = "true" ]; then
+                chown -R "$CONTENT_OWNER" "$INSTALL_DIR/content"
+            fi
             echo -e "  Replaced ${GREEN}$INSTALL_DIR/content/${NC} with new package content."
             ;;
     esac
 
     if [ -f "server.toml" ] && [ ! -f "$INSTALL_DIR/server.toml" ]; then
         cp server.toml "$INSTALL_DIR/server.toml"
+        if [ "$DOCKER_INSTALL" = "true" ]; then
+            chown "$SUDO_UID:$SUDO_GID" "$INSTALL_DIR/server.toml"
+        fi
     fi
 else
     # Fresh Install scenario
     echo -e "Fresh install detected. Copying default example templates..."
     cp -r content "$INSTALL_DIR/content"
+    if [ "$DOCKER_INSTALL" = "true" ]; then
+        chown -R "$SUDO_UID:$SUDO_GID" "$INSTALL_DIR/content"
+    fi
     echo -e "  Installed example templates to: ${GREEN}$INSTALL_DIR/content/${NC}"
 
     if [ -f "server.toml" ]; then
@@ -506,14 +563,28 @@ chmod 775 "$INSTALL_DIR/content"
 find "$INSTALL_DIR/content" -type d -exec chmod 775 {} +
 find "$INSTALL_DIR/content" -type f -exec chmod 664 {} +
 
-# Ensure data dir is writable
-chmod 775 "$INSTALL_DIR/data"
+# Ensure data dir is writable for non-Docker installs
+if [ "$DOCKER_INSTALL" = "false" ]; then
+    chmod 775 "$INSTALL_DIR/data"
+fi
 
 # Write target version metadata
 echo "$VERSION" > "$INSTALL_DIR/.version"
 
 # 6. Configure ownership and permissions
-if [ "$IS_ROOT" = "true" ]; then
+if [ "$DOCKER_INSTALL" = "true" ]; then
+    chown "$SUDO_UID:$SUDO_GID" "$BIN_DIR/oxide-server" "$BIN_DIR/oxide-mcp"
+    if [ "$INSTALL_SPADE" = "true" ]; then
+        chown "$SUDO_UID:$SUDO_GID" "$BIN_DIR/spade"
+    fi
+    [ ! -d "$INSTALL_DIR/content.default" ] || chown -R "$SUDO_UID:$SUDO_GID" "$INSTALL_DIR/content.default"
+    chown "$SUDO_UID:$SUDO_GID" "$INSTALL_DIR/.version"
+    [ ! -f "$INSTALL_DIR/Dockerfile" ] || chown "$SUDO_UID:$SUDO_GID" "$INSTALL_DIR/Dockerfile"
+    [ ! -f "$INSTALL_DIR/docker-compose.yml" ] || chown "$SUDO_UID:$SUDO_GID" "$INSTALL_DIR/docker-compose.yml"
+    if [ "$IS_UPGRADE" = "false" ] && [ -f "$INSTALL_DIR/server.toml" ]; then
+        chown "$SUDO_UID:$SUDO_GID" "$INSTALL_DIR/server.toml"
+    fi
+elif [ "$IS_ROOT" = "true" ]; then
     if ! id "$RUN_AS_USER" &>/dev/null; then
         echo -e "Creating system user: ${YELLOW}$RUN_AS_USER${NC}..."
         useradd -r -s /bin/false "$RUN_AS_USER"
@@ -533,7 +604,7 @@ fi
 
 
 # 7. Setup systemd Services
-if [ "$IS_ROOT" = "true" ] && command -v systemctl &>/dev/null; then
+if [ "$IS_ROOT" = "true" ] && [ "$DOCKER_INSTALL" = "false" ] && command -v systemctl &>/dev/null; then
     SERVICES_MODIFIED=false
 
     # Write oxide.service (game server)
