@@ -535,6 +535,74 @@ pub(super) fn stage_write_sync(
     Ok(format!("staged {norm}"))
 }
 
+/// Atomically stages an area rename and the rewrite of all references to it,
+/// validating only the final merged tree.
+pub(super) fn stage_rename_area_sync(
+    content_dir: &FsPath,
+    from: &str,
+    to: &str,
+    area_toml: Option<&str>,
+) -> Result<u64, RpcErrorBody> {
+    let internal = |e: String| rpc_error(ERR_INTERNAL, e, None);
+
+    let _guard = STAGING_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    ensure_not_world_wipe()?;
+
+    let mut files = BTreeMap::new();
+    for (rel, (path, _)) in merged_file_map(content_dir) {
+        if rel.ends_with(".toml") || rel.ends_with(".rhai") {
+            let text = fs::read_to_string(&path)
+                .map_err(|e| internal(format!("failed to read {rel}: {e}")))?;
+            files.insert(rel, text);
+        }
+    }
+    let plan = oxide_core::area_rename::plan_area_rename(&files, from, to, area_toml)
+        .map_err(|e| rpc_error(ERR_INVALID_PARAMS, e, None))?;
+
+    let stage_root = staging_dir(content_dir);
+    fs::create_dir_all(&stage_root)
+        .map_err(|e| internal(format!("failed to create staging dir: {e}")))?;
+    for rel in plan.writes.iter().map(|(rel, _)| rel).chain(&plan.deletes) {
+        validate_content_asset_path(rel)?;
+        let committed = resolve_content_path(content_dir, rel)?;
+        reject_final_symlink(&committed, rel)?;
+        let staged = resolve_content_path(&stage_root, rel)?;
+        reject_final_symlink(&staged, rel)?;
+    }
+
+    let temp = materialize_merged_temp(content_dir, None, &plan.deletes).map_err(internal)?;
+    let validation = plan
+        .writes
+        .iter()
+        .try_for_each(|(rel, content)| {
+            write_file_nested(&temp.join(rel), rel, content).map_err(internal)
+        })
+        .and_then(|()| validate_dir_or_err(&temp));
+    let _ = fs::remove_dir_all(&temp);
+    validation?;
+
+    let mut tombstones = load_tombstones(content_dir);
+    for (rel, content) in &plan.writes {
+        write_file_nested(&stage_root.join(rel), rel, content).map_err(internal)?;
+        tombstones.remove(rel);
+    }
+    for rel in &plan.deletes {
+        let staged = stage_root.join(rel);
+        if staged.is_file() {
+            fs::remove_file(&staged)
+                .map_err(|e| internal(format!("failed to delete staged {rel}: {e}")))?;
+        }
+        if content_dir.join(rel).is_file() {
+            tombstones.insert(rel.clone());
+        }
+    }
+    save_tombstones(content_dir, &tombstones).map_err(internal)?;
+
+    let rev = bump_revision();
+    tracing::info!(from, to, rev, "Staged area rename");
+    Ok(rev)
+}
+
 pub(super) fn stage_delete_sync(content_dir: &FsPath, rel: &str) -> Result<String, RpcErrorBody> {
     let norm = normalize_rel(rel);
     if is_staging_internal(&norm) {
@@ -1204,6 +1272,26 @@ mod tests {
             username: "builder".into(),
             access_level: "immortal".into(),
         }
+    }
+
+    #[tokio::test]
+    async fn area_rename_stages_move_without_touching_committed_tree() {
+        let _shutdown_guard = crate::shutdown::shutdown_test_lock().lock().await;
+        let dir = temp_dir("rename_area");
+
+        stage_rename_area_sync(&dir, "vale", "glen", None).unwrap();
+
+        assert!(dir.join("areas/vale/rooms/square.toml").is_file());
+        let merged = merged_file_map(&dir);
+        assert!(!merged.keys().any(|rel| rel.starts_with("areas/vale/")));
+        let room = read_merged_sync(&dir, "areas/glen/rooms/square.toml").unwrap();
+        assert!(
+            room["content"]
+                .as_str()
+                .unwrap()
+                .contains("area = \"glen\"")
+        );
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[tokio::test]

@@ -211,7 +211,7 @@ The API listener mounts:
 - **Streamable HTTP MCP:** `/mcp` — Embedded stateless MCP endpoint for AI agents (configurable via `[api.mcp]`; `2 MiB` default body cap). See [MCP Integration Guide](mcp_integration.md).
 - **WebSockets:** `GET /ws/spade` (telemetry + live logs) and `GET /ws/rpc` (JSON-RPC 2.0 for Spade, MCP, and automation).
 - **Authentication & Scopes:** Bearer UUID API keys. `/ws/spade` requires the `spade` scope and `Immortal+` access. REST, `/mcp`, and `/ws/rpc` accept either `mcp` or `spade` scope with per-method role checks (`Builder+` for `simulate.*`, `Immortal+` for `content.*` and most `imm.*`, `Admin` for `imm.shutdown`, `imm.cancel_shutdown`, and restart-required `content.commit`).
-- **Safety & Limits:** Destructive endpoints (`force_command`, `kick`, `kill`, `purge_room`, `shutdown`, `cancel_shutdown`, `content.delete`, `content.delete_batch`, `content.commit`, `content.discard`) require `confirm: true`. Content writes are capped at `1 MiB`, `/ws/rpc` allows `16` concurrent calls per connection, and online simulations cap at `2` concurrent runs with a `10s` timeout.
+- **Safety & Limits:** Destructive endpoints (`force_command`, `kick`, `kill`, `purge_room`, `shutdown`, `cancel_shutdown`, `content.delete`, `content.delete_batch`, `content.rename_area`, `content.commit`, `content.discard`) require `confirm: true`. `content.rename_area` (`from`, `to`, optional replacement `area.toml` as `content`) stages an area move and rewrites references to it in content files and scripts; saved player locations are not migrated. Content writes are capped at `1 MiB`, `/ws/rpc` allows `16` concurrent calls per connection, and online simulations cap at `2` concurrent runs with a `10s` timeout.
 
 ---
 

@@ -1,3 +1,4 @@
+pub mod area_rename;
 pub mod components;
 pub mod content;
 pub mod content_version;

@@ -245,6 +245,15 @@ pub(super) async fn handle_request(req: &RpcRequest, user: &AuthedUser) -> RpcRe
                 content_delete_batch_method(user, req).await
             }
         }
+        "content.rename_area" => {
+            if let Err(e) = require_immortal(user) {
+                Err(e)
+            } else if let Err(e) = require_confirm(&req.params) {
+                Err(e)
+            } else {
+                content_rename_area_method(user, req).await
+            }
+        }
         "content.snapshot" => {
             if let Err(e) = require_immortal(user) {
                 Err(e)

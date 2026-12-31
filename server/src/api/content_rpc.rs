@@ -522,6 +522,84 @@ pub(super) async fn content_delete_method(
         .map(|message| serde_json::json!({ "success": true, "message": message }))
 }
 
+/// `content.rename_area` — params `{ from, to, content?, confirm: true }`.
+/// Stages the area move and all reference rewrites as one validated change;
+/// `content` optionally replaces the area's `area.toml`.
+pub(super) async fn content_rename_area_method(
+    user: &AuthedUser,
+    req: &RpcRequest,
+) -> Result<serde_json::Value, RpcErrorBody> {
+    if crate::memory::is_under_memory_pressure() {
+        tracing::warn!(
+            user = %user.username,
+            "Rejected content.rename_area: memory pressure active"
+        );
+        return Err(rpc_error(
+            ERR_SIM_BUSY,
+            "server temporarily low on memory; staging writes paused",
+            None,
+        ));
+    }
+    let param = |name: &str| {
+        req.params
+            .as_ref()
+            .and_then(|p| p.get(name))
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
+    };
+    let (Some(from), Some(to)) = (param("from"), param("to")) else {
+        return Err(rpc_error(
+            ERR_INVALID_PARAMS,
+            "invalid params: missing string 'from' or 'to'",
+            None,
+        ));
+    };
+    for id in [&from, &to] {
+        oxide_core::content::validate_content_id(id)
+            .map_err(|e| rpc_error(ERR_INVALID_PARAMS, e, None))?;
+    }
+    let area_toml = param("content");
+    if let Some(content) = &area_toml {
+        validate_content_write_bounds("area.toml", content)?;
+    }
+    let content_dir = crate::get_content_path().ok_or_else(|| {
+        rpc_error(
+            ERR_CONTENT_NOT_CONFIGURED,
+            "content path not configured",
+            None,
+        )
+    })?;
+
+    tracing::info!(
+        target: "audit",
+        user = %user.username,
+        method = "content.rename_area",
+        %from,
+        %to,
+        "RPC content.rename_area invoked"
+    );
+    let content_dir = content_dir.clone();
+    let (old_id, new_id) = (from.clone(), to.clone());
+    let revision = tokio::task::spawn_blocking(move || {
+        super::staging::stage_rename_area_sync(&content_dir, &old_id, &new_id, area_toml.as_deref())
+    })
+    .await
+    .map_err(|e| {
+        tracing::error!(error = %e, "content.rename_area task failed");
+        rpc_error(
+            ERR_INTERNAL,
+            format!("content rename_area task failed: {e}"),
+            None,
+        )
+    })??;
+    Ok(serde_json::json!({
+        "success": true,
+        "renamed_from": from,
+        "renamed_to": to,
+        "revision": revision,
+    }))
+}
+
 /// `content.delete_batch` — params `{ paths: [String], confirm: true }`.
 /// Atomically validates removal of all paths together against the merged tree
 /// (so mutually-linked multi-room areas delete cleanly).

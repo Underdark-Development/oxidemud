@@ -27,8 +27,8 @@ mod tests;
 
 use content_rpc::{
     content_commit_method, content_delete_batch_method, content_delete_method,
-    content_discard_method, content_list_method, content_read_method, content_snapshot_method,
-    content_status_method, content_write_method,
+    content_discard_method, content_list_method, content_read_method, content_rename_area_method,
+    content_snapshot_method, content_status_method, content_write_method,
 };
 #[cfg(test)]
 use content_rpc::{

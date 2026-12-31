@@ -95,7 +95,7 @@ Core engine systems never hardcode skill or spell IDs. Instead, scripting integr
 - **HTTP/WS Listener ([`server/src/api/`](server/src/api)):** `axum` server protected by scoped Bearer API keys and per-route/method RBAC:
   - **REST:** `/api/players`, `/api/character/{name}`, and 18 `/api/imm/*` administration routes (`64 KiB` body cap).
   - **`/ws/spade`:** Spade builder telemetry and live log stream (`spade` scope + `Immortal+`).
-  - **`/ws/rpc`:** JSON-RPC 2.0 bridge (`oxide-ws-rpc`) for live queries, `imm.*` (including `imm.cancel_shutdown`), staged `content.*`, and server-side `simulate.*` against merged committed + `.staging/` content. Destructive mutations require `confirm: true`.
+  - **`/ws/rpc`:** JSON-RPC 2.0 bridge (`oxide-ws-rpc`) for live queries, `imm.*` (including `imm.cancel_shutdown`), staged `content.*` (including the atomic `content.rename_area`, which shares `oxide_core::area_rename` with offline spade), and server-side `simulate.*` against merged committed + `.staging/` content. Destructive mutations require `confirm: true`.
   - **`/mcp`:** Embedded stateless Streamable HTTP MCP server (`rmcp`, configured under `[api.mcp]`) with Host-header DNS rebinding validation and per-caller RBAC propagated in-process to `ws_rpc`. Primary live-server interface for AI agents.
   - **`/ws/play`:** **Planned** — not yet mounted.
   - **TLS:** `[api.tls]` configuration and the non-loopback plain-HTTP refusal guard exist, but native TLS/ACME/dev-cert serving is **not yet implemented**; terminate TLS via a reverse proxy and configure `[api] trusted_proxies` if forwarding client IPs.
