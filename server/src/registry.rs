@@ -105,20 +105,23 @@ impl ConnectionRegistry {
     }
 
     /// Close all active connections (authenticated accounts and spawned entities)
-    /// using the internal `\x00\xFFCLOSE:` frame (distinct from `imm.kick`).
+    /// using the internal `\x00\xFFCLOSE:` frame (distinct from `imm.kick`),
+    /// deduplicating channels so each connection receives the frame at most once.
     pub fn close_all_sessions(&self, message: &str) {
         let mut frame = b"\x00\xFFCLOSE:".to_vec();
         frame.extend_from_slice(message.as_bytes());
-        for sessions in self.active_accounts.values() {
-            for session in sessions {
-                let _ = session.tx.send(frame.clone());
+        let all_senders = self
+            .active_accounts
+            .values()
+            .flat_map(|sessions| sessions.iter().map(|s| &s.tx))
+            .chain(self.active_characters.values().map(|s| &s.tx))
+            .chain(self.map.values());
+        let mut sent: Vec<&ClientSender> = Vec::new();
+        for tx in all_senders {
+            if !sent.iter().any(|existing| existing.same_channel(tx)) {
+                sent.push(tx);
+                let _ = tx.send(frame.clone());
             }
-        }
-        for session in self.active_characters.values() {
-            let _ = session.tx.send(frame.clone());
-        }
-        for tx in self.map.values() {
-            let _ = tx.send(frame.clone());
         }
     }
 
@@ -556,5 +559,31 @@ mod tests {
         registry.record_rebind(mob, player);
         assert_eq!(registry.take_rebind(mob), Some(player));
         assert_eq!(registry.take_rebind(mob), None);
+    }
+
+    #[test]
+    fn test_close_all_sessions_deduplicates_channels() {
+        let mut world = World::new();
+        let player = world.spawn(());
+        let mut registry = ConnectionRegistry::new();
+        let (tx, mut rx) = crate::ClientSender::channel();
+        let session = ActiveAccountSession {
+            conn_id: "c1".to_string(),
+            tx: tx.clone(),
+            cleanup_done: Arc::new(Notify::new()),
+        };
+
+        registry.replace_account_session(1, session.clone());
+        registry.replace_character_session(10, session);
+        registry.register(player, tx);
+
+        registry.close_all_sessions("[Server] Restarting now!");
+
+        let first = rx.try_recv().expect("expected single close frame");
+        assert_eq!(first, b"\x00\xFFCLOSE:[Server] Restarting now!".to_vec());
+        assert!(
+            rx.try_recv().is_err(),
+            "close_all_sessions must not enqueue duplicate frames for the same channel"
+        );
     }
 }

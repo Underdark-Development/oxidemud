@@ -1021,8 +1021,9 @@ pub async fn get_race(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -> 
     };
     match registry.races.get(&p.id) {
         Some(r) => {
+            let b = &r.appearance_bounds;
             let mut out = format!(
-                "id: {}\nname: {}\ndescription: {}\nattributes: STR={} DEX={} INT={} WIS={} CON={} CHA={}\nallowed_classes: {:?}\nallowed_alignments: {:?}\nracial_abilities: {:?}\nage_default: {}\nage_max: {}",
+                "id: {}\nname: {}\ndescription: {}\nattributes: STR={} DEX={} INT={} WIS={} CON={} CHA={}\nallowed_classes: {:?}\nallowed_alignments: {:?}\nracial_abilities: {:?}\nage_min: {}\nage_default: {}\nage_max: {}\nappearance_bounds:\n  height: {}..={} (default {})\n  weight: {}..={} (default {})\n  allowed_builds: {:?} (default {})\n  allowed_hair_styles: {:?} (default {})\n  allowed_hair_colors: {:?} (default {})\n  allowed_eye_colors: {:?} (default {})\n  allowed_skin_tones: {:?} (default {})",
                 p.id,
                 r.name,
                 r.description,
@@ -1035,8 +1036,25 @@ pub async fn get_race(ctx: &HandlerContext<'_>, params: Parameters<IdParam>) -> 
                 r.allowed_classes,
                 r.allowed_alignments,
                 r.racial_abilities,
+                r.effective_age_min(),
                 r.age_default,
                 r.age_max,
+                b.height_min,
+                b.height_max,
+                b.effective_height_default(),
+                b.weight_min,
+                b.weight_max,
+                b.effective_weight_default(),
+                b.allowed_builds,
+                b.effective_build_default(),
+                b.allowed_hair_styles,
+                b.effective_hair_style_default(),
+                b.allowed_hair_colors,
+                b.effective_hair_color_default(),
+                b.allowed_eye_colors,
+                b.effective_eye_color_default(),
+                b.allowed_skin_tones,
+                b.effective_skin_tone_default(),
             );
             if let Some(ref ua) = r.unarmed_attack {
                 out.push_str(&format!(
@@ -1066,6 +1084,7 @@ pub async fn create_race(
         racial_abilities: Vec::new(),
         allowed_genders: HashMap::new(),
         appearance_bounds: oxide_core::templates::AppearanceBounds::default(),
+        age_min: None,
         age_default: 20,
         age_max: 100,
         xp_multiplier: 1.0,

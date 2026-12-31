@@ -272,18 +272,27 @@ pub struct ShutdownConfig {
     /// Upper bound, in minutes, for accepted delayed shutdown requests.
     #[serde(default = "default_max_delay_mins")]
     pub max_delay_mins: u32,
+    /// Minutes before a scheduled shutdown/restart during which non-Immortal
+    /// logins are blocked (0 disables login lockout).
+    #[serde(default = "default_login_lockout_mins")]
+    pub login_lockout_mins: u32,
 }
 
 impl Default for ShutdownConfig {
     fn default() -> Self {
         Self {
             max_delay_mins: default_max_delay_mins(),
+            login_lockout_mins: default_login_lockout_mins(),
         }
     }
 }
 
 fn default_max_delay_mins() -> u32 {
     300
+}
+
+fn default_login_lockout_mins() -> u32 {
+    5
 }
 
 pub const CURRENT_CONFIG_VERSION: u32 = oxide_core::content_version::CURRENT_CONFIG_VERSION;
@@ -407,6 +416,15 @@ pub fn shutdown_max_delay_mins() -> u32 {
         .get()
         .map(|c| c.shutdown.max_delay_mins)
         .unwrap_or_else(|| ShutdownConfig::default().max_delay_mins)
+}
+
+/// Login lockout threshold in minutes before a scheduled shutdown/restart,
+/// falling back to the default when config has not been initialized.
+pub fn shutdown_login_lockout_mins() -> u32 {
+    CONFIG
+        .get()
+        .map(|c| c.shutdown.login_lockout_mins)
+        .unwrap_or_else(|| ShutdownConfig::default().login_lockout_mins)
 }
 
 impl ServerConfig {

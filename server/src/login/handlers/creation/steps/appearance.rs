@@ -15,7 +15,7 @@ fn cancel_creation(flow: &mut LoginFlow) -> Vec<String> {
 
 fn fill_remaining_defaults(flow: &mut LoginFlow, templates: Option<&TemplateRegistry>) {
     let bounds = get_race_appearance_bounds(flow, templates);
-    let (age_default, _) = race_age_bounds(flow, templates);
+    let (_, age_default, _) = race_age_bounds(flow, templates);
     let (h, w, build, hs, hc, ec, st, age) = default_appearance_for_race(&bounds, age_default);
     if flow.create_buffer.appearance_height.is_none() {
         flow.create_buffer.appearance_height = Some(h);
@@ -43,13 +43,13 @@ fn fill_remaining_defaults(flow: &mut LoginFlow, templates: Option<&TemplateRegi
     }
 }
 
-fn race_age_bounds(flow: &LoginFlow, templates: Option<&TemplateRegistry>) -> (u16, u16) {
+fn race_age_bounds(flow: &LoginFlow, templates: Option<&TemplateRegistry>) -> (u16, u16, u16) {
     flow.create_buffer
         .race
         .as_deref()
         .and_then(|r_id| templates.and_then(|t| t.get_race(r_id)))
-        .map(|r| (r.age_default, r.age_max))
-        .unwrap_or((20, 100))
+        .map(|r| (r.effective_age_min(), r.age_default, r.age_max))
+        .unwrap_or((20, 20, 100))
 }
 
 fn finish_appearance(flow: &mut LoginFlow, templates: Option<&TemplateRegistry>) -> Vec<String> {
@@ -197,9 +197,9 @@ pub fn handle_appearance_menu_state(
         }
         "3" | "random" | "randomize" | "r" => {
             let bounds = get_race_appearance_bounds(flow, templates);
-            let (age_default, age_max) = race_age_bounds(flow, templates);
+            let (age_min, age_default, age_max) = race_age_bounds(flow, templates);
             let (h, w, build, hs, hc, ec, st, age) =
-                randomize_appearance_for_race(&bounds, age_default, age_max);
+                randomize_appearance_for_race(&bounds, age_min, age_default, age_max);
             flow.create_buffer.appearance_height = Some(h);
             flow.create_buffer.appearance_weight = Some(w);
             flow.create_buffer.appearance_build = Some(build);
@@ -246,7 +246,7 @@ pub fn handle_appearance_height_state(
         let default_h = flow
             .create_buffer
             .appearance_height
-            .unwrap_or(((bounds.height_min as u16 + bounds.height_max as u16) / 2) as u8);
+            .unwrap_or_else(|| bounds.effective_height_default());
         flow.create_buffer.appearance_height = Some(default_h);
         flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
             CharacterCreateSubstate::AppearanceWeight,
@@ -297,7 +297,7 @@ pub fn handle_appearance_weight_state(
         let default_w = flow
             .create_buffer
             .appearance_weight
-            .unwrap_or(((bounds.weight_min as u32 + bounds.weight_max as u32) / 2) as u16);
+            .unwrap_or_else(|| bounds.effective_weight_default());
         flow.create_buffer.appearance_weight = Some(default_w);
         return advance_to_build(flow, templates);
     }
@@ -353,18 +353,12 @@ pub fn handle_appearance_build_state(
     };
 
     if trimmed.is_empty() || options.is_empty() {
+        let bounds = get_race_appearance_bounds(flow, templates);
         let default_build = flow
             .create_buffer
             .appearance_build
             .clone()
-            .or_else(|| {
-                options
-                    .iter()
-                    .find(|b| b.eq_ignore_ascii_case("average"))
-                    .cloned()
-            })
-            .or_else(|| options.first().cloned())
-            .unwrap_or_else(|| "average".to_string());
+            .unwrap_or_else(|| bounds.effective_build_default());
         flow.create_buffer.appearance_build = Some(default_build);
         flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
             CharacterCreateSubstate::AppearanceHairStyle,
@@ -372,17 +366,22 @@ pub fn handle_appearance_build_state(
         return Vec::new();
     }
 
-    if let Some(build) = match_option_index_or_name(&input_lower, &options) {
-        flow.create_buffer.appearance_build = Some(build.clone());
-        flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
-            CharacterCreateSubstate::AppearanceHairStyle,
-        ));
-        Vec::new()
-    } else {
-        vec![format!(
+    match match_option_index_or_trie(&input_lower, &options) {
+        oxide_core::trie::NameMatch::One(build) => {
+            flow.create_buffer.appearance_build = Some(build.clone());
+            flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+                CharacterCreateSubstate::AppearanceHairStyle,
+            ));
+            Vec::new()
+        }
+        oxide_core::trie::NameMatch::Ambiguous(matches) => {
+            let labels: Vec<String> = matches.into_iter().cloned().collect();
+            vec![format_ambiguous("build", &labels)]
+        }
+        oxide_core::trie::NameMatch::None => vec![format!(
             "{{red}}'{}' is not a valid build option.{{/}}",
             escape_tags(trimmed)
-        )]
+        )],
     }
 }
 
@@ -404,11 +403,26 @@ pub fn handle_appearance_hair_style_state(
         return skip_to_end_of_appearance(flow, templates);
     }
 
+    let bounds = get_race_appearance_bounds(flow, templates);
     let style = if trimmed.is_empty() {
         flow.create_buffer
             .appearance_hair_style
             .clone()
-            .unwrap_or_else(|| "short".to_string())
+            .unwrap_or_else(|| bounds.effective_hair_style_default())
+    } else if !bounds.allowed_hair_styles.is_empty() {
+        match match_option_index_or_trie(trimmed, &bounds.allowed_hair_styles) {
+            oxide_core::trie::NameMatch::One(s) => s.clone(),
+            oxide_core::trie::NameMatch::Ambiguous(matches) => {
+                let labels: Vec<String> = matches.into_iter().cloned().collect();
+                return vec![format_ambiguous("hair style", &labels)];
+            }
+            oxide_core::trie::NameMatch::None => {
+                return vec![format!(
+                    "{{red}}'{}' is not a valid hair style option.{{/}}",
+                    escape_tags(trimmed)
+                )];
+            }
+        }
     } else if !is_valid_hair_style(trimmed) {
         return vec![
             "{red}Invalid hair style.{/} Use 1-32 printable characters (no braces).".to_string(),
@@ -463,25 +477,30 @@ pub fn handle_appearance_hair_color_state(
     };
 
     if trimmed.is_empty() || options.is_empty() {
+        let bounds = get_race_appearance_bounds(flow, templates);
         let default_color = flow
             .create_buffer
             .appearance_hair_color
             .clone()
             .filter(|c| c != "none")
-            .or_else(|| options.first().cloned())
-            .unwrap_or_else(|| "brown".to_string());
+            .unwrap_or_else(|| bounds.effective_hair_color_default());
         flow.create_buffer.appearance_hair_color = Some(default_color);
         return advance_to_eye_color(flow, templates);
     }
 
-    if let Some(color) = match_option_index_or_name(&input_lower, &options) {
-        flow.create_buffer.appearance_hair_color = Some(color.clone());
-        advance_to_eye_color(flow, templates)
-    } else {
-        vec![format!(
+    match match_option_index_or_trie(&input_lower, &options) {
+        oxide_core::trie::NameMatch::One(color) => {
+            flow.create_buffer.appearance_hair_color = Some(color.clone());
+            advance_to_eye_color(flow, templates)
+        }
+        oxide_core::trie::NameMatch::Ambiguous(matches) => {
+            let labels: Vec<String> = matches.into_iter().cloned().collect();
+            vec![format_ambiguous("hair color", &labels)]
+        }
+        oxide_core::trie::NameMatch::None => vec![format!(
             "{{red}}'{}' is not a valid hair color option.{{/}}",
             escape_tags(trimmed)
-        )]
+        )],
     }
 }
 
@@ -527,24 +546,29 @@ pub fn handle_appearance_eye_color_state(
     };
 
     if trimmed.is_empty() || options.is_empty() {
+        let bounds = get_race_appearance_bounds(flow, templates);
         let default_color = flow
             .create_buffer
             .appearance_eye_color
             .clone()
-            .or_else(|| options.first().cloned())
-            .unwrap_or_else(|| "brown".to_string());
+            .unwrap_or_else(|| bounds.effective_eye_color_default());
         flow.create_buffer.appearance_eye_color = Some(default_color);
         return advance_to_skin_tone(flow, templates);
     }
 
-    if let Some(color) = match_option_index_or_name(&input_lower, &options) {
-        flow.create_buffer.appearance_eye_color = Some(color.clone());
-        advance_to_skin_tone(flow, templates)
-    } else {
-        vec![format!(
+    match match_option_index_or_trie(&input_lower, &options) {
+        oxide_core::trie::NameMatch::One(color) => {
+            flow.create_buffer.appearance_eye_color = Some(color.clone());
+            advance_to_skin_tone(flow, templates)
+        }
+        oxide_core::trie::NameMatch::Ambiguous(matches) => {
+            let labels: Vec<String> = matches.into_iter().cloned().collect();
+            vec![format_ambiguous("eye color", &labels)]
+        }
+        oxide_core::trie::NameMatch::None => vec![format!(
             "{{red}}'{}' is not a valid eye color option.{{/}}",
             escape_tags(trimmed)
-        )]
+        )],
     }
 }
 
@@ -579,12 +603,12 @@ pub fn handle_appearance_skin_tone_state(
     };
 
     if trimmed.is_empty() || options.is_empty() {
+        let bounds = get_race_appearance_bounds(flow, templates);
         let default_tone = flow
             .create_buffer
             .appearance_skin_tone
             .clone()
-            .or_else(|| options.first().cloned())
-            .unwrap_or_else(|| "fair".to_string());
+            .unwrap_or_else(|| bounds.effective_skin_tone_default());
         flow.create_buffer.appearance_skin_tone = Some(default_tone);
         flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
             CharacterCreateSubstate::Age,
@@ -592,17 +616,22 @@ pub fn handle_appearance_skin_tone_state(
         return Vec::new();
     }
 
-    if let Some(tone) = match_option_index_or_name(&input_lower, &options) {
-        flow.create_buffer.appearance_skin_tone = Some(tone.clone());
-        flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
-            CharacterCreateSubstate::Age,
-        ));
-        Vec::new()
-    } else {
-        vec![format!(
+    match match_option_index_or_trie(&input_lower, &options) {
+        oxide_core::trie::NameMatch::One(tone) => {
+            flow.create_buffer.appearance_skin_tone = Some(tone.clone());
+            flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+                CharacterCreateSubstate::Age,
+            ));
+            Vec::new()
+        }
+        oxide_core::trie::NameMatch::Ambiguous(matches) => {
+            let labels: Vec<String> = matches.into_iter().cloned().collect();
+            vec![format_ambiguous("skin tone", &labels)]
+        }
+        oxide_core::trie::NameMatch::None => vec![format!(
             "{{red}}'{}' is not a valid skin tone option.{{/}}",
             escape_tags(trimmed)
-        )]
+        )],
     }
 }
 
@@ -624,20 +653,20 @@ pub fn handle_age_state(
         return skip_to_end_of_appearance(flow, templates);
     }
 
-    let (age_default, age_max) = race_age_bounds(flow, templates);
+    let (age_min, age_default, age_max) = race_age_bounds(flow, templates);
     if trimmed.is_empty() {
         flow.create_buffer.age = Some(flow.create_buffer.age.unwrap_or(age_default));
         return finish_appearance(flow, templates);
     }
 
     match trimmed.parse::<u16>() {
-        Ok(age) if age >= age_default && age <= age_max => {
+        Ok(age) if age >= age_min && age <= age_max => {
             flow.create_buffer.age = Some(age);
             finish_appearance(flow, templates)
         }
         _ => vec![format!(
             "{{red}}Invalid age.{{/}} Must be a number between {} and {} (Enter for {}).",
-            age_default, age_max, age_default
+            age_min, age_max, age_default
         )],
     }
 }

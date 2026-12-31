@@ -261,7 +261,7 @@ impl TemplateRegistry {
             });
         }
 
-        // Validate race ↔ class cross-references
+        // Validate race ↔ class cross-references and race age/appearance bounds
         for (id, race) in &self.races {
             for class_id in &race.allowed_classes {
                 if !self.classes.contains_key(class_id) {
@@ -270,6 +270,129 @@ impl TemplateRegistry {
                         template_id: id.clone(),
                         field: "allowed_classes".into(),
                         message: format!("references unknown class template: {class_id}"),
+                    });
+                }
+            }
+
+            let age_min = race.effective_age_min();
+            if race.age_max == 0 {
+                errors.push(ValidationError {
+                    template_type: "race",
+                    template_id: id.clone(),
+                    field: "age_max".into(),
+                    message: "age_max must be greater than 0".into(),
+                });
+            }
+            if age_min > race.age_default {
+                errors.push(ValidationError {
+                    template_type: "race",
+                    template_id: id.clone(),
+                    field: "age_min".into(),
+                    message: format!(
+                        "age_min ({age_min}) must be <= age_default ({})",
+                        race.age_default
+                    ),
+                });
+            }
+            if race.age_default > race.age_max {
+                errors.push(ValidationError {
+                    template_type: "race",
+                    template_id: id.clone(),
+                    field: "age_default".into(),
+                    message: format!(
+                        "age_default ({}) must be <= age_max ({})",
+                        race.age_default, race.age_max
+                    ),
+                });
+            }
+
+            let b = &race.appearance_bounds;
+            if b.height_min == 0 || b.height_min > b.height_max {
+                errors.push(ValidationError {
+                    template_type: "race",
+                    template_id: id.clone(),
+                    field: "appearance_bounds.height_min".into(),
+                    message: format!(
+                        "height_min ({}) must be > 0 and <= height_max ({})",
+                        b.height_min, b.height_max
+                    ),
+                });
+            }
+            if let Some(h_def) = b.height_default
+                && (h_def < b.height_min || h_def > b.height_max)
+            {
+                errors.push(ValidationError {
+                    template_type: "race",
+                    template_id: id.clone(),
+                    field: "appearance_bounds.height_default".into(),
+                    message: format!(
+                        "height_default ({h_def}) must be within height_min..=height_max ({}..={})",
+                        b.height_min, b.height_max
+                    ),
+                });
+            }
+            if b.weight_min == 0 || b.weight_min > b.weight_max {
+                errors.push(ValidationError {
+                    template_type: "race",
+                    template_id: id.clone(),
+                    field: "appearance_bounds.weight_min".into(),
+                    message: format!(
+                        "weight_min ({}) must be > 0 and <= weight_max ({})",
+                        b.weight_min, b.weight_max
+                    ),
+                });
+            }
+            if let Some(w_def) = b.weight_default
+                && (w_def < b.weight_min || w_def > b.weight_max)
+            {
+                errors.push(ValidationError {
+                    template_type: "race",
+                    template_id: id.clone(),
+                    field: "appearance_bounds.weight_default".into(),
+                    message: format!(
+                        "weight_default ({w_def}) must be within weight_min..=weight_max ({}..={})",
+                        b.weight_min, b.weight_max
+                    ),
+                });
+            }
+            for (opt_default, allowed, field_name) in [
+                (
+                    b.build_default.as_deref(),
+                    b.allowed_builds.as_slice(),
+                    "appearance_bounds.build_default",
+                ),
+                (
+                    b.hair_style_default.as_deref(),
+                    b.allowed_hair_styles.as_slice(),
+                    "appearance_bounds.hair_style_default",
+                ),
+                (
+                    b.hair_color_default.as_deref(),
+                    b.allowed_hair_colors.as_slice(),
+                    "appearance_bounds.hair_color_default",
+                ),
+                (
+                    b.eye_color_default.as_deref(),
+                    b.allowed_eye_colors.as_slice(),
+                    "appearance_bounds.eye_color_default",
+                ),
+                (
+                    b.skin_tone_default.as_deref(),
+                    b.allowed_skin_tones.as_slice(),
+                    "appearance_bounds.skin_tone_default",
+                ),
+            ] {
+                if let Some(val) = opt_default
+                    && !allowed.is_empty()
+                    && !allowed.iter().any(|a| a.eq_ignore_ascii_case(val))
+                {
+                    errors.push(ValidationError {
+                        template_type: "race",
+                        template_id: id.clone(),
+                        field: field_name.into(),
+                        message: format!(
+                            "default value '{val}' is not in allowed list {allowed:?}"
+                        ),
                     });
                 }
             }
@@ -1944,42 +2067,28 @@ impl TemplateRegistry {
         input: &str,
         pool: Option<&[String]>,
     ) -> Result<String, SkillResolveError> {
-        let input_lower = input.to_lowercase();
-
+        let mut seen = std::collections::HashSet::new();
         let candidates: Vec<&SkillGroupDef> = if let Some(pool) = pool {
             pool.iter()
                 .filter_map(|id| self.skill_groups.get(id.as_str()))
+                .filter(|g| seen.insert(g.id.as_str()))
                 .collect()
         } else {
             self.skill_groups.values().collect()
         };
 
-        for group in &candidates {
-            if group.id.to_lowercase() == input_lower || group.name.to_lowercase() == input_lower {
-                return Ok(group.id.clone());
-            }
-        }
-
-        let mut matches: Vec<&SkillGroupDef> = Vec::new();
-        let mut seen_ids = std::collections::HashSet::new();
-        for group in candidates {
-            if seen_ids.insert(group.id.as_str())
-                && (group.id.to_lowercase().starts_with(&input_lower)
-                    || group.name.to_lowercase().starts_with(&input_lower))
-            {
-                matches.push(group);
-            }
-        }
-
-        match matches.len() {
-            0 => Err(SkillResolveError::NotFound),
-            1 => Ok(matches[0].id.clone()),
-            _ => Err(SkillResolveError::Multiple(
-                matches
-                    .into_iter()
-                    .map(|g| (g.id.clone(), g.name.clone()))
-                    .collect(),
-            )),
+        match crate::trie::trie_match_name(
+            input,
+            candidates.into_iter().map(|g| {
+                (
+                    [g.id.as_str(), g.name.as_str()],
+                    (g.id.clone(), g.name.clone()),
+                )
+            }),
+        ) {
+            crate::trie::NameMatch::None => Err(SkillResolveError::NotFound),
+            crate::trie::NameMatch::One((id, _)) => Ok(id),
+            crate::trie::NameMatch::Ambiguous(items) => Err(SkillResolveError::Multiple(items)),
         }
     }
 
@@ -1988,11 +2097,11 @@ impl TemplateRegistry {
         input: &str,
         pool: Option<&[String]>,
     ) -> Result<String, SkillResolveError> {
-        let input_lower = input.to_lowercase();
-
+        let mut seen = std::collections::HashSet::new();
         let candidates: Vec<&SkillDef> = if let Some(pool) = pool {
             pool.iter()
                 .filter_map(|id| self.get_skill(id.as_str()))
+                .filter(|s| seen.insert(s.id.as_str()))
                 .collect()
         } else {
             let mut all: Vec<&SkillDef> = self.skills.values().collect();
@@ -2002,32 +2111,18 @@ impl TemplateRegistry {
             all
         };
 
-        for skill in &candidates {
-            if skill.id.to_lowercase() == input_lower || skill.name.to_lowercase() == input_lower {
-                return Ok(skill.id.clone());
-            }
-        }
-
-        let mut matches: Vec<&SkillDef> = Vec::new();
-        let mut seen_ids = std::collections::HashSet::new();
-        for skill in candidates {
-            if seen_ids.insert(skill.id.as_str())
-                && (skill.id.to_lowercase().starts_with(&input_lower)
-                    || skill.name.to_lowercase().starts_with(&input_lower))
-            {
-                matches.push(skill);
-            }
-        }
-
-        match matches.len() {
-            0 => Err(SkillResolveError::NotFound),
-            1 => Ok(matches[0].id.clone()),
-            _ => Err(SkillResolveError::Multiple(
-                matches
-                    .into_iter()
-                    .map(|s| (s.id.clone(), s.name.clone()))
-                    .collect(),
-            )),
+        match crate::trie::trie_match_name(
+            input,
+            candidates.into_iter().map(|s| {
+                (
+                    [s.id.as_str(), s.name.as_str()],
+                    (s.id.clone(), s.name.clone()),
+                )
+            }),
+        ) {
+            crate::trie::NameMatch::None => Err(SkillResolveError::NotFound),
+            crate::trie::NameMatch::One((id, _)) => Ok(id),
+            crate::trie::NameMatch::Ambiguous(items) => Err(SkillResolveError::Multiple(items)),
         }
     }
 
@@ -2181,6 +2276,7 @@ mod tests {
             racial_abilities: vec!["adaptability".into()],
             allowed_genders: HashMap::new(),
             appearance_bounds: AppearanceBounds::default(),
+            age_min: None,
             age_default: 20,
             age_max: 100,
             xp_multiplier: 1.0,
@@ -2539,6 +2635,7 @@ effects = [{ effect_type = "stat", stat = "constitution", amount = 2 }]
             racial_abilities: vec![],
             allowed_genders: HashMap::new(),
             appearance_bounds: AppearanceBounds::default(),
+            age_min: None,
             age_default: 20,
             age_max: 100,
             xp_multiplier: 1.0,
@@ -3300,5 +3397,111 @@ effects = [{ effect_type = "stat", stat = "constitution", amount = 2 }]
                 && e.message.contains("missing_key")
         }));
         assert!(!errs.iter().any(|e| e.field == "rooms.a.exits.north.key_id"));
+    }
+
+    #[test]
+    fn test_partial_appearance_bounds_deserialization() {
+        let raw = r#"
+id = "halfling"
+name = "Halfling"
+description = "Small folk."
+age_min = 18
+age_default = 25
+age_max = 150
+
+[appearance_bounds]
+height_min = 32
+height_max = 42
+height_default = 36
+"#;
+        let race: RaceTemplate =
+            toml::from_str(raw).expect("partial appearance_bounds should parse");
+        assert_eq!(race.effective_age_min(), 18);
+        assert_eq!(race.appearance_bounds.height_min, 32);
+        assert_eq!(race.appearance_bounds.height_max, 42);
+        assert_eq!(race.appearance_bounds.effective_height_default(), 36);
+        // Unspecified fields fall back to defaults.
+        assert_eq!(race.appearance_bounds.weight_min, 90);
+        assert_eq!(race.appearance_bounds.weight_max, 350);
+        assert!(!race.appearance_bounds.allowed_builds.is_empty());
+    }
+
+    #[test]
+    fn test_race_appearance_and_age_validation() {
+        let mut reg = TemplateRegistry::new();
+        let mut race = test_race();
+        race.allowed_classes.clear();
+        race.racial_abilities.clear();
+        race.age_min = Some(30);
+        race.age_default = 20;
+        race.age_max = 100;
+        race.appearance_bounds.height_min = 50;
+        race.appearance_bounds.height_max = 40;
+        race.appearance_bounds.height_default = Some(60);
+        race.appearance_bounds.build_default = Some("giant".into());
+        reg.races.insert(race.id.clone(), race);
+
+        let errs = reg.validate();
+        assert!(errs.iter().any(|e| e.field == "age_min"));
+        assert!(
+            errs.iter()
+                .any(|e| e.field == "appearance_bounds.height_min")
+        );
+        assert!(
+            errs.iter()
+                .any(|e| e.field == "appearance_bounds.height_default")
+        );
+        assert!(
+            errs.iter()
+                .any(|e| e.field == "appearance_bounds.build_default")
+        );
+    }
+
+    #[test]
+    fn test_resolve_skill_and_group_trie_word_matching() {
+        let mut reg = TemplateRegistry::new();
+        reg.skills.insert(
+            "power_strike".into(),
+            SkillDef::new(
+                "power_strike",
+                "Power Strike",
+                "A heavy blow.",
+                crate::SkillType::Combat,
+            ),
+        );
+        reg.skills.insert(
+            "shield_bash".into(),
+            SkillDef::new(
+                "shield_bash",
+                "Shield Bash",
+                "A bash.",
+                crate::SkillType::Combat,
+            ),
+        );
+        assert_eq!(
+            reg.resolve_skill("strike", None).ok().as_deref(),
+            Some("power_strike")
+        );
+        assert_eq!(
+            reg.resolve_skill("pow", None).ok().as_deref(),
+            Some("power_strike")
+        );
+
+        reg.skill_groups.insert(
+            "divination".into(),
+            SkillGroupDef::new("divination", "Divination", SkillGroupKind::SpellSchool),
+        );
+        reg.skill_groups.insert(
+            "divine_magic".into(),
+            SkillGroupDef::new("divine_magic", "Divine Magic", SkillGroupKind::SpellSchool),
+        );
+        assert!(matches!(
+            reg.resolve_skill_group("div", None),
+            Err(SkillResolveError::Multiple(items)) if items.len() == 2
+        ));
+        assert_eq!(
+            reg.resolve_skill_group("magic", None).ok().as_deref(),
+            Some("divine_magic")
+        );
     }
 }

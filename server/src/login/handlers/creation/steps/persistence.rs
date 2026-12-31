@@ -55,8 +55,41 @@ fn jump_to_edit_section(
     field: &str,
     templates: Option<&TemplateRegistry>,
 ) -> Vec<String> {
+    const SECTIONS: &[(&[&str], &str)] = &[
+        (&["name"], "name"),
+        (&["race"], "race"),
+        (&["class"], "class"),
+        (&["gender", "pronouns"], "gender"),
+        (&["stats", "attributes", "attr"], "stats"),
+        (&["alignment", "align"], "alignment"),
+        (&["deity", "god", "faith"], "deity"),
+        (&["skills", "skill"], "skills"),
+        (&["appearance", "look", "age"], "appearance"),
+        (&["desc", "description"], "desc"),
+        (&["spawn", "location", "start"], "spawn"),
+    ];
+
+    let matched = match oxide_core::trie::trie_match_name(
+        field,
+        SECTIONS.iter().map(|&(keys, canon)| (keys, canon)),
+    ) {
+        oxide_core::trie::NameMatch::One(canon) => canon,
+        oxide_core::trie::NameMatch::Ambiguous(items) => {
+            flow.return_to_confirm = false;
+            let labels: Vec<String> = items.into_iter().map(str::to_string).collect();
+            return vec![format_ambiguous("section", &labels)];
+        }
+        oxide_core::trie::NameMatch::None => {
+            flow.return_to_confirm = false;
+            return vec![
+                "{red}Unknown section.{/} Choose: name, race, class, gender, stats, alignment, deity, skills, appearance, desc, spawn."
+                    .to_string(),
+            ];
+        }
+    };
+
     flow.return_to_confirm = true;
-    match field {
+    match matched {
         "name" => {
             flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
                 CharacterCreateSubstate::Name,
@@ -72,22 +105,22 @@ fn jump_to_edit_section(
                 CharacterCreateSubstate::Class(Vec::new()),
             ));
         }
-        "gender" | "pronouns" => {
+        "gender" => {
             flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
                 CharacterCreateSubstate::Gender,
             ));
         }
-        "stats" | "attributes" | "attr" => {
+        "stats" => {
             flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
                 CharacterCreateSubstate::AttributesPickMethod,
             ));
         }
-        "alignment" | "align" => {
+        "alignment" => {
             flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
                 CharacterCreateSubstate::Alignment,
             ));
         }
-        "deity" | "god" | "faith" => {
+        "deity" => {
             let options = get_allowed_deities(flow, templates);
             if options.is_empty() {
                 flow.return_to_confirm = false;
@@ -99,7 +132,7 @@ fn jump_to_edit_section(
                 CharacterCreateSubstate::Deity(options),
             ));
         }
-        "skills" | "skill" => {
+        "skills" => {
             let class = flow
                 .create_buffer
                 .class
@@ -124,13 +157,13 @@ fn jump_to_edit_section(
                 return vec!["Your class has no optional starting skills to choose.".to_string()];
             }
         }
-        "appearance" | "look" | "age" => {
+        "appearance" => {
             transition_to_appearance_menu(flow);
         }
-        "desc" | "description" => {
+        "desc" => {
             transition_to_description(flow);
         }
-        "spawn" | "location" | "start" => {
+        "spawn" => {
             return transition_to_spawn(flow, templates);
         }
         _ => {
@@ -305,37 +338,47 @@ async fn finalize_character(
 
     let db_guard = db_con.lock().await;
 
+    let race_defaults = {
+        let bounds = get_race_appearance_bounds(flow, templates);
+        let age_default = templates
+            .and_then(|t| t.get_race(&race_id))
+            .map(|r| r.age_default)
+            .unwrap_or(20);
+        default_appearance_for_race(&bounds, age_default)
+    };
+    let (def_h, def_w, def_build, def_hs, def_hc, def_ec, def_st, def_age) = race_defaults;
+
     let appearance = oxide_core::Appearance {
-        height: flow.create_buffer.appearance_height.unwrap_or(66),
-        weight: flow.create_buffer.appearance_weight.unwrap_or(160),
+        height: flow.create_buffer.appearance_height.unwrap_or(def_h),
+        weight: flow.create_buffer.appearance_weight.unwrap_or(def_w),
         build: flow
             .create_buffer
             .appearance_build
             .clone()
-            .unwrap_or_else(|| "average".into()),
+            .unwrap_or(def_build),
         hair_color: flow
             .create_buffer
             .appearance_hair_color
             .clone()
-            .unwrap_or_else(|| "brown".into()),
+            .unwrap_or(def_hc),
         hair_style: flow
             .create_buffer
             .appearance_hair_style
             .clone()
-            .unwrap_or_else(|| "straight".into()),
+            .unwrap_or(def_hs),
         eye_color: flow
             .create_buffer
             .appearance_eye_color
             .clone()
-            .unwrap_or_else(|| "brown".into()),
+            .unwrap_or(def_ec),
         skin_tone: flow
             .create_buffer
             .appearance_skin_tone
             .clone()
-            .unwrap_or_else(|| "fair".into()),
+            .unwrap_or(def_st),
     };
 
-    let age = flow.create_buffer.age.unwrap_or(20) as i32;
+    let age = flow.create_buffer.age.unwrap_or(def_age) as i32;
     let gender_id = flow
         .create_buffer
         .gender
@@ -523,6 +566,17 @@ async fn finalize_character(
     };
 
     drop(db_guard);
+
+    if let Err(msg) = crate::login::handlers::auth::check_login_lockout(level_enum) {
+        clear_create_buffer(flow);
+        lines.push(format!(
+            "{{green}}Character '{}' has been created and saved!{{/}}",
+            escape_tags(&name)
+        ));
+        lines.push(msg);
+        flow.disconnect_requested = true;
+        return lines;
+    }
 
     let player = world.spawn((
         Position::new(room_entity),

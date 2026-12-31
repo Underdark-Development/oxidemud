@@ -123,6 +123,13 @@ pub fn cmd_motd(
         conn.send_line(&rich.render(ansi, allow_blink));
         conn.send_line("");
     }
+    let warnings = oxide_server::pending_shutdown_warning_lines();
+    if !warnings.is_empty() {
+        for line in warnings {
+            super::common::send_to_conn(conn, &line);
+        }
+        conn.send_line("");
+    }
 }
 
 fn format_wide_list(items: &[String], max_width: usize) -> Vec<String> {

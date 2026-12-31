@@ -3,8 +3,26 @@ name = "Halfling"
 description = "Small, nimble, and disarmingly charming, halflings excel at staying out of trouble — or slipping through it."
 allowed_classes = ["rogue", "ranger", "cleric"]
 racial_abilities = ["halfling_nimbleness"]
+age_min = 18
 age_default = 25
 age_max = 150
+
+[appearance_bounds]
+height_min = 32
+height_max = 42
+height_default = 36
+weight_min = 30
+weight_max = 55
+weight_default = 40
+allowed_builds = ["slim", "slight", "average", "stout"]
+build_default = "average"
+hair_style_default = "curly"
+allowed_hair_colors = ["black", "brown", "sandy", "auburn", "blonde", "white", "gray"]
+hair_color_default = "brown"
+allowed_eye_colors = ["brown", "hazel", "green", "blue"]
+eye_color_default = "brown"
+allowed_skin_tones = ["fair", "ruddy", "tan", "warm brown"]
+skin_tone_default = "tan"
 
 [attributes]
 strength = 8

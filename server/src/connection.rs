@@ -55,6 +55,11 @@ impl ClientSender {
         self.tx.is_closed()
     }
 
+    /// Return whether `self` and `other` send to the same underlying client channel.
+    pub fn same_channel(&self, other: &Self) -> bool {
+        self.tx.same_channel(&other.tx)
+    }
+
     /// Return a handle notified if this client's outbound queue overflows.
     pub fn slow_disconnect_notify(&self) -> Arc<Notify> {
         Arc::clone(&self.slow_disconnect)

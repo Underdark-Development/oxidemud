@@ -4,6 +4,22 @@ description = "The human race is known for their adaptability and ambition, thri
 
 allowed_classes = ["warrior", "mage", "cleric", "rogue", "ranger"]
 racial_abilities = ["adaptability"]
+age_min = 16
+age_default = 20
+age_max = 90
+
+[appearance_bounds]
+height_min = 58
+height_max = 78
+height_default = 68
+weight_min = 100
+weight_max = 280
+weight_default = 165
+allowed_builds = ["slim", "average", "athletic", "stocky", "broad"]
+build_default = "average"
+allowed_hair_colors = ["black", "brown", "blonde", "red", "auburn", "white", "gray"]
+allowed_eye_colors = ["brown", "blue", "green", "hazel", "gray"]
+allowed_skin_tones = ["fair", "light", "olive", "tan", "brown", "dark"]
 
 [allowed_genders.male]
 subject = "he"

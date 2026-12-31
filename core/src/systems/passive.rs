@@ -174,6 +174,7 @@ mod tests {
                 racial_abilities: vec!["adaptability".into(), "darkvision".into()],
                 allowed_genders: std::collections::HashMap::new(),
                 appearance_bounds: crate::templates::AppearanceBounds::default(),
+                age_min: None,
                 age_default: 20,
                 age_max: 100,
                 xp_multiplier: 1.0,

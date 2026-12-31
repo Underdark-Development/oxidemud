@@ -41,6 +41,27 @@ pub(crate) fn parse_access_level(s: &str) -> AccessLevel {
     }
 }
 
+/// Check whether imminent-shutdown/restart login lockout blocks `access`.
+/// Returns `Err(msg)` for blocked non-Immortal accounts, `Ok(Some(note))` for
+/// Immortal+ accounts allowed through during lockout, or `Ok(None)` when open.
+pub(crate) fn check_login_lockout(access: AccessLevel) -> Result<Option<String>, String> {
+    let Some(info) = crate::shutdown::login_lockout_status() else {
+        return Ok(None);
+    };
+    let remaining = crate::shutdown::format_remaining_duration(info.remaining_secs);
+    if access < AccessLevel::Immortal {
+        Err(format!(
+            "{{yellow}}Server {} in progress ({} remaining). Logins are restricted to Immortals only — please try again shortly.{{/}}",
+            info.kind, remaining
+        ))
+    } else {
+        Ok(Some(format!(
+            "{{yellow}}Note: Server {} in progress ({} remaining). Player logins are locked; Immortal access granted.{{/}}",
+            info.kind, remaining
+        )))
+    }
+}
+
 /// Verify a password using Argon2 offloaded via `spawn_blocking`, guarded by
 /// the server's RAM headroom check and concurrency semaphore. Never call while
 /// holding a database or `World` mutex.
@@ -190,6 +211,16 @@ pub async fn handle_username_state(
             }
         };
 
+        let parsed_access = parse_access_level(&access_level);
+        let lockout_note = match check_login_lockout(parsed_access) {
+            Ok(note) => note,
+            Err(msg) => {
+                lines.push(msg);
+                flow.disconnect_requested = true;
+                return lines;
+            }
+        };
+
         {
             let db_guard = db.lock().await;
             let _ = oxide_data::update_last_login(db_guard.conn(), account_id);
@@ -203,12 +234,15 @@ pub async fn handle_username_state(
         );
         flow.strikes = 0;
         flow.account_id = Some(account_id);
-        flow.account_access = parse_access_level(&access_level);
+        flow.account_access = parsed_access;
         let safe_user = escape_tags(&username);
         flow.account_username = Some(username);
         lines.push(format!(
             "{{green}}Welcome, {safe_user}!{{/}} (authenticated via API key)"
         ));
+        if let Some(note) = lockout_note {
+            lines.push(note);
+        }
         if !world_building_ready(templates) {
             lines
                 .push("World building is still in progress — please check back later.".to_string());
@@ -255,6 +289,9 @@ pub async fn handle_username_state(
             username: Arc::from(acc.username),
             attempts: 0,
         });
+    } else if let Err(msg) = check_login_lockout(AccessLevel::Player) {
+        lines.push(msg);
+        flow.disconnect_requested = true;
     } else {
         flow.state = LoginState::Login(LoginSubstate::AccountCreateConfirm {
             username: Arc::from(username),
@@ -318,6 +355,16 @@ pub async fn handle_password_state(
         };
 
     if valid {
+        let parsed_access = parse_access_level(&access_level);
+        let lockout_note = match check_login_lockout(parsed_access) {
+            Ok(note) => note,
+            Err(msg) => {
+                lines.push(msg);
+                flow.disconnect_requested = true;
+                return lines;
+            }
+        };
+
         {
             let db_guard = db.lock().await;
             let _ = oxide_data::update_last_login(db_guard.conn(), account_id);
@@ -325,10 +372,13 @@ pub async fn handle_password_state(
 
         flow.strikes = 0;
         flow.account_id = Some(account_id);
-        flow.account_access = parse_access_level(&access_level);
+        flow.account_access = parsed_access;
         let safe_user = escape_tags(&display_name);
         flow.account_username = Some(display_name);
         lines.push(format!("{{green}}Welcome back, {safe_user}!{{/}}"));
+        if let Some(note) = lockout_note {
+            lines.push(note);
+        }
         if !world_building_ready(templates) {
             lines
                 .push("World building is still in progress — please check back later.".to_string());
@@ -431,6 +481,12 @@ pub async fn handle_account_create_confirm_password_state(
         Some(d) => d,
         None => return lines,
     };
+
+    if let Err(msg) = check_login_lockout(AccessLevel::Player) {
+        lines.push(msg);
+        flow.disconnect_requested = true;
+        return lines;
+    }
 
     if !crate::rate_limit::allow_account_creation(flow.peer_ip) {
         tracing::warn!(
@@ -908,6 +964,7 @@ mod tests {
                 racial_abilities: vec![],
                 allowed_genders: Default::default(),
                 appearance_bounds: Default::default(),
+                age_min: None,
                 age_default: 20,
                 age_max: 100,
                 xp_multiplier: 1.0,
@@ -1127,6 +1184,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_signup_auto_login_and_blank_backout() {
+        let _shutdown_guard = crate::shutdown::shutdown_test_lock().lock().await;
         let db = Mutex::new(oxide_data::Database::open_in_memory().unwrap());
         let templates = test_templates();
 
@@ -1164,6 +1222,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_apikey_login() {
+        let _shutdown_guard = crate::shutdown::shutdown_test_lock().lock().await;
         let db = Mutex::new(oxide_data::Database::open_in_memory().unwrap());
         let templates = test_templates();
 

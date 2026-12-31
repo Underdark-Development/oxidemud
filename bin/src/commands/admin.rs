@@ -49,7 +49,6 @@ pub fn cmd_shutdown(
                     executor = ?conn.entity(),
                     "In-game shutdown initiated"
                 );
-                conn.send_line("Server is shutting down now.");
             }
             Err(e) => conn.send_line(&format!("Failed to request shutdown: {e}")),
         },

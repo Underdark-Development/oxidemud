@@ -514,14 +514,8 @@ impl Server {
                 biased;
                 _ = shutdown.changed() => {
                     tracing::info!("Shutdown signal received");
-                    let final_msg = crate::shutdown::final_shutdown_message();
-                    console_broadcast(final_msg).await;
-                    let close_msg = if crate::shutdown::is_world_wipe_shutdown() {
-                        "Server is wiping the world."
-                    } else {
-                        "Server is shutting down."
-                    };
-                    registry.lock().await.close_all_sessions(close_msg);
+                    let final_msg = format!("[Server] {}", crate::shutdown::final_shutdown_message());
+                    registry.lock().await.close_all_sessions(&final_msg);
                     break;
                 }
                 accept = listener.accept() => {
@@ -1983,6 +1977,15 @@ fn send_server_greeting(conn: &mut dyn Connection, registry: &ConnectionRegistry
     if let Some(motd) = get_motd() {
         let rich = oxide_core::format::parse_tags(&motd);
         conn.send_line(&rich.render(ansi, allow_blink));
+        conn.send_line("");
+    }
+
+    let shutdown_warnings = crate::shutdown::pending_shutdown_warning_lines();
+    if !shutdown_warnings.is_empty() {
+        for line in shutdown_warnings {
+            let rich = oxide_core::format::parse_tags(&line);
+            conn.send_line(&rich.render(ansi, allow_blink));
+        }
         conn.send_line("");
     }
 }

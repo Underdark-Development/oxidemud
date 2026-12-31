@@ -3,8 +3,22 @@ name = "Dwarf"
 description = "Stout and steadfast, dwarves are renowned for their endurance, honor, and mastery of stone and steel."
 allowed_classes = ["warrior", "cleric", "ranger"]
 racial_abilities = ["dwarven_resilience"]
+age_min = 40
 age_default = 50
 age_max = 350
+
+[appearance_bounds]
+height_min = 46
+height_max = 58
+height_default = 52
+weight_min = 120
+weight_max = 220
+weight_default = 160
+allowed_builds = ["average", "broad", "stocky", "muscular"]
+build_default = "stocky"
+allowed_hair_colors = ["black", "brown", "red", "auburn", "blonde", "gray", "white"]
+allowed_eye_colors = ["brown", "hazel", "gray", "blue", "amber"]
+allowed_skin_tones = ["pale", "fair", "ruddy", "tan", "deep brown"]
 
 [attributes]
 strength = 12

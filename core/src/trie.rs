@@ -6,6 +6,111 @@ pub enum TrieMatch<T> {
     Many(Vec<T>),
 }
 
+/// Result of a simplified trie-style name match (no `N.` or `all.` object syntax).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NameMatch<T> {
+    None,
+    One(T),
+    /// Multiple candidates tied in the highest-priority matching tier.
+    Ambiguous(Vec<T>),
+}
+
+/// Normalize `_` and `-` to spaces and collapse whitespace for name matching.
+fn normalize_name(s: &str) -> String {
+    s.to_ascii_lowercase()
+        .replace(['_', '-'], " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Simplified trie-style name matching over `(keys, item)` pairs.
+///
+/// Each item may supply multiple searchable keys (e.g. `[id, display_name]`).
+/// Match priority (highest to lowest):
+///   1. Exact full match
+///   2. Full name prefix match
+///   3. Exact word match (splitting on whitespace, `_`, and `-`)
+///   4. Word prefix match
+///
+/// Only the highest non-empty tier is returned: a single match yields
+/// [`NameMatch::One`], while two or more ties yield [`NameMatch::Ambiguous`].
+pub fn trie_match_name<K, S, T, I>(query: &str, items: I) -> NameMatch<T>
+where
+    K: AsRef<[S]>,
+    S: AsRef<str>,
+    I: IntoIterator<Item = (K, T)>,
+{
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return NameMatch::None;
+    }
+
+    let q_lower = trimmed.to_lowercase();
+    let q_norm = normalize_name(trimmed);
+
+    let mut exact_full: Vec<T> = Vec::new();
+    let mut prefix_full: Vec<T> = Vec::new();
+    let mut exact_word: Vec<T> = Vec::new();
+    let mut prefix_word: Vec<T> = Vec::new();
+
+    for (keys, item) in items {
+        let mut best_tier: u8 = u8::MAX;
+        for key in keys.as_ref() {
+            let key_str = key.as_ref();
+            let key_lower = key_str.to_lowercase();
+            let key_norm = normalize_name(key_str);
+
+            if key_lower == q_lower || key_norm == q_norm {
+                best_tier = 1;
+                break;
+            }
+            if best_tier > 2 && (key_lower.starts_with(&q_lower) || key_norm.starts_with(&q_norm)) {
+                best_tier = 2;
+                continue;
+            }
+            if best_tier > 3 {
+                for word in key_lower.split(|c: char| c.is_whitespace() || c == '_' || c == '-') {
+                    if word.is_empty() {
+                        continue;
+                    }
+                    if word == q_lower {
+                        best_tier = 3;
+                        break;
+                    } else if best_tier > 4 && word.starts_with(&q_lower) {
+                        best_tier = 4;
+                    }
+                }
+            }
+        }
+        match best_tier {
+            1 => exact_full.push(item),
+            2 => prefix_full.push(item),
+            3 => exact_word.push(item),
+            4 => prefix_word.push(item),
+            _ => {}
+        }
+    }
+
+    for tier in [exact_full, prefix_full, exact_word, prefix_word] {
+        if !tier.is_empty() {
+            let mut iter = tier.into_iter();
+            if tier_is_single(&iter)
+                && let Some(one) = iter.next()
+            {
+                return NameMatch::One(one);
+            }
+            return NameMatch::Ambiguous(iter.collect());
+        }
+    }
+
+    NameMatch::None
+}
+
+fn tier_is_single<T>(iter: &std::vec::IntoIter<T>) -> bool {
+    iter.len() == 1
+}
+
 /// Trie-style MUD object matching over `(name, item)` pairs.
 ///
 /// Input syntax:
@@ -252,5 +357,96 @@ mod tests {
             panic!("expected One");
         };
         assert_eq!(v, "Goblin Guard");
+    }
+
+    #[test]
+    fn name_match_exact_beats_prefix() {
+        let items = vec![
+            (["elf", "Elf"], "elf"),
+            (["half_elf", "Half-Elf"], "half_elf"),
+        ];
+        assert_eq!(trie_match_name("elf", items), NameMatch::One("elf"));
+    }
+
+    #[test]
+    fn name_match_unique_prefixes() {
+        let races = vec![
+            (["human", "Human"], "human"),
+            (["halfling", "Halfling"], "halfling"),
+            (["dwarf", "Dwarf"], "dwarf"),
+            (["elf", "Elf"], "elf"),
+        ];
+        assert_eq!(trie_match_name("half", races), NameMatch::One("halfling"));
+
+        let classes = vec![
+            (["warrior", "Warrior"], "warrior"),
+            (["sorcerer", "Sorcerer"], "sorcerer"),
+            (["rogue", "Rogue"], "rogue"),
+        ];
+        assert_eq!(trie_match_name("sorc", classes), NameMatch::One("sorcerer"));
+    }
+
+    #[test]
+    fn name_match_ambiguous_within_tier() {
+        let races = vec![
+            (["halfling", "Halfling"], "halfling"),
+            (["human", "Human"], "human"),
+            (["elf", "Elf"], "elf"),
+        ];
+        assert_eq!(
+            trie_match_name("h", races),
+            NameMatch::Ambiguous(vec!["halfling", "human"])
+        );
+    }
+
+    #[test]
+    fn name_match_normalizes_separators_and_dedupes_keys() {
+        let items = vec![
+            (["half_elf", "Half-Elf"], "half_elf"),
+            (["wood_elf", "Wood Elf"], "wood_elf"),
+        ];
+        assert_eq!(
+            trie_match_name("half elf", items.clone()),
+            NameMatch::One("half_elf")
+        );
+        assert_eq!(
+            trie_match_name("half-elf", items),
+            NameMatch::One("half_elf")
+        );
+    }
+
+    #[test]
+    fn name_match_word_exact_and_prefix() {
+        let skills = vec![
+            (["power_strike", "Power Strike"], "power_strike"),
+            (["shield_bash", "Shield Bash"], "shield_bash"),
+        ];
+        assert_eq!(
+            trie_match_name("strike", skills.clone()),
+            NameMatch::One("power_strike")
+        );
+        assert_eq!(
+            trie_match_name("str", skills.clone()),
+            NameMatch::One("power_strike")
+        );
+        assert_eq!(trie_match_name("ba", skills), NameMatch::One("shield_bash"));
+    }
+
+    #[test]
+    fn name_match_full_prefix_beats_word_exact() {
+        let items = vec![
+            (["divine_magic", "Divine Magic"], "divine_magic"),
+            (["div", "Div"], "div"),
+            (["holy_divine", "Holy Divine"], "holy_divine"),
+        ];
+        assert_eq!(trie_match_name("div", items), NameMatch::One("div"));
+    }
+
+    #[test]
+    fn name_match_empty_and_miss() {
+        let items = vec![(["human", "Human"], "human")];
+        assert_eq!(trie_match_name("", items.clone()), NameMatch::None);
+        assert_eq!(trie_match_name("   ", items.clone()), NameMatch::None);
+        assert_eq!(trie_match_name("dragon", items), NameMatch::None);
     }
 }

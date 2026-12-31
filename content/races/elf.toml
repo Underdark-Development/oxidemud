@@ -3,8 +3,22 @@ name = "Elf"
 description = "Graceful and long-lived, elves prize keen senses, arcane study, and harmony with the wilds."
 allowed_classes = ["mage", "ranger", "rogue", "cleric"]
 racial_abilities = ["elven_keen_sight"]
+age_min = 100
 age_default = 120
 age_max = 750
+
+[appearance_bounds]
+height_min = 58
+height_max = 74
+height_default = 66
+weight_min = 90
+weight_max = 170
+weight_default = 125
+allowed_builds = ["slender", "slim", "lithe", "average", "athletic"]
+build_default = "slender"
+allowed_hair_colors = ["silver", "white", "blonde", "gold", "copper", "auburn", "brown", "black"]
+allowed_eye_colors = ["green", "blue", "silver", "gold", "violet", "hazel"]
+allowed_skin_tones = ["pale", "fair", "alabaster", "bronze", "copper"]
 
 [attributes]
 strength = 9

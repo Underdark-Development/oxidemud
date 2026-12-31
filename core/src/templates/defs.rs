@@ -93,55 +93,207 @@ pub fn default_genders() -> Vec<String> {
     vec!["male".into(), "female".into(), "neutral".into()]
 }
 
+fn default_height_min() -> u8 {
+    54
+}
+
+fn default_height_max() -> u8 {
+    80
+}
+
+fn default_weight_min() -> u16 {
+    90
+}
+
+fn default_weight_max() -> u16 {
+    350
+}
+
+fn default_allowed_builds() -> Vec<String> {
+    vec![
+        "slim".into(),
+        "average".into(),
+        "athletic".into(),
+        "stocky".into(),
+    ]
+}
+
+fn default_allowed_hair_colors() -> Vec<String> {
+    vec![
+        "black".into(),
+        "brown".into(),
+        "blonde".into(),
+        "red".into(),
+        "white".into(),
+        "gray".into(),
+    ]
+}
+
+fn default_allowed_eye_colors() -> Vec<String> {
+    vec![
+        "brown".into(),
+        "blue".into(),
+        "green".into(),
+        "hazel".into(),
+        "gray".into(),
+    ]
+}
+
+fn default_allowed_skin_tones() -> Vec<String> {
+    vec![
+        "fair".into(),
+        "light".into(),
+        "olive".into(),
+        "tan".into(),
+        "brown".into(),
+        "dark".into(),
+    ]
+}
+
+fn pick_effective_default(explicit: Option<&str>, allowed: &[String], preferred: &str) -> String {
+    if let Some(val) = explicit {
+        return allowed
+            .iter()
+            .find(|a| a.eq_ignore_ascii_case(val))
+            .cloned()
+            .unwrap_or_else(|| val.to_string());
+    }
+    allowed
+        .iter()
+        .find(|a| a.eq_ignore_ascii_case(preferred))
+        .or_else(|| allowed.first())
+        .cloned()
+        .unwrap_or_else(|| preferred.to_string())
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppearanceBounds {
+    #[serde(default = "default_height_min")]
     pub height_min: u8,
+    #[serde(default = "default_height_max")]
     pub height_max: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height_default: Option<u8>,
+    #[serde(default = "default_weight_min")]
     pub weight_min: u16,
+    #[serde(default = "default_weight_max")]
     pub weight_max: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weight_default: Option<u16>,
+    #[serde(default = "default_allowed_builds")]
     pub allowed_builds: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build_default: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allowed_hair_styles: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hair_style_default: Option<String>,
+    #[serde(default = "default_allowed_hair_colors")]
     pub allowed_hair_colors: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hair_color_default: Option<String>,
+    #[serde(default = "default_allowed_eye_colors")]
     pub allowed_eye_colors: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub eye_color_default: Option<String>,
+    #[serde(default = "default_allowed_skin_tones")]
     pub allowed_skin_tones: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skin_tone_default: Option<String>,
 }
 
 impl Default for AppearanceBounds {
     fn default() -> Self {
         AppearanceBounds {
-            height_min: 54,
-            height_max: 80,
-            weight_min: 90,
-            weight_max: 350,
-            allowed_builds: vec![
-                "slim".into(),
-                "average".into(),
-                "athletic".into(),
-                "stocky".into(),
-            ],
-            allowed_hair_colors: vec![
-                "black".into(),
-                "brown".into(),
-                "blonde".into(),
-                "red".into(),
-                "white".into(),
-                "gray".into(),
-            ],
-            allowed_eye_colors: vec![
-                "brown".into(),
-                "blue".into(),
-                "green".into(),
-                "hazel".into(),
-                "gray".into(),
-            ],
-            allowed_skin_tones: vec![
-                "fair".into(),
-                "light".into(),
-                "olive".into(),
-                "tan".into(),
-                "brown".into(),
-                "dark".into(),
-            ],
+            height_min: default_height_min(),
+            height_max: default_height_max(),
+            height_default: None,
+            weight_min: default_weight_min(),
+            weight_max: default_weight_max(),
+            weight_default: None,
+            allowed_builds: default_allowed_builds(),
+            build_default: None,
+            allowed_hair_styles: Vec::new(),
+            hair_style_default: None,
+            allowed_hair_colors: default_allowed_hair_colors(),
+            hair_color_default: None,
+            allowed_eye_colors: default_allowed_eye_colors(),
+            eye_color_default: None,
+            allowed_skin_tones: default_allowed_skin_tones(),
+            skin_tone_default: None,
         }
+    }
+}
+
+impl AppearanceBounds {
+    /// Effective default height in inches, clamped to `height_min..=height_max`.
+    pub fn effective_height_default(&self) -> u8 {
+        let lo = self.height_min.min(self.height_max);
+        let hi = self.height_min.max(self.height_max);
+        self.height_default
+            .map(|h| h.clamp(lo, hi))
+            .unwrap_or(((lo as u16 + hi as u16) / 2) as u8)
+    }
+
+    /// Effective default weight in pounds, clamped to `weight_min..=weight_max`.
+    pub fn effective_weight_default(&self) -> u16 {
+        let lo = self.weight_min.min(self.weight_max);
+        let hi = self.weight_min.max(self.weight_max);
+        self.weight_default
+            .map(|w| w.clamp(lo, hi))
+            .unwrap_or(((lo as u32 + hi as u32) / 2) as u16)
+    }
+
+    /// Effective default build string.
+    pub fn effective_build_default(&self) -> String {
+        pick_effective_default(
+            self.build_default.as_deref(),
+            &self.allowed_builds,
+            "average",
+        )
+    }
+
+    /// Effective default hair style string.
+    pub fn effective_hair_style_default(&self) -> String {
+        if let Some(val) = self.hair_style_default.as_deref() {
+            return self
+                .allowed_hair_styles
+                .iter()
+                .find(|a| a.eq_ignore_ascii_case(val))
+                .cloned()
+                .unwrap_or_else(|| val.to_string());
+        }
+        self.allowed_hair_styles
+            .first()
+            .cloned()
+            .unwrap_or_else(|| "short".to_string())
+    }
+
+    /// Effective default hair color string.
+    pub fn effective_hair_color_default(&self) -> String {
+        pick_effective_default(
+            self.hair_color_default.as_deref(),
+            &self.allowed_hair_colors,
+            "brown",
+        )
+    }
+
+    /// Effective default eye color string.
+    pub fn effective_eye_color_default(&self) -> String {
+        pick_effective_default(
+            self.eye_color_default.as_deref(),
+            &self.allowed_eye_colors,
+            "brown",
+        )
+    }
+
+    /// Effective default skin tone string.
+    pub fn effective_skin_tone_default(&self) -> String {
+        pick_effective_default(
+            self.skin_tone_default.as_deref(),
+            &self.allowed_skin_tones,
+            "fair",
+        )
     }
 }
 
@@ -195,6 +347,8 @@ pub struct RaceTemplate {
     pub allowed_genders: HashMap<String, GenderPronouns>,
     #[serde(default)]
     pub appearance_bounds: AppearanceBounds,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub age_min: Option<u16>,
     #[serde(default = "default_age")]
     pub age_default: u16,
     #[serde(default = "default_age_max")]
@@ -205,6 +359,13 @@ pub struct RaceTemplate {
     pub unarmed_attack: Option<UnarmedAttackDef>,
     #[serde(default)]
     pub params: HashMap<String, String>,
+}
+
+impl RaceTemplate {
+    /// Minimum selectable starting age (falls back to `age_default` when `age_min` is omitted).
+    pub fn effective_age_min(&self) -> u16 {
+        self.age_min.unwrap_or(self.age_default)
+    }
 }
 
 const fn default_xp_multiplier() -> f64 {

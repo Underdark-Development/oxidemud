@@ -1400,8 +1400,25 @@ fn inject_missing_fields(rows: &mut Vec<FlattenedRow>, category: &str) {
             "allowed_classes",
             "allowed_alignments",
             "racial_abilities",
+            "age_min",
             "age_default",
             "age_max",
+            "appearance_bounds.height_min",
+            "appearance_bounds.height_max",
+            "appearance_bounds.height_default",
+            "appearance_bounds.weight_min",
+            "appearance_bounds.weight_max",
+            "appearance_bounds.weight_default",
+            "appearance_bounds.allowed_builds",
+            "appearance_bounds.build_default",
+            "appearance_bounds.allowed_hair_styles",
+            "appearance_bounds.hair_style_default",
+            "appearance_bounds.allowed_hair_colors",
+            "appearance_bounds.hair_color_default",
+            "appearance_bounds.allowed_eye_colors",
+            "appearance_bounds.eye_color_default",
+            "appearance_bounds.allowed_skin_tones",
+            "appearance_bounds.skin_tone_default",
             "unarmed_attack.damage",
             "unarmed_attack.damage_type",
         ],
@@ -2214,6 +2231,11 @@ pub fn is_array_field_name(field_name: &str) -> bool {
             | "skill_pool"
             | "starting_items"
             | "racial_abilities"
+            | "allowed_builds"
+            | "allowed_hair_styles"
+            | "allowed_hair_colors"
+            | "allowed_eye_colors"
+            | "allowed_skin_tones"
             | "exclude_weather"
             | "patrol_route"
             | "wander_rooms"
@@ -2321,6 +2343,7 @@ fn coerce_value_by_existing_or_name(
         || leaf == "z"
         || leaf == "secs"
         || leaf == "restock_secs"
+        || leaf == "age_min"
         || leaf == "age_default"
         || leaf == "age_max"
         || leaf == "ac_bonus"
@@ -2342,8 +2365,10 @@ fn coerce_value_by_existing_or_name(
         || leaf == "duration_secs"
         || leaf == "height_min"
         || leaf == "height_max"
+        || leaf == "height_default"
         || leaf == "weight_min"
         || leaf == "weight_max"
+        || leaf == "weight_default"
         || leaf == "weight_reduction_pct"
         || leaf == "max_items"
         || leaf == "liquid_charges"

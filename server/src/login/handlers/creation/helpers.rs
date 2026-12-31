@@ -193,51 +193,21 @@ pub fn default_appearance_for_race(
     bounds: &AppearanceBounds,
     age_default: u16,
 ) -> (u8, u16, String, String, String, String, String, u16) {
-    let height = ((bounds.height_min as u16 + bounds.height_max as u16) / 2) as u8;
-    let weight = ((bounds.weight_min as u32 + bounds.weight_max as u32) / 2) as u16;
-    let build = bounds
-        .allowed_builds
-        .iter()
-        .find(|b| b.eq_ignore_ascii_case("average"))
-        .or_else(|| bounds.allowed_builds.first())
-        .cloned()
-        .unwrap_or_else(|| "average".to_string());
-    let hair_style = "short".to_string();
-    let hair_color = bounds
-        .allowed_hair_colors
-        .iter()
-        .find(|c| c.eq_ignore_ascii_case("brown"))
-        .or_else(|| bounds.allowed_hair_colors.first())
-        .cloned()
-        .unwrap_or_else(|| "brown".to_string());
-    let eye_color = bounds
-        .allowed_eye_colors
-        .iter()
-        .find(|c| c.eq_ignore_ascii_case("brown"))
-        .or_else(|| bounds.allowed_eye_colors.first())
-        .cloned()
-        .unwrap_or_else(|| "brown".to_string());
-    let skin_tone = bounds
-        .allowed_skin_tones
-        .iter()
-        .find(|c| c.eq_ignore_ascii_case("fair"))
-        .or_else(|| bounds.allowed_skin_tones.first())
-        .cloned()
-        .unwrap_or_else(|| "fair".to_string());
     (
-        height,
-        weight,
-        build,
-        hair_style,
-        hair_color,
-        eye_color,
-        skin_tone,
+        bounds.effective_height_default(),
+        bounds.effective_weight_default(),
+        bounds.effective_build_default(),
+        bounds.effective_hair_style_default(),
+        bounds.effective_hair_color_default(),
+        bounds.effective_eye_color_default(),
+        bounds.effective_skin_tone_default(),
         age_default,
     )
 }
 
 pub fn randomize_appearance_for_race(
     bounds: &AppearanceBounds,
+    age_min: u16,
     age_default: u16,
     age_max: u16,
 ) -> (u8, u16, String, String, String, String, String, u16) {
@@ -275,22 +245,33 @@ pub fn randomize_appearance_for_race(
         }
     };
     let build = pick(&bounds.allowed_builds, "average");
-    let hair_style = HAIR_STYLES[fastrand::usize(..HAIR_STYLES.len())].to_string();
-    let hair_color = if hair_style == "bald" {
+    let hair_style = if !bounds.allowed_hair_styles.is_empty() {
+        bounds.allowed_hair_styles[fastrand::usize(..bounds.allowed_hair_styles.len())].clone()
+    } else {
+        HAIR_STYLES[fastrand::usize(..HAIR_STYLES.len())].to_string()
+    };
+    let hair_color = if matches!(
+        hair_style.to_ascii_lowercase().as_str(),
+        "bald" | "none" | "shaved"
+    ) {
         "none".to_string()
     } else {
         pick(&bounds.allowed_hair_colors, "brown")
     };
     let eye_color = pick(&bounds.allowed_eye_colors, "brown");
     let skin_tone = pick(&bounds.allowed_skin_tones, "fair");
-    let a_lo = age_default.min(age_max);
-    let a_hi = age_default.max(age_max);
+    let a_lo = age_min.min(age_max);
+    let a_hi = age_min.max(age_max);
+    let a_def = age_default.clamp(a_lo, a_hi);
     // Bias slightly toward younger/middle-aged characters rather than ancient.
-    let span = a_hi.saturating_sub(a_lo);
-    let age = if span == 0 {
+    let span = a_hi.saturating_sub(a_def);
+    let age = if a_lo == a_hi {
         a_lo
+    } else if span == 0 {
+        fastrand::u16(a_lo..=a_hi)
     } else {
-        a_lo + fastrand::u16(0..=(span / 2).max(1).min(span))
+        let upper = a_def.saturating_add((span / 2).max(1)).min(a_hi);
+        fastrand::u16(a_lo..=upper)
     };
     (
         height, weight, build, hair_style, hair_color, eye_color, skin_tone, age,
@@ -418,29 +399,65 @@ pub fn roll_all_stats() -> [u8; 6] {
     stats
 }
 
-/// Match an option by 1-based index or by name (case-insensitive).
-pub fn match_option_index_or_name<'a>(
-    input_lower: &str,
+/// Format an ambiguity prompt listing matching options for `kind`.
+pub fn format_ambiguous(kind: &str, labels: &[String]) -> String {
+    format!(
+        "{{yellow}}Which {kind} did you mean?{{/}} {}",
+        labels.join(", ")
+    )
+}
+
+/// Match an option by 1-based index or simplified trie matching (case-insensitive).
+pub fn match_option_index_or_trie<'a>(
+    input: &str,
     options: &'a [String],
-) -> Option<&'a String> {
-    if let Ok(idx) = input_lower.parse::<usize>()
+) -> oxide_core::trie::NameMatch<&'a String> {
+    let trimmed = input.trim();
+    if let Ok(idx) = trimmed.parse::<usize>()
         && idx > 0
         && idx <= options.len()
     {
-        return Some(&options[idx - 1]);
+        return oxide_core::trie::NameMatch::One(&options[idx - 1]);
     }
-    options.iter().find(|o| o.to_lowercase() == input_lower)
+    oxide_core::trie::trie_match_name(trimmed, options.iter().map(|o| ([o.as_str()], o)))
 }
 
-/// Parse a stat name abbreviation to index (0-5).
+/// Match an option ID by 1-based index or simplified trie matching over `[id, display_name]`.
+pub fn resolve_id_by_index_or_trie<'a, F>(
+    input: &str,
+    ids: &[String],
+    display_name: F,
+) -> oxide_core::trie::NameMatch<String>
+where
+    F: Fn(&str) -> Option<&'a str>,
+{
+    let trimmed = input.trim();
+    if let Ok(idx) = trimmed.parse::<usize>()
+        && idx >= 1
+        && idx <= ids.len()
+    {
+        return oxide_core::trie::NameMatch::One(ids[idx - 1].clone());
+    }
+    let candidates: Vec<(Vec<&str>, String)> = ids
+        .iter()
+        .map(|id| {
+            let mut keys = vec![id.as_str()];
+            if let Some(name) = display_name(id) {
+                keys.push(name);
+            }
+            (keys, id.clone())
+        })
+        .collect();
+    oxide_core::trie::trie_match_name(trimmed, candidates)
+}
+
+/// Parse a stat name or unique prefix to index (0-5) using simplified trie matching.
 pub fn stat_index(s: &str) -> Option<usize> {
-    match s {
-        "str" | "strength" => Some(0),
-        "dex" | "dexterity" => Some(1),
-        "int" | "intelligence" => Some(2),
-        "wis" | "wisdom" => Some(3),
-        "con" | "constitution" => Some(4),
-        "cha" | "charisma" => Some(5),
+    match oxide_core::trie::trie_match_name(
+        s,
+        STAT_NAMES.iter().enumerate().map(|(i, &name)| ([name], i)),
+    ) {
+        oxide_core::trie::NameMatch::One(idx) => Some(idx),
         _ => None,
     }
 }

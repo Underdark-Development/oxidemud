@@ -530,9 +530,9 @@ Include `"of "` directly in suffix `name` values (the engine does not auto-prepe
 
 Stored in `content/races/<race_id>.toml`.
 
-- Core fields: `id`, `name`, `description`, `[attributes]` (full names, default `10`), `xp_multiplier` (default `1.0`, scales build-scaled XP per level), `allowed_classes`, `allowed_alignments`, `racial_abilities` (passive IDs), `age_default` (default `20`), `age_max` (default `100`), optional `[unarmed_attack]`, optional `params`.
+- Core fields: `id`, `name`, `description`, `[attributes]` (full names, default `10`), `xp_multiplier` (default `1.0`, scales build-scaled XP per level), `allowed_classes`, `allowed_alignments`, `racial_abilities` (passive IDs), `age_min` (optional; falls back to `age_default`), `age_default` (default `20`), `age_max` (default `100`), optional `[unarmed_attack]`, optional `params`.
 - `[allowed_genders.<key>]`: `subject`, `object`, `possessive` pronoun strings.
-- `[appearance_bounds]`: `height_min`/`height_max`, `weight_min`/`weight_max`, `allowed_builds`, `allowed_hair_colors`, `allowed_eye_colors`, `allowed_skin_tones`.
+- `[appearance_bounds]` (partial tables supported; omitted fields fall back to defaults): `height_min`/`height_max`/`height_default`, `weight_min`/`weight_max`/`weight_default`, `allowed_builds`/`build_default`, `allowed_hair_styles`/`hair_style_default` (empty list allows free-text), `allowed_hair_colors`/`hair_color_default`, `allowed_eye_colors`/`eye_color_default`, `allowed_skin_tones`/`skin_tone_default`.
 
 ### Classes
 

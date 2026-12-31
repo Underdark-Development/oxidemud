@@ -929,7 +929,7 @@ pub fn show_appearance_height_prompt(
     let default_h = flow
         .create_buffer
         .appearance_height
-        .unwrap_or(((bounds.height_min as u16 + bounds.height_max as u16) / 2) as u8);
+        .unwrap_or_else(|| bounds.effective_height_default());
     vec![
         String::new(),
         format!(
@@ -957,7 +957,7 @@ pub fn show_appearance_weight_prompt(
     let default_w = flow
         .create_buffer
         .appearance_weight
-        .unwrap_or(((bounds.weight_min as u32 + bounds.weight_max as u32) / 2) as u16);
+        .unwrap_or_else(|| bounds.effective_weight_default());
     vec![
         String::new(),
         format!(
@@ -969,7 +969,7 @@ pub fn show_appearance_weight_prompt(
 
 pub fn show_appearance_build_prompt(
     flow: &LoginFlow,
-    _templates: Option<&TemplateRegistry>,
+    templates: Option<&TemplateRegistry>,
     options: &[String],
 ) -> Vec<String> {
     let mut lines = vec![
@@ -979,16 +979,17 @@ pub fn show_appearance_build_prompt(
     for (i, build) in options.iter().enumerate() {
         lines.push(format!("  {}. {build}", i + 1));
     }
+    let race_default = flow
+        .create_buffer
+        .race
+        .as_deref()
+        .and_then(|r_id| templates.and_then(|t| t.get_race(r_id)))
+        .map(|r| r.appearance_bounds.effective_build_default());
     let default_b = flow
         .create_buffer
         .appearance_build
         .as_deref()
-        .or_else(|| {
-            options
-                .iter()
-                .find(|b| b.eq_ignore_ascii_case("average"))
-                .map(String::as_str)
-        })
+        .or(race_default.as_deref())
         .or_else(|| options.first().map(String::as_str))
         .unwrap_or("average");
     lines.push(format!(
@@ -997,12 +998,35 @@ pub fn show_appearance_build_prompt(
     lines
 }
 
-pub fn show_appearance_hair_style_prompt(flow: &LoginFlow) -> Vec<String> {
+pub fn show_appearance_hair_style_prompt(
+    flow: &LoginFlow,
+    templates: Option<&TemplateRegistry>,
+) -> Vec<String> {
+    let bounds = flow
+        .create_buffer
+        .race
+        .as_deref()
+        .and_then(|r_id| templates.and_then(|t| t.get_race(r_id)))
+        .map(|r| r.appearance_bounds.clone())
+        .unwrap_or_default();
     let default_hs = flow
         .create_buffer
         .appearance_hair_style
-        .as_deref()
-        .unwrap_or("short");
+        .clone()
+        .unwrap_or_else(|| bounds.effective_hair_style_default());
+    if !bounds.allowed_hair_styles.is_empty() {
+        let mut lines = vec![
+            String::new(),
+            "{bold}{cyan}--- Choose a Hair Style ---{/}".to_string(),
+        ];
+        for (i, opt) in bounds.allowed_hair_styles.iter().enumerate() {
+            lines.push(format!("  {}. {opt}", i + 1));
+        }
+        lines.push(format!(
+            "{{yellow}}Pick a hair style by number or name{{/}} (Enter for {default_hs}, 'skip' for defaults):"
+        ));
+        return lines;
+    }
     vec![
         String::new(),
         format!(
@@ -1013,7 +1037,7 @@ pub fn show_appearance_hair_style_prompt(flow: &LoginFlow) -> Vec<String> {
 
 pub fn show_appearance_hair_color_prompt(
     flow: &LoginFlow,
-    _templates: Option<&TemplateRegistry>,
+    templates: Option<&TemplateRegistry>,
     options: &[String],
 ) -> Vec<String> {
     let mut lines = vec![
@@ -1023,11 +1047,18 @@ pub fn show_appearance_hair_color_prompt(
     for (i, opt) in options.iter().enumerate() {
         lines.push(format!("  {}. {opt}", i + 1));
     }
+    let race_default = flow
+        .create_buffer
+        .race
+        .as_deref()
+        .and_then(|r_id| templates.and_then(|t| t.get_race(r_id)))
+        .map(|r| r.appearance_bounds.effective_hair_color_default());
     let default_c = flow
         .create_buffer
         .appearance_hair_color
         .as_deref()
         .filter(|c| *c != "none")
+        .or(race_default.as_deref())
         .or_else(|| options.first().map(String::as_str))
         .unwrap_or("brown");
     lines.push(format!(
@@ -1038,7 +1069,7 @@ pub fn show_appearance_hair_color_prompt(
 
 pub fn show_appearance_eye_color_prompt(
     flow: &LoginFlow,
-    _templates: Option<&TemplateRegistry>,
+    templates: Option<&TemplateRegistry>,
     options: &[String],
 ) -> Vec<String> {
     let mut lines = vec![
@@ -1048,10 +1079,17 @@ pub fn show_appearance_eye_color_prompt(
     for (i, opt) in options.iter().enumerate() {
         lines.push(format!("  {}. {opt}", i + 1));
     }
+    let race_default = flow
+        .create_buffer
+        .race
+        .as_deref()
+        .and_then(|r_id| templates.and_then(|t| t.get_race(r_id)))
+        .map(|r| r.appearance_bounds.effective_eye_color_default());
     let default_c = flow
         .create_buffer
         .appearance_eye_color
         .as_deref()
+        .or(race_default.as_deref())
         .or_else(|| options.first().map(String::as_str))
         .unwrap_or("brown");
     lines.push(format!(
@@ -1062,7 +1100,7 @@ pub fn show_appearance_eye_color_prompt(
 
 pub fn show_appearance_skin_tone_prompt(
     flow: &LoginFlow,
-    _templates: Option<&TemplateRegistry>,
+    templates: Option<&TemplateRegistry>,
     options: &[String],
 ) -> Vec<String> {
     let mut lines = vec![
@@ -1072,10 +1110,17 @@ pub fn show_appearance_skin_tone_prompt(
     for (i, opt) in options.iter().enumerate() {
         lines.push(format!("  {}. {opt}", i + 1));
     }
+    let race_default = flow
+        .create_buffer
+        .race
+        .as_deref()
+        .and_then(|r_id| templates.and_then(|t| t.get_race(r_id)))
+        .map(|r| r.appearance_bounds.effective_skin_tone_default());
     let default_s = flow
         .create_buffer
         .appearance_skin_tone
         .as_deref()
+        .or(race_default.as_deref())
         .or_else(|| options.first().map(String::as_str))
         .unwrap_or("fair");
     lines.push(format!(
@@ -1085,18 +1130,18 @@ pub fn show_appearance_skin_tone_prompt(
 }
 
 pub fn show_age_prompt(flow: &LoginFlow, templates: Option<&TemplateRegistry>) -> Vec<String> {
-    let (age_default, age_max) = flow
+    let (age_min, age_default, age_max) = flow
         .create_buffer
         .race
         .as_deref()
         .and_then(|r_id| templates.and_then(|t| t.get_race(r_id)))
-        .map(|r| (r.age_default, r.age_max))
-        .unwrap_or((20, 100));
+        .map(|r| (r.effective_age_min(), r.age_default, r.age_max))
+        .unwrap_or((20, 20, 100));
     let current = flow.create_buffer.age.unwrap_or(age_default);
     vec![
         String::new(),
         format!(
-            "{{yellow}}Age in years{{/}} ({age_default}–{age_max}; Enter for {current}, 'skip' for defaults):"
+            "{{yellow}}Age in years{{/}} ({age_min}–{age_max}; Enter for {current}, 'skip' for defaults):"
         ),
     ]
 }

@@ -515,6 +515,7 @@ fn test_gender_selection_sorting() {
         racial_abilities: vec![],
         allowed_genders: HashMap::new(),
         appearance_bounds: AppearanceBounds::default(),
+        age_min: None,
         age_default: 20,
         age_max: 100,
         xp_multiplier: 1.0,
@@ -783,6 +784,7 @@ async fn test_finalize_character_attaches_all_expected_components() {
         racial_abilities: vec![],
         allowed_genders: Default::default(),
         appearance_bounds: Default::default(),
+        age_min: None,
         age_default: 20,
         age_max: 100,
         xp_multiplier: 1.0,
@@ -943,6 +945,7 @@ fn test_gender_rejects_custom_pronouns() {
         racial_abilities: vec![],
         allowed_genders: HashMap::new(),
         appearance_bounds: Default::default(),
+        age_min: None,
         age_default: 20,
         age_max: 100,
         xp_multiplier: 1.0,
@@ -1166,6 +1169,7 @@ async fn test_rom_skill_groups_default_and_customize_creation() {
         racial_abilities: vec![],
         allowed_genders: Default::default(),
         appearance_bounds: Default::default(),
+        age_min: None,
         age_default: 20,
         age_max: 100,
         xp_multiplier: 1.0,
@@ -1284,4 +1288,250 @@ async fn test_rom_skill_groups_default_and_customize_creation() {
     };
     let roundtrip: oxide_core::LearnedGroups = serde_json::from_str(&saved_json).unwrap();
     assert_eq!(roundtrip, groups);
+}
+
+#[test]
+fn test_chargen_trie_matching_race_class_and_edit_section() {
+    let mut reg = TemplateRegistry::new();
+    let make_race = |id: &str, name: &str| oxide_core::templates::RaceTemplate {
+        id: id.into(),
+        name: name.into(),
+        description: format!("{name} race."),
+        attributes: Default::default(),
+        allowed_classes: vec![],
+        allowed_alignments: vec![],
+        racial_abilities: vec![],
+        allowed_genders: Default::default(),
+        appearance_bounds: Default::default(),
+        age_min: None,
+        age_default: 20,
+        age_max: 100,
+        xp_multiplier: 1.0,
+        unarmed_attack: None,
+        params: Default::default(),
+    };
+    reg.races
+        .insert("human".into(), make_race("human", "Human"));
+    reg.races
+        .insert("halfling".into(), make_race("halfling", "Halfling"));
+    reg.races.insert("elf".into(), make_race("elf", "Elf"));
+
+    let make_class = |id: &str, name: &str| ClassTemplate {
+        id: id.into(),
+        name: name.into(),
+        description: format!("{name} class."),
+        hit_die: 8,
+        attribute_mods: ClassAttributeMods::default(),
+        bab: "medium".into(),
+        fort_save: "poor".into(),
+        ref_save: "poor".into(),
+        will_save: "good".into(),
+        allowed_races: vec![],
+        allowed_alignments: vec![],
+        auto_skills: vec![],
+        skill_pool: vec![],
+        starting_skill_slots: 0,
+        starting_items: vec![],
+        starting_gold: WalletAmount::default(),
+        deity_policy: DeityPolicy::Any,
+        params: HashMap::new(),
+        prestige: false,
+        prestige_gate: None,
+        base_groups: vec![],
+        default_groups: vec![],
+        allowed_groups: vec![],
+        default_skills: vec![],
+        creation_points: 40,
+        hp_gain_min: None,
+        hp_gain_max: None,
+        mana_gain_min: None,
+        mana_gain_max: None,
+        stamina_gain_min: None,
+        stamina_gain_max: None,
+        starting_hp: None,
+        starting_mana: None,
+        starting_stamina: None,
+    };
+    reg.classes
+        .insert("sorcerer".into(), make_class("sorcerer", "Sorcerer"));
+    reg.classes
+        .insert("warrior".into(), make_class("warrior", "Warrior"));
+
+    let mut flow = LoginFlow::new();
+    flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+        CharacterCreateSubstate::Race(vec!["elf".into(), "halfling".into(), "human".into()]),
+    ));
+
+    // info half -> Halfling
+    let info = handle_character_create_race_state(&mut flow, "info half", Some(&reg));
+    assert!(info.iter().any(|l| l.contains("Halfling")));
+
+    // ambiguous "h" -> Which race did you mean?
+    let amb = handle_character_create_race_state(&mut flow, "h", Some(&reg));
+    assert!(amb.iter().any(|l| l.contains("Which race did you mean?")));
+    assert!(
+        amb.iter()
+            .any(|l| l.contains("Halfling") && l.contains("Human"))
+    );
+
+    // unique prefix "half" selects halfling and advances to Class
+    let out = handle_character_create_race_state(&mut flow, "half", Some(&reg));
+    assert!(out.is_empty());
+    assert_eq!(flow.create_buffer.race.as_deref(), Some("halfling"));
+
+    // info sorc -> Sorcerer
+    flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+        CharacterCreateSubstate::Class(vec!["sorcerer".into(), "warrior".into()]),
+    ));
+    let cinfo = handle_character_create_class_state(&mut flow, "info sorc", Some(&reg));
+    assert!(cinfo.iter().any(|l| l.contains("Sorcerer")));
+
+    // unique prefix "sorc" selects sorcerer
+    let cout = handle_character_create_class_state(&mut flow, "sorc", Some(&reg));
+    assert!(cout.is_empty());
+    assert_eq!(flow.create_buffer.class.as_deref(), Some("sorcerer"));
+}
+
+#[test]
+fn test_halfling_default_height_and_age_min_validation() {
+    let mut reg = TemplateRegistry::new();
+    let halfling = oxide_core::templates::RaceTemplate {
+        id: "halfling".into(),
+        name: "Halfling".into(),
+        description: "Small folk.".into(),
+        attributes: Default::default(),
+        allowed_classes: vec![],
+        allowed_alignments: vec![],
+        racial_abilities: vec![],
+        allowed_genders: Default::default(),
+        appearance_bounds: oxide_core::templates::AppearanceBounds {
+            height_min: 32,
+            height_max: 42,
+            height_default: Some(36),
+            weight_min: 30,
+            weight_max: 55,
+            weight_default: Some(40),
+            allowed_hair_styles: vec!["curly".into(), "short".into(), "braided".into()],
+            hair_style_default: Some("curly".into()),
+            ..Default::default()
+        },
+        age_min: Some(18),
+        age_default: 25,
+        age_max: 150,
+        xp_multiplier: 1.0,
+        unarmed_attack: None,
+        params: Default::default(),
+    };
+    reg.races.insert("halfling".into(), halfling);
+
+    let mut flow = LoginFlow::new();
+    flow.create_buffer.race = Some("halfling".into());
+    flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+        CharacterCreateSubstate::AppearanceMenu,
+    ));
+
+    // Accept defaults -> 36" (3'0"), 40 lbs, curly, age 25
+    let _ = handle_appearance_menu_state(&mut flow, "2", Some(&reg));
+    assert_eq!(flow.create_buffer.appearance_height, Some(36));
+    assert_eq!(format_height(36), "3'0\"");
+    assert_eq!(flow.create_buffer.appearance_weight, Some(40));
+    assert_eq!(
+        flow.create_buffer.appearance_hair_style.as_deref(),
+        Some("curly")
+    );
+    assert_eq!(flow.create_buffer.age, Some(25));
+
+    // Age accepts age_min..=age_max (18 allowed, 17 rejected)
+    flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+        CharacterCreateSubstate::Age,
+    ));
+    let bad = handle_age_state(&mut flow, "17", Some(&reg));
+    assert!(bad.iter().any(|l| l.contains("18 and 150")));
+    let ok = handle_age_state(&mut flow, "18", Some(&reg));
+    assert!(ok.is_empty());
+    assert_eq!(flow.create_buffer.age, Some(18));
+
+    // Hair style uses allowed_hair_styles trie matching when configured
+    flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+        CharacterCreateSubstate::AppearanceHairStyle,
+    ));
+    let bad_hs = handle_appearance_hair_style_state(&mut flow, "mohawk", Some(&reg));
+    assert!(bad_hs.iter().any(|l| l.contains("not a valid hair style")));
+    let ok_hs = handle_appearance_hair_style_state(&mut flow, "brai", Some(&reg));
+    assert!(ok_hs.is_empty());
+    assert_eq!(
+        flow.create_buffer.appearance_hair_style.as_deref(),
+        Some("braided")
+    );
+}
+
+#[tokio::test]
+async fn test_lockout_blocks_player_login_and_allows_immortal() {
+    let _guard = crate::shutdown::shutdown_test_lock().lock().await;
+    let (tx, _rx) = tokio::sync::watch::channel(false);
+    let _ = crate::shutdown::install_shutdown_sender(tx);
+    let _ = crate::shutdown::cancel_scheduled_shutdown("test reset");
+
+    let db = Mutex::new(oxide_data::Database::open_in_memory().unwrap());
+    let hash = oxide_data::hash_password("password123").unwrap();
+    {
+        let g = db.lock().await;
+        let _ = oxide_data::create_account(g.conn(), "player_lockout", &hash).unwrap();
+        let imm_id = oxide_data::create_account(g.conn(), "imm_lockout", &hash).unwrap();
+        oxide_data::set_account_access_level(g.conn(), imm_id, "immortal").unwrap();
+    }
+
+    crate::shutdown::schedule_delayed_shutdown(std::time::Duration::from_secs(180), "test")
+        .unwrap();
+
+    // New account creation blocked immediately at username step
+    let mut new_flow = LoginFlow::new();
+    let new_out = crate::login::handlers::auth::handle_username_state(
+        &mut new_flow,
+        "brand_new_user",
+        Some(&db),
+        None,
+    )
+    .await;
+    assert!(new_flow.disconnect_requested);
+    assert!(
+        new_out
+            .iter()
+            .any(|l| l.contains("restricted to Immortals only"))
+    );
+
+    // Existing Player password login blocked without setting account_id
+    let mut p_flow = LoginFlow::new();
+    let p_out = crate::login::handlers::auth::handle_password_state(
+        &mut p_flow,
+        "password123",
+        Some(&db),
+        std::sync::Arc::from("player_lockout"),
+        0,
+        None,
+    )
+    .await;
+    assert!(p_flow.disconnect_requested);
+    assert!(p_flow.account_id.is_none());
+    assert!(
+        p_out
+            .iter()
+            .any(|l| l.contains("restricted to Immortals only"))
+    );
+
+    // Immortal login succeeds with notice
+    let mut i_flow = LoginFlow::new();
+    let i_out = crate::login::handlers::auth::handle_password_state(
+        &mut i_flow,
+        "password123",
+        Some(&db),
+        std::sync::Arc::from("imm_lockout"),
+        0,
+        None,
+    )
+    .await;
+    assert!(i_flow.account_id.is_some());
+    assert!(i_out.iter().any(|l| l.contains("Immortal access granted")));
+
+    let _ = crate::shutdown::cancel_scheduled_shutdown("test cleanup");
 }

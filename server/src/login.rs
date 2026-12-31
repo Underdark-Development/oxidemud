@@ -462,7 +462,7 @@ impl LoginFlow {
                         prompt::show_appearance_build_prompt(self, templates, options)
                     }
                     CharacterCreateSubstate::AppearanceHairStyle => {
-                        prompt::show_appearance_hair_style_prompt(self)
+                        prompt::show_appearance_hair_style_prompt(self, templates)
                     }
                     CharacterCreateSubstate::AppearanceHairColor(options) => {
                         prompt::show_appearance_hair_color_prompt(self, templates, options)

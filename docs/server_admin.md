@@ -121,6 +121,7 @@ log_level = "info"                # "error", "warn", "info", "debug", "trace" (R
 
 [shutdown]
 max_delay_mins = 300              # Cap for delayed shutdown requests (minutes)
+login_lockout_mins = 5            # Block non-Immortal logins inside final window (0 = disabled)
 
 [api]
 enabled = true
@@ -153,6 +154,7 @@ start_hour = 6
 - **Legacy aliases:** `server_name`, `server_url`, and `server_version` still parse with deprecation warnings; run `oxide-server --migrate-content --write` (with `--base-dir <dir>` if non-default) to upgrade.
 - **Fallback defaults:** If `server.toml` is missing or omits fields, `default_prompt` falls back to `"<%hhp %hmhp> "` and `api.bind_addr` falls back to `"127.0.0.1:8080"`.
 - **Reserved names:** Edit `content/reserved_names.toml` to customize blocked character names and staff prefixes.
+- **Shutdown/restart login lockout:** When a scheduled shutdown or restart is within `[shutdown] login_lockout_mins` (default `5`; set `0` to disable), new player logins, account signups, and world entry are blocked while `Immortal`+ accounts remain allowed with a notice. In-progress character creation still saves the character before disconnecting. A pending countdown warning (and the Immortal-only restriction line during the lockout window) is shown after the MOTD before the login prompt and appended to `motd`.
 - Changes to `server.toml` require a server restart to take effect. Run `oxide-server --validate-content` before restarting.
 
 > [!IMPORTANT]

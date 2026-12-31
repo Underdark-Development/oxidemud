@@ -4,6 +4,25 @@ description = "Orcs are fierce and warlike humanoids, hardened by a life of conf
 allowed_classes = ["warrior", "rogue", "ranger"]
 allowed_alignments = ["lawful_evil", "neutral_evil", "chaotic_evil"]
 racial_abilities = []
+age_min = 14
+age_default = 18
+age_max = 60
+
+[appearance_bounds]
+height_min = 68
+height_max = 86
+height_default = 76
+weight_min = 180
+weight_max = 360
+weight_default = 250
+allowed_builds = ["athletic", "stocky", "muscular", "hulking"]
+build_default = "muscular"
+allowed_hair_colors = ["black", "dark brown", "gray", "white"]
+hair_color_default = "black"
+allowed_eye_colors = ["red", "amber", "yellow", "brown", "gray"]
+eye_color_default = "amber"
+allowed_skin_tones = ["gray", "ashen", "olive", "dark green", "moss green"]
+skin_tone_default = "dark green"
 
 [unarmed_attack]
 damage = "1d4+1"

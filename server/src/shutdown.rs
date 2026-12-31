@@ -85,6 +85,82 @@ pub fn scheduled_shutdown_status() -> Option<ScheduledShutdownInfo> {
     })
 }
 
+/// Format an arbitrary remaining duration (in seconds) as a human-readable string.
+pub fn format_remaining_duration(secs: u64) -> String {
+    if secs == 0 {
+        return "less than a second".to_string();
+    }
+    if secs >= 3600 {
+        let hours = secs / 3600;
+        let mins = (secs % 3600) / 60;
+        let h_label = if hours == 1 { "hour" } else { "hours" };
+        if mins == 0 {
+            format!("{hours} {h_label}")
+        } else {
+            let m_label = if mins == 1 { "minute" } else { "minutes" };
+            format!("{hours} {h_label} {mins} {m_label}")
+        }
+    } else if secs >= 60 {
+        let mins = secs / 60;
+        let rem_secs = secs % 60;
+        let m_label = if mins == 1 { "minute" } else { "minutes" };
+        if rem_secs == 0 {
+            format!("{mins} {m_label}")
+        } else {
+            let s_label = if rem_secs == 1 { "second" } else { "seconds" };
+            format!("{mins} {m_label} {rem_secs} {s_label}")
+        }
+    } else if secs == 1 {
+        "1 second".to_string()
+    } else {
+        format!("{secs} seconds")
+    }
+}
+
+/// Returns the active shutdown/restart info if the server is currently inside
+/// the configured non-Immortal login lockout window (`[shutdown] login_lockout_mins`).
+pub fn login_lockout_status() -> Option<ScheduledShutdownInfo> {
+    let lockout_mins = crate::config::shutdown_login_lockout_mins();
+    if lockout_mins == 0 {
+        return None;
+    }
+    let info = scheduled_shutdown_status()?;
+    if info.remaining_secs <= u64::from(lockout_mins) * 60 {
+        Some(info)
+    } else {
+        None
+    }
+}
+
+/// Warning lines to display after MOTD (and before the login prompt) whenever a
+/// shutdown or restart countdown is pending. Includes the Immortal-only login
+/// restriction notice while inside the configured lockout window.
+pub fn pending_shutdown_warning_lines() -> Vec<String> {
+    let Some(info) = scheduled_shutdown_status() else {
+        return Vec::new();
+    };
+    let remaining = format_remaining_duration(info.remaining_secs);
+    let lockout_mins = crate::config::shutdown_login_lockout_mins();
+    let locked = lockout_mins > 0 && info.remaining_secs <= u64::from(lockout_mins) * 60;
+    if locked {
+        vec![
+            format!(
+                "{{bold}}{{red}}WARNING: Server is pending {} in {}.{{/}}",
+                info.kind, remaining
+            ),
+            format!(
+                "{{yellow}}Logins are restricted to Immortals only while {} is in progress.{{/}}",
+                info.kind
+            ),
+        ]
+    } else {
+        vec![format!(
+            "{{bold}}{{yellow}}WARNING: Server is pending {} in {}.{{/}}",
+            info.kind, remaining
+        )]
+    }
+}
+
 /// Errors returned by server shutdown control operations.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ShutdownControlError {
@@ -150,11 +226,61 @@ pub fn install_shutdown_sender(sender: watch::Sender<bool>) -> Result<(), Shutdo
 }
 
 /// Request an immediate graceful shutdown through the normal server path.
+///
+/// Idempotent if shutdown has already been signalled. If a scheduled countdown
+/// is active, it is aborted and `SHUTDOWN_KIND` resets to `Shutdown` (unless a
+/// world wipe is already active).
 pub fn request_immediate_shutdown(reason: &str) -> Result<(), ShutdownControlError> {
+    let sender = shutdown_sender()?;
+    if *sender.borrow() {
+        tracing::debug!(reason, "Immediate shutdown requested but already signalled");
+        return Ok(());
+    }
+    let handle = match scheduled_state_lock().lock() {
+        Ok(mut guard) => {
+            guard.kind = None;
+            guard.deadline = None;
+            guard.reason = None;
+            guard.handle.take()
+        }
+        Err(_) => None,
+    };
+    if let Some(h) = handle {
+        h.abort();
+    }
+    SCHEDULE_EPOCH.fetch_add(1, Ordering::SeqCst);
+    SCHEDULED_SHUTDOWN_ACTIVE.store(false, Ordering::SeqCst);
+    if !is_world_wipe_shutdown() {
+        SHUTDOWN_KIND.store(0, Ordering::SeqCst);
+    }
     tracing::info!(reason, "Immediate graceful shutdown requested");
-    shutdown_sender()?
+    sender
         .send(true)
         .map_err(|_| ShutdownControlError::ReceiverClosed)
+}
+
+/// Complete a scheduled countdown by signalling shutdown while preserving
+/// `SHUTDOWN_KIND` (`0` = Shutdown, `1` = Restart) so the accept loop reads
+/// the accurate final message without racing against state cleanup.
+fn complete_scheduled_shutdown(reason: &str) {
+    if let Ok(sender) = shutdown_sender() {
+        if !*sender.borrow() {
+            tracing::info!(reason, "Scheduled countdown finished; signalling shutdown");
+            if let Err(e) = sender.send(true) {
+                tracing::error!(error = %e, "Failed to request scheduled shutdown");
+            }
+        }
+    } else {
+        tracing::error!("Failed to request scheduled shutdown: channel not installed");
+    }
+    SCHEDULE_EPOCH.fetch_add(1, Ordering::SeqCst);
+    SCHEDULED_SHUTDOWN_ACTIVE.store(false, Ordering::SeqCst);
+    if let Ok(mut guard) = scheduled_state_lock().lock() {
+        guard.handle = None;
+        guard.kind = None;
+        guard.deadline = None;
+        guard.reason = None;
+    }
 }
 
 /// Initiate an immediate shutdown for a console-confirmed `wipe world` operation.
@@ -316,6 +442,7 @@ pub fn scheduled_shutdown_pending() -> bool {
     SCHEDULED_SHUTDOWN_ACTIVE.load(Ordering::SeqCst)
 }
 
+#[cfg(test)]
 fn clear_scheduled_state() {
     SCHEDULE_EPOCH.fetch_add(1, Ordering::SeqCst);
     SCHEDULED_SHUTDOWN_ACTIVE.store(false, Ordering::SeqCst);
@@ -389,10 +516,7 @@ fn spawn_countdown_task(
         if SCHEDULE_EPOCH.load(Ordering::SeqCst) != my_epoch {
             return;
         }
-        if let Err(e) = request_immediate_shutdown(&reason) {
-            tracing::error!(error = %e, "Failed to request scheduled shutdown");
-        }
-        clear_scheduled_state();
+        complete_scheduled_shutdown(&reason);
     });
 
     guard.handle = Some(handle);
@@ -733,5 +857,66 @@ mod tests {
 
         set_world_wipe_for_test(false);
         assert!(!is_world_wipe_shutdown());
+    }
+
+    #[test]
+    fn format_remaining_duration_handles_arbitrary_values() {
+        assert_eq!(format_remaining_duration(0), "less than a second");
+        assert_eq!(format_remaining_duration(1), "1 second");
+        assert_eq!(format_remaining_duration(45), "45 seconds");
+        assert_eq!(format_remaining_duration(60), "1 minute");
+        assert_eq!(format_remaining_duration(90), "1 minute 30 seconds");
+        assert_eq!(format_remaining_duration(272), "4 minutes 32 seconds");
+        assert_eq!(format_remaining_duration(300), "5 minutes");
+        assert_eq!(format_remaining_duration(3600), "1 hour");
+        assert_eq!(format_remaining_duration(4500), "1 hour 15 minutes");
+        assert_eq!(format_remaining_duration(7200), "2 hours");
+        assert_eq!(format_remaining_duration(7260), "2 hours 1 minute");
+    }
+
+    #[tokio::test]
+    async fn scheduled_restart_completion_preserves_restart_kind() {
+        let _guard = shutdown_test_lock().lock().await;
+        let (tx, _rx) = watch::channel(false);
+        let _ = install_shutdown_sender(tx);
+        let _ = cancel_scheduled_shutdown("test reset");
+
+        // Set restart kind and simulate countdown completion.
+        SHUTDOWN_KIND.store(1, Ordering::SeqCst);
+        SCHEDULED_SHUTDOWN_ACTIVE.store(true, Ordering::SeqCst);
+        complete_scheduled_shutdown("test restart completion");
+        assert!(!scheduled_shutdown_pending());
+        assert_eq!(final_shutdown_message(), "Restarting now!");
+
+        // Cleanup global state for sibling tests.
+        SHUTDOWN_KIND.store(0, Ordering::SeqCst);
+    }
+
+    #[tokio::test]
+    async fn login_lockout_and_warning_lines_respect_threshold() {
+        let _guard = shutdown_test_lock().lock().await;
+        let (tx, _rx) = watch::channel(false);
+        let _ = install_shutdown_sender(tx);
+        let _ = cancel_scheduled_shutdown("test reset");
+        assert!(login_lockout_status().is_none());
+        assert!(pending_shutdown_warning_lines().is_empty());
+
+        // 10 minutes > default 5-minute lockout threshold.
+        schedule_delayed_shutdown(Duration::from_secs(600), "maintenance").unwrap();
+        assert!(login_lockout_status().is_none());
+        let far_lines = pending_shutdown_warning_lines();
+        assert_eq!(far_lines.len(), 1);
+        assert!(far_lines[0].contains("WARNING: Server is pending shutdown in"));
+        assert!(cancel_scheduled_shutdown("test reset"));
+
+        // 4 minutes <= default 5-minute lockout threshold.
+        schedule_delayed_shutdown(Duration::from_secs(240), "maintenance").unwrap();
+        let locked = login_lockout_status().expect("should be locked out");
+        assert_eq!(locked.kind, "shutdown");
+        let near_lines = pending_shutdown_warning_lines();
+        assert_eq!(near_lines.len(), 2);
+        assert!(near_lines[0].contains("WARNING: Server is pending shutdown in"));
+        assert!(near_lines[1].contains("Logins are restricted to Immortals only"));
+        assert!(cancel_scheduled_shutdown("test cleanup"));
     }
 }

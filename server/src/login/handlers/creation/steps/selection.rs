@@ -248,6 +248,7 @@ pub async fn handle_character_select_state(
             } else {
                 lines.push("No message of the day is currently set.".to_string());
             }
+            lines.extend(crate::shutdown::pending_shutdown_warning_lines());
         }
         "p" | "password" => {
             drop(db_guard);
@@ -356,6 +357,12 @@ async fn enter_character_by_index(
             "{red}Invalid selection.{/} Pick a number from the list, or type 'c' to create a new character."
                 .to_string(),
         );
+        return lines;
+    }
+
+    if let Err(msg) = crate::login::handlers::auth::check_login_lockout(flow.account_access) {
+        lines.push(msg);
+        flow.disconnect_requested = true;
         return lines;
     }
 
@@ -548,13 +555,32 @@ pub fn handle_character_create_race_state(
         }
     };
 
+    if lower == "info" {
+        return vec!["{yellow}Usage:{/} info <number or race name>".to_string()];
+    }
+
     if let Some(target) = lower.strip_prefix("info ") {
-        let Some(race_id) = resolve_id_by_index_or_name(target.trim(), &ordered_races, |id| {
+        let race_id = match resolve_id_by_index_or_trie(target.trim(), &ordered_races, |id| {
             templates
                 .and_then(|t| t.get_race(id))
                 .map(|r| r.name.as_str())
-        }) else {
-            return vec!["{red}Unknown race.{/} Use 'info <number or name>'.".to_string()];
+        }) {
+            oxide_core::trie::NameMatch::One(id) => id,
+            oxide_core::trie::NameMatch::Ambiguous(ids) => {
+                let names: Vec<String> = ids
+                    .iter()
+                    .map(|id| {
+                        templates
+                            .and_then(|t| t.get_race(id))
+                            .map(|r| r.name.clone())
+                            .unwrap_or_else(|| id.clone())
+                    })
+                    .collect();
+                return vec![format_ambiguous("race", &names)];
+            }
+            oxide_core::trie::NameMatch::None => {
+                return vec!["{red}Unknown race.{/} Use 'info <number or name>'.".to_string()];
+            }
         };
         if let Some(race) = templates.and_then(|t| t.get_race(&race_id)) {
             let mut out = vec![
@@ -600,15 +626,30 @@ pub fn handle_character_create_race_state(
         return vec!["No details available for that race.".to_string()];
     }
 
-    let Some(race_id) = resolve_id_by_index_or_name(&lower, &ordered_races, |id| {
+    let race_id = match resolve_id_by_index_or_trie(&lower, &ordered_races, |id| {
         templates
             .and_then(|t| t.get_race(id))
             .map(|r| r.name.as_str())
-    }) else {
-        return vec![
-            "{red}Invalid selection.{/} Pick a race by number or name, or type 'info <race>'."
-                .to_string(),
-        ];
+    }) {
+        oxide_core::trie::NameMatch::One(id) => id,
+        oxide_core::trie::NameMatch::Ambiguous(ids) => {
+            let names: Vec<String> = ids
+                .iter()
+                .map(|id| {
+                    templates
+                        .and_then(|t| t.get_race(id))
+                        .map(|r| r.name.clone())
+                        .unwrap_or_else(|| id.clone())
+                })
+                .collect();
+            return vec![format_ambiguous("race", &names)];
+        }
+        oxide_core::trie::NameMatch::None => {
+            return vec![
+                "{red}Invalid selection.{/} Pick a race by number or name, or type 'info <race>'."
+                    .to_string(),
+            ];
+        }
     };
 
     // Guard against races that have zero non-prestige classes configured.
@@ -663,7 +704,7 @@ pub fn handle_character_create_race_state(
             }
             if let Some(r) = t.get_race(&race_id) {
                 let b = &r.appearance_bounds;
-                let (dh, dw, dbuild, _dhs, dhc, dec, dst, dage) =
+                let (dh, dw, dbuild, dhs, dhc, dec, dst, dage) =
                     default_appearance_for_race(b, r.age_default);
                 if let Some(h) = flow.create_buffer.appearance_height {
                     flow.create_buffer.appearance_height =
@@ -678,7 +719,7 @@ pub fn handle_character_create_race_state(
                     flow.create_buffer.appearance_weight = Some(dw);
                 }
                 if let Some(age) = flow.create_buffer.age {
-                    flow.create_buffer.age = Some(age.clamp(r.age_default, r.age_max));
+                    flow.create_buffer.age = Some(age.clamp(r.effective_age_min(), r.age_max));
                 } else {
                     flow.create_buffer.age = Some(dage);
                 }
@@ -691,6 +732,17 @@ pub fn handle_character_create_race_state(
                     })
                 {
                     flow.create_buffer.appearance_build = Some(dbuild);
+                }
+                if flow
+                    .create_buffer
+                    .appearance_hair_style
+                    .as_deref()
+                    .is_some_and(|v| {
+                        !b.allowed_hair_styles.is_empty()
+                            && !b.allowed_hair_styles.iter().any(|x| x == v)
+                    })
+                {
+                    flow.create_buffer.appearance_hair_style = Some(dhs);
                 }
                 if flow
                     .create_buffer
@@ -733,72 +785,6 @@ pub fn handle_character_create_race_state(
                 .alignment
                 .as_deref()
                 .is_some_and(|a| allowed_aligns.contains(&a));
-            if let Some(r) = t.get_race(&race_id) {
-                let b = &r.appearance_bounds;
-                let (dh, dw, dbuild, _dhs, dhc, dec, dst, dage) =
-                    default_appearance_for_race(b, r.age_default);
-                if let Some(h) = flow.create_buffer.appearance_height {
-                    flow.create_buffer.appearance_height =
-                        Some(h.clamp(b.height_min, b.height_max));
-                } else {
-                    flow.create_buffer.appearance_height = Some(dh);
-                }
-                if let Some(w) = flow.create_buffer.appearance_weight {
-                    flow.create_buffer.appearance_weight =
-                        Some(w.clamp(b.weight_min, b.weight_max));
-                } else {
-                    flow.create_buffer.appearance_weight = Some(dw);
-                }
-                if let Some(age) = flow.create_buffer.age {
-                    flow.create_buffer.age = Some(age.clamp(r.age_default, r.age_max));
-                } else {
-                    flow.create_buffer.age = Some(dage);
-                }
-                if flow
-                    .create_buffer
-                    .appearance_build
-                    .as_deref()
-                    .is_some_and(|v| {
-                        !b.allowed_builds.is_empty() && !b.allowed_builds.iter().any(|x| x == v)
-                    })
-                {
-                    flow.create_buffer.appearance_build = Some(dbuild);
-                }
-                if flow
-                    .create_buffer
-                    .appearance_hair_color
-                    .as_deref()
-                    .is_some_and(|v| {
-                        v != "none"
-                            && !b.allowed_hair_colors.is_empty()
-                            && !b.allowed_hair_colors.iter().any(|x| x == v)
-                    })
-                {
-                    flow.create_buffer.appearance_hair_color = Some(dhc);
-                }
-                if flow
-                    .create_buffer
-                    .appearance_eye_color
-                    .as_deref()
-                    .is_some_and(|v| {
-                        !b.allowed_eye_colors.is_empty()
-                            && !b.allowed_eye_colors.iter().any(|x| x == v)
-                    })
-                {
-                    flow.create_buffer.appearance_eye_color = Some(dec);
-                }
-                if flow
-                    .create_buffer
-                    .appearance_skin_tone
-                    .as_deref()
-                    .is_some_and(|v| {
-                        !b.allowed_skin_tones.is_empty()
-                            && !b.allowed_skin_tones.iter().any(|x| x == v)
-                    })
-                {
-                    flow.create_buffer.appearance_skin_tone = Some(dst);
-                }
-            }
             if !align_ok {
                 flow.create_buffer.alignment = None;
                 flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
@@ -859,13 +845,32 @@ pub fn handle_character_create_class_state(
         ];
     }
 
+    if lower == "info" {
+        return vec!["{yellow}Usage:{/} info <number or class name>".to_string()];
+    }
+
     if let Some(target) = lower.strip_prefix("info ") {
-        let Some(class_id) = resolve_id_by_index_or_name(target.trim(), &ordered_classes, |id| {
+        let class_id = match resolve_id_by_index_or_trie(target.trim(), &ordered_classes, |id| {
             templates
                 .and_then(|t| t.get_class(id))
                 .map(|c| c.name.as_str())
-        }) else {
-            return vec!["{red}Unknown class.{/} Use 'info <number or name>'.".to_string()];
+        }) {
+            oxide_core::trie::NameMatch::One(id) => id,
+            oxide_core::trie::NameMatch::Ambiguous(ids) => {
+                let names: Vec<String> = ids
+                    .iter()
+                    .map(|id| {
+                        templates
+                            .and_then(|t| t.get_class(id))
+                            .map(|c| c.name.clone())
+                            .unwrap_or_else(|| id.clone())
+                    })
+                    .collect();
+                return vec![format_ambiguous("class", &names)];
+            }
+            oxide_core::trie::NameMatch::None => {
+                return vec!["{red}Unknown class.{/} Use 'info <number or name>'.".to_string()];
+            }
         };
         if let Some(class) = templates.and_then(|t| t.get_class(&class_id)) {
             let mut out = vec![
@@ -906,15 +911,30 @@ pub fn handle_character_create_class_state(
         return vec!["No details available for that class.".to_string()];
     }
 
-    let Some(class_id) = resolve_id_by_index_or_name(&lower, &ordered_classes, |id| {
+    let class_id = match resolve_id_by_index_or_trie(&lower, &ordered_classes, |id| {
         templates
             .and_then(|t| t.get_class(id))
             .map(|c| c.name.as_str())
-    }) else {
-        return vec![
-            "{red}Invalid selection.{/} Pick a class by number or name, or type 'info <class>'."
-                .to_string(),
-        ];
+    }) {
+        oxide_core::trie::NameMatch::One(id) => id,
+        oxide_core::trie::NameMatch::Ambiguous(ids) => {
+            let names: Vec<String> = ids
+                .iter()
+                .map(|id| {
+                    templates
+                        .and_then(|t| t.get_class(id))
+                        .map(|c| c.name.clone())
+                        .unwrap_or_else(|| id.clone())
+                })
+                .collect();
+            return vec![format_ambiguous("class", &names)];
+        }
+        oxide_core::trie::NameMatch::None => {
+            return vec![
+                "{red}Invalid selection.{/} Pick a class by number or name, or type 'info <class>'."
+                    .to_string(),
+            ];
+        }
     };
 
     let changed = flow.create_buffer.class.as_deref() != Some(class_id.as_str());
@@ -1061,49 +1081,65 @@ pub fn handle_character_create_gender_state(
     let mut gender_ids: Vec<String> = allowed_genders.keys().cloned().collect();
     gender_ids.sort();
 
-    if let Some(gender_id) = match_option_index_or_name(&input, &gender_ids) {
-        flow.create_buffer.gender = Some(gender_id.clone());
-        if let Some(pronouns) = allowed_genders.get(gender_id) {
-            flow.create_buffer.pronoun_subject = Some(pronouns.subject.clone());
-            flow.create_buffer.pronoun_object = Some(pronouns.object.clone());
-            flow.create_buffer.pronoun_possessive = Some(pronouns.possessive.clone());
+    match match_option_index_or_trie(&input, &gender_ids) {
+        oxide_core::trie::NameMatch::One(gender_id) => {
+            flow.create_buffer.gender = Some(gender_id.clone());
+            if let Some(pronouns) = allowed_genders.get(gender_id) {
+                flow.create_buffer.pronoun_subject = Some(pronouns.subject.clone());
+                flow.create_buffer.pronoun_object = Some(pronouns.object.clone());
+                flow.create_buffer.pronoun_possessive = Some(pronouns.possessive.clone());
+            }
+            if flow.return_to_confirm {
+                return_to_confirm_state(flow);
+            } else {
+                flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
+                    initial_attribute_substate(),
+                ));
+            }
+            Vec::new()
         }
-        if flow.return_to_confirm {
-            return_to_confirm_state(flow);
-        } else {
-            flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::CharacterCreate(
-                initial_attribute_substate(),
-            ));
+        oxide_core::trie::NameMatch::Ambiguous(matches) => {
+            let labels: Vec<String> = matches.into_iter().cloned().collect();
+            vec![format_ambiguous("gender", &labels)]
         }
-        return Vec::new();
+        oxide_core::trie::NameMatch::None => {
+            vec!["{red}Invalid selection.{/} Pick a gender by number or name.".to_string()]
+        }
     }
-
-    vec!["{red}Invalid selection.{/} Pick a gender by number or name.".to_string()]
 }
 
 // ---------------------------------------------------------------------------
 // Alignment
 // ---------------------------------------------------------------------------
 
-fn parse_alignment_input(input: &str) -> Option<&'static str> {
+fn parse_alignment_input(input: &str) -> oxide_core::trie::NameMatch<&'static str> {
+    use oxide_core::trie::NameMatch;
     let lower = input.trim().to_ascii_lowercase().replace('-', "_");
     if let Ok(idx) = lower.parse::<usize>()
         && (1..=9).contains(&idx)
     {
-        return Some(Alignment::ALL[idx - 1]);
+        return NameMatch::One(Alignment::ALL[idx - 1]);
     }
     match lower.as_str() {
-        "lg" | "lawful good" | "lawful_good" => Some("lawful_good"),
-        "ng" | "neutral good" | "neutral_good" => Some("neutral_good"),
-        "cg" | "chaotic good" | "chaotic_good" => Some("chaotic_good"),
-        "ln" | "lawful neutral" | "lawful_neutral" => Some("lawful_neutral"),
-        "tn" | "n" | "neutral" | "true neutral" | "true_neutral" => Some("true_neutral"),
-        "cn" | "chaotic neutral" | "chaotic_neutral" => Some("chaotic_neutral"),
-        "le" | "lawful evil" | "lawful_evil" => Some("lawful_evil"),
-        "ne" | "neutral evil" | "neutral_evil" => Some("neutral_evil"),
-        "ce" | "chaotic evil" | "chaotic_evil" => Some("chaotic_evil"),
-        _ => None,
+        "lg" | "lawful good" | "lawful_good" => return NameMatch::One("lawful_good"),
+        "ng" | "neutral good" | "neutral_good" => return NameMatch::One("neutral_good"),
+        "cg" | "chaotic good" | "chaotic_good" => return NameMatch::One("chaotic_good"),
+        "ln" | "lawful neutral" | "lawful_neutral" => return NameMatch::One("lawful_neutral"),
+        "tn" | "n" | "neutral" | "true neutral" | "true_neutral" => {
+            return NameMatch::One("true_neutral");
+        }
+        "cn" | "chaotic neutral" | "chaotic_neutral" => return NameMatch::One("chaotic_neutral"),
+        "le" | "lawful evil" | "lawful_evil" => return NameMatch::One("lawful_evil"),
+        "ne" | "neutral evil" | "neutral_evil" => return NameMatch::One("neutral_evil"),
+        "ce" | "chaotic evil" | "chaotic_evil" => return NameMatch::One("chaotic_evil"),
+        _ => {}
     }
+    let candidates: Vec<([String; 2], &'static str)> = Alignment::ALL
+        .iter()
+        .copied()
+        .map(|a| ([a.to_string(), a.replace('_', " ")], a))
+        .collect();
+    oxide_core::trie::trie_match_name(input, candidates)
 }
 
 pub fn handle_alignment_state(
@@ -1126,11 +1162,18 @@ pub fn handle_alignment_state(
         return Vec::new();
     }
 
-    let Some(alignment) = parse_alignment_input(input) else {
-        return vec![
-            "{red}Invalid selection.{/} Pick a number 1-9 or name (e.g. 'lg', 'true neutral')."
-                .to_string(),
-        ];
+    let alignment = match parse_alignment_input(input) {
+        oxide_core::trie::NameMatch::One(a) => a,
+        oxide_core::trie::NameMatch::Ambiguous(list) => {
+            let labels: Vec<String> = list.into_iter().map(|a| a.replace('_', " ")).collect();
+            return vec![format_ambiguous("alignment", &labels)];
+        }
+        oxide_core::trie::NameMatch::None => {
+            return vec![
+                "{red}Invalid selection.{/} Pick a number 1-9 or name (e.g. 'lg', 'true neutral')."
+                    .to_string(),
+            ];
+        }
     };
 
     let allowed = allowed_alignments_for_flow(flow, templates);
@@ -1338,25 +1381,38 @@ pub fn handle_character_create_deity_state(
         ];
     }
 
-    let matched_deity = resolve_id_by_index_or_name(&input_lower, &options, |id| {
+    match resolve_id_by_index_or_trie(&input_lower, &options, |id| {
         templates
             .and_then(|t| t.deities.get(id))
             .map(|d| d.name.as_str())
-    });
-
-    if let Some(deity_id) = matched_deity {
-        flow.create_buffer.deity = Some(deity_id);
-        if flow.return_to_confirm {
-            return_to_confirm_state(flow);
-        } else {
-            transition_from_deity(flow, templates);
+    }) {
+        oxide_core::trie::NameMatch::One(deity_id) => {
+            flow.create_buffer.deity = Some(deity_id);
+            if flow.return_to_confirm {
+                return_to_confirm_state(flow);
+            } else {
+                transition_from_deity(flow, templates);
+            }
+            Vec::new()
         }
-        Vec::new()
-    } else {
-        vec![format!(
-            "{{red}}'{}' is not a valid deity option.{{/}}",
-            escape_tags(input)
-        )]
+        oxide_core::trie::NameMatch::Ambiguous(ids) => {
+            let names: Vec<String> = ids
+                .iter()
+                .map(|id| {
+                    templates
+                        .and_then(|t| t.deities.get(id))
+                        .map(|d| d.name.clone())
+                        .unwrap_or_else(|| id.clone())
+                })
+                .collect();
+            vec![format_ambiguous("deity", &names)]
+        }
+        oxide_core::trie::NameMatch::None => {
+            vec![format!(
+                "{{red}}'{}' is not a valid deity option.{{/}}",
+                escape_tags(input)
+            )]
+        }
     }
 }
 
@@ -1424,35 +1480,29 @@ pub fn handle_spawn_select_state(
         return Vec::new();
     }
 
-    if let Some((area_id, spawn)) = available.iter().find(|(_, s)| {
-        s.label.eq_ignore_ascii_case(trimmed) || s.room.eq_ignore_ascii_case(trimmed)
-    }) {
-        flow.create_buffer.spawn_key = Some(format!("{area_id}:{}", spawn.room));
-        return_to_confirm_state(flow);
-        return Vec::new();
+    match oxide_core::trie::trie_match_name(
+        trimmed,
+        available.iter().map(|(area_id, spawn)| {
+            (
+                [spawn.label.as_str(), spawn.room.as_str()],
+                (*area_id, *spawn),
+            )
+        }),
+    ) {
+        oxide_core::trie::NameMatch::One((area_id, spawn)) => {
+            flow.create_buffer.spawn_key = Some(format!("{area_id}:{}", spawn.room));
+            return_to_confirm_state(flow);
+            Vec::new()
+        }
+        oxide_core::trie::NameMatch::Ambiguous(matches) => {
+            let labels: Vec<String> = matches.into_iter().map(|(_, s)| s.label.clone()).collect();
+            vec![format_ambiguous("starting location", &labels)]
+        }
+        oxide_core::trie::NameMatch::None => {
+            vec![
+                "{red}Invalid selection.{/} Pick a starting location by number or name."
+                    .to_string(),
+            ]
+        }
     }
-
-    vec!["{red}Invalid selection.{/} Pick a starting location by number or name.".to_string()]
-}
-
-fn resolve_id_by_index_or_name<'a, F>(
-    input_lower: &str,
-    ids: &[String],
-    display_name: F,
-) -> Option<String>
-where
-    F: Fn(&str) -> Option<&'a str>,
-{
-    if let Ok(idx) = input_lower.parse::<usize>()
-        && idx >= 1
-        && idx <= ids.len()
-    {
-        return Some(ids[idx - 1].clone());
-    }
-    ids.iter()
-        .find(|id| {
-            id.to_ascii_lowercase() == input_lower
-                || display_name(id).is_some_and(|n| n.to_ascii_lowercase() == input_lower)
-        })
-        .cloned()
 }

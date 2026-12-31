@@ -983,6 +983,7 @@ pub(super) fn generate_default_content(
             racial_abilities: Vec::new(),
             allowed_genders: HashMap::new(),
             appearance_bounds: AppearanceBounds::default(),
+            age_min: None,
             age_default: 20,
             age_max: 100,
             xp_multiplier: 1.0,
