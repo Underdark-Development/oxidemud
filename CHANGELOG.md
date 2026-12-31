@@ -2,6 +2,13 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## 0.18.2 - 2026-12-31
+#### Bug Fixes
+- (**meta**) preserve Docker ownership during deployment - (94e269b) - Kevin Lanni
+- (**server**) prevent hot reload loops on file reads - (2d74f56) - Kevin Lanni
+
+- - -
+
 ## 0.18.1 - 2026-12-31
 #### Bug Fixes
 - (**olc**) rewrite references when an area is renamed - (b7c1dfa) - Kevin Lanni
