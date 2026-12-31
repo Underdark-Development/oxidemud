@@ -737,8 +737,30 @@ impl LiveDashboardScreen {
         self.gecho_dialog_open = false;
     }
 
+    /// Clears transient loading spinners when an RPC cannot be dispatched (e.g. offline).
+    pub fn clear_loading_spinners(&mut self) {
+        self.staging_state.loading = false;
+        self.character_inspector.loading = false;
+    }
+
     pub(super) fn submit_shutdown(&mut self) {
-        let delay = self.shutdown_delay_input.trim().parse::<u32>().ok();
+        let raw_delay = self.shutdown_delay_input.trim();
+        let delay = if raw_delay.is_empty() {
+            None
+        } else {
+            match raw_delay.parse::<u32>() {
+                Ok(mins) => Some(mins),
+                Err(_) => {
+                    self.set_toast(
+                        format!(
+                            "Invalid shutdown delay '{raw_delay}': enter whole minutes or leave blank for immediate."
+                        ),
+                        true,
+                    );
+                    return;
+                }
+            }
+        };
         let delay_desc = match delay {
             Some(mins) => format!("{mins}m"),
             None => "immediate".to_string(),

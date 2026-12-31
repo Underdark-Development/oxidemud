@@ -2037,3 +2037,27 @@ fn test_overlay_dialogs_suppress_background_and_inspector_hover() {
         "offline Connect button behind Connect dialog must not highlight"
     );
 }
+
+#[test]
+fn test_submit_shutdown_rejects_non_numeric_delay() {
+    let mut screen = LiveDashboardScreen::new();
+    screen.status = ConnectionStatus::Connected;
+    screen.shutdown_dialog_open = true;
+    screen.shutdown_delay_input = "5m".to_string();
+    screen.submit_shutdown();
+    assert!(screen.shutdown_dialog_open);
+    assert!(matches!(screen.action, ScreenAction::None));
+    assert!(screen.log_stream.toast.is_some());
+    assert!(screen.log_stream.toast_is_error);
+
+    screen.shutdown_delay_input = "10".to_string();
+    screen.submit_shutdown();
+    assert!(!screen.shutdown_dialog_open);
+    match &screen.action {
+        ScreenAction::RpcCall { method, params, .. } => {
+            assert_eq!(method, "imm.shutdown");
+            assert_eq!(params.get("delay_mins").and_then(|v| v.as_u64()), Some(10));
+        }
+        other => panic!("Expected RpcCall, got {other:?}"),
+    }
+}

@@ -1948,3 +1948,75 @@ fn test_opening_config_assets_offline_and_online_is_not_dirty() {
         assert!(online.unsaved_raw_files.is_empty());
     }
 }
+
+#[test]
+fn nested_sub_area_draft_paths_expand_dot_segments() {
+    let mut reg = TemplateRegistry::default();
+    let mut area: oxide_core::templates::AreaTemplate = toml::from_str(
+        "id = \"vale.sewers\"\nname = \"Sewers\"\ndescription = \"Under the vale\"\n",
+    )
+    .unwrap();
+    let room: oxide_core::templates::RoomTemplate = toml::from_str(
+        "id = \"pipe\"\narea = \"vale.sewers\"\nname = \"Main Pipe\"\ndescription = \"Wet pipe\"\n",
+    )
+    .unwrap();
+    area.rooms.insert("pipe".into(), room);
+    reg.areas.insert("vale.sewers".into(), area);
+
+    let area_inspector = EntityInspectorScreen::new(
+        reg.clone(),
+        "areas".into(),
+        "vale.sewers".into(),
+        std::collections::HashMap::new(),
+        Some(PathBuf::from("/tmp/content")),
+        true,
+    );
+    assert_eq!(
+        area_inspector.resolve_save_path().unwrap(),
+        PathBuf::from("/tmp/content/areas/vale/areas/sewers/area.toml")
+    );
+
+    let room_inspector = EntityInspectorScreen::new(
+        reg,
+        "rooms".into(),
+        "pipe".into(),
+        std::collections::HashMap::new(),
+        Some(PathBuf::from("/tmp/content")),
+        true,
+    );
+    assert_eq!(
+        room_inspector.resolve_save_path().unwrap(),
+        PathBuf::from("/tmp/content/areas/vale/areas/sewers/rooms/pipe.toml")
+    );
+}
+
+#[test]
+fn apply_remote_content_preserves_unsaved_raw_toml_buffer() {
+    let mut screen = EntitiesScreen::new(PathBuf::from("."));
+    screen.set_online(true);
+    let initial = "id = \"goblet\"\nname = \"Goblet\"\ndescription = \"A cup.\"\nitem_type = \"misc\"\nsubtype = \"trash\"\nrarity = \"common\"\nlevel_requirement = 1\nweight = 1.0\nvalue = 0\n";
+    screen.apply_remote_content(vec![("items/goblet.toml".into(), initial.into())]);
+    screen.open_detail("items".into(), "goblet".into());
+    {
+        let detail = screen.detail.as_mut().unwrap();
+        detail.view_mode = crate::screens::entity_inspector::ViewMode::RawToml;
+        detail
+            .raw_editor
+            .set_content(&format!("{initial}# unsaved comment"));
+        detail.dirty = true;
+    }
+
+    screen.apply_remote_content(vec![("items/goblet.toml".into(), initial.into())]);
+    let detail = screen.detail.as_ref().unwrap();
+    assert_eq!(
+        detail.view_mode,
+        crate::screens::entity_inspector::ViewMode::RawToml
+    );
+    assert!(
+        detail
+            .raw_editor
+            .to_string_content()
+            .contains("# unsaved comment")
+    );
+    assert!(detail.dirty);
+}

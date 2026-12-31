@@ -168,6 +168,10 @@ impl EntitiesScreen {
             let cat = detail.category;
             let id = detail.template_id;
             let was_dirty = detail.dirty;
+            let prev_raw_text = (detail.view_mode
+                == crate::screens::entity_inspector::ViewMode::RawToml
+                && was_dirty)
+                .then(|| detail.raw_editor.to_string_content());
             let is_draft = self.draft_data.contains_key(&(cat.clone(), id.clone()));
             if entity_exists_in_registry(&self.working_registry, &cat, &id) {
                 let mut new_detail = EntityInspectorScreen::new(
@@ -182,6 +186,12 @@ impl EntitiesScreen {
                     new_detail.set_raw_content(&raw);
                 }
                 self.apply_clean_baseline(&mut new_detail, was_dirty);
+                if let Some(raw_text) = prev_raw_text {
+                    new_detail.view_mode = crate::screens::entity_inspector::ViewMode::RawToml;
+                    new_detail.raw_editor.set_content(&raw_text);
+                    new_detail.validate_raw_editor();
+                    new_detail.recompute_dirty();
+                }
                 self.detail = Some(new_detail);
             } else {
                 self.focus = Focus::Tree;
@@ -331,15 +341,18 @@ impl EntitiesScreen {
 
     pub fn commit_saved_entity(&mut self, cat: &str, id: &str) {
         let mut prev_id = None;
+        let mut prev_area_id: Option<String> = None;
         let mut saved_raw: Option<String> = None;
         if let Some(ref mut detail) = self.detail
             && detail.category == cat
-            && detail.template_id == id
+            && (detail.template_id == id || detail.get_internal_id().as_deref() == Some(id))
         {
-            let was_id = detail.template_id.clone();
+            let was_id = detail.original_id.clone();
+            prev_area_id = detail.area_id.clone();
             if crate::screens::entity_inspector::is_raw_content_category(cat) {
                 saved_raw = Some(detail.raw_editor.to_string_content());
             }
+            detail.template_id = id.to_string();
             detail.apply_changes(&mut self.working_registry);
             detail.mark_clean();
             if was_id != detail.template_id {
@@ -357,10 +370,48 @@ impl EntitiesScreen {
             }
         }
         if let Some(old) = prev_id {
-            remove_from_registry(&mut self.working_registry, cat, &old);
-            remove_from_registry(&mut self.registry, cat, &old);
+            let scoped_old = if cat == "rooms" {
+                prev_area_id
+                    .as_deref()
+                    .map(|aid| format!("{aid}:{old}"))
+                    .unwrap_or_else(|| old.clone())
+            } else {
+                old.clone()
+            };
+            remove_from_registry(&mut self.working_registry, cat, &scoped_old);
+            remove_from_registry(&mut self.registry, cat, &scoped_old);
             self.unsaved.remove(&(cat.to_string(), old.clone()));
             self.remove_draft(cat, &old);
+            if let Some(m) = self.file_map.get_mut(cat) {
+                m.remove(&scoped_old);
+            }
+        }
+        let area_id = if cat == "rooms" {
+            prev_area_id
+                .or_else(|| {
+                    find_room_area(&self.working_registry, id)
+                        .or_else(|| find_room_area(&self.registry, id))
+                        .map(|s| s.to_string())
+                })
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let lookup_key = if cat == "rooms" && !area_id.is_empty() {
+            format!("{area_id}:{id}")
+        } else {
+            id.to_string()
+        };
+        if !self
+            .file_map
+            .get(cat)
+            .is_some_and(|m| m.contains_key(&lookup_key))
+        {
+            let fallback = construct_fallback_path(cat, id, &area_id);
+            self.file_map
+                .entry(cat.to_string())
+                .or_default()
+                .insert(lookup_key, std::path::PathBuf::from(fallback));
         }
         copy_entity_between_registries(&self.working_registry, &mut self.registry, cat, id);
         self.unsaved.remove(&(cat.to_string(), id.to_string()));
@@ -1309,8 +1360,14 @@ pub(crate) fn remove_from_registry(registry: &mut TemplateRegistry, category: &s
             registry.deities.remove(id);
         }
         "rooms" => {
-            for area in registry.areas.values_mut() {
-                area.rooms.remove(id);
+            if let Some((aid, rid)) = id.split_once(':') {
+                if let Some(area) = registry.areas.get_mut(aid) {
+                    area.rooms.remove(rid);
+                }
+            } else {
+                for area in registry.areas.values_mut() {
+                    area.rooms.remove(id);
+                }
             }
         }
         _ => {}

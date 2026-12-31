@@ -770,6 +770,12 @@ impl App {
                         self.set_status(format!("Sending {description}..."));
                     } else {
                         self.pending_quit_after_saves = false;
+                        if let Some(dash) = self.screens[ScreenId::LiveDashboard.as_index()]
+                            .as_any_mut()
+                            .downcast_mut::<crate::screens::live_dashboard::LiveDashboardScreen>()
+                        {
+                            dash.clear_loading_spinners();
+                        }
                         self.add_spade_log(format!(
                             "[RPC ERROR] Cannot {description}: not connected to server RPC (edits kept in memory)"
                         ));
@@ -826,12 +832,20 @@ impl App {
                             let tx = self.rpc_resp_tx.clone();
                             let rpc = rpc.clone();
                             tokio::spawn(async move {
-                                for (method, params, desc) in batch {
+                                let mut iter = batch.into_iter();
+                                while let Some((method, params, desc)) = iter.next() {
                                     let res =
                                         rpc.call(&method, params).await.map_err(|e| e.to_string());
                                     let failed = res.is_err();
                                     let _ = tx.send((desc, res));
                                     if failed && method == "content.write" {
+                                        for (_, _, skipped_desc) in iter {
+                                            let _ = tx.send((
+                                                skipped_desc,
+                                                Err("skipped: earlier write in batch failed"
+                                                    .to_string()),
+                                            ));
+                                        }
                                         break;
                                     }
                                 }
@@ -895,6 +909,8 @@ impl App {
                     self.api_key = api_key.clone();
                     self.connection_url = url.clone();
                     self.mode = Mode::Online;
+                    self.pending_quit_after_saves = false;
+                    self.pending_save_rpcs = 0;
 
                     if save_default {
                         let mut cfg = crate::config_file::load_config();

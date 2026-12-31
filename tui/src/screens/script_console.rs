@@ -39,6 +39,7 @@ pub struct ScriptConsoleScreen {
     is_online: bool,
     dirty: bool,
     clean_content: String,
+    pending_save_content: Option<String>,
     follow_cursor: bool,
 }
 
@@ -85,6 +86,7 @@ impl ScriptConsoleScreen {
             is_online: false,
             dirty: false,
             clean_content,
+            pending_save_content: None,
             follow_cursor: true,
         };
         screen.ensure_cursor_visible();
@@ -93,13 +95,18 @@ impl ScriptConsoleScreen {
 
     /// Commits a previously dispatched online `content.write` save once the server confirms it.
     pub fn commit_remote_save(&mut self, name: &str) {
-        self.clean_content = self.lines.join("\n");
-        self.dirty = false;
+        let saved = self
+            .pending_save_content
+            .take()
+            .unwrap_or_else(|| self.lines.join("\n"));
+        self.clean_content = saved;
+        self.dirty = self.lines.join("\n") != self.clean_content;
         self.log_output(format!("--- Saved remote script {name} ---"));
     }
 
     /// Records a failed online `content.write` save while preserving the dirty flag.
     pub fn fail_remote_save(&mut self, err: &str) {
+        self.pending_save_content = None;
         self.dirty = true;
         self.log_output(format!("Error saving remote script: {err}"));
     }
@@ -362,6 +369,7 @@ impl ScriptConsoleScreen {
                 &path.to_string_lossy(),
                 &self.content_path,
             );
+            self.pending_save_content = Some(content.clone());
             self.action = ScreenAction::RpcCall {
                 method: "content.write".to_string(),
                 params: serde_json::json!({
@@ -976,5 +984,22 @@ mod tests {
 
         screen.handle_key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
         assert_eq!(screen.unsaved_count(), 0);
+    }
+
+    #[test]
+    fn commit_remote_save_preserves_dirty_for_in_flight_edits() {
+        let mut screen = ScriptConsoleScreen::new();
+        screen.set_online(true);
+        let original = screen.lines.join("\n");
+        screen.pending_save_content = Some(original);
+        // Edit made while the remote save RPC was in flight.
+        screen.handle_key(KeyEvent::new(KeyCode::Char('z'), KeyModifiers::NONE));
+        assert!(screen.dirty);
+
+        screen.commit_remote_save("test.rhai");
+        assert!(
+            screen.dirty,
+            "buffer modified while save was in flight must remain dirty"
+        );
     }
 }

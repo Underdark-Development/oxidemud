@@ -29,7 +29,8 @@ mod validation;
 mod tests;
 
 use document_model::{CmsDocument, FocusTarget, PlacedTarget};
-use raw_editor::{RawTomlEditor, ViewMode};
+use raw_editor::RawTomlEditor;
+pub use raw_editor::ViewMode;
 use validation::{template_exists_in_registry, try_deserialize_and_update};
 
 #[derive(Debug, Clone)]
@@ -93,6 +94,10 @@ pub struct EntityInspectorScreen {
     pub(crate) registry: TemplateRegistry,
     pub category: String,
     pub template_id: String,
+    /// Original template ID before any unsaved rename (updated only on confirmed save / `mark_clean`).
+    pub original_id: String,
+    /// Owning area ID when inspecting a room, to avoid cross-area room ID collisions.
+    pub area_id: Option<String>,
     pub(crate) display_name: String,
     pub(crate) doc: CmsDocument,
     pub(crate) section_tabs: Tabs<Option<String>>,
@@ -146,10 +151,21 @@ impl EntityInspectorScreen {
         content_path: Option<PathBuf>,
         is_draft: bool,
     ) -> Self {
+        let original_id = template_id.clone();
+        let area_id = if category == "rooms" {
+            registry
+                .areas
+                .iter()
+                .find_map(|(aid, a)| a.rooms.contains_key(&template_id).then(|| aid.clone()))
+        } else {
+            None
+        };
         let mut screen = EntityInspectorScreen {
             registry,
             category,
             display_name: template_id.clone(),
+            original_id,
+            area_id,
             template_id,
             doc: CmsDocument::default(),
             section_tabs: Tabs::new(vec!["All".into()], vec![None])
@@ -253,6 +269,7 @@ impl EntityInspectorScreen {
     /// Marks the current entity state as clean and updates the clean baseline snapshot.
     pub fn mark_clean(&mut self) {
         self.is_draft = false;
+        self.original_id = self.template_id.clone();
         self.raw_editor.mark_clean();
         self.clean_snapshot = if is_raw_content_category(&self.category) {
             Some(self.raw_editor.to_string_content())

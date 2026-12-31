@@ -870,27 +870,12 @@ impl EntitiesScreen {
                         old_rel_path.clone()
                     };
 
+                    // Keep working_registry updated for immediate UI feedback,
+                    // but defer mutating pristine baseline (`self.registry`,
+                    // `self.remote_raw_files`, `self.unsaved`, `self.unsaved_raw_files`,
+                    // `self.draft_data`, `self.file_map`) until RPC confirmation in
+                    // `commit_saved_entity`.
                     detail.apply_changes(&mut self.working_registry);
-                    if crate::screens::entity_inspector::is_raw_content_category(&cat) {
-                        self.remote_raw_files.insert(cat.clone(), toml_str.clone());
-                        self.unsaved_raw_files.remove(&cat);
-                    }
-                    if old_id != new_id {
-                        remove_from_registry(&mut self.working_registry, &cat, &old_id);
-                        remove_from_registry(&mut self.registry, &cat, &old_id);
-                        self.unsaved.remove(&(cat.clone(), old_id.clone()));
-                        self.draft_data.remove(&(cat.clone(), old_id.clone()));
-                        self.drafts_dirty = true;
-                        let new_lookup = if cat == "rooms" {
-                            format!("{area_id}:{new_id}")
-                        } else {
-                            new_id.clone()
-                        };
-                        if let Some(m) = self.file_map.get_mut(&cat) {
-                            m.remove(&old_lookup);
-                            m.insert(new_lookup, std::path::PathBuf::from(&new_rel_path));
-                        }
-                    }
 
                     let write_call = crate::screens::ScreenAction::RpcCall {
                         method: "content.write".to_string(),

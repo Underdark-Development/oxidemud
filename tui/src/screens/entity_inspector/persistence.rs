@@ -5,6 +5,17 @@ use oxide_core::templates::{RoomTemplate, TemplateRegistry};
 use super::super::entities::remove_from_registry;
 use super::*;
 
+fn area_dir_path(content_path: &std::path::Path, area_id: &str) -> PathBuf {
+    let mut path = content_path.to_path_buf();
+    for seg in area_id.split('.') {
+        if !seg.is_empty() {
+            path.push("areas");
+            path.push(seg);
+        }
+    }
+    path
+}
+
 impl EntityInspectorScreen {
     pub fn toggle_view_mode(&mut self) {
         match self.view_mode {
@@ -86,7 +97,7 @@ impl EntityInspectorScreen {
         // Round-trip validation: try to parse the serialized TOML back through the concrete struct.
         self.validate_toml(&toml_str)?;
 
-        let old_id = self.template_id.clone();
+        let old_id = self.original_id.clone();
         let new_id = self.get_internal_id().unwrap_or_else(|| old_id.clone());
 
         let old_path = self.resolve_save_path_for_id(&old_id)?;
@@ -205,6 +216,7 @@ impl EntityInspectorScreen {
                 _ => {}
             }
             self.template_id = new_id.clone();
+            self.original_id = new_id.clone();
             self.original_path = Some(new_path.clone());
         }
 
@@ -381,16 +393,18 @@ impl EntityInspectorScreen {
         }
         let lookup_key = if self.category == "rooms" {
             let area_id = self
-                .registry
-                .areas
-                .iter()
-                .find_map(|(aid, a)| {
-                    a.rooms.get(&self.template_id).map(|r| {
-                        if !r.area.is_empty() {
-                            r.area.as_str()
-                        } else {
-                            aid.as_str()
-                        }
+                .area_id
+                .as_deref()
+                .filter(|aid| self.registry.areas.contains_key(*aid))
+                .or_else(|| {
+                    self.registry.areas.iter().find_map(|(aid, a)| {
+                        a.rooms.get(&self.template_id).map(|r| {
+                            if !r.area.is_empty() {
+                                r.area.as_str()
+                            } else {
+                                aid.as_str()
+                            }
+                        })
                     })
                 })
                 .ok_or_else(|| format!("cannot find area for room {}", self.template_id))?;
@@ -425,26 +439,26 @@ impl EntityInspectorScreen {
 
         if self.category == "rooms" {
             let area_id = self
-                .registry
-                .areas
-                .iter()
-                .find_map(|(aid, a)| {
-                    a.rooms.get(&self.template_id).map(|r| {
-                        if !r.area.is_empty() {
-                            r.area.as_str()
-                        } else {
-                            aid.as_str()
-                        }
+                .area_id
+                .as_deref()
+                .filter(|aid| self.registry.areas.contains_key(*aid))
+                .or_else(|| {
+                    self.registry.areas.iter().find_map(|(aid, a)| {
+                        a.rooms.get(&self.template_id).map(|r| {
+                            if !r.area.is_empty() {
+                                r.area.as_str()
+                            } else {
+                                aid.as_str()
+                            }
+                        })
                     })
                 })
                 .ok_or_else(|| "cannot resolve area for draft room".to_string())?;
-            Ok(cp
-                .join("areas")
-                .join(area_id)
+            Ok(area_dir_path(cp, area_id)
                 .join("rooms")
                 .join(format!("{target_id}.toml")))
         } else if self.category == "areas" {
-            Ok(cp.join("areas").join(target_id).join("area.toml"))
+            Ok(area_dir_path(cp, target_id).join("area.toml"))
         } else {
             let dir = cp.join(&self.category);
             Ok(dir.join(format!("{target_id}.toml")))
@@ -613,12 +627,36 @@ impl EntityInspectorScreen {
                 &mut self.registry,
             );
         }
+        let prev_orig_id = self.original_id.clone();
         let old_id = self.template_id.clone();
         let new_id = self.get_internal_id().unwrap_or_else(|| old_id.clone());
 
         if old_id != new_id {
-            remove_from_registry(registry, &self.category, &old_id);
+            if self.category == "rooms" {
+                let key = self
+                    .area_id
+                    .as_deref()
+                    .map(|aid| format!("{aid}:{old_id}"))
+                    .unwrap_or_else(|| old_id.clone());
+                remove_from_registry(registry, &self.category, &key);
+                remove_from_registry(&mut self.registry, &self.category, &key);
+            } else {
+                remove_from_registry(registry, &self.category, &old_id);
+                remove_from_registry(&mut self.registry, &self.category, &old_id);
+            }
             self.template_id = new_id.clone();
+        }
+        if prev_orig_id != new_id && prev_orig_id != old_id {
+            if self.category == "rooms" {
+                let key = self
+                    .area_id
+                    .as_deref()
+                    .map(|aid| format!("{aid}:{prev_orig_id}"))
+                    .unwrap_or_else(|| prev_orig_id.clone());
+                remove_from_registry(registry, &self.category, &key);
+            } else {
+                remove_from_registry(registry, &self.category, &prev_orig_id);
+            }
         }
 
         let template_id = &self.template_id;
@@ -689,19 +727,37 @@ impl EntityInspectorScreen {
                 }
             }
             "rooms" => {
-                if let Some((containing_area, room)) =
-                    self.registry.areas.iter().find_map(|(aid, a)| {
-                        a.rooms.get(template_id).map(|r| (aid.clone(), r.clone()))
+                let room_found = self
+                    .area_id
+                    .as_deref()
+                    .and_then(|aid| {
+                        self.registry
+                            .areas
+                            .get(aid)
+                            .and_then(|a| a.rooms.get(template_id))
+                            .map(|r| (aid.to_string(), r.clone()))
                     })
-                {
+                    .or_else(|| {
+                        self.registry.areas.iter().find_map(|(aid, a)| {
+                            a.rooms.get(template_id).map(|r| (aid.clone(), r.clone()))
+                        })
+                    });
+                if let Some((containing_area, room)) = room_found {
                     let target_id = if !room.area.is_empty() {
                         room.area.clone()
                     } else {
-                        containing_area
+                        containing_area.clone()
                     };
-                    for area in registry.areas.values_mut() {
-                        area.rooms.remove(&old_id);
-                        area.rooms.remove(template_id);
+                    if let Some(src_area) = registry.areas.get_mut(&containing_area) {
+                        src_area.rooms.remove(&prev_orig_id);
+                        src_area.rooms.remove(&old_id);
+                        src_area.rooms.remove(template_id);
+                    }
+                    if target_id != containing_area
+                        && let Some(dst_area) = registry.areas.get_mut(&target_id)
+                    {
+                        dst_area.rooms.remove(&prev_orig_id);
+                        dst_area.rooms.remove(&old_id);
                     }
                     if let Some(target) = registry.areas.get_mut(&target_id) {
                         target.rooms.insert(template_id.clone(), room);

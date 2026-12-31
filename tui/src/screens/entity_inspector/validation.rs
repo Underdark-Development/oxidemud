@@ -272,7 +272,7 @@ impl EntityInspectorScreen {
         errors
     }
 
-    pub(super) fn validate_raw_editor(&mut self) {
+    pub(crate) fn validate_raw_editor(&mut self) {
         let category = self.category.clone();
         self.raw_editor.validate_with_schema(|content| {
             try_parse_category(&category, content).unwrap_or(Ok(()))
