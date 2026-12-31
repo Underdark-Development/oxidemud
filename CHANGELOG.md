@@ -2,6 +2,12 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## 0.18.3 - 2026-12-31
+#### Bug Fixes
+- (**meta**) stage Docker deployments without sudo - (6fdd7a8) - Kevin Lanni
+
+- - -
+
 ## 0.18.2 - 2026-12-31
 #### Bug Fixes
 - (**meta**) preserve Docker ownership during deployment - (94e269b) - Kevin Lanni
