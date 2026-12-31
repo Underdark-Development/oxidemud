@@ -239,11 +239,13 @@ impl EntityInspectorScreen {
 
     /// Sets the clean baseline snapshot and recomputes [`EntityInspectorScreen::dirty`].
     pub fn set_clean_snapshot(&mut self, snapshot: Option<String>) {
-        self.clean_snapshot = snapshot;
-        if is_raw_content_category(&self.category)
-            && let Some(ref base) = self.clean_snapshot
-        {
-            self.raw_editor.set_clean_content(base.clone());
+        if is_raw_content_category(&self.category) {
+            self.clean_snapshot = snapshot.map(|base| RawTomlEditor::normalize_content(&base));
+            if let Some(ref base) = self.clean_snapshot {
+                self.raw_editor.set_clean_content(base.clone());
+            }
+        } else {
+            self.clean_snapshot = snapshot;
         }
         self.recompute_dirty();
     }

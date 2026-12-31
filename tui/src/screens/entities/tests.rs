@@ -1884,3 +1884,67 @@ item_type = "weapon"
     assert!(screen.tree.hovered.is_none());
     assert!(screen.detail.as_ref().unwrap().hovered_idx.is_none());
 }
+
+#[test]
+fn test_opening_config_assets_offline_and_online_is_not_dirty() {
+    // 1. Offline mode with trailing LF and CRLF files.
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let dir =
+        std::env::temp_dir().join(format!("spade_cfg_clean_{}_{}", std::process::id(), nanos));
+    std::fs::create_dir_all(&dir).unwrap();
+    let rules_content = "[progression]\nmax_level = 50\n";
+    let motd_content = "Welcome to OxideMUD!\r\nHave fun.\r\n";
+    std::fs::write(dir.join("rules.toml"), rules_content).unwrap();
+    std::fs::write(dir.join("motd.txt"), motd_content).unwrap();
+
+    let mut offline = EntitiesScreen::new(dir.clone());
+    for cat in ["rules", "motd"] {
+        offline.open_detail(cat.to_string(), cat.to_string());
+        let detail = offline.detail.as_ref().expect("detail opened");
+        assert!(!detail.dirty, "{cat} should not be dirty on offline open");
+        assert!(
+            !detail.raw_editor.dirty,
+            "{cat} raw_editor should not be dirty on offline open"
+        );
+        offline.sync_detail_changes();
+        assert!(offline.unsaved.is_empty());
+        assert!(offline.unsaved_raw_files.is_empty());
+    }
+
+    // Editing marks dirty; reverting back to clean clears dirty.
+    offline.open_detail("motd".to_string(), "motd".to_string());
+    let detail = offline.detail.as_mut().expect("motd detail");
+    detail.raw_editor.lines[0] = "Changed!".to_string();
+    detail.recompute_dirty();
+    assert!(detail.dirty);
+    assert!(detail.raw_editor.dirty);
+    detail.raw_editor.lines[0] = "Welcome to OxideMUD!".to_string();
+    detail.recompute_dirty();
+    assert!(!detail.dirty);
+    assert!(!detail.raw_editor.dirty);
+
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // 2. Online mode with trailing LF and CRLF files.
+    let mut online = EntitiesScreen::new(PathBuf::from("."));
+    online.set_online(true);
+    online.apply_remote_content(vec![
+        ("rules.toml".to_string(), rules_content.to_string()),
+        ("motd.txt".to_string(), motd_content.to_string()),
+    ]);
+    for cat in ["rules", "motd"] {
+        online.open_detail(cat.to_string(), cat.to_string());
+        let detail = online.detail.as_ref().expect("detail opened");
+        assert!(!detail.dirty, "{cat} should not be dirty on online open");
+        assert!(
+            !detail.raw_editor.dirty,
+            "{cat} raw_editor should not be dirty on online open"
+        );
+        online.sync_detail_changes();
+        assert!(online.unsaved.is_empty());
+        assert!(online.unsaved_raw_files.is_empty());
+    }
+}

@@ -138,8 +138,19 @@ impl RawTomlEditor {
         self.dirty = false;
     }
 
+    /// Normalize line endings and strip a trailing newline to match `set_content`
+    /// / `to_string_content` representation.
+    pub fn normalize_content(content: &str) -> String {
+        let lines: Vec<&str> = content.lines().collect();
+        if lines.is_empty() {
+            String::new()
+        } else {
+            lines.join("\n")
+        }
+    }
+
     pub fn set_clean_content(&mut self, clean: String) {
-        self.clean_content = clean;
+        self.clean_content = Self::normalize_content(&clean);
         self.recompute_dirty();
     }
 
@@ -1410,5 +1421,16 @@ mod tests {
         let scrolled = ed.scroll;
         ed.render(area, &mut buf, true);
         assert_eq!(ed.scroll, scrolled);
+    }
+
+    #[test]
+    fn set_clean_content_normalizes_line_endings_and_trailing_newline() {
+        let mut ed = RawTomlEditor::new();
+        ed.set_content("a = 1\nb = 2\n");
+        ed.set_clean_content("a = 1\r\nb = 2\r\n".to_string());
+        assert!(!ed.dirty);
+
+        ed.set_clean_content("a = 1\nb = 3\n".to_string());
+        assert!(ed.dirty);
     }
 }
