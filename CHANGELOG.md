@@ -2,6 +2,15 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## 0.18.1 - 2026-12-31
+#### Bug Fixes
+- (**olc**) rewrite references when an area is renamed - (b7c1dfa) - Kevin Lanni
+- (**scripting**) keep default mob AI when on_ai_pulse does nothing - (bd9d360) - Kevin Lanni
+- (**spade**) keep tests away from the user's saved drafts - (c3a3f7e) - Kevin Lanni
+- (**spade**) save ID edits correctly and warn on area renames - (2b852ed) - Kevin Lanni
+
+- - -
+
 ## 0.18.0 - 2026-12-31
 #### Features
 - (**account**) add shutdown login lockout, chargen trie matching, and racial appearance config - (ca064c3) - Kevin Lanni
