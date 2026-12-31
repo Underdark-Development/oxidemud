@@ -169,6 +169,30 @@ pub struct Server {
     on_entity_spawned: Option<Arc<EntitySpawnedCb>>,
 }
 
+fn forward_hot_reload_event(
+    event: notify::Event,
+    tx: &tokio::sync::mpsc::Sender<std::path::PathBuf>,
+) {
+    use notify::event::{EventKind, MetadataKind, ModifyKind};
+
+    if matches!(
+        event.kind,
+        EventKind::Access(_) | EventKind::Modify(ModifyKind::Metadata(MetadataKind::AccessTime))
+    ) {
+        return;
+    }
+
+    for path in event.paths {
+        if path
+            .extension()
+            .is_some_and(|ext| ext == "toml" || ext == "rhai" || ext == "txt")
+            && tx.blocking_send(path).is_err()
+        {
+            break;
+        }
+    }
+}
+
 pub fn spawn_hot_reload_processor(
     content_path: std::path::PathBuf,
 ) -> tokio::sync::mpsc::Sender<std::path::PathBuf> {
@@ -373,14 +397,7 @@ impl Server {
 
                 let event_handler = move |res: Result<notify::Event, notify::Error>| match res {
                     Ok(event) => {
-                        for path in event.paths {
-                            if path
-                                .extension()
-                                .is_some_and(|ext| ext == "toml" || ext == "rhai" || ext == "txt")
-                            {
-                                let _ = tx.blocking_send(path);
-                            }
-                        }
+                        forward_hot_reload_event(event, &tx);
                     }
                     Err(e) => {
                         tracing::warn!(error = %e, "Content file watcher error");
@@ -3022,6 +3039,51 @@ mod tests {
     use oxide_core::templates::{ClassAttributeMods, ClassTemplate, DeityPolicy, WalletAmount};
     use oxide_core::{Attributes, CombatStats, Health, PracticePoints};
     use std::collections::HashMap;
+
+    #[test]
+    fn hot_reload_ignores_file_reads_but_forwards_changes() {
+        use notify::event::{
+            AccessKind, AccessMode, CreateKind, DataChange, EventKind, MetadataKind, ModifyKind,
+            RemoveKind, RenameMode,
+        };
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(16);
+        let paths = [
+            std::path::PathBuf::from("content/scripts/test.rhai"),
+            std::path::PathBuf::from("content/motd.txt"),
+            std::path::PathBuf::from("content/banner.txt"),
+            std::path::PathBuf::from("content/areas/test.toml"),
+        ];
+        for kind in [
+            EventKind::Access(AccessKind::Open(AccessMode::Read)),
+            EventKind::Access(AccessKind::Read),
+            EventKind::Access(AccessKind::Close(AccessMode::Read)),
+            EventKind::Modify(ModifyKind::Metadata(MetadataKind::AccessTime)),
+        ] {
+            forward_hot_reload_event(notify::Event::new(kind).add_path(paths[0].clone()), &tx);
+            assert!(rx.try_recv().is_err(), "unexpected event: {kind:?}");
+        }
+
+        for (kind, path) in [
+            (
+                EventKind::Modify(ModifyKind::Data(DataChange::Any)),
+                &paths[0],
+            ),
+            (EventKind::Create(CreateKind::File), &paths[1]),
+            (
+                EventKind::Modify(ModifyKind::Name(RenameMode::To)),
+                &paths[2],
+            ),
+            (EventKind::Remove(RemoveKind::File), &paths[0]),
+            (
+                EventKind::Modify(ModifyKind::Metadata(MetadataKind::WriteTime)),
+                &paths[3],
+            ),
+        ] {
+            forward_hot_reload_event(notify::Event::new(kind).add_path(path.clone()), &tx);
+            assert_eq!(rx.try_recv().unwrap(), *path);
+        }
+    }
 
     fn make_player(world: &mut World, level: u8, xp: u64, attrs: Attributes) -> Entity {
         let e = world.spawn(());
