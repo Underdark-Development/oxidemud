@@ -512,55 +512,98 @@ impl LiveDashboardScreen {
             return;
         }
 
+        let has_context_menu = self.context_menu.is_some();
+        let topmost_dialog: Option<u8> = if self.teleport_dialog_open {
+            Some(9)
+        } else if self.character_inspector.force_cmd_dialog_open {
+            Some(8)
+        } else if self.character_inspector.advance_dialog_open {
+            Some(7)
+        } else if self.connect_dialog.is_open {
+            Some(6)
+        } else if self.staging_state.discard_dialog_open {
+            Some(5)
+        } else if self.staging_state.commit_dialog_open {
+            Some(4)
+        } else if self.cancel_shutdown_dialog_open {
+            Some(3)
+        } else if self.shutdown_dialog_open {
+            Some(2)
+        } else if self.kick_dialog_open {
+            Some(1)
+        } else if self.gecho_dialog_open {
+            Some(0)
+        } else {
+            None
+        };
+        let has_sub_dialog = topmost_dialog.is_some();
+        let bg_mouse = if has_context_menu || has_sub_dialog || self.character_inspector.is_open {
+            None
+        } else {
+            mouse_pos
+        };
+        let inspector_mouse = if has_context_menu || has_sub_dialog {
+            None
+        } else {
+            mouse_pos
+        };
+        let dialog_mouse = |idx: u8| {
+            if !has_context_menu && topmost_dialog == Some(idx) {
+                mouse_pos
+            } else {
+                None
+            }
+        };
+
         match self.view_mode {
-            DashboardView::Dashboard => self.render_dashboard(area, buf, mouse_pos),
-            DashboardView::FullLog => self.render_full_log(area, buf, mouse_pos),
+            DashboardView::Dashboard => self.render_dashboard(area, buf, bg_mouse),
+            DashboardView::FullLog => self.render_full_log(area, buf, bg_mouse),
         }
 
         // Render Character Inspector first so sub-dialogs triggered from inside it
         // (Kick, Teleport, Advance, Force Command) always render on top.
         if self.character_inspector.is_open {
-            self.render_character_inspector(area, buf, mouse_pos);
+            self.render_character_inspector(area, buf, inspector_mouse);
         }
 
         if self.gecho_dialog_open {
-            self.render_gecho_dialog(area, buf, mouse_pos);
+            self.render_gecho_dialog(area, buf, dialog_mouse(0));
         }
 
         if self.kick_dialog_open {
-            self.render_kick_dialog(area, buf, mouse_pos);
+            self.render_kick_dialog(area, buf, dialog_mouse(1));
         }
 
         if self.shutdown_dialog_open {
-            self.render_shutdown_dialog(area, buf, mouse_pos);
+            self.render_shutdown_dialog(area, buf, dialog_mouse(2));
         }
 
         if self.cancel_shutdown_dialog_open {
-            self.render_cancel_shutdown_dialog(area, buf, mouse_pos);
+            self.render_cancel_shutdown_dialog(area, buf, dialog_mouse(3));
         }
 
         if self.staging_state.commit_dialog_open {
-            self.render_staging_commit_dialog(area, buf, mouse_pos);
+            self.render_staging_commit_dialog(area, buf, dialog_mouse(4));
         }
 
         if self.staging_state.discard_dialog_open {
-            self.render_staging_discard_dialog(area, buf, mouse_pos);
+            self.render_staging_discard_dialog(area, buf, dialog_mouse(5));
         }
 
         if self.connect_dialog.is_open {
-            self.render_connect_dialog(area, buf, mouse_pos);
+            self.render_connect_dialog(area, buf, dialog_mouse(6));
         }
 
         if self.character_inspector.advance_dialog_open {
-            self.render_advance_dialog(area, buf, mouse_pos);
+            self.render_advance_dialog(area, buf, dialog_mouse(7));
         }
 
         if self.character_inspector.force_cmd_dialog_open {
-            self.render_force_cmd_dialog(area, buf, mouse_pos);
+            self.render_force_cmd_dialog(area, buf, dialog_mouse(8));
         }
 
         if self.teleport_dialog_open {
-            self.render_teleport_dialog(area, buf, mouse_pos);
+            self.render_teleport_dialog(area, buf, dialog_mouse(9));
         }
 
         if let Some(ref menu) = self.context_menu {

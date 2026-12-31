@@ -816,7 +816,7 @@ impl EntityInspectorScreen {
                             }
                         }
                     }
-                    document_model::FormBlock::FieldGrid(fields) => {
+                    document_model::FormBlock::FieldGrid { fields, .. } => {
                         for f in fields {
                             if (dynamic_form::is_script_field_name(&f.field)
                                 || f.value.ends_with(".rhai"))

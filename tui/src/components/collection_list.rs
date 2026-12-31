@@ -49,6 +49,7 @@ pub struct CollectionList<'a> {
     pub rows: &'a [CollectionRow],
     pub selected: Option<usize>,
     pub header_focused: bool,
+    pub sub_section: bool,
     pub hovered: Option<usize>,
     pub empty_message: &'a str,
 }
@@ -62,9 +63,15 @@ impl<'a> CollectionList<'a> {
             rows,
             selected: None,
             header_focused: false,
+            sub_section: false,
             hovered: None,
             empty_message: "No entries yet",
         }
+    }
+
+    pub fn sub_section(mut self, sub: bool) -> Self {
+        self.sub_section = sub;
+        self
     }
 
     pub fn header_actions(mut self, actions: &'a [CollectionAction]) -> Self {
@@ -128,8 +135,13 @@ impl<'a> CollectionList<'a> {
             );
         }
         let title_x = area.x + if self.header_focused { 1 } else { 0 };
+        let title_fg = if self.sub_section && !self.header_focused {
+            theme::FG_BRIGHT
+        } else {
+            theme::PRIMARY
+        };
         let title_style = Style::default()
-            .fg(theme::PRIMARY)
+            .fg(title_fg)
             .bg(header_bg)
             .add_modifier(Modifier::BOLD);
         buf.set_stringn(

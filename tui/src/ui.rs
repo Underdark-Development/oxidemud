@@ -27,6 +27,16 @@ pub fn render(app: &mut App, frame: &mut Frame) {
     ]);
     let [top_area, sep_area, main_area, status_area] = layout.areas(area);
 
+    let overlay_active = app.command_palette_open
+        || app.quit_dialog.is_some()
+        || app.notification_dialog.is_some()
+        || app.menu_bar.open_menu.is_some();
+    if app.menu_bar.open_menu.is_none()
+        && (overlay_active || app.active_screen().modal_overlay_active())
+    {
+        app.menu_bar.hovered_label = None;
+    }
+
     // --- Top bar (menu bar) ---
     let screen_name = app.active_screen().name().to_string();
     app.menu_bar
@@ -56,10 +66,6 @@ pub fn render(app: &mut App, frame: &mut Frame) {
     // When an app-level overlay (palette, dialog, menu dropdown) is open, do
     // not propagate hover state so highlights never bleed through to the
     // underlying screen.
-    let overlay_active = app.command_palette_open
-        || app.quit_dialog.is_some()
-        || app.notification_dialog.is_some()
-        || app.menu_bar.open_menu.is_some();
     let mouse_pos = if overlay_active { None } else { app.mouse_pos };
     app.active_screen_mut().render(content_area, buf, mouse_pos);
 
@@ -68,18 +74,35 @@ pub fn render(app: &mut App, frame: &mut Frame) {
 
     // --- Command Palette Overlay ---
     if app.command_palette_open {
-        let mouse_pos = app.mouse_pos;
-        app.command_palette.render(area, buf, mouse_pos);
+        let palette_mouse = if app.quit_dialog.is_none()
+            && app.notification_dialog.is_none()
+            && app.menu_bar.open_menu.is_none()
+        {
+            app.mouse_pos
+        } else {
+            None
+        };
+        app.command_palette.render(area, buf, palette_mouse);
     }
 
     // --- Quit Dialog Overlay ---
     if let Some(ref mut dialog) = app.quit_dialog {
-        dialog.render(area, buf, app.mouse_pos);
+        let quit_mouse = if app.notification_dialog.is_none() && app.menu_bar.open_menu.is_none() {
+            app.mouse_pos
+        } else {
+            None
+        };
+        dialog.render(area, buf, quit_mouse);
     }
 
     // --- Notification History Dialog Overlay ---
     if let Some(ref mut dialog) = app.notification_dialog {
-        dialog.render(area, buf, app.mouse_pos);
+        let notif_mouse = if app.menu_bar.open_menu.is_none() {
+            app.mouse_pos
+        } else {
+            None
+        };
+        dialog.render(area, buf, notif_mouse);
     }
 
     // --- Menu dropdown overlays (render last, on top of everything) ---

@@ -11,6 +11,7 @@ use ratatui::{
     crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind},
     layout::Rect,
     style::{Modifier, Style},
+    widgets::Widget,
 };
 
 use super::EntitiesScreen;
@@ -732,11 +733,54 @@ impl EntitiesScreen {
         }
 
         let pad_x = 2u16.min(area.width / 8);
-        let inner_w = area.width.saturating_sub(pad_x * 2).max(16);
+        let content_w = area.width.saturating_sub(1);
+        let inner_w = content_w.saturating_sub(pad_x * 2).max(16);
         let ox = area.x + pad_x;
         let body_top = area.y + 2;
         let body_h = area.height.saturating_sub(2);
-        let mut cy = body_top + 1;
+        let sb_area = Rect::new(area.x + content_w, body_top, 1, body_h);
+
+        // Compute total virtual height first so we can render into a virtual Buffer
+        // and blit the visible band (avoiding top-edge whole-block clipping).
+        let cols = if inner_w >= 56 { 2usize } else { 1usize };
+        let breakdown_heights: Vec<u16> = analytics
+            .breakdowns
+            .iter()
+            .map(|(title, rows)| BarBreakdown::new(&title.to_uppercase(), rows).desired_height())
+            .collect();
+        let highlights_h = if analytics.highlights.is_empty() {
+            0u16
+        } else {
+            2 + analytics.highlights.chunks(cols).count() as u16 + 1
+        };
+        let modified_h = if analytics.modified.is_empty() {
+            0u16
+        } else {
+            (2 + analytics.modified.len()) as u16 + 1
+        };
+        let total_h = 1u16
+            + 3
+            + breakdown_heights.iter().map(|h| h + 1).sum::<u16>()
+            + highlights_h
+            + modified_h;
+
+        self.collection_dashboard.scroll.visible_lines = body_h as usize;
+        self.collection_dashboard.scroll.total_lines = total_h as usize;
+        let max_scroll = (total_h as usize).saturating_sub(body_h as usize);
+        if self.collection_dashboard.scroll.offset > max_scroll {
+            self.collection_dashboard.scroll.offset = max_scroll;
+        }
+        let scroll_y = self.collection_dashboard.scroll.offset as u16;
+
+        let mut virt_buf = Buffer::empty(Rect::new(0, 0, inner_w, total_h.max(1)));
+        for y in 0..total_h.max(1) {
+            for x in 0..inner_w {
+                if let Some(cell) = virt_buf.cell_mut((x, y)) {
+                    cell.set_char(' ');
+                    cell.set_bg(theme::BG);
+                }
+            }
+        }
 
         // Top Metric Strip: strictly 2 meaningful tiles (`Total` and `Modified / Drafts`)
         let tiles = vec![
@@ -751,80 +795,58 @@ impl EntitiesScreen {
                 }),
             ),
         ];
-        let scroll_y = self.collection_dashboard.scroll.offset as u16;
-        let max_y = area.y + area.height;
-        let draw_y = |vy: u16| -> Option<u16> {
-            let rel = vy.checked_sub(scroll_y)?;
-            let sy = body_top + rel;
-            (sy < max_y).then_some(sy)
-        };
-
         let mut vy = 1u16;
-        if let Some(sy) = draw_y(vy)
-            && sy + 2 <= max_y
-        {
-            MetricStrip::new(&tiles).render(Rect::new(ox, sy, inner_w.min(64), 2), buf);
-        }
+        MetricStrip::new(&tiles).render(Rect::new(0, vy, inner_w.min(64), 2), &mut virt_buf);
         vy += 3;
 
         // Breakdown Bars
-        for (title, rows) in &analytics.breakdowns {
+        for ((title, rows), &dh) in analytics.breakdowns.iter().zip(breakdown_heights.iter()) {
             let upper = title.to_uppercase();
-            let widget = BarBreakdown::new(&upper, rows);
-            let dh = widget.desired_height();
-            if let Some(sy) = draw_y(vy) {
-                widget.render(
-                    Rect::new(ox, sy, inner_w, max_y.saturating_sub(sy).min(dh)),
-                    buf,
-                );
-            }
+            BarBreakdown::new(&upper, rows).render(Rect::new(0, vy, inner_w, dh), &mut virt_buf);
             vy += dh + 1;
         }
 
         // Highlights (clean 2-column borderless key-value rows)
         if !analytics.highlights.is_empty() {
-            if let Some(sy) = draw_y(vy) {
-                buf.set_stringn(
-                    ox,
-                    sy,
-                    "HIGHLIGHTS",
-                    inner_w as usize,
-                    Style::default()
-                        .fg(theme::PRIMARY)
-                        .add_modifier(Modifier::BOLD),
-                );
-            }
-            if let Some(sy) = draw_y(vy + 1) {
-                buf.set_string(
-                    ox,
-                    sy,
-                    "─".repeat(inner_w as usize),
-                    Style::default().fg(theme::FG_FAINT),
-                );
-            }
+            virt_buf.set_stringn(
+                0,
+                vy,
+                "HIGHLIGHTS",
+                inner_w as usize,
+                Style::default()
+                    .fg(theme::PRIMARY)
+                    .bg(theme::BG)
+                    .add_modifier(Modifier::BOLD),
+            );
+            virt_buf.set_string(
+                0,
+                vy + 1,
+                "─".repeat(inner_w as usize),
+                Style::default().fg(theme::FG_FAINT).bg(theme::BG),
+            );
             vy += 2;
-            let cols = if inner_w >= 56 { 2usize } else { 1usize };
             let col_w = inner_w / cols as u16;
             for chunk in analytics.highlights.chunks(cols) {
-                if let Some(sy) = draw_y(vy) {
-                    for (ci, (k, v)) in chunk.iter().enumerate() {
-                        let kx = ox + (ci as u16) * col_w;
-                        let kw = 16u16.min(col_w / 2);
-                        buf.set_stringn(
-                            kx,
-                            sy,
-                            k,
-                            kw as usize,
-                            Style::default().fg(theme::FG_MUTED),
-                        );
-                        buf.set_stringn(
-                            kx + kw + 1,
-                            sy,
-                            v,
-                            col_w.saturating_sub(kw + 3) as usize,
-                            Style::default().fg(theme::FG).add_modifier(Modifier::BOLD),
-                        );
-                    }
+                for (ci, (k, v)) in chunk.iter().enumerate() {
+                    let kx = (ci as u16) * col_w;
+                    let kw = 16u16.min(col_w / 2);
+                    virt_buf.set_stringn(
+                        kx,
+                        vy,
+                        k,
+                        kw as usize,
+                        Style::default().fg(theme::FG_MUTED).bg(theme::BG),
+                    );
+                    virt_buf.set_stringn(
+                        kx + kw + 1,
+                        vy,
+                        v,
+                        col_w.saturating_sub(kw + 3) as usize,
+                        Style::default()
+                            .fg(theme::FG)
+                            .bg(theme::BG)
+                            .add_modifier(Modifier::BOLD),
+                    );
                 }
                 vy += 1;
             }
@@ -858,35 +880,56 @@ impl EntitiesScreen {
                 })
                 .collect();
 
+            let hovered_row = mouse_pos.and_then(|(c, r)| {
+                if c < ox || c >= ox + inner_w || r < body_top || r >= body_top + body_h {
+                    return None;
+                }
+                let mouse_vy = scroll_y + (r - body_top);
+                let list_body_top = vy + 2;
+                (mouse_vy >= list_body_top && mouse_vy < list_body_top + rows.len() as u16)
+                    .then(|| (mouse_vy - list_body_top) as usize)
+            });
             let list = CollectionList::new("Unsaved in this Category", mod_count, &rows)
                 .selected(is_focused.then_some(self.collection_dashboard.selected))
-                .hovered(mouse_pos.and_then(|(c, r)| {
-                    let sy_opt = draw_y(vy + 2);
-                    sy_opt.and_then(|top| {
-                        (c >= ox && c < ox + inner_w && r >= top && r < top + rows.len() as u16)
-                            .then(|| (r - top) as usize)
-                    })
-                }));
+                .hovered(hovered_row);
             let dh = list.desired_height();
-            if let Some(sy) = draw_y(vy) {
-                self.collection_dashboard.last_render = list.render(
-                    Rect::new(ox, sy, inner_w, max_y.saturating_sub(sy).min(dh)),
-                    buf,
-                );
-            }
-            vy += dh + 1;
+            let mut render_out = list.render(Rect::new(0, vy, inner_w, dh), &mut virt_buf);
+            let to_screen = |r: Rect| -> Option<Rect> {
+                if r.y < scroll_y || r.y >= scroll_y.saturating_add(body_h) {
+                    return None;
+                }
+                let sy = body_top + (r.y - scroll_y);
+                let sh = r.height.min((body_top + body_h).saturating_sub(sy));
+                (sh > 0).then_some(Rect::new(ox + r.x, sy, r.width, sh))
+            };
+            render_out.header_rect = render_out.header_rect.and_then(to_screen);
+            render_out.row_rects = render_out
+                .row_rects
+                .into_iter()
+                .filter_map(|(i, r)| to_screen(r).map(|sr| (i, sr)))
+                .collect();
+            render_out.row_action_rects = render_out
+                .row_action_rects
+                .into_iter()
+                .filter_map(|(i, id, r)| to_screen(r).map(|sr| (i, id, sr)))
+                .collect();
+            self.collection_dashboard.last_render = render_out;
         }
 
-        // Scroll bounds update (respects follow_focus so mouse wheel never snaps back).
-        self.collection_dashboard.scroll.visible_lines = body_h as usize;
-        self.collection_dashboard.scroll.total_lines = vy as usize;
-        let max_scroll = (vy as usize).saturating_sub(body_h as usize);
-        if self.collection_dashboard.scroll.offset > max_scroll {
-            self.collection_dashboard.scroll.offset = max_scroll;
+        // Blit visible band into `buf` and render scrollbar.
+        let vis_rows = body_h.min(total_h.saturating_sub(scroll_y));
+        for row in 0..vis_rows {
+            let src_y = scroll_y + row;
+            let dst_y = body_top + row;
+            for dx in 0..inner_w {
+                if let (Some(src), Some(dst)) =
+                    (virt_buf.cell((dx, src_y)), buf.cell_mut((ox + dx, dst_y)))
+                {
+                    *dst = src.clone();
+                }
+            }
         }
-        let _ = cy;
-        cy = max_y;
-        let _ = cy;
+        (&self.collection_dashboard.scroll).render(sb_area, buf);
     }
 
     pub(super) fn handle_collection_key(&mut self, key: KeyEvent, target: &CollectionTarget) {
@@ -1071,5 +1114,45 @@ mod tests {
         );
         let aggro_row = rows.iter().find(|r| r.label == "aggro").expect("aggro row");
         assert_eq!(aggro_row.count, 2);
+    }
+
+    #[test]
+    fn test_collection_dashboard_partial_scroll_preserves_remaining_bars() {
+        use ratatui::buffer::Buffer;
+        use ratatui::layout::Rect;
+
+        let mut registry = TemplateRegistry::new();
+        for (id, mode) in [
+            ("m1", "idle"),
+            ("m2", "wander"),
+            ("m3", "patrol"),
+            ("m4", "aggro"),
+        ] {
+            let m = make_mob(id, id, mode);
+            registry.mobs.insert(m.id.clone(), m);
+        }
+        let mut screen = EntitiesScreen::new_shared(PathBuf::from("."), registry, HashMap::new());
+        let target = CollectionTarget {
+            category: "mobs".to_string(),
+            area_filter: None,
+            title: "Mobs".to_string(),
+        };
+        let area = Rect::new(0, 0, 80, 12);
+        // Scroll halfway through the "By AI Mode" breakdown block (starts at vy=4).
+        screen.collection_dashboard.scroll.offset = 6;
+        let mut buf = Buffer::empty(area);
+        screen.render_collection_dashboard(area, &mut buf, &target, None, true);
+        let text: String = (0..area.height)
+            .map(|y| {
+                (0..area.width)
+                    .map(|x| buf[(x, y)].symbol())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            text.contains("patrol") || text.contains("wander") || text.contains("aggro"),
+            "expected partially scrolled breakdown bars to remain visible:\n{text}"
+        );
     }
 }

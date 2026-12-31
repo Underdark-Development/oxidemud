@@ -329,7 +329,10 @@ impl EntityInspectorScreen {
                     filled: scalars.len(),
                     total: scalars.len(),
                     collapsed: false,
-                    blocks: vec![document_model::FormBlock::FieldGrid(scalars)],
+                    blocks: vec![document_model::FormBlock::FieldGrid {
+                        heading: None,
+                        fields: scalars,
+                    }],
                 }],
             };
             self.rebuild_section_tabs();
@@ -1087,6 +1090,26 @@ impl EntityInspectorScreen {
         )
     }
 
+    /// True when a full-viewport modal dialog (`render_overlay`) is active.
+    pub fn has_modal_dialog(&self) -> bool {
+        self.delete_dialog.is_some()
+            || matches!(
+                self.edit_mode,
+                EditMode::Multiline { .. }
+                    | EditMode::TagModal { .. }
+                    | EditMode::ExitModal { .. }
+                    | EditMode::RecordModal(_)
+            )
+    }
+
+    /// True when a field-anchored floating popup (rendered inside `render_body`) is active.
+    pub fn has_floating_popup(&self) -> bool {
+        matches!(
+            self.edit_mode,
+            EditMode::Dropdown { .. } | EditMode::MultiSelect { .. }
+        )
+    }
+
     pub(crate) fn is_modal_edit(&self) -> bool {
         Screen::modal_overlay_active(self)
     }
@@ -1099,7 +1122,7 @@ impl EntityInspectorScreen {
             for sec in &self.doc.sections {
                 for block in &sec.blocks {
                     match block {
-                        document_model::FormBlock::FieldGrid(fields) => {
+                        document_model::FormBlock::FieldGrid { fields, .. } => {
                             for f in fields {
                                 if f.field.len() > 1 && msg.contains(&f.field) {
                                     self.field_errors.insert(
@@ -1224,7 +1247,12 @@ impl Screen for EntityInspectorScreen {
     }
 
     fn render(&mut self, area: Rect, buf: &mut Buffer, mouse_pos: Option<(u16, u16)>) {
-        self.render_body(area, buf, mouse_pos);
+        let body_mouse = if self.has_modal_dialog() {
+            None
+        } else {
+            mouse_pos
+        };
+        self.render_body(area, buf, body_mouse);
         self.render_overlay(area, buf, mouse_pos);
     }
 }

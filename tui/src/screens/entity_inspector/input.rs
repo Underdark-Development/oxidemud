@@ -856,6 +856,10 @@ impl EntityInspectorScreen {
             } => u16::from(options.len() > 8 || labels.iter().any(|l| l.is_some())),
             _ => 0,
         };
+        let inside_popup = col >= rect.x
+            && col < rect.x + rect.width
+            && row >= rect.y
+            && row < rect.y + rect.height;
         let inside_inner = col > rect.x
             && col < rect.x + rect.width.saturating_sub(1)
             && row >= rect.y + 1 + search_extra
@@ -887,6 +891,8 @@ impl EntityInspectorScreen {
                             }
                         }
                     }
+                } else if inside_popup {
+                    // Clicking the search bar or popup frame keeps the picker open.
                 } else {
                     self.commit_edit();
                     if mouse.row > area.y {
@@ -1246,7 +1252,7 @@ impl EntityInspectorScreen {
                         if let Some(pt) = self.placed_targets.get(self.focus_idx)
                             && let EditMode::Inline { input, .. } = &mut self.edit_mode
                         {
-                            let rel = vx.saturating_sub(pt.value_rect.x + 1) as usize;
+                            let rel = vx.saturating_sub(pt.value_rect.x + 2) as usize;
                             input.cursor = input
                                 .text
                                 .char_indices()

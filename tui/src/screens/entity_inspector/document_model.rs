@@ -91,7 +91,10 @@ pub struct ObjectCollectionData {
 /// Typed content block inside a [`CmsSection`].
 #[derive(Debug, Clone)]
 pub enum FormBlock {
-    FieldGrid(Vec<ScalarField>),
+    FieldGrid {
+        heading: Option<String>,
+        fields: Vec<ScalarField>,
+    },
     Prose(ProseField),
     ToggleGroup(Vec<BoolField>),
     ChipField(ChipFieldData),
@@ -204,18 +207,23 @@ where
     };
 
     let mut pending_scalars: Vec<ScalarField> = Vec::new();
+    let mut pending_scalar_heading: Option<String> = None;
     let mut pending_bools: Vec<BoolField> = Vec::new();
     let mut current_sec_idx: Option<usize> = None;
 
     let flush_pending = |sections: &mut Vec<CmsSection>,
                          sec_idx: Option<usize>,
                          scalars: &mut Vec<ScalarField>,
+                         scalar_heading: &mut Option<String>,
                          bools: &mut Vec<BoolField>| {
         if let Some(idx) = sec_idx {
             if !scalars.is_empty() {
-                sections[idx]
-                    .blocks
-                    .push(FormBlock::FieldGrid(std::mem::take(scalars)));
+                sections[idx].blocks.push(FormBlock::FieldGrid {
+                    heading: scalar_heading.take(),
+                    fields: std::mem::take(scalars),
+                });
+            } else {
+                scalar_heading.take();
             }
             if !bools.is_empty() {
                 sections[idx]
@@ -224,6 +232,7 @@ where
             }
         } else {
             scalars.clear();
+            scalar_heading.take();
             bools.clear();
         }
     };
@@ -276,6 +285,7 @@ where
                     &mut sections,
                     current_sec_idx,
                     &mut pending_scalars,
+                    &mut pending_scalar_heading,
                     &mut pending_bools,
                 );
                 let idx = sections.len();
@@ -332,9 +342,12 @@ where
                     if !pending_scalars.is_empty()
                         && let Some(idx) = current_sec_idx
                     {
-                        sections[idx]
-                            .blocks
-                            .push(FormBlock::FieldGrid(std::mem::take(&mut pending_scalars)));
+                        sections[idx].blocks.push(FormBlock::FieldGrid {
+                            heading: pending_scalar_heading.take(),
+                            fields: std::mem::take(&mut pending_scalars),
+                        });
+                    } else {
+                        pending_scalar_heading.take();
                     }
                     pending_bools.push(BoolField {
                         field: field.clone(),
@@ -346,6 +359,7 @@ where
                         &mut sections,
                         current_sec_idx,
                         &mut pending_scalars,
+                        &mut pending_scalar_heading,
                         &mut pending_bools,
                     );
                     if let Some(idx) = current_sec_idx {
@@ -365,6 +379,20 @@ where
                             .blocks
                             .push(FormBlock::ToggleGroup(std::mem::take(&mut pending_bools)));
                     }
+                    let heading = current_sec_idx.and_then(|idx| {
+                        dynamic_form::subgroup_for_field(&sections[idx].id, field)
+                            .map(|(_, title)| title.to_string())
+                    });
+                    if !pending_scalars.is_empty()
+                        && pending_scalar_heading != heading
+                        && let Some(idx) = current_sec_idx
+                    {
+                        sections[idx].blocks.push(FormBlock::FieldGrid {
+                            heading: pending_scalar_heading.take(),
+                            fields: std::mem::take(&mut pending_scalars),
+                        });
+                    }
+                    pending_scalar_heading = heading;
                     let is_script = dynamic_form::is_script_field(field, value);
                     let is_select = !is_script && has_dropdown(field);
                     pending_scalars.push(ScalarField {
@@ -388,6 +416,7 @@ where
                     &mut sections,
                     current_sec_idx,
                     &mut pending_scalars,
+                    &mut pending_scalar_heading,
                     &mut pending_bools,
                 );
                 if let Some(idx) = current_sec_idx {
@@ -416,6 +445,7 @@ where
                     &mut sections,
                     current_sec_idx,
                     &mut pending_scalars,
+                    &mut pending_scalar_heading,
                     &mut pending_bools,
                 );
                 active_array = Some((field.clone(), display_label, *count, *collapsed));
@@ -447,6 +477,7 @@ where
         &mut sections,
         current_sec_idx,
         &mut pending_scalars,
+        &mut pending_scalar_heading,
         &mut pending_bools,
     );
 

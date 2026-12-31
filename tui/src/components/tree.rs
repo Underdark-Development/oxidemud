@@ -1,7 +1,7 @@
 use ratatui::{
     buffer::Buffer,
     layout::Rect,
-    style::Style,
+    style::{Modifier, Style},
     text::{Line, Span},
     widgets::Widget,
 };
@@ -194,6 +194,38 @@ impl<T> Tree<T> {
         }
         collapse(&mut self.roots);
     }
+
+    /// Finds the first node matching `predicate`, expands all collapsed ancestors
+    /// along its path, selects it, and ensures it is scrolled into view.
+    pub fn select_where(&mut self, predicate: impl Fn(&T) -> bool) -> bool {
+        fn expand_to_match<T>(nodes: &mut [TreeNode<T>], pred: &impl Fn(&T) -> bool) -> bool {
+            for node in nodes.iter_mut() {
+                if pred(&node.data) {
+                    return true;
+                }
+                if expand_to_match(&mut node.children, pred) {
+                    node.collapsed = false;
+                    return true;
+                }
+            }
+            false
+        }
+
+        if !expand_to_match(&mut self.roots, &predicate) {
+            return false;
+        }
+        let target_idx = self
+            .flatten()
+            .iter()
+            .position(|(_, node)| predicate(&node.data));
+        if let Some(idx) = target_idx {
+            self.selected = Some(idx);
+            self.ensure_selected_visible();
+            true
+        } else {
+            false
+        }
+    }
 }
 
 fn flatten_node<'a, T>(
@@ -242,9 +274,14 @@ impl<T> Widget for &Tree<T> {
             let y = area.y + i as u16;
 
             if is_selected {
+                let sel_bg = if self.muted {
+                    theme::SURFACE
+                } else {
+                    theme::PRIMARY
+                };
                 for x in area.x..area.x + area.width {
                     if let Some(cell) = buf.cell_mut((x, y)) {
-                        cell.set_bg(theme::PRIMARY);
+                        cell.set_bg(sel_bg);
                     }
                 }
             } else if self.hovered == Some(idx) {
@@ -269,7 +306,12 @@ impl<T> Widget for &Tree<T> {
             } else {
                 theme::FG
             };
-            let label_style = if is_selected {
+            let label_style = if is_selected && self.muted {
+                Style::default()
+                    .fg(theme::FG)
+                    .bg(theme::SURFACE)
+                    .add_modifier(Modifier::BOLD)
+            } else if is_selected {
                 theme::selected_row()
             } else if self.hovered == Some(idx) {
                 Style::default().fg(text_fg).bg(theme::HOVER)
@@ -277,7 +319,9 @@ impl<T> Widget for &Tree<T> {
                 Style::default().fg(text_fg)
             };
 
-            let prefix_style = if is_selected {
+            let prefix_style = if is_selected && self.muted {
+                Style::default().fg(theme::PRIMARY).bg(theme::SURFACE)
+            } else if is_selected {
                 label_style
             } else {
                 Style::default().fg(theme::FG_MUTED)
@@ -291,7 +335,30 @@ impl<T> Widget for &Tree<T> {
                 Style::default().fg(theme::FG_MUTED)
             };
 
-            let mut label_spans: Vec<Span> = vec![Span::styled(indent_str, Style::default())];
+            let mut label_spans: Vec<Span> = if is_selected && self.muted && !indent_str.is_empty()
+            {
+                let rest = indent_str.chars().skip(1).collect::<String>();
+                vec![
+                    Span::styled(
+                        "▎",
+                        Style::default()
+                            .fg(theme::PRIMARY)
+                            .bg(theme::SURFACE)
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled(rest, Style::default().bg(theme::SURFACE)),
+                ]
+            } else if is_selected && self.muted {
+                vec![Span::styled(
+                    "▎",
+                    Style::default()
+                        .fg(theme::PRIMARY)
+                        .bg(theme::SURFACE)
+                        .add_modifier(Modifier::BOLD),
+                )]
+            } else {
+                vec![Span::styled(indent_str, Style::default())]
+            };
             if node.dirty {
                 label_spans.push(Span::styled(prefix.to_string(), prefix_style));
                 label_spans.push(Span::styled("*".to_string(), marker_style));
@@ -302,13 +369,33 @@ impl<T> Widget for &Tree<T> {
             if let Some(ref filter) = self.search_filter {
                 if !filter.is_empty() {
                     let highlight_style = Style::default().fg(theme::BG).bg(theme::WARNING);
-                    crate::components::log_stream::split_highlight_utf8(
-                        &node.label,
-                        filter,
-                        label_style,
-                        highlight_style,
-                        &mut label_spans,
-                    );
+                    let indices =
+                        crate::components::fuzzy::fuzzy_highlight_indices(filter, &node.label);
+                    if indices.is_empty() {
+                        label_spans.push(Span::styled(node.label.clone(), label_style));
+                    } else {
+                        let mut hi_iter = indices.into_iter().peekable();
+                        let mut buf_seg = String::new();
+                        let mut seg_hi = false;
+                        for (ci, ch) in node.label.chars().enumerate() {
+                            let is_hi = hi_iter.peek().copied() == Some(ci);
+                            if is_hi {
+                                hi_iter.next();
+                            }
+                            if ci == 0 {
+                                seg_hi = is_hi;
+                            } else if is_hi != seg_hi {
+                                let st = if seg_hi { highlight_style } else { label_style };
+                                label_spans.push(Span::styled(std::mem::take(&mut buf_seg), st));
+                                seg_hi = is_hi;
+                            }
+                            buf_seg.push(ch);
+                        }
+                        if !buf_seg.is_empty() {
+                            let st = if seg_hi { highlight_style } else { label_style };
+                            label_spans.push(Span::styled(buf_seg, st));
+                        }
+                    }
                 } else {
                     label_spans.push(Span::styled(node.label.clone(), label_style));
                 }

@@ -65,6 +65,7 @@ pub(super) struct PreviewState {
 
 pub struct EntitiesScreen {
     pub(super) tree: Tree<NodeInfo>,
+    pub(super) expanded_keys: HashSet<String>,
     pub(super) content_path: PathBuf,
     pub registry: TemplateRegistry,
     pub working_registry: TemplateRegistry,
@@ -115,6 +116,7 @@ impl EntitiesScreen {
     ) -> Self {
         let mut screen = EntitiesScreen {
             tree: Tree::new(Vec::new()),
+            expanded_keys: HashSet::new(),
             content_path,
             working_registry: registry.clone(),
             registry,

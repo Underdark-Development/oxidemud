@@ -673,9 +673,10 @@ fn test_ai_mode_surfaces_mode_specific_fields_when_empty_hidden() {
             .any(|pt| pt.target.field_key() == Some(key))
     };
 
-    // Idle mode: patrol_route and wander_rooms are hidden.
+    // Idle mode: patrol_route, wander_area (false), and wander_rooms are hidden.
     assert!(has_field(&inspector, "ai_mode"));
     assert!(!has_field(&inspector, "patrol_route"));
+    assert!(!has_field(&inspector, "wander_area"));
     assert!(!has_field(&inspector, "wander_rooms"));
 
     // Patrol mode: patrol_route surfaces immediately after ai_mode.
@@ -1037,6 +1038,7 @@ fn test_mob_faction_fields_contextual_visibility_and_validation() {
     assert!(has_field(&inspector, "kill_impacts_faction"));
     assert!(!has_field(&inspector, "aggro_factions"));
     assert!(!has_field(&inspector, "faction_aggro_threshold"));
+    assert!(!has_field(&inspector, "kill_faction_propagate"));
     assert!(!has_field(&inspector, "kill_faction_impacts"));
 
     // Enabling aggro_mobs surfaces aggro_factions (with searchable display names).
@@ -1112,4 +1114,252 @@ fn test_mob_faction_fields_contextual_visibility_and_validation() {
         errs.iter()
             .any(|e| e.contains("kill_faction_impacts[0].faction_id"))
     );
+}
+
+#[test]
+fn test_indented_subsections_and_canonical_combat_attributes() {
+    // 1. Mob: Combat & Stats splits into top-level fields + indented Health / Attributes / Unarmed Attack.
+    let mut registry = TemplateRegistry::default();
+    let mob = MobTemplate {
+        id: "hero".to_string(),
+        name: "Hero".to_string(),
+        description: "A test hero.".to_string(),
+        short_desc: "a hero".to_string(),
+        level: 5,
+        attributes: oxide_core::templates::RaceAttributes {
+            strength: 14,
+            dexterity: 12,
+            constitution: 13,
+            intelligence: 10,
+            wisdom: 9,
+            charisma: 8,
+        },
+        health: oxide_core::templates::HealthBounds {
+            current: 55,
+            max: 55,
+        },
+        armor: 2,
+        damage: None,
+        damage_type: None,
+        unarmed_attack: None,
+        race: None,
+        size: "medium".to_string(),
+        equipment: Vec::new(),
+        xp_value: 100,
+        loot: oxide_core::templates::LootTable::default(),
+        ai_mode: "idle".to_string(),
+        patrol_route: Vec::new(),
+        wander_rooms: Vec::new(),
+        wander_area: false,
+        aggro_range: 0,
+        aggro_players: false,
+        aggro_mobs: false,
+        aggro_race: Vec::new(),
+        factions: Vec::new(),
+        aggro_factions: Vec::new(),
+        faction_aggro_threshold: None,
+        kill_impacts_faction: false,
+        kill_faction_propagate: true,
+        kill_faction_impacts: Vec::new(),
+        trainer_types: Vec::new(),
+        languages: Vec::new(),
+        shop: None,
+        friendly: false,
+        banker: false,
+        skills: Vec::new(),
+        scripts: Vec::new(),
+        params: HashMap::new(),
+    };
+    registry.mobs.insert(mob.id.clone(), mob);
+
+    let mut mob_insp = EntityInspectorScreen::new(
+        registry,
+        "mobs".to_string(),
+        "hero".to_string(),
+        HashMap::new(),
+        None,
+        false,
+    );
+    let combat = mob_insp
+        .doc
+        .sections
+        .iter()
+        .find(|s| s.id == "combat")
+        .expect("combat section");
+    let attr_block = combat
+        .blocks
+        .iter()
+        .find_map(|b| match b {
+            document_model::FormBlock::FieldGrid { heading, fields }
+                if heading.as_deref() == Some("Attributes") =>
+            {
+                Some(fields)
+            }
+            _ => None,
+        })
+        .expect("Attributes FieldGrid sub-section");
+    let attr_labels: Vec<&str> = attr_block.iter().map(|f| f.label.as_str()).collect();
+    assert_eq!(
+        attr_labels,
+        vec![
+            "Strength",
+            "Dexterity",
+            "Constitution",
+            "Intelligence",
+            "Wisdom",
+            "Charisma"
+        ]
+    );
+    let area = Rect::new(0, 0, 100, 40);
+    let buf = render_inspector(&mut mob_insp, 100, 40);
+    let text = buf_text(&buf);
+    assert!(text.contains("Attributes"));
+    assert!(text.contains("Strength"));
+    assert!(!text.contains("Attributes Strength"));
+
+    let level_pt = mob_insp
+        .placed_targets
+        .iter()
+        .find(|pt| pt.target.field_key() == Some("level"))
+        .expect("level target");
+    let str_pt = mob_insp
+        .placed_targets
+        .iter()
+        .find(|pt| pt.target.field_key() == Some("attributes.strength"))
+        .expect("attributes.strength target");
+    assert_eq!(level_pt.rect.x, 0);
+    assert_eq!(str_pt.rect.x, 2);
+
+    // 2. Room: Content & Scripts collections (Items / Mobs) are indented beneath the section header.
+    let mut room = make_room("r1", "Hall", "A grand hall.");
+    room.content
+        .items
+        .push(oxide_core::templates::ItemSpawnEntry {
+            template_id: "torch".to_string(),
+            count: 1,
+        });
+    room.content
+        .mobs
+        .push(oxide_core::templates::MobSpawnEntry {
+            template_id: "guard".to_string(),
+            count: 1,
+            respawn_secs: Some(300),
+        });
+    let mut room_insp = make_test_inspector(vec![room], "r1");
+    let _ = render_inspector(&mut room_insp, area.width, area.height);
+    let content_hdr = room_insp
+        .placed_targets
+        .iter()
+        .find(|pt| matches!(&pt.target, FocusTarget::SectionHeader { section_id, .. } if section_id == "content"))
+        .expect("content section header");
+    let items_hdr = room_insp
+        .placed_targets
+        .iter()
+        .find(|pt| matches!(&pt.target, FocusTarget::ArrayHeader { field, .. } if field == "content.items"))
+        .expect("content.items header");
+    let mobs_hdr = room_insp
+        .placed_targets
+        .iter()
+        .find(|pt| matches!(&pt.target, FocusTarget::ArrayHeader { field, .. } if field == "content.mobs"))
+        .expect("content.mobs header");
+    assert_eq!(content_hdr.rect.x, 0);
+    assert_eq!(items_hdr.rect.x, 2);
+    assert_eq!(mobs_hdr.rect.x, 2);
+}
+
+#[test]
+fn test_multiselect_labels_no_matches_and_search_click_and_item_contextual_fields() {
+    let mut registry = TemplateRegistry::default();
+    let item = ItemTemplate {
+        id: "dagger".to_string(),
+        name: "Dagger".to_string(),
+        description: "Sharp.".to_string(),
+        item_type: "weapon".to_string(),
+        subtype: "dagger".to_string(),
+        rarity: "common".to_string(),
+        quality: "standard".to_string(),
+        level_requirement: 1,
+        weight: 1.0,
+        value: 10,
+        equipment: None,
+        weapon: None,
+        armor: None,
+        consumable: None,
+        container: None,
+        durability: None,
+        set: None,
+        flags: Vec::new(),
+        allowed_classes: Vec::new(),
+        allowed_races: Vec::new(),
+        allowed_alignments: Vec::new(),
+        requires_skill: None,
+        triggers: Vec::new(),
+        params: HashMap::new(),
+    };
+    registry.items.insert(item.id.clone(), item);
+
+    // Weapon item surfaces weapon.* fields even with show_empty_fields == false.
+    let item_insp = EntityInspectorScreen::new(
+        registry.clone(),
+        "items".to_string(),
+        "dagger".to_string(),
+        HashMap::new(),
+        None,
+        false,
+    );
+    assert!(
+        item_insp
+            .placed_targets
+            .iter()
+            .any(|pt| pt.target.field_key() == Some("weapon.damage"))
+    );
+
+    // Empty room injects portals, content.items, content.mobs when empty fields are shown.
+    let room = make_room("empty_r", "Empty", "Blank.");
+    let mut room_insp = make_test_inspector(vec![room], "empty_r");
+    room_insp.show_empty_fields = true;
+    room_insp.load_table();
+    for key in ["portals", "content.items", "content.mobs"] {
+        assert!(
+            room_insp
+                .placed_targets
+                .iter()
+                .any(|pt| pt.target.field_key() == Some(key)),
+            "expected room to expose {key}"
+        );
+    }
+
+    // MultiSelect renders display labels, shows "No matches", and ignores search-bar clicks.
+    room_insp.edit_mode = EditMode::MultiSelect {
+        field: "aggro_factions".to_string(),
+        selection: 0,
+        options: vec!["syndicate".to_string()],
+        labels: vec![Some("Sewer Syndicate".to_string())],
+        selected: HashSet::new(),
+        filter_input: TextInput::new(),
+    };
+    let area = Rect::new(0, 0, 80, 24);
+    let mut buf = Buffer::empty(area);
+    room_insp.render(area, &mut buf, None);
+    let txt = buf_text(&buf);
+    assert!(txt.contains("Sewer Syndicate"), "expected label:\n{txt}");
+
+    let dd_rect = room_insp.dropdown_rect.expect("dropdown_rect");
+    room_insp.handle_mouse(
+        ratatui::crossterm::event::MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: dd_rect.x + 4,
+            row: dd_rect.y + 1, // search bar
+            modifiers: KeyModifiers::NONE,
+        },
+        area,
+    );
+    assert!(matches!(room_insp.edit_mode, EditMode::MultiSelect { .. }));
+
+    if let EditMode::MultiSelect { filter_input, .. } = &mut room_insp.edit_mode {
+        filter_input.text = "zzzzzz".to_string();
+    }
+    let mut buf = Buffer::empty(area);
+    room_insp.render(area, &mut buf, None);
+    assert!(buf_text(&buf).contains("No matches"));
 }

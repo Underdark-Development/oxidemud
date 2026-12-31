@@ -80,42 +80,67 @@ impl MapViewScreen {
 
         self.render_hint_bar(hint_area, buf);
 
-        // Overlays (strictly captured on top)
+        // Overlays (strictly captured on top; only topmost overlay receives mouse_pos)
+        let topmost_overlay: Option<u8> = if self.help_modal.is_some() {
+            Some(6)
+        } else if self.unlink_dialog.is_some() {
+            Some(5)
+        } else if self.portal_modal.is_some() {
+            Some(4)
+        } else if self.link_modal.is_some() {
+            Some(3)
+        } else if self.dig_modal.is_some() {
+            Some(2)
+        } else if self.quick_jump.is_some() {
+            Some(1)
+        } else if self.area_picker.is_some() {
+            Some(0)
+        } else {
+            None
+        };
+        let overlay_mouse = |idx: u8| {
+            if topmost_overlay == Some(idx) {
+                mouse_pos
+            } else {
+                None
+            }
+        };
+
         if let Some(ref mut picker) = self.area_picker {
-            picker.dropdown.render(area, buf, mouse_pos);
+            picker.dropdown.render(area, buf, overlay_mouse(0));
         }
         if let Some(ref mut qj) = self.quick_jump {
             render_quick_jump(
                 qj,
                 area,
                 buf,
-                mouse_pos,
+                overlay_mouse(1),
                 &mut self.hit_rects.quick_jump_rows,
             );
         }
         if let Some(ref mut dig) = self.dig_modal {
-            dig.modal.render(area, buf, mouse_pos);
+            dig.modal.render(area, buf, overlay_mouse(2));
             if let Some(ref err) = dig.error {
                 render_modal_error(dig.modal.modal.modal_area, buf, err);
             }
         }
         if let Some(ref mut link) = self.link_modal {
-            link.modal.render(area, buf, mouse_pos);
+            link.modal.render(area, buf, overlay_mouse(3));
             if let Some(ref err) = link.error {
                 render_modal_error(link.modal.modal.modal_area, buf, err);
             }
         }
         if let Some(ref mut portal) = self.portal_modal {
-            portal.modal.render(area, buf, mouse_pos);
+            portal.modal.render(area, buf, overlay_mouse(4));
             if let Some(ref err) = portal.error {
                 render_modal_error(portal.modal.modal.modal_area, buf, err);
             }
         }
         if let Some(ref mut dialog) = self.unlink_dialog {
-            dialog.dialog.render(area, buf, mouse_pos);
+            dialog.dialog.render(area, buf, overlay_mouse(5));
         }
         if let Some(ref mut help) = self.help_modal {
-            render_help_modal(help, area, buf, mouse_pos);
+            render_help_modal(help, area, buf, overlay_mouse(6));
         }
     }
 

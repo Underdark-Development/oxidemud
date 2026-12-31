@@ -196,8 +196,12 @@ impl CommandPalette {
             ),
             PaletteItem::new("Connect to Server", None, CommandAction::ConnectServer),
             PaletteItem::new("Disconnect Server", None, CommandAction::DisconnectServer),
-            PaletteItem::new("Expand All Nodes", None, CommandAction::ExpandAll),
-            PaletteItem::new("Collapse All Nodes", None, CommandAction::CollapseAll),
+            PaletteItem::new("Expand All Nodes", Some("Ctrl+O"), CommandAction::ExpandAll),
+            PaletteItem::new(
+                "Collapse All Nodes",
+                Some("Ctrl+W"),
+                CommandAction::CollapseAll,
+            ),
             PaletteItem::new("Search Entities", Some("/"), CommandAction::ToggleSearch),
             PaletteItem::new(
                 "Switch Mode to Online (WSS)",

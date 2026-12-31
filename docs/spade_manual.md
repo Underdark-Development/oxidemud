@@ -47,7 +47,7 @@ Switch between offline and online modes while running via the **Command Palette*
 Borderless Content Management System (CMS) editor for realm templates and shared configuration assets:
 
 - **Content Sidebar (Left Pane)**: Organizes templates by category (`races`, `classes`, `items`, `mobs`, `areas` & `rooms`, `stances`, `sets`, `affixes`, `passives`, `skills`, `shops`, `deities`, `quests`, `factions`, `recipes`) plus shared **Config & Assets** (`rules.toml`, `reserved_names.toml`, `socials.toml`, `weather.toml`, `motd.txt`, `banner.txt`).
-  - Persistent filter bar (`/` or click) searches across both entity names and IDs, with total entity count shown on the right.
+  - Persistent filter bar (`/` or click) searches across both entity names and IDs, with total entity count shown on the right. Categories start collapsed by default (`Ctrl+O` expands all, `Ctrl+W` collapses all). Active searches temporarily reveal matches across collapsed categories; clearing search restores unopened categories to collapsed while keeping any category you opened expanded.
   - Header **`+ New`** chip creates a new entity under the selected category or area (`Ctrl+N`).
   - Footer strip shows unsaved count (`● N unsaved`) and, in Online Mode, a **`Sync`** chip (`Ctrl+R`) with connection status.
   - Right-click any entity or category header for quick actions (`Open / Edit`, `Duplicate`, `New Entity`, `Delete`).
@@ -130,6 +130,7 @@ Toggleable client telemetry, RPC, and network diagnostics overlay (`View -> Spad
 | `Ctrl+R`                    | Reload from disk (offline) or sync remote catalog (online)                                         |
 | `Ctrl+E`                    | Toggle Form / Raw TOML in Entity Inspector                                                         |
 | `Ctrl+N`                    | Create new entity under selected category/area                                                     |
+| `Ctrl+O` / `Ctrl+W`         | Expand all / collapse all categories in the Entities sidebar                                       |
 | `Ctrl+Z` / `Ctrl+Y`         | Undo / redo edits in Raw TOML view (Entity Inspector)                                              |
 | `o`                         | Toggle unset optional fields (`Show empty`) in Entity Inspector form                               |
 | `Arrows` / `hjkl` / `yubn`  | 8-way cardinal + diagonal exit navigation in Map View                                              |

@@ -205,8 +205,16 @@ impl MenuBar {
                     ),
                     MenuItem::action("Search", Some("/".into()), CommandAction::ToggleSearch),
                     MenuItem::separator(),
-                    MenuItem::action("Expand All", None, CommandAction::ExpandAll),
-                    MenuItem::action("Collapse All", None, CommandAction::CollapseAll),
+                    MenuItem::action(
+                        "Expand All",
+                        Some("Ctrl+O".into()),
+                        CommandAction::ExpandAll,
+                    ),
+                    MenuItem::action(
+                        "Collapse All",
+                        Some("Ctrl+W".into()),
+                        CommandAction::CollapseAll,
+                    ),
                 ],
             ),
             Menu::new(

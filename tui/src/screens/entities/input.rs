@@ -75,6 +75,9 @@ impl EntitiesScreen {
                         && !node.is_leaf()
                     {
                         self.tree.toggle_selected();
+                        if !self.has_active_search() {
+                            self.sync_expanded_keys_from_tree();
+                        }
                         if self.selected_collection_target().is_some() {
                             self.show_collection = true;
                         }
@@ -91,6 +94,9 @@ impl EntitiesScreen {
                     && node.collapsed
                 {
                     self.tree.toggle_selected();
+                    if !self.has_active_search() {
+                        self.sync_expanded_keys_from_tree();
+                    }
                 }
             }
             KeyCode::Left => {
@@ -100,6 +106,9 @@ impl EntitiesScreen {
                     && !node.collapsed
                 {
                     self.tree.toggle_selected();
+                    if !self.has_active_search() {
+                        self.sync_expanded_keys_from_tree();
+                    }
                 }
             }
             KeyCode::Char('n') if key.modifiers == KeyModifiers::CONTROL => {
@@ -245,6 +254,9 @@ impl EntitiesScreen {
                         self.last_click = None;
                         self.tree.selected = Some(idx);
                         self.tree.toggle_selected();
+                        if !self.has_active_search() {
+                            self.sync_expanded_keys_from_tree();
+                        }
                         return;
                     }
                     self.last_click = Some((Instant::now(), idx));
@@ -401,7 +413,26 @@ impl EntitiesScreen {
                 self.focus = Focus::Tree;
                 return true;
             }
+            if self.focus == Focus::Tree && self.search.is_some() {
+                self.search = None;
+                self.rebuild_tree();
+                return true;
+            }
             return true;
+        }
+
+        if key.modifiers == KeyModifiers::CONTROL {
+            match key.code {
+                KeyCode::Char('o') | KeyCode::Char('O') => {
+                    self.expand_all_tree();
+                    return true;
+                }
+                KeyCode::Char('w') | KeyCode::Char('W') => {
+                    self.collapse_all_tree();
+                    return true;
+                }
+                _ => {}
+            }
         }
 
         match (key.code, key.modifiers) {
@@ -490,6 +521,32 @@ impl EntitiesScreen {
             self.search_focus = false;
         }
 
+        // A modal dialog or floating popup in the detail pane captures all mouse input
+        // over the full screen viewport so clicks never bleed into sidebar controls.
+        if self
+            .detail
+            .as_ref()
+            .is_some_and(|d| d.modal_overlay_active())
+        {
+            let mut deleted_data = None;
+            if let Some(ref mut detail) = self.detail {
+                self.focus = Focus::Detail;
+                detail.handle_mouse_overlay(mouse, area);
+                if detail.deleted {
+                    deleted_data = Some((
+                        detail.category.clone(),
+                        detail.template_id.clone(),
+                        detail.is_draft,
+                    ));
+                }
+            }
+            if let Some((cat, id, is_draft)) = deleted_data {
+                self.apply_detail_deletion(&cat, &id, is_draft);
+            }
+            self.sync_detail_changes();
+            return;
+        }
+
         let tree_width = self.tree_width_pct(area.width);
         let hit_rect = |ro: Option<Rect>| {
             ro.is_some_and(|r| {
@@ -521,31 +578,6 @@ impl EntitiesScreen {
                 };
                 return;
             }
-        }
-
-        // A modal dialog in the detail pane captures all mouse input over the full screen viewport.
-        if self
-            .detail
-            .as_ref()
-            .is_some_and(|d| d.modal_overlay_active())
-        {
-            let mut deleted_data = None;
-            if let Some(ref mut detail) = self.detail {
-                self.focus = Focus::Detail;
-                detail.handle_mouse_overlay(mouse, area);
-                if detail.deleted {
-                    deleted_data = Some((
-                        detail.category.clone(),
-                        detail.template_id.clone(),
-                        detail.is_draft,
-                    ));
-                }
-            }
-            if let Some((cat, id, is_draft)) = deleted_data {
-                self.apply_detail_deletion(&cat, &id, is_draft);
-            }
-            self.sync_detail_changes();
-            return;
         }
 
         let show_footer = area.height >= 9;
@@ -1082,11 +1114,11 @@ impl EntitiesScreen {
                 Ok(true)
             }
             CommandAction::ExpandAll => {
-                self.tree.expand_all();
+                self.expand_all_tree();
                 Ok(true)
             }
             CommandAction::CollapseAll => {
-                self.tree.collapse_all();
+                self.collapse_all_tree();
                 Ok(true)
             }
             CommandAction::ToggleSearch => {

@@ -4,6 +4,38 @@ use crate::components::{Tree, TreeNode};
 use crate::screens::entities::{EntitiesScreen, NodeInfo};
 
 impl EntitiesScreen {
+    pub(super) fn has_active_search(&self) -> bool {
+        self.search.as_deref().is_some_and(|s| !s.is_empty())
+    }
+
+    pub(super) fn sync_expanded_keys_from_tree(&mut self) {
+        self.expanded_keys.clear();
+        collect_expanded_keys(&self.tree.roots, &mut self.expanded_keys);
+    }
+
+    pub(super) fn expand_all_tree(&mut self) {
+        self.tree.expand_all();
+        if !self.has_active_search() {
+            self.sync_expanded_keys_from_tree();
+        }
+    }
+
+    pub(super) fn collapse_all_tree(&mut self) {
+        self.tree.collapse_all();
+        if !self.has_active_search() {
+            self.expanded_keys.clear();
+        }
+    }
+
+    pub(super) fn record_ancestor_keys_for(&mut self, category: &str, template_id: &str) {
+        collect_ancestor_keys(
+            &self.tree.roots,
+            category,
+            template_id,
+            &mut self.expanded_keys,
+        );
+    }
+
     pub(super) fn rebuild_tree(&mut self) {
         let target_info = self
             .tree
@@ -17,9 +49,6 @@ impl EntitiesScreen {
                 })
             });
         let old_selected_idx = self.tree.selected;
-
-        let mut collapsed_keys = HashSet::new();
-        collect_collapsed_keys(&self.tree.roots, &mut collapsed_keys);
 
         let filter = self
             .search
@@ -52,10 +81,10 @@ impl EntitiesScreen {
                     id: String::new(),
                 },
             );
-            let mut top_count = 0usize;
+            let mut total_areas = 0usize;
             if let Some(top_ids) = children_by_parent.get(&None) {
                 for id in top_ids {
-                    if let Some(child) = build_area_node(
+                    if let Some((child, child_total)) = build_area_node(
                         id,
                         &self.working_registry.areas,
                         &children_by_parent,
@@ -63,12 +92,12 @@ impl EntitiesScreen {
                         &self.unsaved,
                     ) {
                         area_node.add_child(child);
-                        top_count += 1;
+                        total_areas += child_total;
                     }
                 }
             }
-            if top_count > 0 {
-                area_node.label = format!("Areas ({top_count})");
+            if total_areas > 0 {
+                area_node.label = format!("Areas ({total_areas})");
                 roots.push(area_node);
             }
         }
@@ -201,9 +230,11 @@ impl EntitiesScreen {
             &self.unsaved,
         );
 
-        add_config_assets(&mut roots, &self.file_map, &self.unsaved);
+        add_config_assets(&mut roots, &self.file_map, filter_str, &self.unsaved);
 
-        apply_collapsed_keys(&mut roots, &collapsed_keys, target_info.as_ref());
+        if filter.is_none() {
+            apply_expanded_keys(&mut roots, &self.expanded_keys);
+        }
 
         let mut new_tree = Tree::new(roots);
         new_tree.search_filter = self.search.clone();
@@ -242,7 +273,7 @@ impl EntitiesScreen {
 }
 
 fn matches_filter(name: &str, id: &str, filter: Option<&str>) -> bool {
-    filter.is_none_or(|f| name.to_lowercase().contains(f) || id.to_lowercase().contains(f))
+    filter.is_none_or(|f| crate::components::fuzzy::fuzzy_match_item(f, id, Some(name)).is_some())
 }
 
 fn build_area_node(
@@ -251,7 +282,7 @@ fn build_area_node(
     children_by_parent: &HashMap<Option<String>, Vec<String>>,
     filter: Option<&str>,
     unsaved: &HashSet<(String, String)>,
-) -> Option<TreeNode<NodeInfo>> {
+) -> Option<(TreeNode<NodeInfo>, usize)> {
     let area = areas.get(area_id)?;
     let area_matches = filter.is_none() || matches_filter(&area.name, area_id, filter);
 
@@ -276,12 +307,14 @@ fn build_area_node(
     }
 
     let mut sub_area_nodes = Vec::new();
+    let mut sub_area_total = 0usize;
     if let Some(child_ids) = children_by_parent.get(&Some(area_id.to_string())) {
         for child_id in child_ids {
-            if let Some(child_node) =
+            if let Some((child_node, child_total)) =
                 build_area_node(child_id, areas, children_by_parent, filter, unsaved)
             {
                 sub_area_nodes.push(child_node);
+                sub_area_total += child_total;
             }
         }
     }
@@ -312,7 +345,8 @@ fn build_area_node(
         });
     }
 
-    if !room_nodes.is_empty() {
+    let has_rooms = !room_nodes.is_empty();
+    if has_rooms {
         let mut rooms_folder = TreeNode::new(
             format!("Rooms ({})", room_nodes.len()),
             NodeInfo {
@@ -328,7 +362,7 @@ fn build_area_node(
 
     if !sub_area_nodes.is_empty() {
         let mut subareas_folder = TreeNode::new(
-            format!("Areas ({})", sub_area_nodes.len()),
+            format!("Areas ({sub_area_total})"),
             NodeInfo {
                 category: "subareas_folder".into(),
                 id: area_id.to_string(),
@@ -340,7 +374,8 @@ fn build_area_node(
         area_node.add_child(subareas_folder);
     }
 
-    Some(area_node)
+    let self_count = usize::from(area_matches || has_rooms);
+    Some((area_node, self_count + sub_area_total))
 }
 
 fn add_group<T, F>(
@@ -371,10 +406,7 @@ fn add_group<T, F>(
         if let Some(item) = items.get(id) {
             let name = display(item);
             let is_dirty = unsaved.contains(&(category.to_string(), id.clone()));
-            if filter.is_none_or(|f| {
-                let fl = f.to_lowercase();
-                name.to_lowercase().contains(&fl) || id.to_lowercase().contains(&fl)
-            }) {
+            if matches_filter(&name, id, filter) {
                 node.add_child(TreeNode {
                     label: name,
                     data: NodeInfo {
@@ -401,6 +433,7 @@ fn add_group<T, F>(
 fn add_config_assets(
     roots: &mut Vec<TreeNode<NodeInfo>>,
     file_map: &crate::content::FileMap,
+    filter: Option<&str>,
     unsaved: &HashSet<(String, String)>,
 ) {
     let mut names: Vec<(&str, &str)> = Vec::new();
@@ -412,7 +445,7 @@ fn add_config_assets(
         "motd",
         "banner",
     ] {
-        if file_map.contains_key(cat) {
+        if file_map.contains_key(cat) && matches_filter(cat, cat, filter) {
             names.push((cat, cat));
         }
     }
@@ -456,35 +489,39 @@ fn get_node_key(node: &TreeNode<NodeInfo>) -> String {
     }
 }
 
-fn collect_collapsed_keys(nodes: &[TreeNode<NodeInfo>], set: &mut HashSet<String>) {
+fn collect_expanded_keys(nodes: &[TreeNode<NodeInfo>], set: &mut HashSet<String>) {
     for node in nodes {
-        if node.collapsed {
+        if !node.children.is_empty() && !node.collapsed {
             set.insert(get_node_key(node));
         }
-        collect_collapsed_keys(&node.children, set);
+        collect_expanded_keys(&node.children, set);
     }
 }
 
-fn apply_collapsed_keys(
-    nodes: &mut [TreeNode<NodeInfo>],
-    set: &HashSet<String>,
-    target: Option<&NodeInfo>,
-) {
+fn apply_expanded_keys(nodes: &mut [TreeNode<NodeInfo>], expanded: &HashSet<String>) {
     for node in nodes {
-        let key = get_node_key(node);
-        if set.contains(&key) {
-            let contains_target = target.is_some_and(|t| has_target(node, t));
-            if !contains_target {
-                node.collapsed = true;
-            }
+        if !node.children.is_empty() {
+            node.collapsed = !expanded.contains(&get_node_key(node));
         }
-        apply_collapsed_keys(&mut node.children, set, target);
+        apply_expanded_keys(&mut node.children, expanded);
     }
 }
 
-fn has_target(node: &TreeNode<NodeInfo>, target: &NodeInfo) -> bool {
-    if !target.id.is_empty() && node.data.category == target.category && node.data.id == target.id {
-        return true;
+fn collect_ancestor_keys(
+    nodes: &[TreeNode<NodeInfo>],
+    category: &str,
+    template_id: &str,
+    out: &mut HashSet<String>,
+) -> bool {
+    for node in nodes {
+        if !node.data.id.is_empty() && node.data.category == category && node.data.id == template_id
+        {
+            return true;
+        }
+        if collect_ancestor_keys(&node.children, category, template_id, out) {
+            out.insert(get_node_key(node));
+            return true;
+        }
     }
-    node.children.iter().any(|c| has_target(c, target))
+    false
 }

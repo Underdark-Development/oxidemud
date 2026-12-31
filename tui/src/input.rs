@@ -210,6 +210,31 @@ mod tests {
     }
 
     #[test]
+    fn test_ui_render_clears_menu_bar_hover_when_overlay_opens() {
+        let mut app = test_app();
+        let backend = ratatui::backend::TestBackend::new(100, 30);
+        let mut terminal = ratatui::Terminal::new(backend).expect("test terminal");
+
+        // Command palette open clears stale hovered_label on menu bar.
+        app.menu_bar.hovered_label = Some(0);
+        app.command_palette_open = true;
+        terminal
+            .draw(|f| crate::ui::render(&mut app, f))
+            .expect("draw with command palette");
+        assert!(app.menu_bar.hovered_label.is_none());
+
+        // Screen modal overlay (e.g. Entities help) also clears stale hovered_label.
+        app.command_palette_open = false;
+        app.menu_bar.hovered_label = Some(1);
+        handle_key(&mut app, key(KeyCode::Char('?')));
+        assert!(app.active_screen().modal_overlay_active());
+        terminal
+            .draw(|f| crate::ui::render(&mut app, f))
+            .expect("draw with screen modal");
+        assert!(app.menu_bar.hovered_label.is_none());
+    }
+
+    #[test]
     fn test_app_starts_with_specified_screen() {
         let mut cli = Config {
             mode: Some(Mode::Offline),

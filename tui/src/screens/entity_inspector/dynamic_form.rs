@@ -294,6 +294,21 @@ pub fn is_contextually_relevant(category: &str, toml_val: &Value, field_path: &s
             _ => false,
         };
     }
+    if category == "items" {
+        let item_type = toml_val
+            .get("item_type")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        return match item_type.as_str() {
+            "weapon" => f.starts_with("weapon.") || f == "equipment.slot",
+            "armor" => f.starts_with("armor.") || f == "equipment.slot",
+            "consumable" => f.starts_with("consumable."),
+            "container" => f.starts_with("container."),
+            _ => false,
+        };
+    }
     false
 }
 
@@ -317,18 +332,65 @@ pub fn is_core_field(category: &str, field_path: &str) -> bool {
     }
 }
 
+/// Returns `(group_id, group_title)` when a dotted field path should be rendered
+/// as a visually indented sub-section beneath the enclosing section.
+pub fn subgroup_for_field(
+    section_id: &str,
+    field_path: &str,
+) -> Option<(&'static str, &'static str)> {
+    let trimmed = field_path.trim();
+    let (prefix, _) = trimmed.split_once('.')?;
+    // Skip prefixes that already match the enclosing section title.
+    let redundant = matches!(
+        (section_id, prefix),
+        ("consumable", "consumable")
+            | ("exits", "exits")
+            | ("scripts", "scripts")
+            | ("rewards", "rewards")
+            | ("content", "content")
+            | ("loot_scripts", "loot")
+            | ("params", "params")
+    );
+    if redundant {
+        return None;
+    }
+    match prefix {
+        "health" => Some(("health", "Health")),
+        "attributes" => Some(("attributes", "Attributes")),
+        "unarmed_attack" => Some(("unarmed_attack", "Unarmed Attack")),
+        "weapon" => Some(("weapon", "Weapon")),
+        "armor" => Some(("armor", "Armor")),
+        "container" => Some(("container", "Container")),
+        "durability" => Some(("durability", "Durability")),
+        "set" => Some(("set", "Item Set")),
+        "equipment" => Some(("equipment", "Equipment")),
+        "requires_skill" | "skill_requirement" => Some(("skill_req", "Skill Requirement")),
+        "targeting" => Some(("targeting", "Targeting")),
+        "cost" => Some(("cost", "Resource Cost")),
+        "result" => Some(("result", "Crafting Output")),
+        _ => None,
+    }
+}
+
 /// Formats a canonical TOML field path into a clean display label,
-/// stripping redundant section prefixes where obvious.
+/// stripping redundant section or sub-section prefixes where obvious.
 pub fn humanize_field_label(field_path: &str, section_id: &str) -> String {
     let trimmed = field_path.trim();
-    let stripped = match section_id {
-        "consumable" => trimmed.strip_prefix("consumable.").unwrap_or(trimmed),
-        "exits" => trimmed.strip_prefix("exits.").unwrap_or(trimmed),
-        "scripts" => trimmed.strip_prefix("scripts.").unwrap_or(trimmed),
-        "rewards" => trimmed.strip_prefix("rewards.").unwrap_or(trimmed),
-        "content" => trimmed.strip_prefix("content.").unwrap_or(trimmed),
-        "loot_scripts" => trimmed.strip_prefix("loot.").unwrap_or(trimmed),
-        _ => trimmed,
+    let stripped = if subgroup_for_field(section_id, trimmed).is_some() {
+        trimmed
+            .split_once('.')
+            .map(|(_, rest)| rest)
+            .unwrap_or(trimmed)
+    } else {
+        match section_id {
+            "consumable" => trimmed.strip_prefix("consumable.").unwrap_or(trimmed),
+            "exits" => trimmed.strip_prefix("exits.").unwrap_or(trimmed),
+            "scripts" => trimmed.strip_prefix("scripts.").unwrap_or(trimmed),
+            "rewards" => trimmed.strip_prefix("rewards.").unwrap_or(trimmed),
+            "content" => trimmed.strip_prefix("content.").unwrap_or(trimmed),
+            "loot_scripts" => trimmed.strip_prefix("loot.").unwrap_or(trimmed),
+            _ => trimmed,
+        }
     };
 
     match stripped {
@@ -444,7 +506,18 @@ pub fn populate_dynamic_table_with_options(
     while let Some(first) = iter.next() {
         let field_path = first.meta.field_name().to_string();
         let is_filled = match &first.meta {
-            RowMeta::Scalar { value, .. } => !value.trim().is_empty(),
+            RowMeta::Scalar { field, value } => {
+                if category == "mobs" && field == "wander_area" {
+                    value.trim().eq_ignore_ascii_case("true")
+                } else if category == "mobs" && field == "kill_faction_propagate" {
+                    toml_val
+                        .get("kill_impacts_faction")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false)
+                } else {
+                    !value.trim().is_empty()
+                }
+            }
             RowMeta::PrimitiveArray { values, .. } => !values.is_empty(),
             RowMeta::ArrayHeader { count, .. } => *count > 0,
             _ => true,
@@ -479,7 +552,7 @@ pub fn populate_dynamic_table_with_options(
             .push(item);
     }
 
-    let filter_lower = options.filter.trim().to_lowercase();
+    let filter_tokens: Vec<&str> = options.filter.split_whitespace().collect();
     let mut row_metas = Vec::new();
 
     for ((_, sec_id, sec_title), sec_items) in sections {
@@ -489,14 +562,17 @@ pub fn populate_dynamic_table_with_options(
         let visible_items: Vec<FormItem> = sec_items
             .into_iter()
             .filter(|item| {
-                if !filter_lower.is_empty() {
-                    let label = humanize_field_label(&item.field_path, sec_id).to_lowercase();
-                    let path_l = item.field_path.to_lowercase();
-                    let val_match = item
-                        .rows
-                        .iter()
-                        .any(|r| r.display_value.to_lowercase().contains(&filter_lower));
-                    label.contains(&filter_lower) || path_l.contains(&filter_lower) || val_match
+                if !filter_tokens.is_empty() {
+                    let label = humanize_field_label(&item.field_path, sec_id);
+                    filter_tokens.iter().all(|tok| {
+                        crate::components::fuzzy::fuzzy_match_score(tok, &label).is_some()
+                            || crate::components::fuzzy::fuzzy_match_score(tok, &item.field_path)
+                                .is_some()
+                            || item.rows.iter().any(|r| {
+                                crate::components::fuzzy::fuzzy_match_score(tok, &r.display_value)
+                                    .is_some()
+                            })
+                    })
                 } else {
                     options.show_empty_fields
                         || options.expanded_empty_sections.contains(sec_id)
@@ -507,14 +583,14 @@ pub fn populate_dynamic_table_with_options(
             })
             .collect();
 
-        if !filter_lower.is_empty() && visible_items.is_empty() {
+        if !filter_tokens.is_empty() && visible_items.is_empty() {
             continue;
         }
 
         let has_contextual = visible_items
             .iter()
             .any(|it| is_contextually_relevant(category, toml_val, &it.field_path));
-        let collapsed = if !filter_lower.is_empty() {
+        let collapsed = if !filter_tokens.is_empty() {
             false
         } else if options.collapsed_sections.contains(sec_id) {
             true
@@ -543,7 +619,7 @@ pub fn populate_dynamic_table_with_options(
 
         for mut item in visible_items {
             let array_collapsed =
-                filter_lower.is_empty() && options.collapsed_arrays.contains(&item.field_path);
+                filter_tokens.is_empty() && options.collapsed_arrays.contains(&item.field_path);
 
             if let Some(first) = item.rows.first_mut() {
                 let label = humanize_field_label(&item.field_path, sec_id);
@@ -1262,6 +1338,9 @@ fn inject_missing_fields(rows: &mut Vec<FlattenedRow>, category: &str) {
             "script",
             "flags",
             "allow_revive",
+            "portals",
+            "content.items",
+            "content.mobs",
         ],
         "items" => &[
             "subtype",
@@ -1286,6 +1365,11 @@ fn inject_missing_fields(rows: &mut Vec<FlattenedRow>, category: &str) {
             "consumable.restore_health",
             "consumable.restore_mana",
             "consumable.restore_stamina",
+            "container.capacity_weight",
+            "container.max_items",
+            "container.is_closed",
+            "container.is_locked",
+            "container.key_template_id",
             "durability.max",
             "triggers",
         ],
@@ -1459,12 +1543,40 @@ fn sort_priority(field: &str) -> usize {
         10
     } else if clean.starts_with("exits.") {
         20
+    } else if clean == "health.current" {
+        21
+    } else if clean == "health.max" {
+        22
+    } else if clean == "attributes.strength" {
+        23
+    } else if clean == "attributes.dexterity" {
+        24
+    } else if clean == "attributes.constitution" {
+        25
+    } else if clean == "attributes.intelligence" {
+        26
+    } else if clean == "attributes.wisdom" {
+        27
+    } else if clean == "attributes.charisma" {
+        28
+    } else if clean == "unarmed_attack.damage" {
+        31
+    } else if clean == "unarmed_attack.damage_type" {
+        32
+    } else if clean == "unarmed_attack.speed" {
+        33
+    } else if clean == "unarmed_attack.instrument" {
+        34
+    } else if clean == "unarmed_attack.verb_first" {
+        35
+    } else if clean == "unarmed_attack.verb_third" {
+        36
     } else if clean.contains('.') {
-        30
+        40
     } else if clean.starts_with("params") {
         90
     } else {
-        40
+        45
     }
 }
 

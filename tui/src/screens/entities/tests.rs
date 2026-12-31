@@ -283,6 +283,7 @@ item_type = "weapon"
         ("items/sword.toml".to_string(), item_sword.to_string()),
         ("items/dagger.toml".to_string(), item_dagger.to_string()),
     ]);
+    screen.expand_all_tree();
 
     let area = Rect::new(0, 0, 100, 40);
     let flat = screen.tree.flatten();
@@ -1175,6 +1176,7 @@ item_type = "weapon"
         "items/sword.toml".to_string(),
         item_sword.to_string(),
     )]);
+    screen.expand_all_tree();
 
     // Select the swords node in the tree
     let idx = screen
@@ -1371,10 +1373,20 @@ description = "Damp grate."
 "#
             .to_string(),
         ),
+        (
+            "areas/starting_vale/areas/sewers/areas/deep/area.toml".to_string(),
+            r#"
+id = "deep"
+name = "The Deep"
+description = "Below the sewers."
+"#
+            .to_string(),
+        ),
     ]);
+    screen.expand_all_tree();
 
     // Inspect nested hierarchy:
-    // Areas (1) -> Starting Vale -> [area.toml, Rooms (1) -> Town Square, Areas (1) -> The Sewers -> [area.toml, Rooms (1) -> Sewer Entrance]]
+    // Areas (3) -> Starting Vale -> [area.toml, Rooms (1) -> Town Square, Areas (2) -> The Sewers -> [area.toml, Rooms (1) -> Sewer Entrance, Areas (1) -> The Deep -> [area.toml]]]
     let flat = screen.tree.flatten();
     let labels: Vec<(u16, String, String, String)> = flat
         .iter()
@@ -1391,7 +1403,7 @@ description = "Damp grate."
     assert_eq!(
         labels,
         vec![
-            (0, "Areas (1)".into(), "areas".into(), "".into()),
+            (0, "Areas (3)".into(), "areas".into(), "".into()),
             (
                 1,
                 "Starting Vale".into(),
@@ -1418,7 +1430,7 @@ description = "Damp grate."
             ),
             (
                 2,
-                "Areas (1)".into(),
+                "Areas (2)".into(),
                 "subareas_folder".into(),
                 "starting_vale".into()
             ),
@@ -1445,6 +1457,24 @@ description = "Damp grate."
                 "Sewer Entrance".into(),
                 "rooms".into(),
                 "sewer_entrance".into()
+            ),
+            (
+                4,
+                "Areas (1)".into(),
+                "subareas_folder".into(),
+                "starting_vale.sewers".into()
+            ),
+            (
+                5,
+                "The Deep".into(),
+                "areas_folder".into(),
+                "starting_vale.sewers.deep".into()
+            ),
+            (
+                6,
+                "area.toml".into(),
+                "areas".into(),
+                "starting_vale.sewers.deep".into()
             ),
         ]
     );
@@ -1497,4 +1527,360 @@ description = "Damp grate."
         super::crud::construct_fallback_path("areas", "starting_vale.sewers", ""),
         "areas/starting_vale/areas/sewers/area.toml"
     );
+}
+
+#[test]
+fn test_open_detail_syncs_tree_selection_and_multiterm_fuzzy_filter() {
+    let area_toml = r#"
+id = "vale"
+name = "Starting Vale"
+description = "A peaceful valley."
+level_range = [1, 10]
+"#;
+    let bridge_toml = r#"
+id = "old_stone_bridge"
+area = "vale"
+name = "Old Stone Bridge"
+description = "An arched stone bridge."
+[exits]
+"#;
+    let square_toml = r#"
+id = "town_square"
+area = "vale"
+name = "Town Square"
+description = "The busy square."
+[exits]
+"#;
+    let mut screen =
+        EntitiesScreen::new_shared(PathBuf::from("."), TemplateRegistry::new(), FileMap::new());
+    screen.apply_remote_content(vec![
+        ("areas/vale/area.toml".to_string(), area_toml.to_string()),
+        (
+            "areas/vale/rooms/old_stone_bridge.toml".to_string(),
+            bridge_toml.to_string(),
+        ),
+        (
+            "areas/vale/rooms/town_square.toml".to_string(),
+            square_toml.to_string(),
+        ),
+    ]);
+
+    // Categories start collapsed by default; expand Areas -> Starting Vale (leaving Rooms collapsed)
+    // to simulate viewing the Area Collection Dashboard.
+    assert!(screen.tree.flatten()[0].1.collapsed);
+    screen.tree.selected = Some(0);
+    screen.tree.toggle_selected();
+    screen.sync_expanded_keys_from_tree();
+
+    let area_folder_idx = screen
+        .tree
+        .flatten()
+        .iter()
+        .position(|(_, n)| n.data.category == "areas_folder" && n.data.id == "vale")
+        .expect("areas_folder");
+    screen.tree.selected = Some(area_folder_idx);
+    screen.tree.toggle_selected();
+    screen.sync_expanded_keys_from_tree();
+
+    let rooms_folder_idx = screen
+        .tree
+        .flatten()
+        .iter()
+        .position(|(_, n)| n.data.category == "rooms_folder" && n.data.id == "vale")
+        .expect("rooms_folder");
+    assert!(screen.tree.flatten()[rooms_folder_idx].1.collapsed);
+
+    let area_folder_idx = screen
+        .tree
+        .flatten()
+        .iter()
+        .position(|(_, n)| n.data.category == "areas_folder" && n.data.id == "vale")
+        .expect("areas_folder");
+    screen.tree.selected = Some(area_folder_idx);
+    screen.show_collection = true;
+
+    // Opening the room from the dashboard expands Rooms and selects old_stone_bridge in the tree.
+    screen.open_detail("rooms".to_string(), "old_stone_bridge".to_string());
+    let sel = screen.tree.selected_data().expect("selected room in tree");
+    assert_eq!(sel.category, "rooms");
+    assert_eq!(sel.id, "old_stone_bridge");
+
+    // Re-opening the already-cached room after moving back to the area folder still syncs selection.
+    screen.tree.selected = Some(area_folder_idx);
+    screen.show_collection = true;
+    screen.open_detail("rooms".to_string(), "old_stone_bridge".to_string());
+    let sel2 = screen.tree.selected_data().expect("re-selected room");
+    assert_eq!(sel2.category, "rooms");
+    assert_eq!(sel2.id, "old_stone_bridge");
+
+    // Multi-term fuzzy search: "ston br" narrows to Old Stone Bridge and excludes Town Square.
+    screen.search = Some("ston br".to_string());
+    screen.rebuild_tree();
+    let flat = screen.tree.flatten();
+    assert!(
+        flat.iter()
+            .any(|(_, n)| n.data.category == "rooms" && n.data.id == "old_stone_bridge"),
+        "expected Old Stone Bridge to match 'ston br'"
+    );
+    assert!(
+        !flat
+            .iter()
+            .any(|(_, n)| n.data.category == "rooms" && n.data.id == "town_square"),
+        "expected Town Square to be excluded by 'ston br'"
+    );
+}
+
+#[test]
+fn test_sidebar_default_collapsed_shortcuts_and_nondestructive_search_reveal() {
+    let mut screen =
+        EntitiesScreen::new_shared(PathBuf::from("."), TemplateRegistry::new(), FileMap::new());
+    screen.apply_remote_content(vec![
+        (
+            "areas/vale/area.toml".to_string(),
+            r#"
+id = "vale"
+name = "Starting Vale"
+description = "A peaceful valley."
+level_range = [1, 10]
+"#
+            .to_string(),
+        ),
+        (
+            "areas/vale/rooms/old_stone_bridge.toml".to_string(),
+            r#"
+id = "old_stone_bridge"
+area = "vale"
+name = "Old Stone Bridge"
+description = "An arched stone bridge."
+[exits]
+"#
+            .to_string(),
+        ),
+        (
+            "mobs/stone_golem.toml".to_string(),
+            r#"
+id = "stone_golem"
+name = "Stone Golem"
+description = "A heavy stone guardian."
+level = 5
+health = [40, 60]
+"#
+            .to_string(),
+        ),
+        (
+            "items/iron_sword.toml".to_string(),
+            r#"
+id = "iron_sword"
+name = "Iron Sword"
+description = "A sturdy sword."
+item_type = "weapon"
+"#
+            .to_string(),
+        ),
+    ]);
+
+    // 1. Fresh online load starts with all top-level categories collapsed.
+    let initial_flat = screen.tree.flatten();
+    assert_eq!(
+        initial_flat.len(),
+        3,
+        "only Areas, Items, Mobs headers visible"
+    );
+    assert!(
+        initial_flat
+            .iter()
+            .all(|(depth, node)| *depth == 0 && node.collapsed)
+    );
+
+    // 2. Ctrl+O expands all and persists across rebuild_tree(); Ctrl+W collapses all and persists.
+    screen.handle_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+    assert!(screen.tree.flatten().len() > 3);
+    screen.rebuild_tree();
+    assert!(
+        screen
+            .tree
+            .flatten()
+            .iter()
+            .any(|(_, n)| n.data.category == "rooms" && n.data.id == "old_stone_bridge")
+    );
+    screen.handle_key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::CONTROL));
+    assert_eq!(screen.tree.flatten().len(), 3);
+    screen.rebuild_tree();
+    assert_eq!(screen.tree.flatten().len(), 3);
+
+    // 3. Manually expand Items while Areas and Mobs remain collapsed, then search "stone".
+    let items_idx = screen
+        .tree
+        .flatten()
+        .iter()
+        .position(|(_, n)| n.data.category == "items" && n.data.id.is_empty())
+        .expect("Items category header");
+    screen.tree.selected = Some(items_idx);
+    screen.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert!(
+        screen
+            .tree
+            .flatten()
+            .iter()
+            .any(|(_, n)| n.data.category == "items" && n.data.id == "iron_sword")
+    );
+
+    screen.handle_key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
+    for ch in "stone".chars() {
+        screen.handle_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+    }
+    let search_flat = screen.tree.flatten();
+    assert!(
+        search_flat
+            .iter()
+            .any(|(_, n)| n.data.category == "rooms" && n.data.id == "old_stone_bridge"),
+        "search should reveal matching room under collapsed Areas"
+    );
+    assert!(
+        search_flat
+            .iter()
+            .any(|(_, n)| n.data.category == "mobs" && n.data.id == "stone_golem"),
+        "search should reveal matching mob under collapsed Mobs"
+    );
+
+    // Clearing search without opening anything restores Areas & Mobs collapsed, keeps Items expanded.
+    screen.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    let after_clear = screen.tree.flatten();
+    assert!(
+        after_clear
+            .iter()
+            .any(|(_, n)| n.data.category == "items" && n.data.id == "iron_sword"),
+        "Items was expanded before search and should stay expanded"
+    );
+    assert!(
+        !after_clear
+            .iter()
+            .any(|(_, n)| n.data.category == "rooms" && n.data.id == "old_stone_bridge"),
+        "Areas was collapsed before search and should return to collapsed"
+    );
+    assert!(
+        !after_clear
+            .iter()
+            .any(|(_, n)| n.data.category == "mobs" && n.data.id == "stone_golem"),
+        "Mobs was collapsed before search and should return to collapsed"
+    );
+
+    // 4. Search again, open the matched mob, then clear search via Esc in tree:
+    // Mobs stays expanded with stone_golem selected, while Areas returns to collapsed.
+    screen.handle_key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
+    for ch in "stone".chars() {
+        screen.handle_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+    }
+    screen.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)); // leave search bar
+    screen.open_detail("mobs".to_string(), "stone_golem".to_string());
+    screen.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)); // focus -> Tree
+    screen.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)); // clear search filter
+
+    let after_open_clear = screen.tree.flatten();
+    assert!(
+        after_open_clear
+            .iter()
+            .any(|(_, n)| n.data.category == "mobs" && n.data.id == "stone_golem"),
+        "opened mob's category should stay expanded after clearing search"
+    );
+    assert!(
+        !after_open_clear
+            .iter()
+            .any(|(_, n)| n.data.category == "rooms" && n.data.id == "old_stone_bridge"),
+        "unopened Areas category should return to collapsed after clearing search"
+    );
+    let sel = screen.tree.selected_data().expect("selected node");
+    assert_eq!(sel.category, "mobs");
+    assert_eq!(sel.id, "stone_golem");
+}
+
+#[test]
+fn test_modal_and_popup_suppress_background_hover_and_sidebar_clicks() {
+    use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+
+    let mut screen = EntitiesScreen::new_shared(
+        PathBuf::from("/mock/content"),
+        TemplateRegistry::new(),
+        FileMap::new(),
+    );
+    let item_sword = r#"
+id = "sword"
+name = "Bronze Sword"
+description = "A basic sword."
+item_type = "weapon"
+"#;
+    screen.apply_remote_content(vec![(
+        "items/sword.toml".to_string(),
+        item_sword.to_string(),
+    )]);
+    screen.open_detail("items".to_string(), "sword".to_string());
+
+    let area = Rect::new(0, 0, 120, 40);
+    let mut buf = Buffer::empty(area);
+    let tree_hover_pos = Some((2, 3));
+
+    // Baseline: hovering a tree row sets tree.hovered when no overlay is open.
+    screen.render(area, &mut buf, tree_hover_pos);
+    assert!(
+        screen.tree.hovered.is_some(),
+        "baseline hover over tree row should set tree.hovered"
+    );
+    let new_rect = screen.sidebar_new_rect.expect("sidebar + New rect");
+
+    // 1. Help modal suppresses tree and detail hover.
+    screen.show_help = true;
+    screen.render(area, &mut buf, tree_hover_pos);
+    assert!(screen.tree.hovered.is_none());
+    assert!(screen.detail.as_ref().unwrap().hovered_idx.is_none());
+    screen.show_help = false;
+
+    // 2. Detail modal dialog (delete dialog) suppresses tree and detail hover
+    //    AND blocks sidebar + New click bleed-through.
+    if let Some(ref mut d) = screen.detail {
+        d.delete_dialog = Some(crate::components::Dialog::new(
+            crate::theme::DialogTone::Destructive,
+            "Delete?",
+            "Confirm delete.",
+            &["Cancel".into(), "Delete".into()],
+        ));
+    }
+    screen.render(area, &mut buf, tree_hover_pos);
+    assert!(screen.tree.hovered.is_none());
+    assert!(screen.detail.as_ref().unwrap().hovered_idx.is_none());
+
+    let drafts_before = screen.draft_data.len();
+    screen.handle_mouse(
+        MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: new_rect.x,
+            row: new_rect.y,
+            modifiers: KeyModifiers::NONE,
+        },
+        area,
+    );
+    assert_eq!(
+        screen.draft_data.len(),
+        drafts_before,
+        "clicking sidebar + New behind a detail modal must not create a draft"
+    );
+
+    if let Some(ref mut d) = screen.detail {
+        d.delete_dialog = None;
+    }
+
+    // 3. Floating Dropdown popup suppresses sidebar tree and underlying field hover.
+    if let Some(ref mut d) = screen.detail {
+        d.edit_mode = crate::screens::entity_inspector::EditMode::Dropdown {
+            field: "item_type".to_string(),
+            dropdown: crate::components::DropdownList::new(
+                vec!["weapon".into(), "armor".into()],
+                0,
+                Rect::new(40, 10, 20, 1),
+            ),
+            original: "weapon".to_string(),
+        };
+    }
+    screen.render(area, &mut buf, tree_hover_pos);
+    assert!(screen.tree.hovered.is_none());
+    assert!(screen.detail.as_ref().unwrap().hovered_idx.is_none());
 }

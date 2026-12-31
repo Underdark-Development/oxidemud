@@ -5,7 +5,6 @@ use ratatui::{
     widgets::Widget,
 };
 
-use super::super::Screen;
 use super::*;
 use crate::components::{Chip, HintBar, ScrollState};
 use crate::theme::{self, ButtonVariant};
@@ -41,6 +40,7 @@ impl EntitiesScreen {
             "  Ctrl+N       Create new entity",
             "  Ctrl+Shift+D Duplicate entity",
             "  Ctrl+E       Toggle Editor / Raw TOML",
+            "  Ctrl+O / W   Expand all / Collapse all (sidebar)",
             "  Alt+Z        Toggle soft wrap (Raw TOML)",
             "  Ctrl+R       Reload / sync (online)",
             "  Ctrl+P       Command palette",
@@ -167,6 +167,19 @@ impl EntitiesScreen {
 
         self.sync_detail_changes();
 
+        let detail_has_modal = self.detail.as_ref().is_some_and(|d| d.has_modal_dialog());
+        let detail_has_popup = self.detail.as_ref().is_some_and(|d| d.has_floating_popup());
+        let full_overlay_active = detail_has_modal
+            || self.preview.is_some()
+            || self.show_help
+            || self.context_menu.is_some();
+        let sidebar_mouse = if full_overlay_active || detail_has_popup {
+            None
+        } else {
+            mouse_pos
+        };
+        let detail_body_mouse = if full_overlay_active { None } else { mouse_pos };
+
         let tree_muted = self.focus == Focus::Detail;
         let detail_muted = self.focus == Focus::Tree;
         let tree_width = self.tree_width_pct(area.width);
@@ -219,7 +232,7 @@ impl EntitiesScreen {
         let nw = new_chip.width();
         if tree_width > nw + 10 {
             let nx = area.x + tree_width.saturating_sub(nw + 1);
-            let hovered = mouse_pos.is_some_and(|(c, r)| r == area.y && c >= nx && c < nx + nw);
+            let hovered = sidebar_mouse.is_some_and(|(c, r)| r == area.y && c >= nx && c < nx + nw);
             self.sidebar_new_rect = Some(new_chip.active(hovered).render(buf, nx, area.y));
         }
 
@@ -299,7 +312,7 @@ impl EntitiesScreen {
         let tree_y = area.y + 3;
         let tree_h = area.height.saturating_sub(3 + footer_h);
 
-        self.tree.hovered = mouse_pos.and_then(|(col, row)| {
+        self.tree.hovered = sidebar_mouse.and_then(|(col, row)| {
             if row >= tree_y && row < tree_y + tree_h && col >= area.x && col < area.x + tree_width
             {
                 let line = (row - tree_y) as usize;
@@ -354,7 +367,7 @@ impl EntitiesScreen {
                 let chip = Chip::new("Sync").variant(ButtonVariant::Default);
                 let cw = chip.width();
                 let cx = area.x + tree_width.saturating_sub(cw + 1);
-                let hovered = mouse_pos.is_some_and(|(c, r)| r == fy && c >= cx && c < cx + cw);
+                let hovered = sidebar_mouse.is_some_and(|(c, r)| r == fy && c >= cx && c < cx + cw);
                 self.sidebar_sync_rect = Some(chip.active(hovered).render(buf, cx, fy));
                 let (badge_txt, badge_color) = self.sync_badge_text();
                 if !badge_txt.is_empty() && cx > area.x + 12 {
@@ -394,18 +407,18 @@ impl EntitiesScreen {
             (self.show_collection || self.detail.is_none()) && collection_target.is_some();
 
         if showing_collection && let Some(ref target) = collection_target {
-            self.render_collection_dashboard(body_area, buf, target, mouse_pos, !detail_muted);
+            self.render_collection_dashboard(body_area, buf, target, sidebar_mouse, !detail_muted);
             HintBar::new(&[
                 ("Ctrl+N", "New"),
                 ("m", "Map"),
-                ("↑/↓", "Sidebar"),
+                ("Ctrl+O/W", "Expand/Collapse"),
                 ("Enter", "Open Unsaved"),
                 ("/", "Search"),
             ])
             .render(buf, hint_rect);
         } else if let Some(ref mut detail) = self.detail {
             detail.muted = detail_muted;
-            detail.render_body(body_area, buf, mouse_pos);
+            detail.render_body(body_area, buf, detail_body_mouse);
 
             // Context-aware HintBar reflecting exact active mode
             let hints: &[(&str, &str)] = if detail.view_mode
@@ -457,6 +470,7 @@ impl EntitiesScreen {
             HintBar::new(&[
                 ("↑/↓", "Navigate"),
                 ("Enter", "Open"),
+                ("Ctrl+O/W", "Expand/Collapse"),
                 ("/", "Filter"),
                 ("Ctrl+N", "New"),
             ])
@@ -469,7 +483,7 @@ impl EntitiesScreen {
 
         // Full-viewport overlays render LAST over the dimmed live canvas
         if let Some(ref mut detail) = self.detail
-            && detail.modal_overlay_active()
+            && detail.has_modal_dialog()
         {
             detail.render_overlay(area, buf, mouse_pos);
             return;

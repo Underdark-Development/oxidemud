@@ -17,6 +17,8 @@ use crate::components::{
 };
 use crate::theme::{self, ButtonVariant};
 
+const SUB_INDENT: u16 = 2;
+
 const EXIT_HEADER_ACTIONS: &[CollectionAction] = &[CollectionAction {
     id: "add",
     label: "+ Add Exit",
@@ -225,9 +227,10 @@ impl EntityInspectorScreen {
         }
 
         // Update hover state from mouse_pos
-        self.hovered_idx = match self.edit_mode {
-            EditMode::Dropdown { .. } | EditMode::MultiSelect { .. } => None,
-            _ => mouse_pos.and_then(|(col, row)| {
+        self.hovered_idx = if self.has_modal_dialog() || self.has_floating_popup() {
+            None
+        } else {
+            mouse_pos.and_then(|(col, row)| {
                 if col < canvas_area.x
                     || col >= canvas_area.x + canvas_area.width
                     || row < canvas_area.y
@@ -243,7 +246,7 @@ impl EntityInspectorScreen {
                         && vy >= pt.rect.y
                         && vy < pt.rect.y + pt.rect.height
                 })
-            }),
+            })
         };
 
         // Render visible document items into `buf`.
@@ -485,10 +488,19 @@ impl EntityInspectorScreen {
 
             for block in &sec.blocks {
                 match block {
-                    FormBlock::FieldGrid(fields) => {
-                        let cols = if width >= 96 {
+                    FormBlock::FieldGrid { heading, fields } => {
+                        let indent = if heading.is_some() {
+                            SUB_INDENT.min(width / 6)
+                        } else {
+                            0
+                        };
+                        let grid_w = width.saturating_sub(indent);
+                        if heading.is_some() {
+                            vy += 2; // sub-section title + hairline
+                        }
+                        let cols = if grid_w >= 96 {
                             3
-                        } else if width >= 54 {
+                        } else if grid_w >= 54 {
                             2
                         } else {
                             1
@@ -496,12 +508,13 @@ impl EntityInspectorScreen {
                         let col_gap = 2u16;
                         for chunk in fields.chunks(cols) {
                             let c_count = chunk.len() as u16;
-                            let cell_w =
-                                width.saturating_sub(col_gap * c_count.saturating_sub(1)) / c_count;
+                            let cell_w = grid_w.saturating_sub(col_gap * c_count.saturating_sub(1))
+                                / c_count;
                             let mut has_err_line = false;
                             for (ci, f) in chunk.iter().enumerate() {
-                                let fx = (ci as u16) * (cell_w + col_gap);
-                                let fw = cell_w.min(width.saturating_sub(fx));
+                                let rel_x = (ci as u16) * (cell_w + col_gap);
+                                let fx = indent + rel_x;
+                                let fw = cell_w.min(grid_w.saturating_sub(rel_x));
                                 if self.field_errors.contains_key(&f.field) {
                                     has_err_line = true;
                                 }
@@ -592,7 +605,9 @@ impl EntityInspectorScreen {
                         vy += 3;
                     }
                     FormBlock::ExitsCollection(exits) => {
-                        let hdr_rect = Rect::new(0, vy, width, 1);
+                        let indent = SUB_INDENT.min(width / 6);
+                        let sub_w = width.saturating_sub(indent);
+                        let hdr_rect = Rect::new(indent, vy, sub_w, 1);
                         placed.push(PlacedTarget {
                             target: FocusTarget::ExitsHeader,
                             row_group,
@@ -607,7 +622,7 @@ impl EntityInspectorScreen {
                             vy += 1; // empty hint line
                         } else {
                             for ex in exits {
-                                let r = Rect::new(0, vy, width, 1);
+                                let r = Rect::new(indent, vy, sub_w, 1);
                                 placed.push(PlacedTarget {
                                     target: FocusTarget::ExitItem {
                                         direction: ex.direction.clone(),
@@ -625,7 +640,9 @@ impl EntityInspectorScreen {
                         vy += 1;
                     }
                     FormBlock::ObjectCollection(coll) => {
-                        let hdr_rect = Rect::new(0, vy, width, 1);
+                        let indent = SUB_INDENT.min(width / 6);
+                        let sub_w = width.saturating_sub(indent);
+                        let hdr_rect = Rect::new(indent, vy, sub_w, 1);
                         placed.push(PlacedTarget {
                             target: FocusTarget::ArrayHeader {
                                 field: coll.field.clone(),
@@ -645,7 +662,7 @@ impl EntityInspectorScreen {
                             vy += 1;
                         } else {
                             for item in &coll.items {
-                                let r = Rect::new(0, vy, width, 1);
+                                let r = Rect::new(indent, vy, sub_w, 1);
                                 placed.push(PlacedTarget {
                                     target: FocusTarget::ArrayItem {
                                         array_field: coll.field.clone(),
@@ -772,7 +789,33 @@ impl EntityInspectorScreen {
 
             for block in &sec.blocks {
                 match block {
-                    FormBlock::FieldGrid(fields) => {
+                    FormBlock::FieldGrid { heading, fields } => {
+                        if let Some(title) = heading
+                            && let Some(first_pt) = self.placed_targets.get(t_idx)
+                        {
+                            let hdr_y = first_pt.rect.y.saturating_sub(2);
+                            if hdr_y + 2 > scroll_y && hdr_y < vis_end {
+                                let indent = SUB_INDENT.min(inner_w / 6);
+                                let sub_w = inner_w.saturating_sub(indent);
+                                virt_buf.set_stringn(
+                                    indent,
+                                    hdr_y,
+                                    title,
+                                    sub_w as usize,
+                                    Style::default()
+                                        .fg(theme::FG_BRIGHT)
+                                        .bg(theme::BG)
+                                        .add_modifier(Modifier::BOLD),
+                                );
+                                let rule = "─".repeat(sub_w as usize);
+                                virt_buf.set_string(
+                                    indent,
+                                    hdr_y + 1,
+                                    &rule,
+                                    Style::default().fg(theme::FG_FAINT),
+                                );
+                            }
+                        }
                         for f in fields {
                             let Some(pt) = self.placed_targets.get(t_idx).cloned() else {
                                 t_idx += 1;
@@ -984,11 +1027,14 @@ impl EntityInspectorScreen {
                             let list = CollectionList::new("Exits", exits.len(), &rows)
                                 .header_actions(EXIT_HEADER_ACTIONS)
                                 .header_focused(hdr_focused)
+                                .sub_section(true)
                                 .selected(selected_row)
                                 .hovered(hovered_row)
                                 .empty_message("No exits yet — press 'a' or click + Add Exit");
-                            let out =
-                                list.render(Rect::new(0, hpt.rect.y, inner_w, h), &mut virt_buf);
+                            let out = list.render(
+                                Rect::new(hpt.rect.x, hpt.rect.y, hpt.rect.width, h),
+                                &mut virt_buf,
+                            );
                             if let Some(target_mut) = self.placed_targets.get_mut(hdr_idx) {
                                 for (id, r) in out.header_action_rects {
                                     target_mut.action_rects.push((id, r));
@@ -1090,11 +1136,14 @@ impl EntityInspectorScreen {
                             let list = CollectionList::new(&title, coll.count, &rows)
                                 .header_actions(&hdr_actions)
                                 .header_focused(hdr_focused)
+                                .sub_section(true)
                                 .selected(selected_row)
                                 .hovered(hovered_row)
                                 .empty_message("No items yet — press 'a' or click + Add");
-                            let out =
-                                list.render(Rect::new(0, hpt.rect.y, inner_w, h), &mut virt_buf);
+                            let out = list.render(
+                                Rect::new(hpt.rect.x, hpt.rect.y, hpt.rect.width, h),
+                                &mut virt_buf,
+                            );
                             if let Some(target_mut) = self.placed_targets.get_mut(hdr_idx) {
                                 for (id, r) in out.header_action_rects {
                                     target_mut.action_rects.push((id, r));
@@ -1207,9 +1256,22 @@ impl EntityInspectorScreen {
             })
             .unwrap_or(Rect::new(area.x + 2, area.y + 4, 24, 1));
 
-        let max_opt_len = options.iter().map(|o| o.len()).max().unwrap_or(10);
-        let max_width = ((max_opt_len + 14) as u16)
-            .clamp(28, 52)
+        let max_opt_len = options
+            .iter()
+            .enumerate()
+            .map(|(i, o)| {
+                let lbl_extra = labels
+                    .get(i)
+                    .and_then(|l| l.as_deref())
+                    .filter(|l| *l != o.as_str())
+                    .map(|l| l.chars().count() + 2)
+                    .unwrap_or(0);
+                o.chars().count() + lbl_extra
+            })
+            .max()
+            .unwrap_or(10);
+        let max_width = ((max_opt_len + 10) as u16)
+            .clamp(32, 60)
             .min(area.width.saturating_sub(4));
         let search_extra = u16::from(searchable);
         let box_height = (filtered_indices.len().max(1) as u16)
@@ -1260,6 +1322,19 @@ impl EntityInspectorScreen {
             );
         }
 
+        if filtered_indices.is_empty() {
+            self.dropdown_scroll = 0;
+            self.dropdown_hovered = None;
+            buf.set_stringn(
+                overlay.x + 2,
+                inner_top,
+                "No matches",
+                overlay.width.saturating_sub(3) as usize,
+                Style::default().fg(theme::FG_MUTED).bg(theme::BG),
+            );
+            return;
+        }
+
         let visible_count = (overlay.height.saturating_sub(2 + search_extra)) as usize;
         let sel_pos = selection.min(filtered_indices.len().saturating_sub(1));
         let scroll = sel_pos.saturating_sub(visible_count.saturating_sub(1));
@@ -1295,13 +1370,29 @@ impl EntityInspectorScreen {
             let is_checked = selected.contains(opt);
             let prefix = if is_selected { "▸ " } else { "  " };
             let text = format!("{prefix}{} {}", Checkbox::glyph(is_checked), opt);
-            buf.set_stringn(
-                overlay.x + 2,
-                y,
-                &text,
-                overlay.width.saturating_sub(3) as usize,
-                item_style,
-            );
+            let inner_w = overlay.width.saturating_sub(3) as usize;
+            buf.set_stringn(overlay.x + 2, y, &text, inner_w, item_style);
+            if let Some(lbl) = labels
+                .get(canon_idx)
+                .and_then(|l| l.as_deref())
+                .filter(|l| *l != opt.as_str())
+            {
+                let used = UnicodeWidthStr::width(text.as_str());
+                if used + 3 < inner_w {
+                    let lbl_style = if highlighted {
+                        item_style
+                    } else {
+                        Style::default().fg(theme::FG_FAINT).bg(theme::BG)
+                    };
+                    buf.set_stringn(
+                        overlay.x + 2 + used as u16 + 2,
+                        y,
+                        lbl,
+                        inner_w - used - 2,
+                        lbl_style,
+                    );
+                }
+            }
         }
     }
 }

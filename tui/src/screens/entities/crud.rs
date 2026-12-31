@@ -552,12 +552,24 @@ impl EntitiesScreen {
         None
     }
 
+    pub(super) fn select_in_tree(&mut self, category: &str, template_id: &str) {
+        if template_id.is_empty() {
+            return;
+        }
+        if self.tree.select_where(|data| {
+            !data.id.is_empty() && data.category == category && data.id == template_id
+        }) {
+            self.record_ancestor_keys_for(category, template_id);
+        }
+    }
+
     pub(super) fn open_detail(&mut self, category: String, template_id: String) {
         self.show_collection = false;
         if let Some(ref detail) = self.detail
             && detail.category == category
             && detail.template_id == template_id
         {
+            self.select_in_tree(&category, &template_id);
             self.focus = Focus::Detail;
             return;
         }
@@ -571,7 +583,7 @@ impl EntitiesScreen {
         let mut detail = EntityInspectorScreen::new(
             self.working_registry.clone(),
             category.clone(),
-            template_id,
+            template_id.clone(),
             self.file_map.clone(),
             Some(self.content_path.clone()),
             is_draft,
@@ -581,6 +593,7 @@ impl EntitiesScreen {
         }
         self.apply_clean_baseline(&mut detail, is_dirty);
         self.detail = Some(detail);
+        self.select_in_tree(&category, &template_id);
         self.focus = Focus::Detail;
     }
 

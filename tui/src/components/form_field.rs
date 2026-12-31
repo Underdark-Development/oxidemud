@@ -217,8 +217,8 @@ impl<'a> FormField<'a> {
         let cue_w = right_cue
             .map(|(t, _)| UnicodeWidthStr::width(t) as u16 + 1)
             .unwrap_or(0);
-        let text_x = value_rect.x + 1;
-        let text_max = value_rect.width.saturating_sub(2 + cue_w) as usize;
+        let text_x = value_rect.x + 2;
+        let text_max = value_rect.width.saturating_sub(3 + cue_w) as usize;
 
         let is_empty = value.trim().is_empty();
         let display = if is_empty { placeholder } else { value };
@@ -287,9 +287,9 @@ impl<'a> FormField<'a> {
         );
 
         let input_rect = Rect::new(
-            value_rect.x + 1,
+            value_rect.x + 2,
             value_rect.y,
-            value_rect.width.saturating_sub(2),
+            value_rect.width.saturating_sub(3),
             1,
         );
         let mut cloned = input.clone();
@@ -426,16 +426,26 @@ impl<'a> FormField<'a> {
 
         let mut x = value_rect.x + 2;
         let max_x = value_rect.x + value_rect.width.saturating_sub(1);
+        let action_chip = Chip::new(action_label)
+            .variant(ButtonVariant::Default)
+            .active(self.focused);
+        let action_w = action_chip.width();
+        let show_action = value_rect.width > action_w + 4;
+        let chips_max_x = if show_action {
+            max_x.saturating_sub(action_w + 1)
+        } else {
+            max_x
+        };
+
         if chips.is_empty() {
             let empty_text = "(none)";
             buf.set_stringn(
                 x,
                 value_rect.y,
                 empty_text,
-                max_x.saturating_sub(x) as usize,
+                chips_max_x.saturating_sub(x) as usize,
                 Style::default().fg(theme::FG_FAINT).bg(bg),
             );
-            x += UnicodeWidthStr::width(empty_text) as u16 + 2;
         } else {
             let mut hidden = 0usize;
             for (i, label) in chips.iter().enumerate() {
@@ -443,36 +453,29 @@ impl<'a> FormField<'a> {
                     .variant(ButtonVariant::Default)
                     .on_selected_row(false);
                 let cw = chip.width();
-                if x + cw + 12 > max_x && i > 0 {
-                    hidden = chips.len() - i;
-                    break;
-                }
-                if x + cw > max_x {
+                let reserve_more = if i + 1 < chips.len() { 5u16 } else { 0u16 };
+                if x + cw + reserve_more > chips_max_x {
                     hidden = chips.len() - i;
                     break;
                 }
                 chip.render(buf, x, value_rect.y);
                 x += cw + 1;
             }
-            if hidden > 0 && x + 4 < max_x {
+            if hidden > 0 && x + 2 <= chips_max_x {
                 let more = format!("+{hidden}");
-                buf.set_string(
+                buf.set_stringn(
                     x,
                     value_rect.y,
                     &more,
+                    chips_max_x.saturating_sub(x) as usize,
                     Style::default().fg(theme::FG_MUTED).bg(bg),
                 );
-                x += more.len() as u16 + 1;
             }
         }
 
-        let action_w = UnicodeWidthStr::width(action_label) as u16 + 2;
-        if x + action_w <= max_x {
+        if show_action {
             let ax = max_x.saturating_sub(action_w);
-            let chip_rect = Chip::new(action_label)
-                .variant(ButtonVariant::Default)
-                .active(self.focused)
-                .render(buf, ax, value_rect.y);
+            let chip_rect = action_chip.render(buf, ax, value_rect.y);
             return FieldHitRects {
                 field_rect: Rect::new(area.x, area.y, area.width, 2),
                 value_rect,
@@ -728,5 +731,28 @@ mod tests {
         // No line should break "center" mid-word.
         assert!(!joined.iter().any(|l| l.ends_with("cent")));
         assert!(joined.iter().any(|l| l.contains("center")));
+    }
+
+    #[test]
+    fn chip_well_reserves_action_chip_when_chips_overflow() {
+        let mut buf = Buffer::empty(Rect::new(0, 0, 36, 2));
+        let chips = vec![
+            "indoors".into(),
+            "no_magic".into(),
+            "safe_room".into(),
+            "sanctuary".into(),
+        ];
+        let hit = FormField::new("Flags").render_chip_well(
+            Rect::new(0, 0, 36, 2),
+            &mut buf,
+            &chips,
+            "+ Pick ▾",
+        );
+        let row1: String = (0..36).map(|x| buf[(x, 1)].symbol()).collect();
+        assert!(hit.action_rect.is_some());
+        assert!(
+            row1.contains("+ Pick ▾"),
+            "expected action chip to stay visible: {row1:?}"
+        );
     }
 }

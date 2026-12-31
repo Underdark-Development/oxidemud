@@ -1963,3 +1963,77 @@ fn test_tiny_viewport_render_safety() {
         menu.render_dropdowns(&mut buf, area);
     }
 }
+
+#[test]
+fn test_overlay_dialogs_suppress_background_and_inspector_hover() {
+    let area = Rect::new(0, 0, 120, 32);
+
+    // 1. Sub-dialog over Character Inspector suppresses hover on Inspector action buttons.
+    let mut screen = LiveDashboardScreen::new();
+    screen.character_inspector.player = Some(OnlinePlayerInfo {
+        name: "Aria".into(),
+        ..Default::default()
+    });
+    screen.character_inspector.is_open = true;
+    let mut buf = Buffer::empty(area);
+    screen.render(area, &mut buf, None);
+    let heal_rect = screen
+        .character_inspector
+        .button_rects
+        .iter()
+        .find(|(name, _)| *name == "heal")
+        .map(|(_, r)| *r)
+        .expect("heal button rect");
+    let hover_pt = (heal_rect.x, heal_rect.y);
+
+    // Baseline: without sub-dialog, hovering Heal changes its rendered style.
+    let mut buf_no_hover = Buffer::empty(area);
+    let mut buf_hover = Buffer::empty(area);
+    screen.render(area, &mut buf_no_hover, None);
+    screen.render(area, &mut buf_hover, Some(hover_pt));
+    assert_ne!(
+        buf_no_hover[(hover_pt.0, hover_pt.1)].bg,
+        buf_hover[(hover_pt.0, hover_pt.1)].bg,
+        "baseline hover over Heal button should change its background"
+    );
+
+    // With Kick dialog open on top, hovering Heal must not change its background.
+    screen.open_kick_dialog("Aria".into());
+    let mut buf_dlg_none = Buffer::empty(area);
+    let mut buf_dlg_hover = Buffer::empty(area);
+    screen.render(area, &mut buf_dlg_none, None);
+    screen.render(area, &mut buf_dlg_hover, Some(hover_pt));
+    assert_eq!(
+        buf_dlg_none[(hover_pt.0, hover_pt.1)],
+        buf_dlg_hover[(hover_pt.0, hover_pt.1)],
+        "Heal button behind Kick dialog must not receive hover highlight"
+    );
+
+    // 2. Offline connect dialog suppresses hover on the background Connect card button.
+    let mut offline = LiveDashboardScreen::new();
+    let mut obuf = Buffer::empty(area);
+    offline.render(area, &mut obuf, None);
+    let btn_rect = offline.offline_connect_btn_rect;
+    assert!(btn_rect.width > 0 && btn_rect.height > 0);
+    let opt = (btn_rect.x, btn_rect.y);
+    let mut obuf_base = Buffer::empty(area);
+    let mut obuf_hov = Buffer::empty(area);
+    offline.render(area, &mut obuf_base, None);
+    offline.render(area, &mut obuf_hov, Some(opt));
+    assert_ne!(
+        obuf_base[(opt.0, opt.1)].bg,
+        obuf_hov[(opt.0, opt.1)].bg,
+        "baseline hover over offline Connect button should highlight"
+    );
+
+    offline.connect_dialog.is_open = true;
+    let mut obuf_dlg_base = Buffer::empty(area);
+    let mut obuf_dlg_hov = Buffer::empty(area);
+    offline.render(area, &mut obuf_dlg_base, None);
+    offline.render(area, &mut obuf_dlg_hov, Some(opt));
+    assert_eq!(
+        obuf_dlg_base[(opt.0, opt.1)],
+        obuf_dlg_hov[(opt.0, opt.1)],
+        "offline Connect button behind Connect dialog must not highlight"
+    );
+}
