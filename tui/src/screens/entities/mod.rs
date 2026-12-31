@@ -15,6 +15,7 @@ use crate::content::{self, FileMap};
 use crate::theme;
 use oxide_core::format::RichText;
 
+mod area_rename;
 mod collection_view;
 mod crud;
 mod input;
@@ -82,12 +83,19 @@ pub struct EntitiesScreen {
     pub(super) draft_data: HashMap<(String, String), String>,
     /// Entities with in-memory edits not yet saved to disk.
     pub(super) unsaved: HashSet<(String, String)>,
+    /// (category, current id) -> on-disk id for saved entities with a pending rename.
+    pub(super) renames: HashMap<(String, String), String>,
     /// Remote file catalog received via content.list RPC endpoint.
     pub remote_catalog: Option<HashMap<String, RemoteFileInfo>>,
     /// Remote raw content for singleton config/text files (`socials`, `weather`, `motd`, `banner`).
     pub(super) remote_raw_files: HashMap<String, String>,
     /// Unsaved in-memory edits for singleton config/text files preserved across entity switches.
     pub(super) unsaved_raw_files: HashMap<String, String>,
+    /// Last fetched remote content, used to find what references an area.
+    pub(super) remote_files: std::collections::BTreeMap<String, String>,
+    /// New ID of the area rename already checked for dependents.
+    pub(super) checked_rename: Option<String>,
+    pub(super) rename_prompt: Option<crate::components::Dialog>,
     /// Remote synchronization and connection state.
     pub sync_state: RemoteSyncState,
     /// Pending action to be taken by App event loop.
@@ -131,9 +139,13 @@ impl EntitiesScreen {
             preview: None,
             draft_data: HashMap::new(),
             unsaved: HashSet::new(),
+            renames: HashMap::new(),
             remote_catalog: None,
             remote_raw_files: HashMap::new(),
             unsaved_raw_files: HashMap::new(),
+            remote_files: Default::default(),
+            checked_rename: None,
+            rename_prompt: None,
             sync_state: RemoteSyncState::Local,
             pending_action: crate::screens::ScreenAction::None,
             drafts_dirty: false,
@@ -246,6 +258,7 @@ impl Screen for EntitiesScreen {
 
     fn modal_overlay_active(&self) -> bool {
         self.show_help
+            || self.rename_prompt.is_some()
             || self.preview.is_some()
             || self.context_menu.is_some()
             || self

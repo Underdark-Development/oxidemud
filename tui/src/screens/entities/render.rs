@@ -170,6 +170,7 @@ impl EntitiesScreen {
         let detail_has_modal = self.detail.as_ref().is_some_and(|d| d.has_modal_dialog());
         let detail_has_popup = self.detail.as_ref().is_some_and(|d| d.has_floating_popup());
         let full_overlay_active = detail_has_modal
+            || self.rename_prompt.is_some()
             || self.preview.is_some()
             || self.show_help
             || self.context_menu.is_some();
@@ -482,6 +483,10 @@ impl EntitiesScreen {
         }
 
         // Full-viewport overlays render LAST over the dimmed live canvas
+        if let Some(ref mut dialog) = self.rename_prompt {
+            dialog.render(area, buf, mouse_pos);
+            return;
+        }
         if let Some(ref mut detail) = self.detail
             && detail.has_modal_dialog()
         {

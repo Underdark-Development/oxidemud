@@ -125,9 +125,14 @@ impl EntitiesScreen {
         }
 
         self.working_registry = new_working;
+        self.drop_renamed_originals();
         self.draft_data = preserved_drafts;
         self.unsaved = preserved_unsaved;
         self.remote_raw_files.clear();
+        self.remote_files = files
+            .iter()
+            .map(|(p, c)| (p.trim_start_matches("./").replace('\\', "/"), c.clone()))
+            .collect();
         for (path, content) in &files {
             let norm = path.trim_start_matches("./").replace('\\', "/");
             match norm.as_str() {
@@ -174,14 +179,7 @@ impl EntitiesScreen {
                 .then(|| detail.raw_editor.to_string_content());
             let is_draft = self.draft_data.contains_key(&(cat.clone(), id.clone()));
             if entity_exists_in_registry(&self.working_registry, &cat, &id) {
-                let mut new_detail = EntityInspectorScreen::new(
-                    self.working_registry.clone(),
-                    cat.clone(),
-                    id,
-                    self.file_map.clone(),
-                    Some(self.content_path.clone()),
-                    is_draft,
-                );
+                let mut new_detail = self.new_inspector(cat.clone(), id, is_draft);
                 if let Some(raw) = self.raw_content_override(&cat) {
                     new_detail.set_raw_content(&raw);
                 }
@@ -235,20 +233,34 @@ impl EntitiesScreen {
         }
 
         // Restore pristine version from self.registry into self.working_registry
+        let id = match self.renames.remove(&(cat.clone(), id.clone())) {
+            Some(original) => {
+                remove_from_registry(
+                    &mut self.working_registry,
+                    &cat,
+                    &scoped_id(&self.registry, &cat, &id, &id),
+                );
+                copy_entity_between_registries(
+                    &self.registry,
+                    &mut self.working_registry,
+                    &cat,
+                    &original,
+                );
+                if self.detail.take().is_some() {
+                    self.open_detail(cat, original);
+                }
+                self.rebuild_tree();
+                return Ok(true);
+            }
+            None => id,
+        };
         copy_entity_between_registries(&self.registry, &mut self.working_registry, &cat, &id);
 
         if let Some(ref detail) = self.detail
             && detail.category == cat
             && detail.template_id == id
         {
-            let mut new_detail = EntityInspectorScreen::new(
-                self.working_registry.clone(),
-                cat.clone(),
-                id.clone(),
-                self.file_map.clone(),
-                Some(self.content_path.clone()),
-                false,
-            );
+            let mut new_detail = self.new_inspector(cat.clone(), id.clone(), false);
             if crate::screens::entity_inspector::is_raw_content_category(&cat) && self.is_online() {
                 let baseline = self.remote_raw_files.get(&cat).cloned().unwrap_or_default();
                 new_detail.set_raw_content(&baseline);
@@ -323,14 +335,8 @@ impl EntitiesScreen {
                 .is_some_and(|d| d.category == "rooms" && d.template_id == edit.room_id);
             if matches_open_detail {
                 let is_draft = self.draft_data.contains_key(&key);
-                let mut new_detail = EntityInspectorScreen::new(
-                    self.working_registry.clone(),
-                    "rooms".to_string(),
-                    edit.room_id.clone(),
-                    self.file_map.clone(),
-                    Some(self.content_path.clone()),
-                    is_draft,
-                );
+                let mut new_detail =
+                    self.new_inspector("rooms".to_string(), edit.room_id.clone(), is_draft);
                 self.apply_clean_baseline(&mut new_detail, true);
                 self.detail = Some(new_detail);
             }
@@ -368,6 +374,13 @@ impl EntitiesScreen {
             {
                 self.remote_raw_files.insert(cat.to_string(), raw);
             }
+        }
+        let original = self.renames.remove(&(cat.to_string(), id.to_string()));
+        if prev_id.is_none()
+            && let Some(original) = original
+        {
+            prev_area_id = find_room_area(&self.working_registry, id).map(str::to_string);
+            prev_id = Some(original);
         }
         if let Some(old) = prev_id {
             let scoped_old = if cat == "rooms" {
@@ -461,6 +474,7 @@ impl EntitiesScreen {
         }
         self.registry = pristine_registry;
         self.working_registry = working;
+        self.drop_renamed_originals();
         self.file_map = file_map;
         self.draft_data = saved_drafts;
         self.unsaved = preserved_unsaved;
@@ -475,14 +489,7 @@ impl EntitiesScreen {
             let was_dirty = detail.dirty;
             let is_draft = self.draft_data.contains_key(&(cat.clone(), id.clone()));
             if entity_exists_in_registry(&self.working_registry, &cat, &id) {
-                let mut new_detail = EntityInspectorScreen::new(
-                    self.working_registry.clone(),
-                    cat.clone(),
-                    id,
-                    self.file_map.clone(),
-                    Some(self.content_path.clone()),
-                    is_draft,
-                );
+                let mut new_detail = self.new_inspector(cat.clone(), id, is_draft);
                 if let Some(raw) = self.unsaved_raw_files.get(&cat).cloned() {
                     new_detail.set_raw_content(&raw);
                 }
@@ -514,7 +521,7 @@ impl EntitiesScreen {
                     EntityInspectorScreen::serialize_from_registry(
                         &self.registry,
                         &detail.category,
-                        &detail.template_id,
+                        &detail.original_id,
                     )
                     .ok()
                 };
@@ -539,6 +546,9 @@ impl EntitiesScreen {
                         .draft_data
                         .contains_key(&(detail.category.clone(), old_id.clone()));
                 if renamed {
+                    if !was_draft {
+                        track_rename(&mut self.renames, &detail.category, &old_id, &new_id);
+                    }
                     self.unsaved
                         .remove(&(detail.category.clone(), old_id.clone()));
                     if self
@@ -576,10 +586,12 @@ impl EntitiesScreen {
                 };
                 if removed || removed_raw {
                     detail.apply_changes(&mut self.working_registry);
+                    self.renames.remove(&key);
                     self.rebuild_tree();
                 }
             }
         }
+        self.check_area_rename();
     }
 
     /// Returns override raw content for singleton config/text categories (`socials`,
@@ -631,14 +643,7 @@ impl EntitiesScreen {
         let is_dirty = self
             .unsaved
             .contains(&(category.clone(), template_id.clone()));
-        let mut detail = EntityInspectorScreen::new(
-            self.working_registry.clone(),
-            category.clone(),
-            template_id.clone(),
-            self.file_map.clone(),
-            Some(self.content_path.clone()),
-            is_draft,
-        );
+        let mut detail = self.new_inspector(category.clone(), template_id.clone(), is_draft);
         if let Some(raw) = self.raw_content_override(&category) {
             detail.set_raw_content(&raw);
         }
@@ -646,6 +651,116 @@ impl EntitiesScreen {
         self.detail = Some(detail);
         self.select_in_tree(&category, &template_id);
         self.focus = Focus::Detail;
+    }
+
+    pub(super) fn new_inspector(
+        &self,
+        category: String,
+        id: String,
+        is_draft: bool,
+    ) -> EntityInspectorScreen {
+        let original = self.renames.get(&(category.clone(), id.clone())).cloned();
+        let mut inspector = EntityInspectorScreen::new(
+            self.working_registry.clone(),
+            category,
+            id,
+            self.file_map.clone(),
+            Some(self.content_path.clone()),
+            is_draft,
+        );
+        if let Some(original) = original {
+            inspector.original_id = original;
+        }
+        inspector
+    }
+
+    fn drop_renamed_originals(&mut self) {
+        for ((cat, id), original) in &self.renames {
+            let scoped = scoped_id(&self.working_registry, cat, id, original);
+            remove_from_registry(&mut self.working_registry, cat, &scoped);
+        }
+    }
+
+    /// Removes what is left of a saved entity's old ID once its rename is on disk.
+    pub(super) fn finish_rename(&mut self, cat: &str, id: &str) {
+        let Some(original) = self.renames.remove(&(cat.to_string(), id.to_string())) else {
+            return;
+        };
+        let scoped = scoped_id(&self.working_registry, cat, id, &original);
+        remove_from_registry(&mut self.working_registry, cat, &scoped);
+        remove_from_registry(&mut self.registry, cat, &scoped);
+        if let Some(paths) = self.file_map.get_mut(cat) {
+            paths.remove(&scoped);
+        }
+    }
+
+    /// Builds the RPC calls that save one entity, deleting the old file of a renamed one.
+    pub(super) fn remote_save_calls(
+        &self,
+        inspector: &EntityInspectorScreen,
+        cat: &str,
+        id: &str,
+    ) -> Result<Vec<crate::screens::ScreenAction>, String> {
+        let mut toml_str = inspector
+            .serialize_registry_data()
+            .map_err(|e| e.to_string())?;
+        if cat == "areas" {
+            toml_str = oxide_core::area_rename::localize_area_id(&toml_str);
+        }
+        let area_id = if cat == "rooms" {
+            find_room_area(&self.working_registry, id)
+                .or_else(|| find_room_area(&self.registry, id))
+                .unwrap_or("")
+        } else {
+            ""
+        };
+        let rel_path_of = |entity_id: &str| {
+            let lookup_key = if cat == "rooms" {
+                format!("{area_id}:{entity_id}")
+            } else {
+                entity_id.to_string()
+            };
+            let raw_path =
+                if let Some(path) = self.file_map.get(cat).and_then(|m| m.get(&lookup_key)) {
+                    path.to_string_lossy().to_string()
+                } else if let Ok(path) = inspector.resolve_save_path() {
+                    path.to_string_lossy().to_string()
+                } else {
+                    construct_fallback_path(cat, entity_id, area_id)
+                };
+            clean_remote_path(&raw_path, &self.content_path)
+        };
+        let original = self.renames.get(&(cat.to_string(), id.to_string()));
+        let path = if original.is_some() {
+            clean_remote_path(
+                &construct_fallback_path(cat, id, area_id),
+                &self.content_path,
+            )
+        } else {
+            rel_path_of(id)
+        };
+        let mut calls = vec![crate::screens::ScreenAction::RpcCall {
+            method: "content.write".to_string(),
+            params: serde_json::json!({ "path": path, "content": toml_str }),
+            description: format!(
+                "save remote entity {}",
+                crate::content::display_ref(cat, id)
+            ),
+        }];
+        if let Some(original) = original {
+            let old_path = rel_path_of(original);
+            if old_path != path {
+                calls.push(crate::screens::ScreenAction::RpcCall {
+                    method: "content.delete".to_string(),
+                    params: serde_json::json!({ "path": old_path, "confirm": true }),
+                    description: format!(
+                        "delete remote entity {}",
+                        crate::content::display_ref(cat, original)
+                    ),
+                });
+            }
+        }
+        Ok(calls)
     }
 
     pub(super) fn create_new_entity(&mut self, category: &str, context_id: Option<&str>) {
@@ -704,6 +819,13 @@ impl EntitiesScreen {
     pub(super) fn apply_detail_deletion(&mut self, cat: &str, id: &str, is_draft: bool) {
         self.detail = None;
         self.unsaved.remove(&(cat.to_string(), id.to_string()));
+        // A pending rename means the entity still exists under its saved ID.
+        let original = self.renames.remove(&(cat.to_string(), id.to_string()));
+        if original.is_some() {
+            let current = scoped_id(&self.working_registry, cat, id, id);
+            remove_from_registry(&mut self.working_registry, cat, &current);
+        }
+        let id = original.as_deref().unwrap_or(id);
         if is_draft {
             // Remove from registry and drafts without reloading disk
             self.remove_draft(cat, id);
@@ -875,6 +997,28 @@ impl EntitiesScreen {
                 .map(|d| d.name.clone()),
             _ => None,
         }
+    }
+}
+
+/// The key `remove_from_registry` needs for `target`, scoped to the room's area.
+fn scoped_id(registry: &TemplateRegistry, cat: &str, room_id: &str, target: &str) -> String {
+    match find_room_area(registry, room_id) {
+        Some(area) if cat == "rooms" => format!("{area}:{target}"),
+        _ => target.to_string(),
+    }
+}
+
+fn track_rename(
+    renames: &mut HashMap<(String, String), String>,
+    cat: &str,
+    old_id: &str,
+    new_id: &str,
+) {
+    let original = renames
+        .remove(&(cat.to_string(), old_id.to_string()))
+        .unwrap_or_else(|| old_id.to_string());
+    if original != new_id {
+        renames.insert((cat.to_string(), new_id.to_string()), original);
     }
 }
 

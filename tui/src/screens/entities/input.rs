@@ -5,13 +5,8 @@ use ratatui::{
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
-use super::super::{
-    Screen, ScreenAction, entity_inspector::EntityInspectorScreen, has_action_modifier,
-};
-use super::crud::{
-    clean_remote_path, construct_fallback_path, find_room_area, normalize_category,
-    remove_from_registry,
-};
+use super::super::{Screen, ScreenAction, has_action_modifier};
+use super::crud::{find_room_area, normalize_category, remove_from_registry};
 use super::*;
 use crate::components::{CommandAction, ContextMenu, ContextMenuAction};
 use oxide_core::format::preview;
@@ -306,6 +301,11 @@ impl EntitiesScreen {
     }
 
     pub(super) fn handle_key_inner(&mut self, key: KeyEvent) -> bool {
+        if self.rename_prompt.is_some() {
+            self.handle_rename_prompt_key(key);
+            return true;
+        }
+
         if self.search_focus {
             self.handle_search_key(key);
             return true;
@@ -488,6 +488,11 @@ impl EntitiesScreen {
 
     pub(super) fn handle_mouse_inner(&mut self, mouse: MouseEvent, area: Rect) {
         if area.width < 2 {
+            return;
+        }
+
+        if self.rename_prompt.is_some() {
+            self.handle_rename_prompt_mouse(mouse);
             return;
         }
 
@@ -736,6 +741,25 @@ impl EntitiesScreen {
                 {
                     detail.commit_edit();
                 }
+                self.sync_detail_changes();
+                let target = self
+                    .detail
+                    .as_ref()
+                    .map(|d| (d.category.clone(), d.template_id.clone()))
+                    .or_else(|| {
+                        self.tree
+                            .selected_data()
+                            .map(|d| (d.category.clone(), d.id.clone()))
+                    });
+                if let Some(target) = target
+                    && let Some((from, to)) =
+                        self.pending_area_rename(std::slice::from_ref(&target))?
+                {
+                    if let Some(call) = self.save_area_rename(&from, &to)? {
+                        self.pending_action = call;
+                    }
+                    return Ok(true);
+                }
                 let detail_open = self.detail.is_some();
                 if !detail_open {
                     let data = self
@@ -745,59 +769,23 @@ impl EntitiesScreen {
                     let cat = data.category.clone();
                     let id = data.id.clone();
                     let is_draft = self.draft_data.contains_key(&(cat.clone(), id.clone()));
-                    let mut inspector = EntityInspectorScreen::new(
-                        self.working_registry.clone(),
-                        cat.clone(),
-                        id.clone(),
-                        self.file_map.clone(),
-                        Some(self.content_path.clone()),
-                        is_draft,
-                    );
+                    let mut inspector = self.new_inspector(cat.clone(), id.clone(), is_draft);
                     if let Some(raw) = self.raw_content_override(&cat) {
                         inspector.set_raw_content(&raw);
                     }
                     if self.is_online() {
-                        let toml_str = inspector
-                            .serialize_registry_data()
-                            .map_err(|e| e.to_string())?;
-                        let area_id = if cat == "rooms" {
-                            find_room_area(&self.registry, &id)
-                                .or_else(|| find_room_area(&self.working_registry, &id))
-                                .unwrap_or("")
+                        let mut calls = self.remote_save_calls(&inspector, &cat, &id)?;
+                        self.pending_action = if calls.len() == 1 {
+                            calls.remove(0)
                         } else {
-                            ""
-                        };
-                        let lookup_key = if cat == "rooms" {
-                            format!("{area_id}:{id}")
-                        } else {
-                            id.clone()
-                        };
-                        let raw_path = if let Some(path) =
-                            self.file_map.get(&cat).and_then(|m| m.get(&lookup_key))
-                        {
-                            path.to_string_lossy().to_string()
-                        } else if let Ok(path) = inspector.resolve_save_path() {
-                            path.to_string_lossy().to_string()
-                        } else {
-                            construct_fallback_path(&cat, &id, area_id)
-                        };
-                        let rel_path = clean_remote_path(&raw_path, &self.content_path);
-                        self.pending_action = crate::screens::ScreenAction::RpcCall {
-                            method: "content.write".to_string(),
-                            params: serde_json::json!({
-                                "path": rel_path,
-                                "content": toml_str,
-                            }),
-                            description: format!(
-                                "save remote entity {}",
-                                crate::content::display_ref(&cat, &id)
-                            ),
+                            crate::screens::ScreenAction::RpcBatch(calls)
                         };
                         return Ok(true);
                     }
                     inspector.save_to_disk()?;
                     inspector.apply_changes(&mut self.working_registry);
                     inspector.apply_changes(&mut self.registry);
+                    self.finish_rename(&cat, &id);
                     self.remove_draft(&cat, &id);
                     let area_id = if cat == "rooms" {
                         find_room_area(&self.registry, &id)
@@ -828,7 +816,7 @@ impl EntitiesScreen {
                 // Take save data before mutating
                 let (is_draft, cat, old_id) = {
                     let d = self.detail.as_ref().ok_or("No entity selected")?;
-                    (d.is_draft, d.category.clone(), d.template_id.clone())
+                    (d.is_draft, d.category.clone(), d.original_id.clone())
                 };
 
                 if self.is_online() {
@@ -837,38 +825,6 @@ impl EntitiesScreen {
                         .serialize_registry_data()
                         .map_err(|e| e.to_string())?;
                     detail.validate_toml(&toml_str)?;
-                    let new_id = detail.get_internal_id().unwrap_or_else(|| old_id.clone());
-                    let area_id: String = if cat == "rooms" {
-                        find_room_area(&self.registry, &old_id)
-                            .or_else(|| find_room_area(&self.working_registry, &old_id))
-                            .unwrap_or("")
-                            .to_string()
-                    } else {
-                        String::new()
-                    };
-                    let old_lookup = if cat == "rooms" {
-                        format!("{area_id}:{old_id}")
-                    } else {
-                        old_id.clone()
-                    };
-                    let old_raw_path = if let Some(path) =
-                        self.file_map.get(&cat).and_then(|m| m.get(&old_lookup))
-                    {
-                        path.to_string_lossy().to_string()
-                    } else if let Ok(path) = detail.resolve_save_path() {
-                        path.to_string_lossy().to_string()
-                    } else {
-                        construct_fallback_path(&cat, &old_id, &area_id)
-                    };
-                    let old_rel_path = clean_remote_path(&old_raw_path, &self.content_path);
-                    let new_rel_path = if old_id != new_id {
-                        clean_remote_path(
-                            &construct_fallback_path(&cat, &new_id, &area_id),
-                            &self.content_path,
-                        )
-                    } else {
-                        old_rel_path.clone()
-                    };
 
                     // Keep working_registry updated for immediate UI feedback,
                     // but defer mutating pristine baseline (`self.registry`,
@@ -877,32 +833,13 @@ impl EntitiesScreen {
                     // `commit_saved_entity`.
                     detail.apply_changes(&mut self.working_registry);
 
-                    let write_call = crate::screens::ScreenAction::RpcCall {
-                        method: "content.write".to_string(),
-                        params: serde_json::json!({
-                            "path": new_rel_path,
-                            "content": toml_str,
-                        }),
-                        description: format!(
-                            "save remote entity {}",
-                            crate::content::display_ref(&cat, &new_id)
-                        ),
-                    };
-
-                    if old_id != new_id && !is_draft && old_rel_path != new_rel_path {
-                        let delete_call = crate::screens::ScreenAction::RpcCall {
-                            method: "content.delete".to_string(),
-                            params: serde_json::json!({ "path": old_rel_path, "confirm": true }),
-                            description: format!(
-                                "delete remote entity {}",
-                                crate::content::display_ref(&cat, &old_id)
-                            ),
-                        };
-                        self.pending_action =
-                            crate::screens::ScreenAction::RpcBatch(vec![write_call, delete_call]);
+                    let detail = self.detail.as_ref().ok_or("No entity selected")?;
+                    let mut calls = self.remote_save_calls(detail, &cat, &detail.template_id)?;
+                    self.pending_action = if calls.len() == 1 {
+                        calls.remove(0)
                     } else {
-                        self.pending_action = write_call;
-                    }
+                        crate::screens::ScreenAction::RpcBatch(calls)
+                    };
                     return Ok(true);
                 }
 
@@ -914,6 +851,7 @@ impl EntitiesScreen {
                 detail.apply_changes(&mut self.working_registry);
                 detail.apply_changes(&mut self.registry);
                 detail.dirty = false;
+                self.renames.remove(&(cat.clone(), new_id.clone()));
 
                 if old_id != new_id {
                     remove_from_registry(&mut self.working_registry, &cat, &old_id);
@@ -1126,57 +1064,21 @@ impl EntitiesScreen {
                     return Err("No unsaved entities".to_string());
                 }
 
+                let target_list: Vec<_> = targets.iter().cloned().collect();
+                let mut calls = Vec::new();
+                if let Some((from, to)) = self.pending_area_rename(&target_list)? {
+                    calls.extend(self.save_area_rename(&from, &to)?);
+                    targets.remove(&("areas".to_string(), to));
+                }
+
                 if self.is_online() {
-                    let mut calls = Vec::new();
                     for (cat, id) in &targets {
                         let is_draft = self.draft_data.contains_key(&(cat.clone(), id.clone()));
-                        let mut inspector = EntityInspectorScreen::new(
-                            self.working_registry.clone(),
-                            cat.clone(),
-                            id.clone(),
-                            self.file_map.clone(),
-                            Some(self.content_path.clone()),
-                            is_draft,
-                        );
+                        let mut inspector = self.new_inspector(cat.clone(), id.clone(), is_draft);
                         if let Some(raw) = self.raw_content_override(cat) {
                             inspector.set_raw_content(&raw);
                         }
-                        let toml_str = inspector
-                            .serialize_registry_data()
-                            .map_err(|e| e.to_string())?;
-                        let area_id = if cat == "rooms" {
-                            find_room_area(&self.working_registry, id)
-                                .or_else(|| find_room_area(&self.registry, id))
-                                .unwrap_or("")
-                        } else {
-                            ""
-                        };
-                        let lookup_key = if cat == "rooms" {
-                            format!("{area_id}:{id}")
-                        } else {
-                            id.clone()
-                        };
-                        let raw_path = if let Some(path) =
-                            self.file_map.get(cat).and_then(|m| m.get(&lookup_key))
-                        {
-                            path.to_string_lossy().to_string()
-                        } else if let Ok(path) = inspector.resolve_save_path() {
-                            path.to_string_lossy().to_string()
-                        } else {
-                            construct_fallback_path(cat, id, area_id)
-                        };
-                        let rel_path = clean_remote_path(&raw_path, &self.content_path);
-                        calls.push(crate::screens::ScreenAction::RpcCall {
-                            method: "content.write".to_string(),
-                            params: serde_json::json!({
-                                "path": rel_path,
-                                "content": toml_str,
-                            }),
-                            description: format!(
-                                "save remote entity {}",
-                                crate::content::display_ref(cat, id)
-                            ),
-                        });
+                        calls.extend(self.remote_save_calls(&inspector, cat, id)?);
                     }
                     self.pending_action = crate::screens::ScreenAction::RpcBatch(calls);
                     return Ok(true);
@@ -1185,14 +1087,7 @@ impl EntitiesScreen {
                 let mut errors = Vec::new();
                 for (cat, id) in &targets {
                     let is_draft = self.draft_data.contains_key(&(cat.clone(), id.clone()));
-                    let mut inspector = EntityInspectorScreen::new(
-                        self.working_registry.clone(),
-                        cat.clone(),
-                        id.clone(),
-                        self.file_map.clone(),
-                        Some(self.content_path.clone()),
-                        is_draft,
-                    );
+                    let mut inspector = self.new_inspector(cat.clone(), id.clone(), is_draft);
                     if let Some(raw) = self.raw_content_override(cat) {
                         inspector.set_raw_content(&raw);
                     }
@@ -1201,6 +1096,7 @@ impl EntitiesScreen {
                         Ok(()) => {
                             inspector.apply_changes(&mut self.working_registry);
                             inspector.apply_changes(&mut self.registry);
+                            self.finish_rename(cat, id);
                             if crate::screens::entity_inspector::is_raw_content_category(cat) {
                                 self.unsaved_raw_files.remove(cat);
                             }

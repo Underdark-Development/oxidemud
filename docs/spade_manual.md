@@ -62,6 +62,7 @@ Borderless Content Management System (CMS) editor for realm templates and shared
   - **Raw TOML Mode (`Ctrl+E`)**: Live-validated TOML editor with **soft word-wrapping enabled by default** (`Alt+Z` or click `Wrap: On/Off` in the footer to toggle horizontal scrolling), multi-line triple-quoted string highlighting, continuation gutter markers, and `Ctrl+Z` / `Ctrl+Y` undo/redo.
   - **Config & Text Assets**: `rules.toml`, `reserved_names.toml`, `socials.toml`, `weather.toml`, `motd.txt`, and `banner.txt` load from disk offline or from the server online and save directly.
   - **Automatic Drafts**: Unsaved new entities persist automatically in `~/.config/spade/drafts.json` across restarts.
+  - **Changing IDs**: Edit the `ID` field and save; the old file is removed. For an already-saved **area**, saving a new ID renames its folder (including sub-areas) and updates references in rooms, exits, portals, quests, skills, mobs and scripts. If anything depends on the area (rooms, sub-areas or references to it), you are warned as soon as you change the ID and can keep or cancel the rename. Such a rename must be saved on its own, so save or revert your other changes before renaming. An area nothing depends on renames without a warning. A sub-area keeps its parent (`vale.sewers` can become `vale.drains`). Online, the rename is staged on the server like any other edit. Characters saved inside a renamed area are not moved, a bare area ID in a script is not updated, and other renames do not update references to the old ID.
 
 ### Map View
 

@@ -100,8 +100,16 @@ impl EntityInspectorScreen {
         let old_id = self.original_id.clone();
         let new_id = self.get_internal_id().unwrap_or_else(|| old_id.clone());
 
-        let old_path = self.resolve_save_path_for_id(&old_id)?;
+        let mut old_path = self.resolve_save_path_for_id(&old_id)?;
         let new_path = self.resolve_save_path_for_id(&new_id)?;
+
+        // A renamed entity's file need not be named after its ID.
+        if old_id != new_id
+            && self.category != "areas"
+            && let Some(path) = self.mapped_path()
+        {
+            old_path = path;
+        }
 
         if !self.is_draft && old_path != new_path {
             if self.category == "areas" {
@@ -125,96 +133,16 @@ impl EntityInspectorScreen {
         if let Some(parent) = new_path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| format!("cannot create dirs: {e}"))?;
         }
-        std::fs::write(&new_path, &toml_str).map_err(|e| format!("write failed: {e}"))?;
+        let disk_toml = if self.category == "areas" {
+            oxide_core::area_rename::localize_area_id(&toml_str)
+        } else {
+            toml_str
+        };
+        std::fs::write(&new_path, &disk_toml).map_err(|e| format!("write failed: {e}"))?;
 
         // Update the inspector's local registry mapping if the ID changed
         if old_id != new_id {
-            match self.category.as_str() {
-                "items" => {
-                    if let Some(t) = self.registry.items.remove(&old_id) {
-                        self.registry.items.insert(new_id.clone(), t);
-                    }
-                }
-                "mobs" => {
-                    if let Some(t) = self.registry.mobs.remove(&old_id) {
-                        self.registry.mobs.insert(new_id.clone(), t);
-                    }
-                }
-                "races" => {
-                    if let Some(t) = self.registry.races.remove(&old_id) {
-                        self.registry.races.insert(new_id.clone(), t);
-                    }
-                }
-                "classes" => {
-                    if let Some(t) = self.registry.classes.remove(&old_id) {
-                        self.registry.classes.insert(new_id.clone(), t);
-                    }
-                }
-                "skills" => {
-                    if let Some(t) = self.registry.skills.remove(&old_id) {
-                        self.registry.skills.insert(new_id.clone(), t);
-                    }
-                }
-                "stances" => {
-                    if let Some(t) = self.registry.stances.remove(&old_id) {
-                        self.registry.stances.insert(new_id.clone(), t);
-                    }
-                }
-                "sets" => {
-                    if let Some(t) = self.registry.sets.remove(&old_id) {
-                        self.registry.sets.insert(new_id.clone(), t);
-                    }
-                }
-                "affixes" => {
-                    if let Some(t) = self.registry.affixes.remove(&old_id) {
-                        self.registry.affixes.insert(new_id.clone(), t);
-                    }
-                }
-                "passives" => {
-                    if let Some(t) = self.registry.passives.remove(&old_id) {
-                        self.registry.passives.insert(new_id.clone(), t);
-                    }
-                }
-                "areas" => {
-                    if let Some(t) = self.registry.areas.remove(&old_id) {
-                        self.registry.areas.insert(new_id.clone(), t);
-                    }
-                }
-                "rooms" => {
-                    for area in self.registry.areas.values_mut() {
-                        if let Some(room) = area.rooms.remove(&old_id) {
-                            area.rooms.insert(new_id.clone(), room);
-                            break;
-                        }
-                    }
-                }
-                "shops" => {
-                    if let Some(t) = self.registry.shops.remove(&old_id) {
-                        self.registry.shops.insert(new_id.clone(), t);
-                    }
-                }
-                "deities" => {
-                    if let Some(t) = self.registry.deities.remove(&old_id) {
-                        self.registry.deities.insert(new_id.clone(), t);
-                    }
-                }
-                "quests" => {
-                    if let Some(t) = self.registry.quests.remove(&old_id) {
-                        self.registry.quests.insert(new_id.clone(), t);
-                    }
-                }
-                "factions" => {
-                    if let Some(t) = self.registry.factions.remove(&old_id) {
-                        self.registry.factions.insert(new_id.clone(), t);
-                    }
-                }
-                "recipes" => {
-                    if let Some(t) = self.registry.recipes.remove(&old_id) {
-                        self.registry.recipes.insert(new_id.clone(), t);
-                    }
-                }
-                _ => {}
-            }
+            self.rekey_template(&old_id, &new_id);
             self.template_id = new_id.clone();
             self.original_id = new_id.clone();
             self.original_path = Some(new_path.clone());
@@ -260,6 +188,85 @@ impl EntityInspectorScreen {
             .insert(new_lookup, new_path);
         self.mark_clean();
 
+        Ok(())
+    }
+
+    /// Moves this entity's entry in the inspector registry to a new ID key.
+    fn rekey_template(&mut self, old_id: &str, new_id: &str) {
+        fn rekey<T>(map: &mut std::collections::HashMap<String, T>, old_id: &str, new_id: &str) {
+            if let Some(t) = map.remove(old_id) {
+                map.insert(new_id.to_string(), t);
+            }
+        }
+
+        let registry = &mut self.registry;
+        match self.category.as_str() {
+            "items" => rekey(&mut registry.items, old_id, new_id),
+            "mobs" => rekey(&mut registry.mobs, old_id, new_id),
+            "races" => rekey(&mut registry.races, old_id, new_id),
+            "classes" => rekey(&mut registry.classes, old_id, new_id),
+            "skills" => rekey(&mut registry.skills, old_id, new_id),
+            "stances" => rekey(&mut registry.stances, old_id, new_id),
+            "sets" => rekey(&mut registry.sets, old_id, new_id),
+            "affixes" => rekey(&mut registry.affixes, old_id, new_id),
+            "passives" => rekey(&mut registry.passives, old_id, new_id),
+            "areas" => {
+                rekey(&mut registry.areas, old_id, new_id);
+                if let Some(area) = registry.areas.get_mut(new_id) {
+                    for room in area.rooms.values_mut() {
+                        room.area = new_id.to_string();
+                    }
+                }
+            }
+            "rooms" => {
+                let area_id = self
+                    .area_id
+                    .clone()
+                    .filter(|aid| {
+                        registry
+                            .areas
+                            .get(aid)
+                            .is_some_and(|a| a.rooms.contains_key(old_id))
+                    })
+                    .or_else(|| {
+                        registry
+                            .areas
+                            .iter()
+                            .find(|(_, a)| a.rooms.contains_key(old_id))
+                            .map(|(aid, _)| aid.clone())
+                    });
+                if let Some(area) = area_id.and_then(|aid| registry.areas.get_mut(&aid)) {
+                    rekey(&mut area.rooms, old_id, new_id);
+                }
+            }
+            "shops" => rekey(&mut registry.shops, old_id, new_id),
+            "deities" => rekey(&mut registry.deities, old_id, new_id),
+            "quests" => rekey(&mut registry.quests, old_id, new_id),
+            "factions" => rekey(&mut registry.factions, old_id, new_id),
+            "recipes" => rekey(&mut registry.recipes, old_id, new_id),
+            _ => {}
+        }
+    }
+
+    /// Rejects a rename to a blank ID or one that would overwrite another entity.
+    fn check_new_id(&self, new_id: &str) -> Result<(), String> {
+        if new_id.trim().is_empty() {
+            return Err("ID cannot be empty".to_string());
+        }
+        if new_id == self.template_id {
+            return Ok(());
+        }
+        let taken = if self.category == "rooms" {
+            self.registry
+                .areas
+                .values()
+                .any(|a| a.rooms.contains_key(&self.template_id) && a.rooms.contains_key(new_id))
+        } else {
+            template_exists_in_registry(&self.registry, &self.category, new_id)
+        };
+        if taken {
+            return Err(format!("ID '{new_id}' already exists"));
+        }
         Ok(())
     }
 
@@ -372,6 +379,37 @@ pub(crate) fn snapshots_equal(current: &str, baseline: &str) -> bool {
 }
 
 impl EntityInspectorScreen {
+    fn room_area_id(&self) -> Option<&str> {
+        self.area_id
+            .as_deref()
+            .filter(|aid| self.registry.areas.contains_key(*aid))
+            .or_else(|| {
+                self.registry.areas.iter().find_map(|(aid, a)| {
+                    a.rooms.get(&self.template_id).map(|r| {
+                        if !r.area.is_empty() {
+                            r.area.as_str()
+                        } else {
+                            aid.as_str()
+                        }
+                    })
+                })
+            })
+    }
+
+    /// The file this entity was loaded from, which during a rename is still
+    /// recorded under its original ID.
+    fn mapped_path(&self) -> Option<std::path::PathBuf> {
+        let paths = self.file_map.get(&self.category)?;
+        let key = |id: &str| match self.room_area_id() {
+            Some(area) if self.category == "rooms" => format!("{area}:{id}"),
+            _ => id.to_string(),
+        };
+        paths
+            .get(&key(&self.template_id))
+            .or_else(|| paths.get(&key(&self.original_id)))
+            .cloned()
+    }
+
     pub(super) fn resolve_save_path_for_id(
         &self,
         target_id: &str,
@@ -391,39 +429,19 @@ impl EntityInspectorScreen {
                     )
                 });
         }
-        let lookup_key = if self.category == "rooms" {
-            let area_id = self
-                .area_id
-                .as_deref()
-                .filter(|aid| self.registry.areas.contains_key(*aid))
-                .or_else(|| {
-                    self.registry.areas.iter().find_map(|(aid, a)| {
-                        a.rooms.get(&self.template_id).map(|r| {
-                            if !r.area.is_empty() {
-                                r.area.as_str()
-                            } else {
-                                aid.as_str()
-                            }
-                        })
-                    })
-                })
-                .ok_or_else(|| format!("cannot find area for room {}", self.template_id))?;
-            format!("{}:{}", area_id, self.template_id)
-        } else {
-            self.template_id.clone()
-        };
+        // Fail early for a room whose area cannot be determined.
+        if self.category == "rooms" && self.room_area_id().is_none() {
+            return Err(format!("cannot find area for room {}", self.template_id));
+        }
 
-        if let Some(path) = self
-            .file_map
-            .get(&self.category)
-            .and_then(|m| m.get(&lookup_key))
-        {
+        if let Some(path) = self.mapped_path() {
             let mut new_path = path.clone();
             if self.category == "areas" {
                 if let Some(parent) = path.parent()
                     && let Some(grandparent) = parent.parent()
                 {
-                    return Ok(grandparent.join(target_id).join("area.toml"));
+                    let dir = target_id.rsplit('.').next().unwrap_or(target_id);
+                    return Ok(grandparent.join(dir).join("area.toml"));
                 }
             } else {
                 new_path.set_file_name(format!("{target_id}.toml"));
@@ -439,20 +457,7 @@ impl EntityInspectorScreen {
 
         if self.category == "rooms" {
             let area_id = self
-                .area_id
-                .as_deref()
-                .filter(|aid| self.registry.areas.contains_key(*aid))
-                .or_else(|| {
-                    self.registry.areas.iter().find_map(|(aid, a)| {
-                        a.rooms.get(&self.template_id).map(|r| {
-                            if !r.area.is_empty() {
-                                r.area.as_str()
-                            } else {
-                                aid.as_str()
-                            }
-                        })
-                    })
-                })
+                .room_area_id()
                 .ok_or_else(|| "cannot resolve area for draft room".to_string())?;
             Ok(area_dir_path(cp, area_id)
                 .join("rooms")
@@ -560,22 +565,8 @@ impl EntityInspectorScreen {
             return Ok(());
         }
         if self.category == "rooms" {
-            let (containing_area, room) = self
-                .registry
-                .areas
-                .iter()
-                .find_map(|(aid, a)| a.rooms.get(&self.template_id).map(|r| (aid.as_str(), r)))
-                .ok_or_else(|| format!("room '{}' not found in registry", self.template_id))?;
-            let area_id = if !room.area.is_empty() {
-                room.area.as_str()
-            } else {
-                containing_area
-            };
-            let room_key = format!("{}:{}", area_id, self.template_id);
             let path = self
-                .file_map
-                .get("rooms")
-                .and_then(|m| m.get(&room_key))
+                .mapped_path()
                 .ok_or_else(|| format!("room file for '{}' not found", self.template_id))?;
             if path.exists() {
                 let _ = std::fs::remove_file(path);
@@ -583,16 +574,12 @@ impl EntityInspectorScreen {
             return Ok(());
         }
 
-        let path = self
-            .file_map
-            .get(&self.category)
-            .and_then(|m| m.get(&self.template_id))
-            .ok_or_else(|| {
-                format!(
-                    "no file mapping for {}",
-                    crate::content::display_ref(&self.category, &self.template_id)
-                )
-            })?;
+        let path = self.mapped_path().ok_or_else(|| {
+            format!(
+                "no file mapping for {}",
+                crate::content::display_ref(&self.category, &self.template_id)
+            )
+        })?;
 
         if path.exists() {
             if self.category == "areas"
@@ -616,8 +603,9 @@ impl EntityInspectorScreen {
                 .and_then(|v| v.get("id").and_then(|s| s.as_str()).map(|s| s.to_string()));
             let effective_id = raw_id.unwrap_or_else(|| self.template_id.clone());
             if effective_id != self.template_id {
-                remove_from_registry(&mut self.registry, &self.category, &self.template_id);
-                remove_from_registry(registry, &self.category, &self.template_id);
+                let old_id = self.template_id.clone();
+                self.rekey_template(&old_id, &effective_id);
+                remove_from_registry(registry, &self.category, &old_id);
                 self.template_id = effective_id;
             }
             let _ = try_deserialize_and_update(
@@ -639,11 +627,10 @@ impl EntityInspectorScreen {
                     .map(|aid| format!("{aid}:{old_id}"))
                     .unwrap_or_else(|| old_id.clone());
                 remove_from_registry(registry, &self.category, &key);
-                remove_from_registry(&mut self.registry, &self.category, &key);
             } else {
                 remove_from_registry(registry, &self.category, &old_id);
-                remove_from_registry(&mut self.registry, &self.category, &old_id);
             }
+            self.rekey_template(&old_id, &new_id);
             self.template_id = new_id.clone();
         }
         if prev_orig_id != new_id && prev_orig_id != old_id {
@@ -787,6 +774,9 @@ impl EntityInspectorScreen {
     pub(super) fn update_registry(&mut self, field: &str, value: &str) -> Result<(), String> {
         if is_raw_content_category(&self.category) {
             return Ok(());
+        }
+        if field == "id" {
+            self.check_new_id(value)?;
         }
         let current_toml = self.serialize_registry_data().map_err(|e| e.to_string())?;
         let updated_toml = dynamic_form::apply_field_update(&current_toml, field, value)?;

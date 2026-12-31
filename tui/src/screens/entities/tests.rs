@@ -2020,3 +2020,154 @@ fn apply_remote_content_preserves_unsaved_raw_toml_buffer() {
     );
     assert!(detail.dirty);
 }
+
+fn rename_fixture(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "spade_rename_{tag}_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let files = [
+        (
+            "items/sword.toml",
+            "id = \"sword\"\nname = \"Sword\"\ndescription = \"\"\nitem_type = \"weapon\"\n",
+        ),
+        (
+            "areas/vale/area.toml",
+            "id = \"vale\"\nname = \"Vale\"\ndescription = \"\"\n",
+        ),
+        (
+            "areas/vale/areas/sewers/area.toml",
+            "id = \"sewers\"\nname = \"Sewers\"\ndescription = \"\"\n",
+        ),
+        (
+            "areas/vale/areas/sewers/rooms/den.toml",
+            "id = \"den\"\narea = \"vale.sewers\"\nname = \"Den\"\ndescription = \"\"\n",
+        ),
+    ];
+    for (rel, content) in files {
+        let path = dir.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, content).unwrap();
+    }
+    dir
+}
+
+fn rename_in_detail(screen: &mut EntitiesScreen, category: &str, from: &str, to: &str) {
+    screen.open_detail(category.to_string(), from.to_string());
+    let detail = screen.detail.as_mut().unwrap();
+    if category == "items" {
+        detail.registry.items.get_mut(from).unwrap().id = to.to_string();
+    } else {
+        detail.registry.areas.get_mut(from).unwrap().id = to.to_string();
+    }
+    detail.dirty = true;
+    screen.sync_detail_changes();
+}
+
+#[test]
+fn test_rename_survives_navigating_away_before_save() {
+    let dir = rename_fixture("item");
+    let mut screen = EntitiesScreen::new(dir.clone());
+    rename_in_detail(&mut screen, "items", "sword", "blade");
+    screen.open_detail("areas".to_string(), "vale".to_string());
+
+    screen
+        .handle_command_action(&CommandAction::SaveAllEntities)
+        .unwrap();
+
+    assert!(dir.join("items/blade.toml").is_file());
+    assert!(!dir.join("items/sword.toml").exists());
+    assert!(!screen.working_registry.items.contains_key("sword"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+fn press(screen: &mut EntitiesScreen, code: KeyCode) {
+    screen.handle_key(ratatui::crossterm::event::KeyEvent::new(
+        code,
+        KeyModifiers::NONE,
+    ));
+}
+
+#[test]
+fn test_cancelling_area_rename_restores_id() {
+    let dir = rename_fixture("cancel");
+    let mut screen = EntitiesScreen::new(dir.clone());
+    rename_in_detail(&mut screen, "areas", "vale", "glen");
+
+    press(&mut screen, KeyCode::Esc);
+
+    assert!(screen.rename_prompt.is_none());
+    assert!(screen.working_registry.areas.contains_key("vale"));
+    assert!(!screen.working_registry.areas.contains_key("glen"));
+    assert!(screen.renames.is_empty());
+    assert!(screen.unsaved.is_empty());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn test_area_without_dependents_renames_without_warning() {
+    let dir = rename_fixture("lonely");
+    std::fs::remove_dir_all(dir.join("areas/vale/areas")).unwrap();
+    let mut screen = EntitiesScreen::new(dir.clone());
+    screen.open_detail("items".to_string(), "sword".to_string());
+    let detail = screen.detail.as_mut().unwrap();
+    detail.registry.items.get_mut("sword").unwrap().name = "Blade".to_string();
+    detail.dirty = true;
+    rename_in_detail(&mut screen, "areas", "vale", "glen");
+    assert!(screen.rename_prompt.is_none());
+
+    screen
+        .handle_command_action(&CommandAction::SaveAllEntities)
+        .unwrap();
+
+    assert!(dir.join("areas/glen/area.toml").is_file());
+    assert!(!dir.join("areas/vale").exists());
+    let item = std::fs::read_to_string(dir.join("items/sword.toml")).unwrap();
+    assert!(item.contains("Blade"), "{item}");
+    assert!(screen.unsaved.is_empty());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn test_saving_renamed_area_rewrites_references() {
+    let dir = rename_fixture("area");
+    let mut screen = EntitiesScreen::new(dir.clone());
+    rename_in_detail(&mut screen, "areas", "vale", "glen");
+    assert!(screen.rename_prompt.is_some());
+    // Nothing is written until the warning is answered.
+    assert!(
+        screen
+            .handle_command_action(&CommandAction::SaveEntity)
+            .is_err()
+    );
+    assert!(dir.join("areas/vale").is_dir());
+    press(&mut screen, KeyCode::Right);
+    press(&mut screen, KeyCode::Enter);
+    assert!(screen.rename_prompt.is_none());
+
+    screen
+        .handle_command_action(&CommandAction::SaveEntity)
+        .unwrap();
+
+    assert!(!dir.join("areas/vale").exists());
+    assert!(screen.registry.areas.contains_key("glen.sewers"));
+    assert_eq!(
+        screen.registry.areas["glen.sewers"].rooms["den"].area,
+        "glen.sewers"
+    );
+    assert!(screen.unsaved.is_empty());
+
+    // Saving a sub-area keeps its local ID on disk and writes to the same folder.
+    screen.open_detail("areas".to_string(), "glen.sewers".to_string());
+    screen
+        .handle_command_action(&CommandAction::SaveEntity)
+        .unwrap();
+    let saved = std::fs::read_to_string(dir.join("areas/glen/areas/sewers/area.toml")).unwrap();
+    assert!(saved.contains("id = \"sewers\""), "{saved}");
+    assert!(!dir.join("areas/glen/areas/glen.sewers").exists());
+    let _ = std::fs::remove_dir_all(dir);
+}

@@ -1363,3 +1363,27 @@ fn test_multiselect_labels_no_matches_and_search_click_and_item_contextual_field
     room_insp.render(area, &mut buf, None);
     assert!(buf_text(&buf).contains("No matches"));
 }
+
+#[test]
+fn test_renaming_id_keeps_entity_editable() {
+    let mut insp = make_test_inspector(vec![make_room("square", "Square", "")], "square");
+    insp.category = "areas".to_string();
+    insp.template_id = "starting_vale".to_string();
+    insp.original_id = "starting_vale".to_string();
+    let mut target = insp.registry.clone();
+
+    assert!(insp.update_registry("id", "other_area").is_err());
+    assert!(insp.update_registry("id", "").is_err());
+
+    insp.update_registry("id", "new_vale").unwrap();
+    insp.apply_changes(&mut target);
+    insp.update_registry("name", "New Vale").unwrap();
+    insp.update_registry("no_weather", "true").unwrap();
+    insp.apply_changes(&mut target);
+
+    assert!(!target.areas.contains_key("starting_vale"));
+    let area = &target.areas["new_vale"];
+    assert_eq!(area.name, "New Vale");
+    assert!(area.no_weather);
+    assert_eq!(area.rooms["square"].area, "new_vale");
+}

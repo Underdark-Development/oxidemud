@@ -1042,6 +1042,10 @@ impl App {
                                 entities.commit_saved_entity(&cat, &id);
                             }
                             self.propagate_registry();
+                            if val.get("renamed_from").is_some() {
+                                // A rename rewrites files this client has not seen.
+                                self.refresh_remote_content();
+                            }
                             if self.pending_quit_after_saves && self.pending_save_rpcs == 0 {
                                 self.should_quit = true;
                             }
