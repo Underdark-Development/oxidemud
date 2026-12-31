@@ -105,6 +105,7 @@ struct ConnectionContext {
     db: Option<Arc<Mutex<oxide_data::Database>>>,
     templates: Option<Arc<TemplateRegistry>>,
     on_entity_spawned: Option<Arc<EntitySpawnedCb>>,
+    shutdown_rx: tokio::sync::watch::Receiver<bool>,
 }
 
 fn encode_connection_id(ip: std::net::IpAddr, index: u8) -> String {
@@ -180,8 +181,14 @@ pub fn spawn_hot_reload_processor(
                 Some(p) => p,
                 None => break,
             };
+            if crate::shutdown::is_world_wipe_shutdown() {
+                break;
+            }
             // Wait 100ms for more events to bundle/debounce
             tokio::time::sleep(Duration::from_millis(100)).await;
+            if crate::shutdown::is_world_wipe_shutdown() {
+                break;
+            }
             // Drain the channel
             let mut has_scripts_change = false;
             let mut has_templates_change = false;
@@ -404,7 +411,7 @@ impl Server {
         // Spawn the REST API server if enabled
         let api_config = crate::config::get().api.clone();
         let api_shutdown_rx = shutdown.clone();
-        tokio::spawn(async move {
+        let mut api_handle = tokio::spawn(async move {
             if api_config.enabled
                 && let Err(e) = crate::api::start_api_server(api_config, api_shutdown_rx).await
             {
@@ -509,7 +516,12 @@ impl Server {
                     tracing::info!("Shutdown signal received");
                     let final_msg = crate::shutdown::final_shutdown_message();
                     console_broadcast(final_msg).await;
-                    registry.lock().await.close_all_sessions("Server is shutting down.");
+                    let close_msg = if crate::shutdown::is_world_wipe_shutdown() {
+                        "Server is wiping the world."
+                    } else {
+                        "Server is shutting down."
+                    };
+                    registry.lock().await.close_all_sessions(close_msg);
                     break;
                 }
                 accept = listener.accept() => {
@@ -586,6 +598,7 @@ impl Server {
 
                     let templates = templates.clone();
                     let on_entity_spawned = self.on_entity_spawned.clone();
+                    let conn_shutdown_rx = shutdown.clone();
                     let ip_counts_task = Arc::clone(&ip_counts);
                     conn_tasks.spawn(async move {
                         let _client_permit = client_permit;
@@ -618,6 +631,7 @@ impl Server {
                                 db,
                                 templates,
                                 on_entity_spawned,
+                                shutdown_rx: conn_shutdown_rx,
                             },
                         )
                         .await;
@@ -628,48 +642,54 @@ impl Server {
 
         let drain_res = tokio::time::timeout(Duration::from_secs(5), async {
             let _ = game_loop_handle.await;
+            let _ = (&mut api_handle).await;
             while conn_tasks.join_next().await.is_some() {}
         })
         .await;
         if drain_res.is_err() {
             tracing::warn!("Timed out draining active connections/game loop on shutdown");
+            api_handle.abort();
             conn_tasks.abort_all();
         }
-        // Cleanly save and despawn any remaining linkdead combat entities on shutdown.
-        let linkdead_entities: Vec<Entity> = {
-            let w = world.lock().await;
+        if crate::shutdown::is_world_wipe_shutdown() {
+            tracing::info!("World wipe shutdown drain complete; skipping final world save");
+        } else {
+            // Cleanly save and despawn any remaining linkdead combat entities on shutdown.
+            let linkdead_entities: Vec<Entity> = {
+                let w = world.lock().await;
 
-            w.query::<(oxide_core::Entity, &oxide_core::Linkdead)>()
-                .iter()
-                .map(|(ent, _)| ent)
-                .collect()
-        };
-        if !linkdead_entities.is_empty() {
-            let mut w = world.lock().await;
-            let mut reg = registry.lock().await;
-            for ent in linkdead_entities {
-                despawn_saved_player_entity(
-                    &mut w,
-                    &mut reg,
-                    db.as_deref(),
-                    ent,
-                    "shutdown",
-                    " has disconnected.",
-                )
-                .await;
+                w.query::<(oxide_core::Entity, &oxide_core::Linkdead)>()
+                    .iter()
+                    .map(|(ent, _)| ent)
+                    .collect()
+            };
+            if !linkdead_entities.is_empty() {
+                let mut w = world.lock().await;
+                let mut reg = registry.lock().await;
+                for ent in linkdead_entities {
+                    despawn_saved_player_entity(
+                        &mut w,
+                        &mut reg,
+                        db.as_deref(),
+                        ent,
+                        "shutdown",
+                        " has disconnected.",
+                    )
+                    .await;
+                }
             }
-        }
-        if drain_res.is_ok() {
-            tracing::info!("All connections closed");
-        }
+            if drain_res.is_ok() {
+                tracing::info!("All connections closed");
+            }
 
-        if let Some(ref db) = db {
-            let mut w = world.lock().await;
-            let db_guard = db.lock().await;
-            crate::persistence::save_online_players(&mut w, &db_guard, true);
-            crate::persistence::save_world_time(&w, &db_guard);
-            crate::persistence::save_weather_states(&w, &db_guard);
-            tracing::info!("Online player state, world time, and weather states saved");
+            if let Some(ref db) = db {
+                let mut w = world.lock().await;
+                let db_guard = db.lock().await;
+                crate::persistence::save_online_players(&mut w, &db_guard, true);
+                crate::persistence::save_world_time(&w, &db_guard);
+                crate::persistence::save_weather_states(&w, &db_guard);
+                tracing::info!("Online player state, world time, and weather states saved");
+            }
         }
 
         shutdown_complete.notify_one();
@@ -723,6 +743,7 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
         db,
         templates,
         on_entity_spawned,
+        mut shutdown_rx,
     } = ctx;
     let peer_ip = stream.peer_addr().ok().map(|a| a.ip());
     let (reader_half, mut writer_half) = stream.into_split();
@@ -856,10 +877,19 @@ async fn handle_connection(conn_id: String, stream: tokio::net::TcpStream, ctx: 
         line.clear();
         let is_login_state = !login_flow.state().is_playing();
         let is_pre_auth = login_flow.state().is_pre_auth();
+        if is_pre_auth && *shutdown_rx.borrow() {
+            conn.disconnect();
+            break;
+        }
         let mut line_too_long: Option<bool> = None;
         let mut timed_out_in_login = false;
         let read_result = tokio::select! {
             biased;
+            _ = shutdown_rx.changed(), if is_pre_auth => {
+                tracing::info!("Connection ({conn_id}) closed during shutdown (pre-auth)");
+                conn.disconnect();
+                break;
+            }
             _ = kick_notify.notified() => {
                 tracing::info!("Connection ({conn_id}) kicked by administrator");
                 conn.disconnect();
@@ -1594,7 +1624,9 @@ pub(crate) async fn despawn_saved_player_entity(
         );
     }
 
-    if let Some(db) = db {
+    if !crate::shutdown::is_world_wipe_shutdown()
+        && let Some(db) = db
+    {
         let db_guard = db.lock().await;
         if let Err(e) = crate::persistence::save_player_progress(w, entity, &db_guard) {
             tracing::error!(

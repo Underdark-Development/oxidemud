@@ -295,6 +295,16 @@ Logs write to stdout, the live Spade broadcast stream, and rotating files in `<b
   - `online` (or `who`) — List connected players with entity ID, username, character, access level, and location.
   - `kick <username_or_character>` — Disconnect an active player.
   - `shutdown [now|<minutes>|cancel]` — Bare `shutdown` prompts `y/N` to stop immediately; `<minutes>` schedules an announced countdown; `cancel` aborts a pending schedule.
+  - `wipe world [--keep <categories>]` — Permanently deletes world content and characters while preserving accounts, API keys, and root configuration, printing step-by-step progress as it runs. Console-only (never available in-game, via REST, WebSocket RPC, or MCP).
+
+> [!CAUTION]
+> **Using `wipe world`:**
+>
+> - **Deleted:** All characters, persisted entities (rooms, items, inventories, equipment, nested containers, skills, quests), reports and replies, weather states, the world clock, `.staging/`, and every file inside the 17 content subdirectories (`affixes`, `areas`, `classes`, `deities`, `factions`, `items`, `mobs`, `passives`, `quests`, `races`, `recipes`, `scripts`, `sets`, `shops`, `skills`, `skill_groups`, `stances`) except those listed in `--keep`.
+> - **Preserved:** Registered accounts, API keys and scopes, `server.toml`, root files inside `content/` (`rules.toml`, `socials.toml`, `weather.toml`, `reserved_names.toml`, `motd.txt`, `banner.txt`, `README.md`), existing scheduled backups under `data/backups/`, and any categories passed via `--keep` (comma-separated, no spaces; e.g., `wipe world --keep races,classes,skills,skill_groups,items,scripts`).
+> - **No automatic backup & strict confirmation:** No pre-wipe backup is created. Unrecognized `--keep` values and unsafe symlinked content directories are rejected immediately before confirmation. If kept categories reference deleted templates or scripts (or preserved root/kept files have parse errors), warnings list the exact issues before prompting. You must type exact, case-sensitive `WIPE WORLD` to proceed; any other input cancels with no changes.
+> - **Shutdown-then-wipe:** After confirmation, connected players are disconnected without saving, the server drains cleanly, prints live `[1/4]`–`[4/4]` wipe progress (including per-directory results), and exits cleanly. Docker (`restart: unless-stopped`) and systemd (`Restart=always`) automatically boot back up into the fresh world; manual runs simply start `oxide-server` again.
+
 - **Account Management:**
   - `account list` — List registered accounts.
   - `account create <username> <password> [access_level]` — Create an account (password ≥ 8 chars; supports `play`, `build`, `imm`, `god`, `adm` aliases).

@@ -23,6 +23,26 @@ const TOMBSTONES_FILE: &str = "tombstones.json";
 static STAGING_LOCK: Mutex<()> = Mutex::new(());
 static STAGING_REVISION: AtomicU64 = AtomicU64::new(1);
 
+fn ensure_not_world_wipe() -> Result<(), RpcErrorBody> {
+    if crate::shutdown::is_world_wipe_shutdown() {
+        return Err(rpc_error(
+            ERR_INTERNAL,
+            "world wipe in progress; content mutations are disabled",
+            None,
+        ));
+    }
+    Ok(())
+}
+
+/// Acquire the global staging lock for the duration of `f`.
+///
+/// Used by the console `wipe world` runner after shutdown drain so content
+/// deletion is mutually exclusive with any in-flight blocking staging task.
+pub fn with_staging_lock<R>(f: impl FnOnce() -> R) -> R {
+    let _guard = STAGING_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    f()
+}
+
 pub(super) fn current_revision() -> u64 {
     STAGING_REVISION.load(Ordering::Relaxed)
 }
@@ -434,6 +454,7 @@ pub(super) fn stage_write_sync(
     reject_final_symlink(&committed_resolved, rel)?;
 
     let _guard = STAGING_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    ensure_not_world_wipe()?;
     let stage_root = staging_dir(content_dir);
     fs::create_dir_all(&stage_root).map_err(|e| {
         rpc_error(
@@ -477,6 +498,7 @@ pub(super) fn stage_delete_sync(content_dir: &FsPath, rel: &str) -> Result<Strin
     reject_final_symlink(&committed_resolved, rel)?;
 
     let _guard = STAGING_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    ensure_not_world_wipe()?;
     let stage_root = staging_dir(content_dir);
     let staged_resolved = resolve_content_path(&stage_root, &norm)?;
     reject_final_symlink(&staged_resolved, rel)?;
@@ -665,6 +687,7 @@ fn collect_deleted_refs(deleted: &[String]) -> DeletedTemplateRefs {
 
 pub(super) fn discard_staged_sync(content_dir: &FsPath) -> Result<serde_json::Value, RpcErrorBody> {
     let _guard = STAGING_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    ensure_not_world_wipe()?;
     let stage_root = staging_dir(content_dir);
     if stage_root.exists() {
         fs::remove_dir_all(&stage_root).map_err(|e| {
@@ -693,6 +716,7 @@ pub(super) async fn commit_staged_async(
     let dir_for_preflight = content_dir.to_path_buf();
     let (diff, deleted_refs) = tokio::task::spawn_blocking(move || {
         let _guard = STAGING_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        ensure_not_world_wipe()?;
         let diff = compute_diff_inner(&dir_for_preflight);
         if diff.is_empty() {
             return Ok::<_, RpcErrorBody>((diff, DeletedTemplateRefs::default()));
@@ -785,6 +809,7 @@ pub(super) async fn commit_staged_async(
     let expected_class = diff.classification;
     let (promoted_diff, new_registry, rev) = tokio::task::spawn_blocking(move || {
         let _guard = STAGING_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        ensure_not_world_wipe()?;
         let diff = compute_diff_inner(&dir_for_promote);
         if diff.added != expected_diff_added
             || diff.modified != expected_diff_modified
@@ -1028,6 +1053,9 @@ pub fn stage_delete_batch_public(content_dir: &FsPath, rels: &[String]) -> Resul
     }
 
     let _guard = STAGING_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if crate::shutdown::is_world_wipe_shutdown() {
+        return Err("world wipe in progress; content mutations are disabled".to_string());
+    }
     let stage_root = staging_dir(content_dir);
     let mut tombstones = load_tombstones(content_dir);
     let mut needs_validation = false;
@@ -1118,8 +1146,9 @@ mod tests {
         }
     }
 
-    #[test]
-    fn staged_write_and_delete_stay_isolated_from_committed_tree() {
+    #[tokio::test]
+    async fn staged_write_and_delete_stay_isolated_from_committed_tree() {
+        let _shutdown_guard = crate::shutdown::shutdown_test_lock().lock().await;
         let dir = temp_dir("isolated");
         stage_write_sync(
             &dir,
@@ -1163,6 +1192,7 @@ mod tests {
 
     #[tokio::test(flavor = "current_thread")]
     async fn hot_safe_commit_promotes_and_reconciles_live_world() {
+        let _shutdown_guard = crate::shutdown::shutdown_test_lock().lock().await;
         let _template_guard = crate::server::TEMPLATE_TEST_LOCK.lock().await;
         let dir = temp_dir("hotsafe_commit");
         stage_write_sync(
@@ -1222,6 +1252,7 @@ mod tests {
 
     #[tokio::test(flavor = "current_thread")]
     async fn structural_commit_requires_admin_and_marks_pending_restart() {
+        let _shutdown_guard = crate::shutdown::shutdown_test_lock().lock().await;
         let dir = temp_dir("structural_commit");
         stage_write_sync(
             &dir,
@@ -1249,5 +1280,33 @@ mod tests {
     #[test]
     fn rules_toml_is_classified_as_structural_restart_required() {
         assert!(is_structural_category("rules.toml"));
+    }
+
+    #[tokio::test]
+    async fn staging_mutations_are_rejected_during_world_wipe() {
+        struct WorldWipeResetGuard;
+        impl Drop for WorldWipeResetGuard {
+            fn drop(&mut self) {
+                crate::shutdown::set_world_wipe_for_test(false);
+            }
+        }
+
+        let _guard = crate::shutdown::shutdown_test_lock().lock().await;
+        let dir = temp_dir("world_wipe_guard");
+        crate::shutdown::set_world_wipe_for_test(true);
+        let _reset = WorldWipeResetGuard;
+
+        let write_err = stage_write_sync(
+            &dir,
+            "mobs/goblin.toml",
+            "id = \"goblin\"\nname = \"Goblin\"\ndescription = \"\"\n",
+        )
+        .unwrap_err();
+        assert!(write_err.message.contains("world wipe in progress"));
+
+        let discard_err = discard_staged_sync(&dir).unwrap_err();
+        assert!(discard_err.message.contains("world wipe in progress"));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

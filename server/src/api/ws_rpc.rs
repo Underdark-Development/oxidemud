@@ -42,6 +42,7 @@ pub(super) const MAX_PATH_LEN: usize = 512;
 pub(super) async fn ws_rpc_handler(
     ws: WebSocketUpgrade,
     Extension(user): Extension<AuthedUser>,
+    Extension(shutdown_ct): Extension<tokio_util::sync::CancellationToken>,
 ) -> Response {
     let max_msg_size = crate::config::get()
         .websocket
@@ -54,14 +55,18 @@ pub(super) async fn ws_rpc_handler(
                 "New JSON-RPC WebSocket session established (user: {})",
                 username
             );
-            dispatch_loop(socket, user).await;
+            dispatch_loop(socket, user, shutdown_ct).await;
             tracing::info!(user = %username, "JSON-RPC WebSocket session closed");
         })
 }
 
 const MAX_CONCURRENT_RPC_PER_CONN: usize = 16;
 
-async fn dispatch_loop(mut socket: WebSocket, user: AuthedUser) {
+async fn dispatch_loop(
+    mut socket: WebSocket,
+    user: AuthedUser,
+    shutdown_ct: tokio_util::sync::CancellationToken,
+) {
     let ping_secs = crate::config::websocket_ping_interval_secs().max(1);
     let period = std::time::Duration::from_secs(ping_secs);
     let mut ping_interval = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
@@ -72,6 +77,14 @@ async fn dispatch_loop(mut socket: WebSocket, user: AuthedUser) {
 
     loop {
         tokio::select! {
+            _ = shutdown_ct.cancelled() => {
+                let _ = tokio::time::timeout(
+                    std::time::Duration::from_millis(100),
+                    socket.send(AxumWsMessage::Close(None)),
+                )
+                .await;
+                break;
+            }
             Some(out) = resp_rx.recv() => {
                 if socket.send(AxumWsMessage::Text(out.into())).await.is_err() {
                     break;

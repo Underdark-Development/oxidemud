@@ -60,6 +60,11 @@ pub async fn run_console(mut shutdown_rx: watch::Receiver<bool>) {
             "online" | "who" => cmd_online().await,
             "kick" => cmd_kick(args).await,
             "shutdown" => cmd_shutdown(&mut reader, args).await,
+            "wipe" => {
+                if cmd_wipe(&mut reader, &mut shutdown_rx, args).await {
+                    break;
+                }
+            }
             _ => {
                 println!("Unknown command: {cmd}. Type 'help' for available commands.");
             }
@@ -140,6 +145,13 @@ static CONSOLE_COMMANDS: &[ConsoleCommand] = &[
         syntax: "shutdown [now|<minutes>|cancel]",
         description: "Gracefully stop the server.\n  now       Shut down immediately\n  <minutes> Schedule an announced countdown\n  cancel    Cancel a pending scheduled shutdown",
         example: "shutdown 30",
+    },
+    ConsoleCommand {
+        name: "wipe world",
+        topic: "General",
+        syntax: "wipe world [--keep <categories>]",
+        description: "Permanently wipe world content and characters while preserving accounts, API keys, and root config.\n  Options:\n    --keep <cat1,cat2,...>  Comma-separated content categories to preserve\n  Requires typing exact WIPE WORLD confirmation. Stops the server before wiping (no automatic backup).",
+        example: "wipe world --keep races,classes,skills,skill_groups,items,scripts",
     },
     ConsoleCommand {
         name: "account list",
@@ -389,6 +401,157 @@ async fn cmd_shutdown(reader: &mut BufReader<tokio::io::Stdin>, args: &str) {
             Err(_) => println!("Usage: shutdown [now|<minutes>|cancel]"),
         },
     }
+}
+
+async fn cmd_wipe(
+    reader: &mut BufReader<tokio::io::Stdin>,
+    shutdown_rx: &mut watch::Receiver<bool>,
+    args: &str,
+) -> bool {
+    use std::io::Write;
+
+    let plan = match crate::world_wipe::parse_wipe_world_args(args) {
+        Ok(p) => p,
+        Err(e) => {
+            println!("{e}");
+            return false;
+        }
+    };
+
+    let Some(content_path) = oxide_server::get_content_path() else {
+        println!("Content directory not available.");
+        return false;
+    };
+    let Some(db) = oxide_server::get_db() else {
+        println!("Database not available.");
+        return false;
+    };
+
+    let (db_counts, db_path) = {
+        let conn = db.lock().await;
+        let counts = match oxide_data::count_world_wipe_records(conn.conn()) {
+            Ok(c) => c,
+            Err(e) => {
+                println!("Database error while counting records: {e}");
+                return false;
+            }
+        };
+        let path = conn
+            .path()
+            .map(std::path::Path::to_path_buf)
+            .unwrap_or_else(|| std::path::PathBuf::from("data/mud.db"));
+        (counts, path)
+    };
+
+    let (online_players, linkdead_players) = if let Some(world_mutex) = oxide_server::get_world() {
+        let world = world_mutex.lock().await;
+        let mut active = 0usize;
+        let mut linkdead = 0usize;
+        for (_, ld) in world
+            .query::<(&Player, Option<&oxide_core::Linkdead>)>()
+            .iter()
+        {
+            if ld.is_some() {
+                linkdead += 1;
+            } else {
+                active += 1;
+            }
+        }
+        (active, linkdead)
+    } else {
+        (0, 0)
+    };
+
+    let content_path_clone = content_path.clone();
+    let keep_clone = plan.keep.clone();
+    let inspect_res = tokio::task::spawn_blocking(move || {
+        crate::world_wipe::validate_content_paths_for_wipe(&content_path_clone, &keep_clone)?;
+        Ok::<_, String>(crate::world_wipe::inspect_content_for_wipe(
+            &content_path_clone,
+            &keep_clone,
+        ))
+    })
+    .await;
+
+    let content_inspection = match inspect_res {
+        Ok(Ok(info)) => info,
+        Ok(Err(msg)) => {
+            println!("{msg}");
+            return false;
+        }
+        Err(e) => {
+            println!("Failed to inspect content directory: {e}");
+            return false;
+        }
+    };
+
+    if *shutdown_rx.borrow() {
+        println!("World wipe cancelled (server shutting down).");
+        return false;
+    }
+
+    let warning = crate::world_wipe::format_wipe_warning(
+        &content_path,
+        &db_path,
+        &plan.keep,
+        &content_inspection,
+        &db_counts,
+        online_players,
+        linkdead_players,
+    );
+    print!("{warning}> ");
+    let _ = std::io::stdout().flush();
+
+    let mut line = String::new();
+    let read_res = tokio::select! {
+        biased;
+        _ = shutdown_rx.changed() => {
+            println!("\nWorld wipe cancelled (server shutting down).");
+            return false;
+        }
+        res = reader.read_line(&mut line) => res,
+    };
+
+    match read_res {
+        Ok(0) | Err(_) => {
+            println!("World wipe cancelled. No changes were made.");
+            return false;
+        }
+        Ok(_) => {}
+    }
+
+    if !crate::world_wipe::is_valid_confirmation(&line) {
+        println!("World wipe cancelled. No changes were made.");
+        return false;
+    }
+
+    if *shutdown_rx.borrow() {
+        println!("World wipe cancelled (server shutting down).");
+        return false;
+    }
+
+    tracing::warn!(
+        target: "audit",
+        action = "world_wipe_confirmed",
+        keep = ?plan.keep,
+        characters = db_counts.characters,
+        entities = db_counts.entities,
+        files_to_delete = content_inspection.files_to_delete,
+        online_players,
+        linkdead_players,
+        "Console confirmed world wipe"
+    );
+
+    crate::world_wipe::set_pending_world_wipe(plan);
+    println!("[1/4] Disconnecting players and stopping server...");
+    let _ = std::io::stdout().flush();
+
+    if let Err(e) = oxide_server::request_world_wipe_shutdown() {
+        crate::world_wipe::clear_pending_world_wipe();
+        println!("Failed to initiate world wipe shutdown: {e}");
+        return false;
+    }
+    true
 }
 
 async fn confirm_destructive(reader: &mut BufReader<tokio::io::Stdin>, action: &str) -> bool {

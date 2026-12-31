@@ -261,13 +261,17 @@ pub fn spawn_game_loop(
                                 Instant::now(),
                             );
                         }
-                        if let Some(ref db) = db
-                            && let Ok(db_guard) = db.try_lock() {
-                                save_online_players(&mut w, &db_guard, false);
-                            }
+                        if !crate::shutdown::is_world_wipe_shutdown()
+                            && let Some(ref db) = db
+                            && let Ok(db_guard) = db.try_lock()
+                        {
+                            save_online_players(&mut w, &db_guard, false);
+                        }
                     }
 
-                    if last_log_prune.elapsed() >= Duration::from_secs(3600) {
+                    if last_log_prune.elapsed() >= Duration::from_secs(3600)
+                        && !crate::shutdown::is_world_wipe_shutdown()
+                    {
                         last_log_prune = Instant::now();
                         let retention = crate::config::get().logging.retention_days;
                         if let Some(log_dir) = crate::config::log_dir() {
@@ -280,7 +284,9 @@ pub fn spawn_game_loop(
                         }
                     }
 
-                    if last_backup.elapsed() >= Duration::from_secs(3600) {
+                    if last_backup.elapsed() >= Duration::from_secs(3600)
+                        && !crate::shutdown::is_world_wipe_shutdown()
+                    {
                         last_backup = Instant::now();
                         if let Some(ref db_mutex) = db {
                             let db_clone = db_mutex.clone();

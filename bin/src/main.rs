@@ -5,6 +5,7 @@ mod init;
 mod signals;
 mod templates;
 mod validate;
+mod world_wipe;
 
 use config::Config;
 use init::init_world;
@@ -275,6 +276,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     oxide_core::scripting::register_scripting_bridge(script_engine);
     oxide_core::scripting::register_message_bridge(Box::new(oxide_server::ServerMessageBridge));
 
+    let wipe_content_path = content_path.clone();
     let mut server = Server::new(config.bind_addr(), world)
         .with_database(db)
         .with_content_path(content_path)
@@ -323,6 +325,112 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     let _ = server.run(shutdown_rx).await;
+
+    if oxide_server::is_world_wipe_shutdown() {
+        use std::io::Write;
+
+        let plan = world_wipe::take_pending_world_wipe();
+        if let Err(msg) =
+            world_wipe::validate_content_paths_for_wipe(&wipe_content_path, &plan.keep)
+        {
+            tracing::error!(error = %msg, "World wipe aborted before database reset");
+            eprintln!("World wipe aborted before database reset: {msg}");
+            std::process::exit(1);
+        }
+        println!(
+            "[2/4] Server stopped. Wiping database tables (preserving accounts and API keys)..."
+        );
+        let _ = std::io::stdout().flush();
+
+        let Some(db) = oxide_server::get_db() else {
+            tracing::error!("World wipe failed: database handle not available");
+            eprintln!("World wipe failed: database handle not available.");
+            std::process::exit(1);
+        };
+        let db_res = {
+            let db_guard = db.lock().await;
+            oxide_data::execute_world_wipe_db(&db_guard)
+        };
+        let db_res = match db_res {
+            Ok(r) => {
+                println!(
+                    "      Database wiped: {} character(s), {} persisted entit(ies), {} report(s) ({} repl{}), {} weather state(s) deleted; {} account(s) and {} API key(s) preserved.",
+                    r.characters_deleted,
+                    r.entities_deleted,
+                    r.reports_deleted,
+                    r.report_replies_deleted,
+                    if r.report_replies_deleted == 1 {
+                        "y"
+                    } else {
+                        "ies"
+                    },
+                    r.weather_states_deleted,
+                    r.accounts_preserved,
+                    r.api_keys_preserved,
+                );
+                let _ = std::io::stdout().flush();
+                r
+            }
+            Err(e) => {
+                tracing::error!(error = %e, "World wipe failed during database reset");
+                eprintln!("World wipe failed during database reset: {e}");
+                std::process::exit(1);
+            }
+        };
+
+        println!(
+            "[3/4] Wiping content files under {}...",
+            wipe_content_path.display()
+        );
+        let _ = std::io::stdout().flush();
+
+        let content_res = match oxide_server::api::staging::with_staging_lock(|| {
+            world_wipe::execute_content_wipe_with_progress(&wipe_content_path, &plan.keep, |msg| {
+                println!("      {msg}");
+                let _ = std::io::stdout().flush();
+            })
+        }) {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::error!(error = %e, "World wipe failed during content cleanup");
+                eprintln!("World wipe failed during content cleanup: {e}");
+                std::process::exit(1);
+            }
+        };
+
+        tracing::warn!(
+            target: "audit",
+            action = "world_wipe_complete",
+            keep = ?plan.keep,
+            files_deleted = content_res.files_deleted,
+            dirs_deleted = content_res.dirs_deleted,
+            staging_removed = content_res.staging_removed,
+            characters_deleted = db_res.characters_deleted,
+            entities_deleted = db_res.entities_deleted,
+            accounts_preserved = db_res.accounts_preserved,
+            api_keys_preserved = db_res.api_keys_preserved,
+            "World wipe completed"
+        );
+
+        println!(
+            "[4/4] World wipe complete! Deleted {} content file(s) and {} character(s).",
+            content_res.files_deleted, db_res.characters_deleted
+        );
+        if !plan.keep.is_empty() {
+            let kept: Vec<&str> = plan.keep.iter().map(String::as_str).collect();
+            println!("      Kept categories: {}", kept.join(", "));
+        }
+        println!(
+            "      Preserved {} account(s), {} API key(s), server.toml, and root content config files.",
+            db_res.accounts_preserved, db_res.api_keys_preserved
+        );
+        println!(
+            "      Server is exiting. Restart oxide-server (or let Docker/systemd restart it) to boot into the fresh world."
+        );
+        let _ = std::io::stdout().flush();
+        std::process::exit(0);
+    }
+
     tracing::info!("Shutdown complete");
 
     // Exit explicitly to kill residual blocking threads (e.g. stdin reader in

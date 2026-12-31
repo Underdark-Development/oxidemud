@@ -316,7 +316,7 @@ pub(super) fn build_api_router(
             content_path,
             allowed_hosts,
             config.mcp.max_body_bytes,
-            mcp_ct,
+            mcp_ct.clone(),
         );
         let mcp_routes = Router::new()
             .route("/mcp", any(mcp::mcp_http_handler))
@@ -325,7 +325,8 @@ pub(super) fn build_api_router(
         app = app.merge(mcp_routes);
     }
 
-    app.layer(middleware::from_fn(auth_middleware))
+    app.layer(axum::Extension(mcp_ct))
+        .layer(middleware::from_fn(auth_middleware))
 }
 
 async fn auth_middleware(

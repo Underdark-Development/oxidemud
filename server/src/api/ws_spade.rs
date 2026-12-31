@@ -516,6 +516,7 @@ fn sample_world_telemetry(prev: &CachedWorldTelemetry) -> CachedWorldTelemetry {
 pub(super) async fn ws_spade_handler(
     ws: WebSocketUpgrade,
     Extension(user): Extension<AuthedUser>,
+    Extension(shutdown_ct): Extension<tokio_util::sync::CancellationToken>,
 ) -> Response {
     if let Err(err) = require_immortal(&user) {
         tracing::warn!(
@@ -533,6 +534,15 @@ pub(super) async fn ws_spade_handler(
                 user = %user.username,
                 "New Spade WebSocket session established"
             );
+
+            if shutdown_ct.is_cancelled() {
+                let _ = tokio::time::timeout(
+                    std::time::Duration::from_millis(100),
+                    socket.send(AxumWsMessage::Close(None)),
+                )
+                .await;
+                return;
+            }
 
             let (history, mut log_rx) = crate::subscribe_server_logs();
 
@@ -567,6 +577,14 @@ pub(super) async fn ws_spade_handler(
 
             loop {
                 tokio::select! {
+                    _ = shutdown_ct.cancelled() => {
+                        let _ = tokio::time::timeout(
+                            std::time::Duration::from_millis(100),
+                            socket.send(AxumWsMessage::Close(None)),
+                        )
+                        .await;
+                        break;
+                    }
                     recv_res = log_rx.recv() => {
                         match recv_res {
                             Ok(log_line) => {

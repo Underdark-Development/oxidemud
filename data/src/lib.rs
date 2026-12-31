@@ -2,12 +2,14 @@ mod integrity;
 mod password;
 mod queries;
 mod schema;
+mod world_wipe;
 
 pub use integrity::*;
 pub use password::*;
 pub use queries::*;
 pub use rusqlite::{Connection, Error as DbError};
 pub use schema::*;
+pub use world_wipe::*;
 
 use std::path::Path;
 

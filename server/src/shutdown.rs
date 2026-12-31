@@ -20,7 +20,7 @@ static SCHEDULED_STATE: OnceLock<Mutex<ScheduledState>> = OnceLock::new();
 /// Bumped on every schedule, cancel, and natural completion so in-flight
 /// countdown tasks can detect that they have been superseded.
 static SCHEDULE_EPOCH: AtomicU64 = AtomicU64::new(0);
-/// 0 = Shutdown, 1 = Restart
+/// 0 = Shutdown, 1 = Restart, 2 = WorldWipe
 static SHUTDOWN_KIND: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
 #[derive(Default)]
@@ -46,12 +46,22 @@ fn scheduled_state_lock() -> &'static Mutex<ScheduledState> {
     SCHEDULED_STATE.get_or_init(|| Mutex::new(ScheduledState::default()))
 }
 
-/// Returns the final message to broadcast when the server actually terminates.
-pub fn final_shutdown_message() -> &'static str {
-    match SHUTDOWN_KIND.load(Ordering::SeqCst) {
+fn final_shutdown_message_for_kind(kind: u8) -> &'static str {
+    match kind {
         1 => "Restarting now!",
+        2 => "World wipe in progress — disconnecting all players.",
         _ => "Shutting down now!",
     }
+}
+
+/// Returns the final message to broadcast when the server actually terminates.
+pub fn final_shutdown_message() -> &'static str {
+    final_shutdown_message_for_kind(SHUTDOWN_KIND.load(Ordering::SeqCst))
+}
+
+/// Returns whether the active shutdown was initiated by the console `wipe world` command.
+pub fn is_world_wipe_shutdown() -> bool {
+    SHUTDOWN_KIND.load(Ordering::SeqCst) == 2
 }
 
 /// Snapshot of the currently active shutdown/restart countdown, if any.
@@ -147,6 +157,37 @@ pub fn request_immediate_shutdown(reason: &str) -> Result<(), ShutdownControlErr
         .map_err(|_| ShutdownControlError::ReceiverClosed)
 }
 
+/// Initiate an immediate shutdown for a console-confirmed `wipe world` operation.
+///
+/// Validates the shutdown channel before mutating state, quietly aborts any
+/// pending scheduled shutdown/restart countdown without broadcasting a
+/// cancellation notice, marks the shutdown kind as `WorldWipe`, and signals
+/// the shutdown channel so the server drains without saving.
+pub fn request_world_wipe_shutdown() -> Result<(), ShutdownControlError> {
+    let sender = shutdown_sender()?;
+    let handle = match scheduled_state_lock().lock() {
+        Ok(mut guard) => {
+            guard.kind = None;
+            guard.deadline = None;
+            guard.reason = None;
+            guard.handle.take()
+        }
+        Err(_) => None,
+    };
+    if let Some(h) = handle {
+        h.abort();
+    }
+    SCHEDULE_EPOCH.fetch_add(1, Ordering::SeqCst);
+    SCHEDULED_SHUTDOWN_ACTIVE.store(false, Ordering::SeqCst);
+    SHUTDOWN_KIND.store(2, Ordering::SeqCst);
+    tracing::warn!(target: "audit", "Immediate shutdown requested for world wipe");
+    if sender.send(true).is_err() {
+        SHUTDOWN_KIND.store(0, Ordering::SeqCst);
+        return Err(ShutdownControlError::ReceiverClosed);
+    }
+    Ok(())
+}
+
 /// Validate a delay expressed in whole minutes against the configured cap.
 ///
 /// Zero is always valid and yields a zero duration (= shut down immediately).
@@ -211,6 +252,13 @@ pub fn schedule_restart_countdown() -> Result<(), ShutdownControlError> {
 ///
 /// Returns whether a countdown was actually cancelled. Players are notified.
 pub fn cancel_scheduled_shutdown(reason: &str) -> bool {
+    if is_world_wipe_shutdown() {
+        tracing::info!(
+            reason,
+            "Cancel ignored: world wipe shutdown is already in progress"
+        );
+        return false;
+    }
     let handle = match scheduled_state_lock().lock() {
         Ok(mut guard) => {
             let h = guard.handle.take();
@@ -271,7 +319,9 @@ pub fn scheduled_shutdown_pending() -> bool {
 fn clear_scheduled_state() {
     SCHEDULE_EPOCH.fetch_add(1, Ordering::SeqCst);
     SCHEDULED_SHUTDOWN_ACTIVE.store(false, Ordering::SeqCst);
-    SHUTDOWN_KIND.store(0, Ordering::SeqCst);
+    if !is_world_wipe_shutdown() {
+        SHUTDOWN_KIND.store(0, Ordering::SeqCst);
+    }
     if let Ok(mut guard) = scheduled_state_lock().lock() {
         guard.handle = None;
         guard.kind = None;
@@ -290,7 +340,7 @@ fn spawn_countdown_task(
     let mut guard = scheduled_state_lock()
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    if SCHEDULED_SHUTDOWN_ACTIVE.load(Ordering::SeqCst) {
+    if SCHEDULED_SHUTDOWN_ACTIVE.load(Ordering::SeqCst) || is_world_wipe_shutdown() {
         return Err(ShutdownControlError::AlreadyScheduled);
     }
 
@@ -439,6 +489,17 @@ fn human_duration(d: Duration) -> String {
 }
 
 #[cfg(test)]
+pub(crate) fn shutdown_test_lock() -> &'static tokio::sync::Mutex<()> {
+    static LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
+}
+
+#[cfg(test)]
+pub(crate) fn set_world_wipe_for_test(active: bool) {
+    SHUTDOWN_KIND.store(if active { 2 } else { 0 }, Ordering::SeqCst);
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -462,7 +523,7 @@ mod tests {
         assert_eq!(msgs[6], "Server will shut down in 10 seconds...");
         assert_eq!(msgs[7], "5...");
         assert_eq!(msgs[11], "1...");
-        assert_eq!(final_shutdown_message(), "Shutting down now!");
+        assert_eq!(final_shutdown_message_for_kind(0), "Shutting down now!");
     }
 
     #[test]
@@ -472,9 +533,7 @@ mod tests {
         assert_eq!(msgs[0], "Server will restart in 5 minutes...");
         assert_eq!(msgs[4], "Server will restart in 1 minute...");
         assert_eq!(msgs[11], "1...");
-        SHUTDOWN_KIND.store(1, Ordering::SeqCst);
-        assert_eq!(final_shutdown_message(), "Restarting now!");
-        SHUTDOWN_KIND.store(0, Ordering::SeqCst);
+        assert_eq!(final_shutdown_message_for_kind(1), "Restarting now!");
     }
 
     #[test]
@@ -553,11 +612,6 @@ mod tests {
         ));
     }
 
-    fn shutdown_test_lock() -> &'static tokio::sync::Mutex<()> {
-        static LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
-        LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
-    }
-
     #[tokio::test]
     async fn cancel_aborts_pending_shutdown_without_signalling() {
         let _guard = shutdown_test_lock().lock().await;
@@ -598,5 +652,86 @@ mod tests {
         assert_eq!(final_shutdown_message(), "Shutting down now!");
         assert!(cancel_scheduled_shutdown("test cleanup"));
         assert!(scheduled_shutdown_status().is_none());
+    }
+
+    #[test]
+    fn world_wipe_shutdown_message_matches_kind() {
+        assert_eq!(final_shutdown_message_for_kind(0), "Shutting down now!");
+        assert_eq!(final_shutdown_message_for_kind(1), "Restarting now!");
+        assert_eq!(
+            final_shutdown_message_for_kind(2),
+            "World wipe in progress — disconnecting all players."
+        );
+    }
+
+    #[tokio::test]
+    async fn world_wipe_shutdown_aborts_scheduled_countdown_and_sets_flag() {
+        let _guard = shutdown_test_lock().lock().await;
+        let (tx, mut rx) = watch::channel(false);
+        let _ = install_shutdown_sender(tx.clone());
+        let _ = cancel_scheduled_shutdown("test reset");
+        SHUTDOWN_KIND.store(0, Ordering::SeqCst);
+
+        // Only run the full channel assertion if our tx won the OnceLock.
+        let prev_kind = SHUTDOWN_KIND.load(Ordering::SeqCst);
+        assert_eq!(prev_kind, 0);
+
+        let _ = schedule_delayed_shutdown(Duration::from_secs(60), "maintenance");
+        assert!(scheduled_shutdown_pending());
+
+        let wipe_res = request_world_wipe_shutdown();
+        assert!(!scheduled_shutdown_pending());
+        match wipe_res {
+            Ok(()) => {
+                assert!(is_world_wipe_shutdown());
+                assert_eq!(
+                    final_shutdown_message(),
+                    "World wipe in progress — disconnecting all players."
+                );
+                // Check receiver if we owned the OnceLock sender.
+                if SHUTDOWN_TX
+                    .get()
+                    .is_some_and(|installed| installed.same_channel(&tx))
+                {
+                    assert!(rx.changed().await.is_ok());
+                    assert!(*rx.borrow());
+                }
+            }
+            // Another test in this binary may have installed the OnceLock sender and dropped its receiver.
+            Err(ShutdownControlError::ReceiverClosed) => {
+                assert!(!is_world_wipe_shutdown());
+            }
+            Err(e) => panic!("unexpected error from request_world_wipe_shutdown: {e}"),
+        }
+
+        // Restore global state for sibling tests.
+        SHUTDOWN_KIND.store(0, Ordering::SeqCst);
+        assert!(!is_world_wipe_shutdown());
+    }
+
+    #[tokio::test]
+    async fn world_wipe_shutdown_cannot_be_clobbered_by_clear_cancel_or_schedule() {
+        let _guard = shutdown_test_lock().lock().await;
+        let (tx, _rx) = watch::channel(false);
+        let _ = install_shutdown_sender(tx);
+        let _ = cancel_scheduled_shutdown("test reset");
+
+        set_world_wipe_for_test(true);
+        assert!(is_world_wipe_shutdown());
+
+        clear_scheduled_state();
+        assert!(is_world_wipe_shutdown());
+
+        assert!(!cancel_scheduled_shutdown("test"));
+        assert!(is_world_wipe_shutdown());
+
+        assert_eq!(
+            schedule_delayed_shutdown(Duration::from_secs(60), "test"),
+            Err(ShutdownControlError::AlreadyScheduled)
+        );
+        assert!(is_world_wipe_shutdown());
+
+        set_world_wipe_for_test(false);
+        assert!(!is_world_wipe_shutdown());
     }
 }
