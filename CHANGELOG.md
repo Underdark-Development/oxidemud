@@ -2,6 +2,33 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## 0.18.0 - 2026-12-31
+#### Features
+- (**account**) add shutdown login lockout, chargen trie matching, and racial appearance config - (ca064c3) - Kevin Lanni
+- (**combat**) fix cast interrupt, targeting, prompt bugs and add data-driven prayers and skill groups - (6c10dac) - Kevin Lanni
+- (**content**) add console-only wipe world command with --keep support - (2a6a3dc) - Kevin Lanni
+- (**gameplay**) add configurable progression, death recovery, and generic script hooks - (576769b) - Kevin Lanni
+- (**gameplay**) add ROM 2.4 skill groups and configurable rules.toml - (59a8261) - Kevin Lanni
+- (**mcp**) embed stateless Streamable HTTP /mcp endpoint in oxide-server - (36838ab) - Kevin Lanni
+- (**spade**) polish sidebar navigation, form layout, and overlay hover isolation - (623c99c) - Kevin Lanni
+- (**spade**) redesign entity editor CMS and add multi-faction mob support - (672d9c8) - Kevin Lanni
+#### Bug Fixes
+- (**gameplay**) resolve safe-room, economy, persistence, and command bugs - (179e0ad) - Kevin Lanni
+- (**mcp**) upgrade rmcp to 3.17.0 for server/discover handshake compatibility - (ac821cb) - Kevin Lanni
+- (**scripting**) add missing on_room_pulse hook dispatch for room scripts - (166f6f7) - Kevin Lanni
+- (**server**) harden API/staff RBAC, staging paths, backups, and rate limiting - (ebbfce6) - Kevin Lanni
+- (**server**) resolve preview deadlock, query_one bugs, crashers, and ghost gear loss - (3f3bae0) - Kevin Lanni
+- (**server**) avoid live host RAM sampling in argon2_semaphore under cfg(test) - (fff1087) - Kevin Lanni
+- (**spade**) fix shutdown delay validation, entity rename, room collision, and save reliability - (ff62362) - Kevin Lanni
+- (**spade**) normalize raw editor clean baseline to prevent false dirty state - (f9016d1) - Kevin Lanni
+#### Documentation
+- (**meta**) overhaul manuals for admins/builders, adopt realm terminology, and sync references - (50824e9) - Kevin Lanni
+#### Refactoring
+- (**cli**) move migrate-content from oxide-mcp to oxide-server - (dd622a4) - Kevin Lanni
+- (**mcp**) remove legacy --ws/--online stdio bridge and oxide-ws-rpc dependency - (ef34120) - Kevin Lanni
+
+- - -
+
 ## 0.17.0 - 2026-12-25
 #### Features
 - (**account**) overhaul character creation, add reserved names, audit logs, and log rotation - (540c523) - Kevin Lanni
