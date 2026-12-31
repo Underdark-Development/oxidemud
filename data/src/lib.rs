@@ -36,6 +36,36 @@ fn restrict_db_file_permissions(path: &Path) {
     }
 }
 
+#[cfg(unix)]
+fn restrict_dir_permissions(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    if let Ok(meta) = std::fs::metadata(path) {
+        let mut perms = meta.permissions();
+        if perms.mode() & 0o777 != 0o700 {
+            perms.set_mode(0o700);
+            if let Err(e) = std::fs::set_permissions(path, perms) {
+                tracing::warn!(
+                    path = %path.display(),
+                    error = %e,
+                    "Failed to restrict backup directory permissions to 0700"
+                );
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+fn restrict_db_file_and_sidecars(path: &Path) {
+    restrict_db_file_permissions(path);
+    let base = path.as_os_str();
+    let mut wal = base.to_os_string();
+    wal.push("-wal");
+    restrict_db_file_permissions(Path::new(&wal));
+    let mut shm = base.to_os_string();
+    shm.push("-shm");
+    restrict_db_file_permissions(Path::new(&shm));
+}
+
 impl Database {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, rusqlite::Error> {
         let conn = Connection::open(path.as_ref())?;
@@ -43,12 +73,14 @@ impl Database {
             "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;",
         )?;
         #[cfg(unix)]
-        restrict_db_file_permissions(path.as_ref());
+        restrict_db_file_and_sidecars(path.as_ref());
         let mut db = Database {
             conn,
             path: Some(path.as_ref().to_path_buf()),
         };
         db.run_migrations()?;
+        #[cfg(unix)]
+        restrict_db_file_and_sidecars(path.as_ref());
         Ok(db)
     }
 
@@ -732,36 +764,67 @@ impl Database {
     }
 
     pub fn run_backup(&self, backup_dir: impl AsRef<Path>) -> Result<(), rusqlite::Error> {
-        if let Err(e) = std::fs::create_dir_all(&backup_dir) {
+        Self::run_backup_with_conn(&self.conn, backup_dir.as_ref())
+    }
+
+    /// Run a WAL-safe online backup using a dedicated read-only connection so
+    /// the main database mutex does not need to be held during disk I/O.
+    pub fn run_backup_from_path(
+        source_path: &Path,
+        backup_dir: impl AsRef<Path>,
+    ) -> Result<(), rusqlite::Error> {
+        let flags =
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let src_conn = Connection::open_with_flags(source_path, flags)?;
+        src_conn.execute_batch("PRAGMA busy_timeout = 5000;")?;
+        Self::run_backup_with_conn(&src_conn, backup_dir.as_ref())
+    }
+
+    fn run_backup_with_conn(
+        src_conn: &Connection,
+        backup_dir: &Path,
+    ) -> Result<(), rusqlite::Error> {
+        if let Err(e) = std::fs::create_dir_all(backup_dir) {
             tracing::error!(
-                dir = %backup_dir.as_ref().display(),
+                dir = %backup_dir.display(),
                 error = %e,
                 "Failed to create backup directory"
             );
-            return Err(rusqlite::Error::InvalidPath(
-                backup_dir.as_ref().to_path_buf(),
-            ));
+            return Err(rusqlite::Error::InvalidPath(backup_dir.to_path_buf()));
         }
+        #[cfg(unix)]
+        restrict_dir_permissions(backup_dir);
 
         let now = chrono::Local::now();
         let filename = format!("backup_{}.db", now.format("%Y%m%d_%H%M%S"));
-        let backup_path = backup_dir.as_ref().join(filename);
+        let backup_path = backup_dir.join(filename);
 
         let mut dest_conn = Connection::open(&backup_path)?;
+        #[cfg(unix)]
+        restrict_db_file_and_sidecars(&backup_path);
 
-        let backup = rusqlite::backup::Backup::new(&self.conn, &mut dest_conn)?;
+        let backup = rusqlite::backup::Backup::new(src_conn, &mut dest_conn)?;
         backup.run_to_completion(5, std::time::Duration::from_millis(50), None)?;
+        drop(backup);
+        drop(dest_conn);
 
-        self.prune_backups(&backup_dir)?;
+        #[cfg(unix)]
+        restrict_db_file_and_sidecars(&backup_path);
+
+        Self::prune_backups_in_dir(backup_dir)?;
 
         Ok(())
     }
 
     pub fn prune_backups(&self, backup_dir: impl AsRef<Path>) -> Result<(), rusqlite::Error> {
+        Self::prune_backups_in_dir(backup_dir.as_ref())
+    }
+
+    fn prune_backups_in_dir(backup_dir: &Path) -> Result<(), rusqlite::Error> {
         use chrono::Datelike;
 
-        let entries = std::fs::read_dir(&backup_dir)
-            .map_err(|_| rusqlite::Error::InvalidPath(backup_dir.as_ref().to_path_buf()))?;
+        let entries = std::fs::read_dir(backup_dir)
+            .map_err(|_| rusqlite::Error::InvalidPath(backup_dir.to_path_buf()))?;
 
         struct BackupFile {
             path: std::path::PathBuf,
@@ -1072,5 +1135,36 @@ mod tests {
 
         // Clean up
         std::fs::remove_dir_all(&temp_dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_run_backup_from_path_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!("oxide_backup_perm_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("game.db");
+        let backup_dir = dir.join("backups");
+
+        let db = Database::open(&db_path).unwrap();
+        assert_eq!(db.path(), Some(db_path.as_path()));
+        Database::run_backup_from_path(&db_path, &backup_dir).unwrap();
+
+        let dir_mode = std::fs::metadata(&backup_dir).unwrap().permissions().mode() & 0o777;
+        assert_eq!(dir_mode, 0o700);
+
+        let mut found = 0;
+        for entry in std::fs::read_dir(&backup_dir).unwrap().flatten() {
+            let p = entry.path();
+            if p.extension().and_then(|e| e.to_str()) == Some("db") {
+                let file_mode = std::fs::metadata(&p).unwrap().permissions().mode() & 0o777;
+                assert_eq!(file_mode, 0o600);
+                found += 1;
+            }
+        }
+        assert_eq!(found, 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -1006,3 +1006,56 @@ async fn mcp_http_stateless_tools_rbac_and_host_validation() {
         let _ = fs::remove_dir_all(&content_dir);
     }
 }
+
+#[test]
+fn resolve_client_ip_respects_trusted_proxies() {
+    use std::net::IpAddr;
+    let proxy: IpAddr = "172.18.0.5".parse().unwrap();
+    let direct: IpAddr = "198.51.100.10".parse().unwrap();
+    let trusted = vec!["127.0.0.1".to_string(), "172.18.0.0/16".to_string()];
+
+    let mut headers = axum::http::HeaderMap::new();
+    headers.insert(
+        "x-forwarded-for",
+        "203.0.113.1, 198.51.100.7".parse().unwrap(),
+    );
+    // Untrusted peer cannot spoof forwarded headers.
+    assert_eq!(
+        resolve_client_ip(Some(direct), &headers, &trusted),
+        Some(direct)
+    );
+    // Trusted proxy picks rightmost untrusted hop (resisting spoofed leftmost IP).
+    assert_eq!(
+        resolve_client_ip(Some(proxy), &headers, &trusted),
+        Some("198.51.100.7".parse().unwrap())
+    );
+    // Trusted proxy honors CF-Connecting-IP when present.
+    headers.insert("cf-connecting-ip", "203.0.113.99".parse().unwrap());
+    assert_eq!(
+        resolve_client_ip(Some(proxy), &headers, &trusted),
+        Some("203.0.113.99".parse().unwrap())
+    );
+    // IPv6 CIDR matching works.
+    let v6_trusted = vec!["fd00:abcd::/32".to_string()];
+    assert!(is_trusted_proxy(
+        "fd00:abcd::42".parse().unwrap(),
+        &v6_trusted
+    ));
+    assert!(!is_trusted_proxy(
+        "2001:db8::1".parse().unwrap(),
+        &v6_trusted
+    ));
+}
+
+#[test]
+fn resolve_content_path_and_staging_reject_non_canonical_and_dotfiles() {
+    let content_dir = test_content_dir("non_canon");
+    assert!(resolve_content_path(&content_dir, "./items/foo.toml").is_err());
+    assert!(resolve_content_path(&content_dir, "items//foo.toml").is_err());
+    assert!(resolve_content_path(&content_dir, "items/foo.toml/").is_err());
+    assert!(write_content_sync(&content_dir, ".env", "SECRET=1").is_err());
+    assert!(write_content_sync(&content_dir, "items/.hidden.toml", "id = \"x\"").is_err());
+    assert!(write_content_sync(&content_dir, "items/readme.md", "hello").is_err());
+    assert!(write_content_sync(&content_dir, "Races/elf.toml", "id = \"elf\"").is_err());
+    let _ = fs::remove_dir_all(&content_dir);
+}

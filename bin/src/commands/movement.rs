@@ -441,7 +441,11 @@ pub fn cmd_look(
         q.iter()
             .filter(|(_, (pos, _))| pos.room == room)
             .map(|(raw, _)| raw)
-            .filter(|&e| e != entity)
+            .filter(|&e| {
+                e != entity
+                    && !world.has::<core::Switched>(e)
+                    && super::common::can_observer_see_entity(world, entity, observer_access, e)
+            })
             .collect()
     };
 
@@ -450,7 +454,11 @@ pub fn cmd_look(
         q.iter()
             .filter(|(_, (pos, _, _))| pos.room == room)
             .map(|(raw, _)| raw)
-            .filter(|&e| e != entity)
+            .filter(|&e| {
+                e != entity
+                    && !world.has::<core::Switched>(e)
+                    && super::common::can_observer_see_entity(world, entity, observer_access, e)
+            })
             .collect()
     };
 
@@ -574,6 +582,9 @@ fn find_target_in_room(
         }
         let e = raw;
         if e == player_entity {
+            continue;
+        }
+        if !super::common::can_observer_see_entity(world, player_entity, observer_access, e) {
             continue;
         }
         if let Some(name) = get_entity_name(world, e) {
@@ -2481,9 +2492,10 @@ pub fn cmd_recall(
         if let Some(new_rank) =
             core::try_improve_skill_on_use(world, entity, core::builtin_recall_skill(), succeeded)
         {
-            conn.send_line(&format!(
-                "{{cyan}}You have become better at Recall! ({new_rank}%){{/}}"
-            ));
+            super::common::send_to_conn(
+                conn,
+                &format!("{{cyan}}You have become better at Recall! ({new_rank}%){{/}}"),
+            );
         }
         if !succeeded {
             if let Ok(mut q_stam) = world.query_one::<&mut core::Stamina>(entity)

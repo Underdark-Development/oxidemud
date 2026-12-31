@@ -340,6 +340,33 @@ fn find_player_entity(world: &oxide_core::World, player_name: &str) -> Option<ox
     None
 }
 
+fn check_staff_target(
+    world: &oxide_core::World,
+    user: &AuthedUser,
+    target: oxide_core::Entity,
+    target_label: &str,
+) -> Result<(), (StatusCode, String)> {
+    let caller_access = access_level_from_str(&user.access_level);
+    match oxide_core::check_targetable(
+        world,
+        None,
+        caller_access,
+        false,
+        target,
+        oxide_core::TargetAction::StaffAction,
+    ) {
+        Ok(()) => Ok(()),
+        Err(oxide_core::TargetDenyReason::NotVisible) => Err((
+            StatusCode::NOT_FOUND,
+            format!("Target '{target_label}' not found"),
+        )),
+        Err(oxide_core::TargetDenyReason::ImmortalProtected) | Err(_) => Err((
+            StatusCode::FORBIDDEN,
+            "Target outranks your access level".to_string(),
+        )),
+    }
+}
+
 pub(super) async fn imm_put_item_core(
     params: PutItemParams,
     user: &AuthedUser,
@@ -372,6 +399,7 @@ pub(super) async fn imm_put_item_core(
         StatusCode::NOT_FOUND,
         format!("Player '{}' not found", params.player_name),
     ))?;
+    check_staff_target(&world, user, player_entity, &params.player_name)?;
 
     let has_inventory = world
         .query_one::<&oxide_core::Inventory>(player_entity)
@@ -474,6 +502,7 @@ pub(super) async fn imm_teleport_core(
         StatusCode::NOT_FOUND,
         format!("Player '{}' not found", params.player_name),
     ))?;
+    check_staff_target(&world, user, player_entity, &params.player_name)?;
 
     // Find room entity
     let target_room = templates
@@ -590,6 +619,7 @@ pub(super) async fn imm_force_command_core(
         StatusCode::NOT_FOUND,
         format!("Player '{}' not found", params.player_name),
     ))?;
+    check_staff_target(&world, user, player_entity, &params.player_name)?;
     drop(world);
 
     execute_forced_command(player_entity, &params.command)
@@ -654,6 +684,7 @@ pub(super) async fn imm_kick_core(
         StatusCode::NOT_FOUND,
         format!("Player '{}' not found", params.player_name),
     ))?;
+    check_staff_target(&world, user, player_entity, &params.player_name)?;
 
     let tx = reg.sender(player_entity).ok_or((
         StatusCode::NOT_FOUND,
@@ -707,6 +738,7 @@ pub(super) async fn imm_set_stat_core(
         StatusCode::NOT_FOUND,
         format!("Player '{}' not found", params.player_name),
     ))?;
+    check_staff_target(&world, user, entity, &params.player_name)?;
 
     let mut updated = Vec::new();
 
@@ -986,6 +1018,7 @@ pub(super) async fn imm_advance_core(
         StatusCode::NOT_FOUND,
         format!("Player '{}' not found", params.player_name),
     ))?;
+    check_staff_target(&world, user, entity, &params.player_name)?;
 
     let old_level = world
         .query_one::<&oxide_core::Level>(entity)
@@ -1099,6 +1132,7 @@ pub(super) async fn imm_advance(
 
 pub(super) async fn imm_stat_core(
     params: StatParams,
+    user: &AuthedUser,
 ) -> Result<serde_json::Value, (StatusCode, String)> {
     let world_lock = crate::get_world().ok_or((
         StatusCode::INTERNAL_SERVER_ERROR,
@@ -1120,6 +1154,7 @@ pub(super) async fn imm_stat_core(
         StatusCode::NOT_FOUND,
         format!("Target '{}' not found", params.target_name),
     ))?;
+    check_staff_target(&world, user, entity, &params.target_name)?;
 
     let name = world
         .query_one::<&oxide_core::Name>(entity)
@@ -1176,9 +1211,10 @@ pub(super) async fn imm_stat_core(
 }
 
 pub(super) async fn imm_stat(
+    Extension(user): Extension<AuthedUser>,
     Json(params): Json<StatParams>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    Ok(Json(imm_stat_core(params).await?))
+    Ok(Json(imm_stat_core(params, &user).await?))
 }
 
 pub(super) async fn imm_heal_core(
@@ -1205,6 +1241,7 @@ pub(super) async fn imm_heal_core(
         StatusCode::NOT_FOUND,
         format!("Target '{}' not found", params.target_name),
     ))?;
+    check_staff_target(&world, user, entity, &params.target_name)?;
 
     if let Ok(mut q) = world.query_one::<&mut oxide_core::Health>(entity)
         && let Some(h) = q.get()
@@ -1267,6 +1304,7 @@ pub(super) async fn imm_damage_core(
         StatusCode::NOT_FOUND,
         format!("Target '{}' not found", params.target_name),
     ))?;
+    check_staff_target(&world, user, entity, &params.target_name)?;
 
     if params.amount <= 0 {
         return Err((
@@ -1337,6 +1375,7 @@ pub(super) async fn imm_kill_core(
         StatusCode::NOT_FOUND,
         format!("Target '{}' not found", params.target_name),
     ))?;
+    check_staff_target(&world, user, entity, &params.target_name)?;
 
     let switched_orig = world
         .query_one::<&oxide_core::Switched>(entity)
@@ -1365,6 +1404,23 @@ pub(super) async fn imm_kill_core(
         let _ = world.insert(orig, (oxide_core::Dirty,));
     }
     let _ = world.insert(entity, (oxide_core::Dirty,));
+    let rebinds = oxide_core::systems::combat::drain_switched_death_rebinds();
+    drop(world);
+    if !rebinds.is_empty()
+        && let Some(registry_lock) = crate::get_registry()
+    {
+        let mut reg = registry_lock.lock().await;
+        for (dead_mob, orig) in rebinds {
+            if let Some(tx) = reg.sender(dead_mob) {
+                let _ = tx.send(
+                    b"The creature you were possessing has been slain! You snap back to your own body.\r\n"
+                        .to_vec(),
+                );
+            }
+            reg.transfer_entity(dead_mob, orig);
+            reg.record_rebind(dead_mob, orig);
+        }
+    }
 
     tracing::warn!(
         target: "audit",
@@ -1410,6 +1466,7 @@ pub(super) async fn imm_revive_core(
         StatusCode::NOT_FOUND,
         format!("Target '{}' not found", params.target_name),
     ))?;
+    check_staff_target(&world, user, entity, &params.target_name)?;
 
     if let Ok(mut q) = world.query_one::<&mut oxide_core::Health>(entity)
         && let Some(h) = q.get()
@@ -1463,6 +1520,7 @@ pub(super) async fn imm_set_alignment_core(
         StatusCode::NOT_FOUND,
         format!("Player '{}' not found", params.player_name),
     ))?;
+    check_staff_target(&world, user, entity, &params.player_name)?;
 
     if !oxide_core::Alignment::is_valid(&params.alignment) {
         return Err((
@@ -1525,6 +1583,7 @@ pub(super) async fn imm_set_faction_core(
         StatusCode::NOT_FOUND,
         format!("Player '{}' not found", params.player_name),
     ))?;
+    check_staff_target(&world, user, entity, &params.player_name)?;
 
     let mut updated_existing = false;
     {

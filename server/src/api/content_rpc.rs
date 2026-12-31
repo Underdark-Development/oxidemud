@@ -212,6 +212,18 @@ pub(super) fn resolve_content_path(
             None,
         ));
     }
+    if rel.contains("//") || rel.ends_with('/') || rel.ends_with('\\') {
+        tracing::warn!(
+            target: "security",
+            path = %rel,
+            "Blocked invalid or non-canonical content path"
+        );
+        return Err(rpc_error(
+            ERR_INVALID_PARAMS,
+            "path must not contain empty segments or trailing slashes",
+            None,
+        ));
+    }
     let p = FsPath::new(rel);
     if p.is_absolute() {
         tracing::warn!(
@@ -225,9 +237,15 @@ pub(super) fn resolve_content_path(
             None,
         ));
     }
-    if p.components()
-        .any(|c| matches!(c, std::path::Component::ParentDir))
-    {
+    if p.components().any(|c| {
+        matches!(
+            c,
+            std::path::Component::ParentDir
+                | std::path::Component::CurDir
+                | std::path::Component::RootDir
+                | std::path::Component::Prefix(_)
+        )
+    }) {
         tracing::warn!(
             target: "security",
             path = %rel,

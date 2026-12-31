@@ -601,7 +601,7 @@ pub fn cmd_weather(
         if descriptions.is_empty() {
             conn.send_line("The sky is clear and pleasant.");
         } else {
-            conn.send_line(&descriptions.join(" "));
+            super::common::send_to_conn(conn, &descriptions.join(" "));
         }
         return;
     }

@@ -86,7 +86,14 @@ async fn dispatch_loop(
                 break;
             }
             Some(out) = resp_rx.recv() => {
-                if socket.send(AxumWsMessage::Text(out.into())).await.is_err() {
+                if !matches!(
+                    tokio::time::timeout(
+                        std::time::Duration::from_secs(10),
+                        socket.send(AxumWsMessage::Text(out.into())),
+                    )
+                    .await,
+                    Ok(Ok(()))
+                ) {
                     break;
                 }
             }
@@ -110,9 +117,17 @@ async fn dispatch_loop(
                                         ),
                                     );
                                     if let Ok(out) = serde_json::to_string(&busy)
-                                        && socket.send(AxumWsMessage::Text(out.into())).await.is_err() {
-                                            break;
-                                        }
+                                        && !matches!(
+                                            tokio::time::timeout(
+                                                std::time::Duration::from_secs(10),
+                                                socket.send(AxumWsMessage::Text(out.into())),
+                                            )
+                                            .await,
+                                            Ok(Ok(()))
+                                        )
+                                    {
+                                        break;
+                                    }
                                     continue;
                                 };
                                 let tx = resp_tx.clone();
@@ -132,9 +147,17 @@ async fn dispatch_loop(
                                 );
                                 let response = build_parse_error_response();
                                 if let Ok(out) = serde_json::to_string(&response)
-                                    && socket.send(AxumWsMessage::Text(out.into())).await.is_err() {
-                                        break;
-                                    }
+                                    && !matches!(
+                                        tokio::time::timeout(
+                                            std::time::Duration::from_secs(10),
+                                            socket.send(AxumWsMessage::Text(out.into())),
+                                        )
+                                        .await,
+                                        Ok(Ok(()))
+                                    )
+                                {
+                                    break;
+                                }
                             }
                         }
                     }
@@ -143,7 +166,14 @@ async fn dispatch_loop(
                 }
             }
             _ = ping_interval.tick() => {
-                if socket.send(AxumWsMessage::Ping(Vec::new().into())).await.is_err() {
+                if !matches!(
+                    tokio::time::timeout(
+                        std::time::Duration::from_secs(10),
+                        socket.send(AxumWsMessage::Ping(Vec::new().into())),
+                    )
+                    .await,
+                    Ok(Ok(()))
+                ) {
                     break;
                 }
             }
@@ -436,14 +466,7 @@ async fn imm_dispatch(
     dispatch!("load_item", LoadItemParams, imm_load_item_core);
     dispatch!("gecho", GechoParams, imm_gecho_core);
     dispatch!("advance", AdvanceParams, imm_advance_core);
-    if op == "stat" {
-        let p: StatParams =
-            serde_json::from_value(params.clone().unwrap_or(serde_json::Value::Null))
-                .map_err(|e| rpc_error(ERR_INVALID_PARAMS, format!("invalid params: {e}"), None))?;
-        return imm_stat_core(p)
-            .await
-            .map_err(|(sc, m)| rpc_status_error(sc, m));
-    }
+    dispatch!("stat", StatParams, imm_stat_core);
     dispatch!("heal", HealParams, imm_heal_core);
     dispatch!("damage", DamageParams, imm_damage_core);
     dispatch!("kill", KillParams, imm_kill_core);

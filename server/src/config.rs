@@ -209,6 +209,11 @@ pub struct ApiConfig {
     pub enabled: bool,
     #[serde(default = "default_api_bind_addr")]
     pub bind_addr: String,
+    /// Trusted reverse-proxy peer IPs or CIDRs (e.g. `["127.0.0.1", "172.18.0.0/16"]`).
+    /// Only when the TCP peer matches one of these entries will `CF-Connecting-IP` or
+    /// `X-Forwarded-For` be trusted for per-client API rate limiting.
+    #[serde(default)]
+    pub trusted_proxies: Vec<String>,
     #[serde(default)]
     pub tls: TlsConfig,
     #[serde(default)]
@@ -220,6 +225,7 @@ impl Default for ApiConfig {
         Self {
             enabled: true,
             bind_addr: "127.0.0.1:8080".to_string(),
+            trusted_proxies: Vec::new(),
             tls: TlsConfig::default(),
             mcp: McpApiConfig::default(),
         }

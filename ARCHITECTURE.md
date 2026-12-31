@@ -98,7 +98,7 @@ Core engine systems never hardcode skill or spell IDs. Instead, scripting integr
   - **`/ws/rpc`:** JSON-RPC 2.0 bridge (`oxide-ws-rpc`) for live queries, `imm.*` (including `imm.cancel_shutdown`), staged `content.*`, and server-side `simulate.*` against merged committed + `.staging/` content. Destructive mutations require `confirm: true`.
   - **`/mcp`:** Embedded stateless Streamable HTTP MCP server (`rmcp`, configured under `[api.mcp]`) with Host-header DNS rebinding validation and per-caller RBAC propagated in-process to `ws_rpc`. Primary live-server interface for AI agents.
   - **`/ws/play`:** **Planned** — not yet mounted.
-  - **TLS:** `[api.tls]` configuration and the non-loopback plain-HTTP refusal guard exist, but native TLS/ACME/dev-cert serving is **not yet implemented**; terminate TLS via a reverse proxy.
+  - **TLS:** `[api.tls]` configuration and the non-loopback plain-HTTP refusal guard exist, but native TLS/ACME/dev-cert serving is **not yet implemented**; terminate TLS via a reverse proxy and configure `[api] trusted_proxies` if forwarding client IPs.
 - **MCP Tooling ([`mcp/`](mcp)):** Exposes **126 tools** covering content CRUD, validation, search, live `imm_*` administration, and **13 real-engine gameplay simulators** ([`core/src/simulator.rs`](core/src/simulator.rs)) plus `validate_content_dag`. Runs in-process at `/mcp` (Streamable HTTP) or via standalone stdio `oxide-mcp [content_path]` (Offline Mode against local `content/`).
 
 ### Persistence, Staging & Content Versioning
@@ -110,7 +110,7 @@ Core engine systems never hardcode skill or spell IDs. Instead, scripting integr
 ### Security & Hardening
 
 - **OOM Guard ([`server/src/memory.rs`](server/src/memory.rs)):** Samples host and cgroup RAM minus OS headroom, dynamically sizing Argon2 concurrency (`spawn_blocking`) and shedding heavy work (new TCP accepts, auth hashing, `content.write`, `simulate.*`) without dropping connected players or blocking `content.discard`, `imm.shutdown`, or `imm.kick`. Also exposes a per-boot UUID for MCP snapshot cache invalidation.
-- **Input, Rate & Filesystem Limits ([`server/src/rate_limit.rs`](server/src/rate_limit.rs)):** Per-IP connection, active-socket, account-creation, login-failure, and API-auth cooldown limits; per-connection command token buckets; bounded pre/post-auth line reads; C0/C1 + ANSI ingress stripping; chat markup sanitization; bounded outbound client queues; content size/depth caps; symlink-escape rejection.
+- **Input, Rate & Filesystem Limits ([`server/src/rate_limit.rs`](server/src/rate_limit.rs)):** Per-IP (IPv6 `/64`-bucketed) connection, active-socket, account-creation, login-failure, and API-auth cooldown limits (honoring `CF-Connecting-IP` / `X-Forwarded-For` only from `[api] trusted_proxies`); per-connection command token buckets; bounded pre/post-auth line reads; C0/C1 + ANSI ingress stripping; chat markup sanitization; bounded outbound client queues; content size/depth caps; symlink-escape and dotfile rejection.
 - **Reserved Names:** [`content/reserved_names.toml`](content/reserved_names.toml) merges curated blocks with built-in defaults, template identifiers, and dynamic script skill names.
 
 ---

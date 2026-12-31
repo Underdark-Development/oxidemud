@@ -90,6 +90,54 @@ fn is_content_asset(name: &str) -> bool {
     name.ends_with(".toml") || name.ends_with(".rhai") || name == "motd.txt" || name == "banner.txt"
 }
 
+fn validate_content_asset_path(norm: &str) -> Result<(), RpcErrorBody> {
+    let mut has_dot_segment = false;
+    let mut last_seg = "";
+    for seg in norm.split('/') {
+        if seg.starts_with('.') {
+            has_dot_segment = true;
+            break;
+        }
+        last_seg = seg;
+    }
+    if has_dot_segment {
+        return Err(rpc_error(
+            ERR_INVALID_PARAMS,
+            "dotfile or hidden path segments are not allowed",
+            None,
+        ));
+    }
+    if !is_content_asset(last_seg) {
+        return Err(rpc_error(
+            ERR_INVALID_PARAMS,
+            format!("unsupported content asset path: {norm}"),
+            None,
+        ));
+    }
+    if let Some((cat, _)) = norm.split_once('/') {
+        let lower = cat.to_ascii_lowercase();
+        let is_canonical_structural = matches!(
+            lower.as_str(),
+            "races"
+                | "classes"
+                | "skills"
+                | "skill_groups"
+                | "passives"
+                | "sets"
+                | "affixes"
+                | "stances"
+        );
+        if is_canonical_structural && cat != lower {
+            return Err(rpc_error(
+                ERR_INVALID_PARAMS,
+                format!("non-canonical uppercase category directory '{cat}'; use '{lower}'"),
+                None,
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn staging_dir(content_dir: &FsPath) -> PathBuf {
     content_dir.join(STAGING_DIR_NAME)
 }
@@ -339,6 +387,7 @@ pub(super) fn read_merged_sync(
             None,
         ));
     }
+    validate_content_asset_path(&norm)?;
     let _ = resolve_content_path(content_dir, &norm)?;
 
     let _guard = STAGING_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -449,6 +498,7 @@ pub(super) fn stage_write_sync(
             None,
         ));
     }
+    validate_content_asset_path(&norm)?;
     validate_content_write_bounds(&norm, content)?;
     let committed_resolved = resolve_content_path(content_dir, &norm)?;
     reject_final_symlink(&committed_resolved, rel)?;
@@ -494,6 +544,7 @@ pub(super) fn stage_delete_sync(content_dir: &FsPath, rel: &str) -> Result<Strin
             None,
         ));
     }
+    validate_content_asset_path(&norm)?;
     let committed_resolved = resolve_content_path(content_dir, &norm)?;
     reject_final_symlink(&committed_resolved, rel)?;
 
@@ -554,12 +605,12 @@ pub(super) fn stage_delete_sync(content_dir: &FsPath, rel: &str) -> Result<Strin
 }
 
 fn is_structural_category(rel: &str) -> bool {
-    if rel == "rules.toml" {
+    if rel.eq_ignore_ascii_case("rules.toml") {
         return true;
     }
-    let cat = rel.split('/').next().unwrap_or("");
+    let cat = rel.split('/').next().unwrap_or("").to_ascii_lowercase();
     matches!(
-        cat,
+        cat.as_str(),
         "races"
             | "classes"
             | "skills"
@@ -714,12 +765,13 @@ pub(super) async fn commit_staged_async(
     delay_mins: Option<u32>,
 ) -> Result<serde_json::Value, RpcErrorBody> {
     let dir_for_preflight = content_dir.to_path_buf();
-    let (diff, deleted_refs) = tokio::task::spawn_blocking(move || {
+    let (diff, deleted_refs, preflight_rev) = tokio::task::spawn_blocking(move || {
         let _guard = STAGING_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         ensure_not_world_wipe()?;
+        let preflight_rev = current_revision();
         let diff = compute_diff_inner(&dir_for_preflight);
         if diff.is_empty() {
-            return Ok::<_, RpcErrorBody>((diff, DeletedTemplateRefs::default()));
+            return Ok::<_, RpcErrorBody>((diff, DeletedTemplateRefs::default(), preflight_rev));
         }
         let temp = materialize_merged_temp(&dir_for_preflight, None, &[])
             .map_err(|e| rpc_error(ERR_INTERNAL, e, None))?;
@@ -727,7 +779,7 @@ pub(super) async fn commit_staged_async(
         let _ = fs::remove_dir_all(&temp);
         val_res?;
         let refs = collect_deleted_refs(&diff.deleted);
-        Ok((diff, refs))
+        Ok((diff, refs, preflight_rev))
     })
     .await
     .map_err(|e| {
@@ -810,6 +862,13 @@ pub(super) async fn commit_staged_async(
     let (promoted_diff, new_registry, rev) = tokio::task::spawn_blocking(move || {
         let _guard = STAGING_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         ensure_not_world_wipe()?;
+        if current_revision() != preflight_rev {
+            return Err(rpc_error(
+                ERR_INVALID_PARAMS,
+                "staged content changed during commit preflight; please re-check content.status and retry",
+                None,
+            ));
+        }
         let diff = compute_diff_inner(&dir_for_promote);
         if diff.added != expected_diff_added
             || diff.modified != expected_diff_modified
@@ -1041,6 +1100,7 @@ pub fn stage_delete_batch_public(content_dir: &FsPath, rels: &[String]) -> Resul
         if is_staging_internal(&norm) {
             return Err("cannot delete staging metadata".to_string());
         }
+        validate_content_asset_path(&norm).map_err(format_rpc_error)?;
         let committed_resolved =
             resolve_content_path(content_dir, &norm).map_err(format_rpc_error)?;
         reject_final_symlink(&committed_resolved, rel).map_err(format_rpc_error)?;

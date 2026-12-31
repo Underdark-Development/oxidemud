@@ -27,6 +27,15 @@ enabled = true
 # For non-Docker host installs, you may use "127.0.0.1:8080" if preferred.
 bind_addr = "0.0.0.0:8080"
 
+# Trusted reverse-proxy peer IPs or CIDRs for API auth rate limiting.
+# Only when the direct TCP peer matches an entry below will CF-Connecting-IP or
+# the rightmost untrusted X-Forwarded-For entry be used as the client IP.
+# Leave empty ([]) when exposed directly.
+# Examples:
+#   trusted_proxies = ["127.0.0.1", "::1"]              # Local Caddy / Nginx
+#   trusted_proxies = ["127.0.0.1", "172.18.0.0/16"]    # Docker / cloudflared
+trusted_proxies = []
+
 [api.tls]
 # NOTE: Native TLS serving is not yet enabled on the HTTP/WS listener.
 # Terminate TLS at a reverse proxy (Cloudflare Tunnel, Caddy, Nginx) for public deployments.

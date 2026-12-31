@@ -41,17 +41,19 @@ pub fn insert_api_key(
     expires_at: Option<&str>,
     scopes: &[&str],
 ) -> Result<(), rusqlite::Error> {
-    conn.execute(
-        "INSERT INTO api_keys (key, account_id, description, expires_at) VALUES (?1, ?2, ?3, ?4)",
-        params![key, account_id, description, expires_at],
-    )?;
-    for scope in scopes {
+    with_savepoint(conn, "sp_insert_api_key", || {
         conn.execute(
-            "INSERT INTO api_key_scopes (key, scope) VALUES (?1, ?2)",
-            params![key, scope],
+            "INSERT INTO api_keys (key, account_id, description, expires_at) VALUES (?1, ?2, ?3, ?4)",
+            params![key, account_id, description, expires_at],
         )?;
-    }
-    Ok(())
+        for scope in scopes {
+            conn.execute(
+                "INSERT INTO api_key_scopes (key, scope) VALUES (?1, ?2)",
+                params![key, scope],
+            )?;
+        }
+        Ok(())
+    })
 }
 
 /// Validate an API key, optionally requiring a specific scope.
@@ -1485,16 +1487,19 @@ pub fn save_skills(
     entity_id: i64,
     skills: &std::collections::HashMap<String, u16>,
 ) -> Result<(), rusqlite::Error> {
-    conn.execute(
-        "DELETE FROM components_skills WHERE entity_id = ?1",
-        params![entity_id],
-    )?;
-    let mut stmt = conn
-        .prepare("INSERT INTO components_skills (entity_id, skill_id, rank) VALUES (?1, ?2, ?3)")?;
-    for (skill_id, rank) in skills {
-        stmt.execute(params![entity_id, skill_id, rank])?;
-    }
-    Ok(())
+    with_savepoint(conn, "sp_save_skills", || {
+        conn.execute(
+            "DELETE FROM components_skills WHERE entity_id = ?1",
+            params![entity_id],
+        )?;
+        let mut stmt = conn.prepare(
+            "INSERT INTO components_skills (entity_id, skill_id, rank) VALUES (?1, ?2, ?3)",
+        )?;
+        for (skill_id, rank) in skills {
+            stmt.execute(params![entity_id, skill_id, rank])?;
+        }
+        Ok(())
+    })
 }
 
 pub fn load_skills(

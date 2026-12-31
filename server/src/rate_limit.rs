@@ -39,9 +39,25 @@ fn get_tracker() -> &'static Mutex<HashMap<IpAddr, IpWindowState>> {
     TRACKER.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// Normalize an IP into its rate-limit bucket key. Non-loopback IPv6 addresses
+/// are masked to their `/64` prefix so rotating interface IDs cannot bypass
+/// per-client rate limits.
+pub fn normalize_bucket_ip(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V6(v6) if !v6.is_loopback() => {
+            let segs = v6.segments();
+            IpAddr::V6(std::net::Ipv6Addr::new(
+                segs[0], segs[1], segs[2], segs[3], 0, 0, 0, 0,
+            ))
+        }
+        other => other,
+    }
+}
+
 fn with_ip_state<R>(ip: IpAddr, f: impl FnOnce(&mut IpWindowState) -> R) -> R {
+    let bucket_ip = normalize_bucket_ip(ip);
     let mut map = get_tracker().lock().unwrap_or_else(|e| e.into_inner());
-    if map.len() >= MAX_TRACKED_IPS && !map.contains_key(&ip) {
+    if map.len() >= MAX_TRACKED_IPS && !map.contains_key(&bucket_ip) {
         let now = Instant::now();
         map.retain(|_, s| {
             s.login_blocked_until.is_some_and(|u| u > now)
@@ -52,6 +68,9 @@ fn with_ip_state<R>(ip: IpAddr, f: impl FnOnce(&mut IpWindowState) -> R) -> R {
                 || s.account_create_times
                     .back()
                     .is_some_and(|&t| now.duration_since(t) < Duration::from_secs(3600))
+                || s.failed_login_times
+                    .back()
+                    .is_some_and(|&t| now.duration_since(t) < FAILED_LOGIN_WINDOW)
                 || s.api_fail_times
                     .back()
                     .is_some_and(|&t| now.duration_since(t) < Duration::from_secs(300))
@@ -62,7 +81,7 @@ fn with_ip_state<R>(ip: IpAddr, f: impl FnOnce(&mut IpWindowState) -> R) -> R {
             map.remove(&first);
         }
     }
-    let state = map.entry(ip).or_default();
+    let state = map.entry(bucket_ip).or_default();
     f(state)
 }
 
@@ -267,5 +286,21 @@ mod tests {
             record_failed_login(Some(ip));
         }
         assert!(is_login_blocked(Some(ip)));
+    }
+
+    #[test]
+    fn test_normalize_bucket_ip_ipv6_slash_64() {
+        let a: IpAddr = "2001:db8:abcd:0012::1".parse().unwrap();
+        let b: IpAddr = "2001:db8:abcd:0012:ffff:ffff:ffff:9999".parse().unwrap();
+        let c: IpAddr = "2001:db8:abcd:0013::1".parse().unwrap();
+        let expected: IpAddr = "2001:db8:abcd:0012::".parse().unwrap();
+        assert_eq!(normalize_bucket_ip(a), expected);
+        assert_eq!(normalize_bucket_ip(b), expected);
+        assert_ne!(normalize_bucket_ip(c), expected);
+
+        let loopback: IpAddr = "::1".parse().unwrap();
+        assert_eq!(normalize_bucket_ip(loopback), loopback);
+        let v4: IpAddr = "203.0.113.7".parse().unwrap();
+        assert_eq!(normalize_bucket_ip(v4), v4);
     }
 }

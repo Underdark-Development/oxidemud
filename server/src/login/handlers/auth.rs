@@ -587,6 +587,13 @@ pub async fn handle_change_password_old_state(
         return lines;
     }
 
+    if crate::rate_limit::is_login_blocked(flow.peer_ip) {
+        lines
+            .push("{red}Too many failed attempts. Please wait before trying again.{/}".to_string());
+        flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::List);
+        return lines;
+    }
+
     let db = match db {
         Some(d) => d,
         None => {
@@ -637,17 +644,25 @@ pub async fn handle_change_password_old_state(
         };
 
     if valid {
+        flow.strikes = 0;
         flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::ChangePassword(
             ChangePasswordSubstate::New,
         ));
     } else {
+        crate::rate_limit::record_failed_login(flow.peer_ip);
+        flow.strikes += 1;
         tracing::warn!(
             target: "security",
             account_id,
             ip = ?flow.peer_ip,
+            strikes = flow.strikes,
             "Failed current-password check during password change"
         );
         lines.push("{red}Invalid password.{/} Password change cancelled.".to_string());
+        if flow.strikes >= 3 {
+            lines.push("{red}Too many failed attempts. Disconnecting.{/}".to_string());
+            flow.disconnect_requested = true;
+        }
         flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::List);
     }
     lines
@@ -848,6 +863,13 @@ pub async fn handle_account_delete_confirm_state(
         return lines;
     }
 
+    if crate::rate_limit::is_login_blocked(flow.peer_ip) {
+        lines
+            .push("{red}Too many failed attempts. Please wait before trying again.{/}".to_string());
+        flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::List);
+        return lines;
+    }
+
     let db = match db {
         Some(d) => d,
         None => {
@@ -931,13 +953,20 @@ pub async fn handle_account_delete_confirm_state(
             }
         }
     } else {
+        crate::rate_limit::record_failed_login(flow.peer_ip);
+        flow.strikes += 1;
         tracing::warn!(
             target: "security",
             account_id,
             ip = ?flow.peer_ip,
+            strikes = flow.strikes,
             "Failed password check during account deletion"
         );
         lines.push("{red}Invalid password.{/} Account deletion cancelled.".to_string());
+        if flow.strikes >= 3 {
+            lines.push("{red}Too many failed attempts. Disconnecting.{/}".to_string());
+            flow.disconnect_requested = true;
+        }
         flow.state = LoginState::CharacterSelect(CharacterSelectSubstate::List);
     }
     lines

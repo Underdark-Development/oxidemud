@@ -618,10 +618,19 @@ pub fn cmd_goto(
         return;
     }
     let target_room = if let Some(target_player) = find_player_by_name(world, arg) {
-        world
-            .query_one::<&core::Position>(target_player)
-            .ok()
-            .and_then(|mut q| q.get().map(|p| p.room))
+        if !super::common::can_observer_see_entity(
+            world,
+            entity,
+            conn.access_level(),
+            target_player,
+        ) {
+            None
+        } else {
+            world
+                .query_one::<&core::Position>(target_player)
+                .ok()
+                .and_then(|mut q| q.get().map(|p| p.room))
+        }
     } else {
         oxide_server::preview::active_templates(conn).and_then(|t| t.find_room_by_key(world, arg))
     };
@@ -658,10 +667,19 @@ pub fn cmd_at(
     };
 
     let target_room = if let Some(target_player) = find_player_by_name(world, target) {
-        world
-            .query_one::<&core::Position>(target_player)
-            .ok()
-            .and_then(|mut q| q.get().map(|p| p.room))
+        if !super::common::can_observer_see_entity(
+            world,
+            entity,
+            conn.access_level(),
+            target_player,
+        ) {
+            None
+        } else {
+            world
+                .query_one::<&core::Position>(target_player)
+                .ok()
+                .and_then(|mut q| q.get().map(|p| p.room))
+        }
     } else {
         oxide_server::preview::active_templates(conn)
             .and_then(|t| t.find_room_by_key(world, target))
@@ -846,7 +864,10 @@ pub fn cmd_stat(
                 .and_then(|mut q| q.get().map(|p| p.room))
         })
     } else if let Some(player_ent) = find_player_by_name(world, arg) {
-        Some(player_ent)
+        let visible = conn.entity().is_some_and(|obs| {
+            super::common::can_observer_see_entity(world, obs, conn.access_level(), player_ent)
+        });
+        visible.then_some(player_ent)
     } else {
         conn.entity()
             .and_then(|e| {
@@ -856,6 +877,11 @@ pub fn cmd_stat(
                     .and_then(|mut q| q.get().map(|p| p.room))
             })
             .and_then(|room| find_mob_in_room(world, room, arg))
+            .filter(|&mob| {
+                conn.entity().is_some_and(|obs| {
+                    super::common::can_observer_see_entity(world, obs, conn.access_level(), mob)
+                })
+            })
     };
 
     let Some(ent) = entity else {
@@ -1000,11 +1026,18 @@ pub fn cmd_locate(
     }
 
     if filter == "all" || filter == "player" {
+        let observer = conn.entity();
+        let observer_access = conn.access_level();
         for (entity, (_, name, pos)) in world
             .query::<(core::Entity, (&core::Player, &core::Name, &core::Position))>()
             .iter()
         {
             if name.0.to_lowercase().contains(&query) {
+                if let Some(obs) = observer
+                    && !super::common::can_observer_see_entity(world, obs, observer_access, entity)
+                {
+                    continue;
+                }
                 found = true;
                 let room_info = world
                     .query_one::<(&core::Room, &core::RoomKey)>(pos.room)
@@ -1145,10 +1178,15 @@ pub fn cmd_slay(
         return;
     };
 
+    let observer_access = conn.access_level();
     let candidates: Vec<(String, core::Entity)> = world
         .query::<(core::Entity, (&core::Name, &core::Position, &core::Health))>()
         .iter()
-        .filter(|(e, (_, pos, _))| pos.room == room && *e != executor)
+        .filter(|(e, (_, pos, _))| {
+            pos.room == room
+                && *e != executor
+                && super::common::can_observer_see_entity(world, executor, observer_access, *e)
+        })
         .map(|(e, (n, _, _))| (n.0.to_lowercase(), e))
         .collect();
     let target = match core::trie::trie_match(query, candidates) {
@@ -1481,11 +1519,19 @@ pub fn cmd_wizwho(
     registry: &ConnectionRegistry,
 ) {
     conn.send_line("Staff Online:");
+    let observer = conn.entity();
+    let observer_access = conn.access_level();
     let mut staff = Vec::new();
     for entity in registry.connected_entities() {
         let access = core::effective_access_level(world, entity);
         if access >= core::AccessLevel::Builder {
             let orig = core::resolve_original_entity(world, entity);
+            if let Some(obs) = observer
+                && obs != orig
+                && !super::common::can_observer_see_entity(world, obs, observer_access, orig)
+            {
+                continue;
+            }
             let name = world
                 .query_one::<&core::Name>(orig)
                 .ok()
@@ -1628,12 +1674,40 @@ pub fn cmd_teleport(
         conn.send_line("Target player not found.");
         return;
     };
+    if let Some(executor) = conn.entity() {
+        let has_hl = super::common::has_holy_light(world, executor, conn.access_level());
+        match core::check_targetable(
+            world,
+            Some(executor),
+            conn.access_level(),
+            has_hl,
+            target,
+            core::TargetAction::StaffAction,
+        ) {
+            Ok(()) => {}
+            Err(core::TargetDenyReason::NotVisible) => {
+                conn.send_line("Target player not found.");
+                return;
+            }
+            Err(_) => {
+                conn.send_line("You cannot teleport staff of equal or higher rank.");
+                return;
+            }
+        }
+    }
 
     let dest_room = if let Some(dest_player) = find_player_by_name(world, dest_name) {
-        world
-            .query_one::<&core::Position>(dest_player)
-            .ok()
-            .and_then(|mut q| q.get().map(|p| p.room))
+        let visible = conn.entity().is_some_and(|obs| {
+            super::common::can_observer_see_entity(world, obs, conn.access_level(), dest_player)
+        });
+        if visible {
+            world
+                .query_one::<&core::Position>(dest_player)
+                .ok()
+                .and_then(|mut q| q.get().map(|p| p.room))
+        } else {
+            None
+        }
     } else {
         oxide_server::preview::active_templates(conn)
             .and_then(|t| t.find_room_by_key(world, dest_name))
@@ -1977,6 +2051,23 @@ pub fn cmd_desc(
     conn.send_line("Room description updated.");
 }
 
+fn is_valid_content_slug(s: &str, allow_dots: bool) -> bool {
+    if s.is_empty() || s.len() > 64 {
+        return false;
+    }
+    if allow_dots {
+        s.split('.').all(|seg| {
+            !seg.is_empty()
+                && seg
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        })
+    } else {
+        s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    }
+}
+
 pub fn cmd_dig(
     world: &mut World,
     conn: &mut dyn Connection,
@@ -1999,6 +2090,12 @@ pub fn cmd_dig(
     let dir_str = parts[0];
     let room_id = parts[1];
     let room_name = parts[2..].join(" ");
+    if !is_valid_content_slug(room_id, false) {
+        conn.send_line(
+            "Invalid room ID. Use only letters, numbers, underscores, and hyphens (max 64 chars).",
+        );
+        return;
+    }
 
     let direction = match core::Direction::try_from(dir_str) {
         Some(d) => d,
@@ -3109,6 +3206,12 @@ pub fn cmd_item(
                 return;
             }
             let template_id = parts[1].to_string();
+            if !is_valid_content_slug(&template_id, false) {
+                conn.send_line(
+                    "Invalid item template ID. Use only letters, numbers, underscores, and hyphens (max 64 chars).",
+                );
+                return;
+            }
             let name = parts[2..].join(" ");
             if oxide_server::preview::active_templates(conn)
                 .is_some_and(|t| t.items.contains_key(&template_id))
@@ -3262,6 +3365,12 @@ pub fn cmd_item(
                 return;
             }
             let template_id = parts[1].to_string();
+            if !is_valid_content_slug(&template_id, false) {
+                conn.send_line(
+                    "Invalid item template ID. Use only letters, numbers, underscores, and hyphens (max 64 chars).",
+                );
+                return;
+            }
             let rel = format!("items/{template_id}.toml");
             if conn.is_in_preview()
                 && let Some(dir) = active_content_dir()
@@ -3570,6 +3679,12 @@ pub fn cmd_area(
                 return;
             }
             let id = parts[1].to_string();
+            if !is_valid_content_slug(&id, true) {
+                conn.send_line(
+                    "Invalid area ID. Use only letters, numbers, underscores, hyphens, and single interior dots.",
+                );
+                return;
+            }
             let name = parts[2..].join(" ");
             if oxide_server::preview::active_templates(conn)
                 .is_some_and(|t| t.areas.contains_key(&id))
@@ -3717,6 +3832,12 @@ pub fn cmd_area(
                 return;
             }
             let id = parts[1].to_string();
+            if !is_valid_content_slug(&id, true) {
+                conn.send_line(
+                    "Invalid area ID. Use only letters, numbers, underscores, hyphens, and single interior dots.",
+                );
+                return;
+            }
 
             if conn.is_in_preview()
                 && let Some(dir) = active_content_dir()
@@ -4072,6 +4193,33 @@ pub fn cmd_set(
         return;
     }
 
+    if conn.access_level() < core::AccessLevel::Immortal {
+        conn.send_line("Only Immortals and above may modify entity stats.");
+        return;
+    }
+    if target != executor {
+        let has_hl = super::common::has_holy_light(world, executor, conn.access_level());
+        match core::check_targetable(
+            world,
+            Some(executor),
+            conn.access_level(),
+            has_hl,
+            target,
+            core::TargetAction::StaffAction,
+        ) {
+            Ok(()) => {}
+            Err(core::TargetDenyReason::NotVisible) => {
+                conn.send_line("Target not found.");
+                return;
+            }
+            Err(_) => {
+                conn.send_line("You cannot modify staff of equal or higher rank.");
+                return;
+            }
+        }
+    }
+
+    let mut modified = false;
     match field.to_lowercase().as_str() {
         "hp" | "health" => {
             if let Ok(val) = value_str.parse::<i32>() {
@@ -4079,6 +4227,7 @@ pub fn cmd_set(
                     && let Some(h) = q.get()
                 {
                     h.current = val;
+                    modified = true;
                     conn.send_line(&format!("Set Health to {val}."));
                 }
             } else {
@@ -4087,11 +4236,14 @@ pub fn cmd_set(
         }
         "max_hp" | "max_health" => {
             if let Ok(val) = value_str.parse::<i32>() {
+                let clamped = val.max(1);
                 if let Ok(mut q) = world.query_one::<&mut core::Health>(target)
                     && let Some(h) = q.get()
                 {
-                    h.max = val;
-                    conn.send_line(&format!("Set Max Health to {val}."));
+                    h.max = clamped;
+                    h.current = h.current.min(clamped);
+                    modified = true;
+                    conn.send_line(&format!("Set Max Health to {clamped}."));
                 }
             } else {
                 conn.send_line("Value must be an integer.");
@@ -4103,6 +4255,7 @@ pub fn cmd_set(
                     && let Some(l) = q.get()
                 {
                     l.0 = val;
+                    modified = true;
                     conn.send_line(&format!("Set Level to {val}."));
                 }
             } else {
@@ -4115,6 +4268,7 @@ pub fn cmd_set(
                 && let Some(a) = q.get()
             {
                 a.strength = val;
+                modified = true;
                 conn.send_line(&format!("Set Strength to {val}."));
             }
         }
@@ -4124,6 +4278,7 @@ pub fn cmd_set(
                 && let Some(a) = q.get()
             {
                 a.dexterity = val;
+                modified = true;
                 conn.send_line(&format!("Set Dexterity to {val}."));
             }
         }
@@ -4133,6 +4288,7 @@ pub fn cmd_set(
                 && let Some(a) = q.get()
             {
                 a.intelligence = val;
+                modified = true;
                 conn.send_line(&format!("Set Intelligence to {val}."));
             }
         }
@@ -4142,6 +4298,7 @@ pub fn cmd_set(
                 && let Some(a) = q.get()
             {
                 a.wisdom = val;
+                modified = true;
                 conn.send_line(&format!("Set Wisdom to {val}."));
             }
         }
@@ -4151,6 +4308,7 @@ pub fn cmd_set(
                 && let Some(a) = q.get()
             {
                 a.constitution = val;
+                modified = true;
                 conn.send_line(&format!("Set Constitution to {val}."));
             }
         }
@@ -4160,6 +4318,7 @@ pub fn cmd_set(
                 && let Some(a) = q.get()
             {
                 a.charisma = val;
+                modified = true;
                 conn.send_line(&format!("Set Charisma to {val}."));
             }
         }
@@ -4169,6 +4328,9 @@ pub fn cmd_set(
                 field
             ));
         }
+    }
+    if modified {
+        let _ = world.insert(target, (core::Dirty,));
     }
 }
 

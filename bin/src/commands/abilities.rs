@@ -299,9 +299,13 @@ fn execute_skill_or_spell(
         };
 
         let occupants = core::util::entities_in_room(world, room);
+        let observer_access = conn.access_level();
         let mut matched = None;
         for occupant in occupants {
             if occupant == entity {
+                continue;
+            }
+            if !super::common::can_observer_see_entity(world, entity, observer_access, occupant) {
                 continue;
             }
             let has_health = world
@@ -842,9 +846,7 @@ fn find_visible_target_in_room(
         if !is_npc && !is_player {
             continue;
         }
-        if is_player
-            && !super::common::can_observer_see_entity(world, observer, observer_access, occ)
-        {
+        if !super::common::can_observer_see_entity(world, observer, observer_access, occ) {
             continue;
         }
         if let Some(name) = core::get_entity_name(world, occ) {

@@ -219,17 +219,17 @@ pub async fn start_api_server(
         || config.tls.acme_domain.is_some()
         || config.tls.auto_dev_cert.unwrap_or(false);
 
-    if !ip.is_loopback() && !has_tls_config && !allow_insecure {
+    if !ip.is_loopback() && !allow_insecure {
+        if has_tls_config {
+            return Err(
+                "Security Error: Native TLS serving is not yet enabled on the API listener; \
+                 bind to 127.0.0.1 behind a TLS-terminating reverse proxy or set \
+                 allow_insecure_http = true if running behind a trusted internal proxy."
+                    .into(),
+            );
+        }
         return Err(
             "Security Error: Plain HTTP/WS is disabled on non-loopback interfaces without TLS configuration or explicit allow_insecure_http setting.".into(),
-        );
-    }
-
-    if !ip.is_loopback() && has_tls_config && !allow_insecure {
-        tracing::warn!(
-            "API server TLS settings are configured for {}, but native TLS serving is not yet enabled; \
-             place a TLS-terminating reverse proxy in front of this listener.",
-            bind_addr
         );
     }
 
@@ -325,8 +325,86 @@ pub(super) fn build_api_router(
         app = app.merge(mcp_routes);
     }
 
+    let trusted_proxies = std::sync::Arc::new(config.trusted_proxies.clone());
+
     app.layer(axum::Extension(mcp_ct))
+        .layer(axum::Extension(trusted_proxies))
         .layer(middleware::from_fn(auth_middleware))
+}
+
+fn ip_matches_entry(ip: std::net::IpAddr, entry: &str) -> bool {
+    let entry = entry.trim();
+    if entry.is_empty() {
+        return false;
+    }
+    if let Some((net_str, prefix_str)) = entry.split_once('/') {
+        let Ok(net) = net_str.trim().parse::<std::net::IpAddr>() else {
+            return false;
+        };
+        let Ok(prefix) = prefix_str.trim().parse::<u8>() else {
+            return false;
+        };
+        match (ip, net) {
+            (std::net::IpAddr::V4(addr), std::net::IpAddr::V4(base)) if prefix <= 32 => {
+                let mask = if prefix == 0 {
+                    0
+                } else {
+                    u32::MAX << (32 - prefix)
+                };
+                (u32::from(addr) & mask) == (u32::from(base) & mask)
+            }
+            (std::net::IpAddr::V6(addr), std::net::IpAddr::V6(base)) if prefix <= 128 => {
+                let mask = if prefix == 0 {
+                    0
+                } else {
+                    u128::MAX << (128 - prefix)
+                };
+                (u128::from(addr) & mask) == (u128::from(base) & mask)
+            }
+            _ => false,
+        }
+    } else {
+        entry
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|trusted_ip| trusted_ip == ip)
+    }
+}
+
+pub(super) fn is_trusted_proxy(ip: std::net::IpAddr, trusted_proxies: &[String]) -> bool {
+    trusted_proxies
+        .iter()
+        .any(|entry| ip_matches_entry(ip, entry))
+}
+
+/// Resolve the client IP for rate limiting. Forwarded headers (`CF-Connecting-IP`
+/// or `X-Forwarded-For`) are only honored when the direct TCP peer matches
+/// `[api] trusted_proxies`; otherwise the peer IP is returned unchanged.
+pub(super) fn resolve_client_ip(
+    peer_ip: Option<std::net::IpAddr>,
+    headers: &HeaderMap,
+    trusted_proxies: &[String],
+) -> Option<std::net::IpAddr> {
+    let peer = peer_ip?;
+    if !is_trusted_proxy(peer, trusted_proxies) {
+        return Some(peer);
+    }
+    if let Some(cf_ip) = headers
+        .get("cf-connecting-ip")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.trim().parse::<std::net::IpAddr>().ok())
+    {
+        return Some(cf_ip);
+    }
+    if let Some(xff) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()) {
+        for part in xff.rsplit(',') {
+            if let Ok(addr) = part.trim().parse::<std::net::IpAddr>()
+                && !is_trusted_proxy(addr, trusted_proxies)
+            {
+                return Some(addr);
+            }
+        }
+    }
+    Some(peer)
 }
 
 async fn auth_middleware(
@@ -334,10 +412,18 @@ async fn auth_middleware(
     mut request: Request,
     next: Next,
 ) -> Result<Response, StatusCode> {
-    let peer_ip = request
+    let raw_peer_ip = request
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
         .map(|ci| ci.0.ip());
+    let trusted_proxies = request
+        .extensions()
+        .get::<std::sync::Arc<Vec<String>>>()
+        .cloned();
+    let peer_ip = match trusted_proxies.as_deref() {
+        Some(list) => resolve_client_ip(raw_peer_ip, &headers, list),
+        None => raw_peer_ip,
+    };
 
     let path = request.uri().path().to_string();
 

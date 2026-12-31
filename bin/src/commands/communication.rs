@@ -1117,26 +1117,25 @@ pub fn cmd_emote(
     };
 
     let name = get_name(world, entity).unwrap_or(Name::new("Someone"));
+    let safe_args = core::format::sanitize_player_markup(args);
 
     // Sender sees: "You wave happily."
-    let sender_msg = format!("You {}", args);
+    let sender_msg = format!("You {}", safe_args);
     send_to_conn(conn, &sender_msg);
 
-    // Room sees: "PlayerName waves happily."
-    let room_msg = format!("{} {}", name, args);
-    let room_parsed = core::format::parse_tags(&room_msg);
-    let room_rendered = room_parsed.render(true, true);
-    let bytes = format!("{}\r\n", room_rendered).into_bytes();
-
-    let occupants = registry.occupants(world, room);
-    for &other in &occupants {
-        if other == entity {
-            continue;
-        }
-        if let Some(tx) = registry.sender(other) {
-            let _ = tx.send(bytes.clone());
-        }
-    }
+    // Room sees: "PlayerName waves happily." respecting Wizin/visibility.
+    let room_msg = format!("{} {}", name, safe_args);
+    let room_rendered = core::format::parse_tags(&room_msg).render(true, true);
+    let anon_rendered =
+        core::format::parse_tags(&format!("Someone {}", safe_args)).render(true, true);
+    registry.broadcast_to_room_perceived(
+        world,
+        room,
+        entity,
+        true,
+        &format!("{room_rendered}\r\n"),
+        Some(&format!("{anon_rendered}\r\n")),
+    );
 }
 
 // ---------------------------------------------------------------------------

@@ -101,6 +101,11 @@ pub fn handle_group_invite(
     let target = find_player_by_name(world, target_name)
         .ok_or_else(|| "No player by that name is online.".to_string())?;
 
+    let inviter_access = crate::effective_access_level(world, inviter);
+    if !crate::can_see_wizin(world, inviter_access, false, target) {
+        return Err("No player by that name is online.".to_string());
+    }
+
     if target == inviter {
         return Err("You cannot invite yourself.".to_string());
     }

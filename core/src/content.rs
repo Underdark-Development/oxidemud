@@ -854,13 +854,40 @@ pub fn validate_content_id(id: &str) -> Result<(), String> {
 /// traversal even if `validate_content_id` was bypassed or the content directory
 /// is a symlink.
 pub fn assert_within_content_dir(content_dir: &Path, resolved_path: &Path) -> Result<(), String> {
-    // Canonicalize the base if it exists; otherwise use it as-is.
+    // Canonicalize the base if it exists; otherwise canonicalize its longest
+    // existing ancestor and append the remaining tail so relative or symlinked
+    // roots (e.g. `/var` -> `/private/var` on macOS) match `accumulated`.
     let base = if content_dir.exists() {
         content_dir
             .canonicalize()
             .map_err(|e| format!("failed to resolve content directory: {e}"))?
     } else {
-        content_dir.to_path_buf()
+        let mut ancestor = content_dir.to_path_buf();
+        let mut tail: Vec<std::ffi::OsString> = Vec::new();
+        while !ancestor.exists() {
+            if let Some(name) = ancestor.file_name() {
+                tail.push(name.to_os_string());
+            } else {
+                break;
+            }
+            if !ancestor.pop() {
+                break;
+            }
+        }
+        let mut resolved_base = if ancestor.as_os_str().is_empty() {
+            std::env::current_dir()
+                .map_err(|e| format!("failed to resolve current directory: {e}"))?
+        } else if ancestor.exists() {
+            ancestor
+                .canonicalize()
+                .map_err(|e| format!("failed to resolve content directory: {e}"))?
+        } else {
+            ancestor
+        };
+        for part in tail.into_iter().rev() {
+            resolved_base.push(part);
+        }
+        resolved_base
     };
     // Walk the target path from the root, canonicalizing each existing prefix
     // directory. This handles the case where the full target doesn't exist yet
@@ -1126,5 +1153,18 @@ area = "vale.sewers"
             load.file_map["rooms"]["vale.sewers:pipe"],
             std::path::PathBuf::from("areas/vale/areas/sewers/rooms/pipe.toml")
         );
+    }
+
+    #[test]
+    fn test_assert_within_content_dir_nonexistent_staging() {
+        let tmp =
+            std::env::temp_dir().join(format!("oxide_content_staging_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let staging = tmp.join(".staging");
+        let target = staging.join("items/sword.toml");
+        assert!(assert_within_content_dir(&staging, &target).is_ok());
+        assert!(assert_within_content_dir(&staging, &tmp.join("outside.toml")).is_err());
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

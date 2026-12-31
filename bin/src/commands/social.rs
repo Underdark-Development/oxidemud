@@ -220,35 +220,65 @@ fn cmd_social(
             Some(&target_name_str),
             Some(&target_gender),
         );
-        let room_msg = interpolate(
-            room_tpl,
-            &actor_name,
-            &actor_gender,
-            Some(&target_name_str),
-            Some(&target_gender),
-        );
-        let target_msg = interpolate(
-            target_tpl,
-            &actor_name,
-            &actor_gender,
-            Some(&target_name_str),
-            Some(&target_gender),
-        );
 
         send_to_conn(conn, &char_msg);
 
-        let rendered_room = core::format::parse_tags(&room_msg).render(true, true);
-        let bytes = format!("{rendered_room}\r\n").into_bytes();
+        let target_access = core::effective_access_level(world, target);
+        let target_hl = super::common::has_holy_light(world, target, target_access);
+        let actor_vis_to_target =
+            core::evaluate_visibility(world, Some(target), target_access, target_hl, actor);
+
         for &other in &registry.occupants(world, room) {
             if other == actor || other == target {
                 continue;
             }
+            let other_access = core::effective_access_level(world, other);
+            let other_hl = super::common::has_holy_light(world, other, other_access);
+            let actor_vis =
+                core::evaluate_visibility(world, Some(other), other_access, other_hl, actor);
+            let target_vis =
+                core::evaluate_visibility(world, Some(other), other_access, other_hl, target);
+            if actor_vis.undetectable || target_vis.undetectable {
+                continue;
+            }
+            let shown_actor = if actor_vis.can_see {
+                actor_name.as_str()
+            } else {
+                "Someone"
+            };
+            let shown_target = if target_vis.can_see {
+                target_name_str.as_str()
+            } else {
+                "Someone"
+            };
+            let per_obs_msg = interpolate(
+                room_tpl,
+                shown_actor,
+                &actor_gender,
+                Some(shown_target),
+                Some(&target_gender),
+            );
+            let rendered = core::format::parse_tags(&per_obs_msg).render(true, true);
             if let Some(tx) = registry.sender(other) {
-                let _ = tx.send(bytes.clone());
+                let _ = tx.send(format!("{rendered}\r\n").into_bytes());
             }
         }
 
-        send_to_online_player(registry, target, &target_msg);
+        if !actor_vis_to_target.undetectable {
+            let shown_actor = if actor_vis_to_target.can_see {
+                actor_name.as_str()
+            } else {
+                "Someone"
+            };
+            let shown_target_msg = interpolate(
+                target_tpl,
+                shown_actor,
+                &actor_gender,
+                Some(&target_name_str),
+                Some(&target_gender),
+            );
+            send_to_online_player(registry, target, &shown_target_msg);
+        }
     }
 }
 
@@ -278,8 +308,7 @@ fn resolve_target_in_room(
             if !is_npc && !is_player && e != actor {
                 return false;
             }
-            if is_player
-                && e != actor
+            if e != actor
                 && !super::common::can_observer_see_entity(world, actor, observer_access, e)
             {
                 return false;

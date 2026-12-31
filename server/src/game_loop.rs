@@ -306,9 +306,20 @@ pub fn spawn_game_loop(
                             let db_clone = db_mutex.clone();
                             tokio::spawn(async move {
                                 let backup_dir = crate::config::backup_dir();
+                                let db_path = {
+                                    let db_guard = db_clone.lock().await;
+                                    db_guard.path().map(std::path::Path::to_path_buf)
+                                };
                                 match tokio::task::spawn_blocking(move || {
-                                    let db_guard = db_clone.blocking_lock();
-                                    db_guard.run_backup(&backup_dir)
+                                    if let Some(path) = db_path {
+                                        oxide_data::Database::run_backup_from_path(
+                                            &path,
+                                            &backup_dir,
+                                        )
+                                    } else {
+                                        let db_guard = db_clone.blocking_lock();
+                                        db_guard.run_backup(&backup_dir)
+                                    }
                                 })
                                 .await
                                 {

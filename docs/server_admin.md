@@ -126,6 +126,7 @@ login_lockout_mins = 5            # Block non-Immortal logins inside final windo
 [api]
 enabled = true
 bind_addr = "0.0.0.0:8080"        # Default if omitted is "127.0.0.1:8080"
+trusted_proxies = []              # Trusted proxy IPs/CIDRs for forwarded client IPs
 
 [api.tls]
 # Native TLS serving is not yet enabled on the HTTP/WS listener.
@@ -158,7 +159,16 @@ start_hour = 6
 - Changes to `server.toml` require a server restart to take effect. Run `oxide-server --validate-content` before restarting.
 
 > [!IMPORTANT]
-> **TLS Termination:** The built-in HTTP/WS server currently binds plain TCP even if `cert_path`, `acme_domain`, or `auto_dev_cert` are set (it logs a warning instructing you to terminate TLS upstream). Binding to a non-loopback address without TLS config and without `allow_insecure_http = true` refuses to start. Always place public deployments behind **Cloudflare Tunnel**, **Caddy**, or **Nginx**.
+> **TLS Termination:** The built-in HTTP/WS server currently binds plain TCP even if `cert_path`, `acme_domain`, or `auto_dev_cert` are set. Binding to a non-loopback address without `allow_insecure_http = true` refuses to start. Always place public deployments behind **Cloudflare Tunnel**, **Caddy**, or **Nginx**.
+
+### Reverse Proxy Client IPs (`[api] trusted_proxies`)
+
+By default (`trusted_proxies = []`), API auth rate limiting ignores `CF-Connecting-IP` and `X-Forwarded-For` headers so direct clients cannot spoof their IP. When running behind a reverse proxy or tunnel, list the proxy's peer IP(s) or CIDR range(s):
+
+- **Local Caddy / Nginx on the same host:** `trusted_proxies = ["127.0.0.1", "::1"]`
+- **Docker Compose / Cloudflare Tunnel (`cloudflared`):** `trusted_proxies = ["127.0.0.1", "172.18.0.0/16"]` (adjust to your Docker bridge subnet)
+
+When a request arrives from a matching peer, OxideMUD reads `CF-Connecting-IP` first, otherwise walks `X-Forwarded-For` from right to left and uses the first address that is not itself a trusted proxy. Non-loopback IPv6 addresses are bucketed by `/64` prefix. Never add `0.0.0.0/0` or `::/0` to `trusted_proxies`, as that would allow any client to spoof forwarded headers.
 
 ### Production Reverse Proxy: Cloudflare Tunnel (Recommended)
 
