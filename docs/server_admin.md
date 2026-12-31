@@ -70,7 +70,7 @@ For automated remote operations, the repository includes two operator-facing wor
 - **`deploy.yml`** — Downloads the release tarball, uploads it over SSH, and runs the installer to **stage** files on the VPS (never restarts the running server). Supports `content_mode` (`preserve`, `merge`, `overwrite`). Skipped unless `VPS_DEPLOY_ENABLED` is `true`.
 - **`restart.yml`** — Companion to `deploy.yml` for `docker` mode. Rebuilds the image cleanly, disables auto-respawn on the old container, and sends `SIGUSR1` to trigger an internal 5-minute announced restart countdown before starting the new container.
 
-Docker deployments require sudo for staging because the running container owns its data and content. The installer preserves the live data ownership and restores the content owner when replacing templates. Deploy a release that includes Docker staging support; older release archives do not recognize the installer option.
+Docker deployments stage through a temporary installer container because the running container owns its data and content. The VPS SSH user needs Docker access, which is effectively root-equivalent. The installer preserves live data ownership and restores the content owner when replacing templates. The VPS needs network access to build the installer image, including its SQLite backup tool. Deploy a release that includes Docker staging support; older release archives do not recognize the installer option. Systemd deployments require unattended sudo access.
 
 | Kind     | Name                 | Value                                                    |
 | :------- | :------------------- | :------------------------------------------------------- |

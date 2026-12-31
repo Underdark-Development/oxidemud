@@ -18,7 +18,7 @@
 #
 # Required repo secrets:
 #   VPS_HOST        — VPS IP or hostname
-#   VPS_USER        — SSH user (needs sudo for install.sh / docker)
+#   VPS_USER        — SSH user (Docker access for docker mode, sudo for systemd)
 #   VPS_PORT        — SSH port (e.g. 22)
 #   VPS_SSH_KEY     — private key contents (PEM) for that user
 #
@@ -165,10 +165,24 @@ jobs:
           fi
 
           if [ "$DEPLOY_MODE" = "docker" ]; then
-            # Install binaries/content/Dockerfile/compose without systemd units.
-            # Staging only — the running server is untouched; a human triggers
-            # the restart (restart.yml) once the release is staged.
-            sudo ./install.sh -y --install-dir "$INSTALL_DIR" --docker --no-spade --no-symlinks --non-interactive "${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}"
+            # Use Docker's root access without requiring sudo credentials on SSH.
+            # SQLite is required to back up the running server's database safely.
+            docker build -t oxide-deploy-installer - <<'DOCKERFILE'
+          FROM debian:bookworm-slim
+          RUN apt-get update && apt-get install -y --no-install-recommends sqlite3 \
+              && rm -rf /var/lib/apt/lists/*
+          DOCKERFILE
+            mkdir -p "$INSTALL_DIR"
+            INSTALL_DIR="$(cd "$INSTALL_DIR" && pwd -P)"
+            docker run --rm --network none --read-only \
+              --tmpfs /tmp:rw,nosuid,nodev,size=64m \
+              --cap-drop ALL --cap-add CHOWN --cap-add FOWNER --cap-add DAC_OVERRIDE \
+              --mount "type=bind,source=$PWD,target=/package,readonly" \
+              --mount "type=bind,source=$INSTALL_DIR,target=/app" \
+              --workdir /package \
+              --env "SUDO_UID=$(id -u)" --env "SUDO_GID=$(id -g)" \
+              --entrypoint /bin/bash oxide-deploy-installer \
+              ./install.sh -y --install-dir /app --docker --no-spade --no-symlinks --non-interactive "${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}"
             # Cloudflare Tunnel token for the cloudflared compose service (optional)
             if [ -n "__TUNNEL_TOKEN_B64__" ]; then
               printf 'TUNNEL_TOKEN=%s\n' "$(printf '%s' '__TUNNEL_TOKEN_B64__' | base64 -d)" > "$INSTALL_DIR/.env"
